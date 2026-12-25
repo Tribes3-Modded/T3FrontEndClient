@@ -4881,6 +4881,68 @@
       "in_game": "pending (#1107): on a test server, ride a Grav Cycle and press E repeatedly where the exit is refused or blocked; the Starter log keeps a VEHICLE_BOUND line at least every 6 s and the host log shows no binding_timeout for that ride."
     },
     {
+      "id": "vehicle-seat-confirm",
+      "issues": [
+        856
+      ],
+      "must_stay_active": true,
+      "summary": "The seat confirmation follows only the seat: while the player sits in it (the same ride, the same vehicle, the player's own body and state), it is sent every 5 s whatever the mouse cursor, a menu or ignored input do; those still stop every input and action of the player's own. Up to 1 s without the seat's row is the same binding. The host still checks the pawn, the ride and the grant of every confirmation, so a confirmation alone never keeps a seat longer than sitting in it.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "view.driverRow and view.passengerRow naming a seat only while this player sits in it (vehicle_driver.lua current(), movement mode 5).",
+        "The host's 15 s binding deadline and its checks of pawn, ride and grant for every confirmation (T3BackEndServer vehicle_host.lua).",
+        "vehicle_actions.py spacing the confirmations it sends (vehicle-seat-renewal-once)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_seat_is_confirmed_while_the_player_sits_in_it",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_short_gap_keeps_the_binding_and_a_long_one_ends_it"
+      ],
+      "in_game": "pending (#856): on a test server, ride each vehicle for over a minute, opening the menu and shooting; the ride never ends by itself and the host log shows no binding_timeout."
+    },
+    {
+      "id": "vehicle-seat-renewal-once",
+      "issues": [
+        856
+      ],
+      "must_stay_active": true,
+      "summary": "The Starter sends one request per confirmation: repeats of the same seat in one read are one request, a confirmed seat is renewed at most every 5 s and an unconfirmed one asked again at most every 1 s; one that comes too soon goes once it is due. The first confirmation of a seat, a seat change, exits and orders go at once. So no burst of confirmations can use up the host's seat budget and leave the ride unconfirmed.",
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "vehicle_client.lua confirming a seat every 5 s (vehicle-seat-confirm).",
+        "The host's 15 s binding deadline, its 0.25 s seat interval and its budget of 60 seat requests a minute per player (T3BackEndServer direct_service.py, host_vehicle_actions.py)."
+      ],
+      "guards": [
+        "test_vehicle_actions.SeatRenewalTest.test_guard_duplicate_confirmations_in_one_read_are_one_request",
+        "test_vehicle_actions.SeatRenewalTest.test_guard_a_seat_is_renewed_at_most_every_5_s_and_a_due_one_goes_without_a_new_line",
+        "test_vehicle_actions.SeatRenewalTest.test_guard_a_ride_through_the_real_sender_keeps_its_seat_past_60_s"
+      ],
+      "in_game": "pending (#856): on a test server, a ride of over a minute keeps its seat; the host's VEHICLE_SEAT_RELAY line (T3BackEndServer#1199) shows bound:accepted about every 5 s and no limited or too_frequent seat outcomes."
+    },
+    {
+      "id": "vehicle-station-hold-once",
+      "issues": [
+        856
+      ],
+      "must_stay_active": true,
+      "summary": "The vehicle station's 1 s move hold uses the engine's counted SetIgnoreMoveInput and is handed back exactly once on every path: on time, a new body (every seat is one), death, a time reset, a world change, the Starter stopping and a runtime error. It never resets the count, so another holder's hold stays.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "AController::SetIgnoreMoveInput counting holds, clamped at 0.",
+        "stop() taking a hold only when none is held; vehicle_runtime.lua calling close() on every stop and error."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_station_hold_is_handed_back_exactly_once",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hold_always_ends"
+      ],
+      "in_game": "pending (#856): on a test server, step onto a station, board within the second; movement and the menus work normally afterwards."
+    },
+    {
       "id": "vehicle-exit-view-any-ride",
       "issues": [
         1107

@@ -113,6 +113,11 @@ return function(env)
  local STOP_SPEED=setting('station_stop_speed',0)*env.rows.cm_per_unit
  local HOLD=setting('station_hold_ms',1000)/1000
  local touched,held
+ -- FIX(vehicle-station-hold-once) #856 [MUST STAY ACTIVE]: the engine counts SetIgnoreMoveInput holds (clamped at 0),
+ -- so the station's one hold is handed back exactly once: release() forgets it before giving it back, and never uses a
+ -- reset that would also clear another holder's. It ends on time, on a new body (every seat is one), death, a time
+ -- reset, and in close() (world change, the Starter stopping, a runtime error).
+ -- Depends on: stop() taking a hold only when none is held; vehicle_runtime.lua calling close() on every stop and error.
  local function release()
   if not held then return end
   held=nil
@@ -244,6 +249,15 @@ return function(env)
   return prompt,{message=boardHint or 'Vehicle station'}
  end
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
+ -- FIX(vehicle-seat-confirm) #856 [MUST STAY ACTIVE]: the seat confirmation follows only the seat: the same ride id,
+ -- the same vehicle pawn, this player's own body and state. Menus, the mouse cursor and ignored input never stop it
+ -- (they still stop every input and action of the player's own). A moment without the seat's row (a movement-mode
+ -- correction, a fleet rescan) keeps the binding for up to SEAT_GAP s; when the row is back the ride is confirmed on
+ -- its usual 5 s, or at once if it was due or the row is a new one (which also re-arms fire, as before).
+ -- Depends on: view.driverRow/passengerRow naming the seat only while this player sits in it (vehicle_driver.lua
+ -- current(), vehicle_station.lua); the host's 15 s binding deadline and its own checks of pawn, ride and grant.
+ local SEAT_GAP=1
+ local boundLost
  -- FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: an exit request holds back the ride's next confirmation
  -- until EXIT_WAIT s after the latest exit, so the host reads the exit first (it keeps only the newest action per
  -- player and reads them every 0.1 s). The hold never lasts more than EXIT_WAIT s past the time the confirmation
@@ -757,8 +771,14 @@ return function(env)
   local passenger=owner and not row and view.passengerRow and view.passengerRow(pc)
   row=row or passenger
   local seated=row and row==boundRow and same(bound,pc.Pawn) and same(boundState,pc.PlayerState)
+  if seated then boundLost=nil end
   if refusal and (not seated or now<lastTick or now>=untilTime or action=='exit') then refusal=nil;due=0 end
-  if bound and not seated then bound,boundRow,boundState=nil,nil,nil;due=0 end
+  if bound and not seated then
+   -- vehicle-seat-confirm: no row for a moment, same body and state: still bound, for SEAT_GAP s at most.
+   local brief=not row and same(bound,pc.Pawn) and same(boundState,pc.PlayerState) and now>=lastTick
+      and now<(boundLost or now)+SEAT_GAP
+   if brief then boundLost=boundLost or now else bound,boundRow,boundState,boundLost=nil,nil,nil,nil;due=0 end
+  end
   if reading and (not seated or now>=expires or now<lastTick) then reading=nil;due=0 end
   if riderState and (not owner or not same(riderState,pc.PlayerState) or now<lastTick) then
    riderState,riderId=nil,nil
@@ -785,7 +805,7 @@ return function(env)
   if heldSince and (now<heldSince or not row) then heldSince=nil end
   if row and action=='exit' then
    lastExit={id=row.id,at=now}
-  elseif row and (ok or seated) and (not seated or now>=nextConfirm or now<nextConfirm-5) then
+  elseif row and (not seated or now>=nextConfirm or now<nextConfirm-5) then -- vehicle-seat-confirm: never on ok
    local hold=lastExit and lastExit.id==row.id and now<lastExit.at+EXIT_WAIT
    if hold then heldSince=heldSince or now end
    if not hold or now>=heldSince+EXIT_WAIT then

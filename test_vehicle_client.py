@@ -1068,6 +1068,41 @@ class VehicleClientTests(unittest.TestCase):
         self.assertAlmostEqual(bound[1], exit + 1, delta=.2 + 1e-6)
         self.assertAlmostEqual(bound[2], bound[1] + 5, delta=.2 + 1e-6)
 
+    # FIX(vehicle-seat-confirm) #856: the seat is confirmed while the player sits in it, whatever the cursor, the
+    # input flags or a moment without the seat's row.
+    # Depends on: timed() and assert_kept_confirmed() above; vehicle() rows in movement mode 5 (flying).
+    BOARD = "car=vehicle(13,'grav_cycle');possess(car);tick();tick()\n"
+    SEATED = {
+        'cursor_shown_throughout': "pc.bShowMouseCursor=true;" + BOARD + "for _=1,330 do tick() end",
+        'move_input_ignored_from_the_start': "pc.ignoreMove=true;" + BOARD + "for _=1,330 do tick() end",
+        'one_movement_mode_flip_while_ok_is_false': BOARD + "for _=1,50 do tick() end;pc.bShowMouseCursor=true;"
+            "car.CharacterMovement.MovementMode=1;tick();car.CharacterMovement.MovementMode=5;for _=1,280 do tick() end",
+        'row_missing_one_scan_in_a_menu': BOARD + "for _=1,50 do tick() end;pc.bShowMouseCursor=true;"
+            "local r=visible[13];visible[13]=nil;tick();visible[13]=r;for _=1,280 do tick() end",
+    }
+
+    def test_guard_the_seat_is_confirmed_while_the_player_sits_in_it(self):
+        for case, ride in self.SEATED.items():
+            with self.subTest(case=case):
+                bound, exits, end = self.timed(ride)
+                self.assertGreater(end, 60)
+                self.assertLess(bound[0], 1)
+                self.assert_kept_confirmed(bound, exits, end, .2)
+                self.assertLessEqual(len(bound), end / 5 + 2, bound)
+
+    def test_guard_a_short_gap_keeps_the_binding_and_a_long_one_ends_it(self):
+        """FIX(vehicle-seat-confirm): up to 1 s without the seat's row is the same binding (no extra confirmation when
+        it is back); longer is a new one, confirmed at once."""
+        gaps = {}
+        for ticks in (4, 6):
+            bound, _, _ = self.timed(self.BOARD + "for _=1,5 do tick() end;local r=visible[13];visible[13]=nil;"
+                                     f"for _=1,{ticks} do tick() end;visible[13]=r;for _=1,20 do tick() end")
+            gaps[ticks] = bound
+        self.assertEqual(len(gaps[4]), 2, gaps)
+        self.assertAlmostEqual(gaps[4][1] - gaps[4][0], 5, delta=.2 + 1e-6)
+        self.assertEqual(len(gaps[6]), 2, gaps)
+        self.assertAlmostEqual(gaps[6][1], .2 + 13 * .2, delta=1e-6)
+
     def test_guard_one_e_press_orders_or_exits_never_both(self):
         """E at the station, while the order runs and as the seat arrives, never asks to leave the seat. The seat is
         confirmed at once; a fresh E in the ride's first second exits and the next confirmation keeps its 5 s."""
@@ -2419,6 +2454,24 @@ class VehicleClientTests(unittest.TestCase):
         run("tick();assert(p.CharacterMovement.stops==1 and not pc:IsMoveInputIgnored())")
         self.assertTrue([e for e in self.lua.globals().events.values()
                          if e.startswith('VEHICLE_STATION_STOP_FAILED|')])
+
+    def test_guard_the_station_hold_is_handed_back_exactly_once(self):
+        """FIX(vehicle-station-hold-once) #856: the station's hold ends on every path, and another holder's move hold
+        (here one taken while the station holds) is never cleared with it."""
+        for leave in ("p2=object();pc.Pawn=p2;tick()", "ps.r_bDead=true;tick()", "service.stop()",
+                      "now=now-.3;tick()", "for _=1,5 do tick() end", "car=vehicle(13,'grav_cycle');possess(car);tick()",
+                      "env.live=function() return false end;tick()",
+                      "function pc:GetWorld() error('gone') end;tick()"):
+            with self.subTest(leave=leave):
+                run = self.start()
+                run(f"""
+                    tick();assert(pc.moveHolds==1,'held');pc:SetIgnoreMoveInput(true)
+                    {leave}
+                    assert(pc.moveHolds==1,'handed back once: '..pc.moveHolds)
+                    pcall(tick);pcall(tick);pcall(service.stop)
+                    assert(pc.moveHolds==1,'and only once: '..pc.moveHolds)
+                    for k,v in pairs(events) do if v:find('^VEHICLE_UNAVAILABLE|') then events[k]='(expected) '..v end end
+                """)
 
     def test_guard_after_the_pick_the_player_goes_anywhere(self):
         """vehicle-order-anywhere (host FIX) seen in the Starter: the order's line stays with the player off the station."""
