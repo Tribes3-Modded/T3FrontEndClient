@@ -165,7 +165,7 @@ local asset_pack_runtime=function(env)
    local ok,start=pcall(function() return assert(loadfile(directory()..'turret_anim.lua'))() end)
    if ok then
     ok,start=pcall(start,{valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
-                          rotate=module().rotate})
+                          rotate=module().rotate,load_asset=env.load_asset})
    end
    if not ok then
     report('ASSET_PACK_TURRET_ANIM|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
@@ -515,8 +515,8 @@ local asset_pack_runtime=function(env)
   end
   return cm,turn,count
  end
- local function await_pose(component,actor,retail,id,role,model,gameplay)
-  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0}
+ local function await_pose(component,actor,retail,id,role,model,gameplay,parts)
+  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0,parts=parts}
  end
  -- Show each pending skeletal model once its pose matches, or remove it (retail look) when it never does.
  -- FIX(turret-pose-clock) #640
@@ -573,6 +573,12 @@ local asset_pack_runtime=function(env)
      -- Depends on: asset_packs._model emitting aim only for skeletal turret roles.
      if type(item.model.aim)=='table' then
       turret_aim().bind(item.id,item.component,item.owner,item.model.aim,item.role)
+     -- FIX(turret-pack-turns) #661 (Tribes3MapTool#430): a turret model without TA's model.aim turns from the pack's
+     -- gameplay.turns, with the part its layout entry starts it with (parts = {barrel = ...}).
+     -- Depends on: asset_packs._model giving turns only without aim; turret_anim.lua bind_turns; an older
+     -- turret_anim.lua without bind_turns leaving the model still.
+     elseif type(item.model.turns)=='table' and turret_aim().bind_turns then
+      turret_aim().bind_turns(item.id,item.component,item.owner,item.model.turns,item.role,item.parts)
      elseif item.model.turret then
       report('ASSET_PACK_TURRET_STATIC|id='..tostring(item.id)..'|role='..item.role..'|reason=missing_aim')
      end
@@ -591,13 +597,13 @@ local asset_pack_runtime=function(env)
  end
  local modelReported={}
  -- Draw a role's model, reporting it per actor, or the retail fallback once per pack and role.
- local function show_model(row,owner,id,roleName,placement,hide_retail,team)
+ local function show_model(row,owner,id,roleName,placement,hide_retail,team,parts)
   local model=type(row.asset_pack_models)=='table' and row.asset_pack_models[roleName]
   if not model then return end
   local drawn,missing,retail,kind=draw_model(row,owner,roleName,placement,model,hide_retail,team)
   if drawn then
    if kind=='skeletal' then
-    await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay)
+    await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay,parts)
    elseif model.turret then
     report('ASSET_PACK_TURRET_STATIC|id='..tostring(id)..'|role='..roleName..'|reason=static_mesh')
    end
@@ -830,7 +836,7 @@ local asset_pack_runtime=function(env)
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
-        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team)
+        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts)
         objective_bars().bind(entry.id,'base_turret',turret,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
        else

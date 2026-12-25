@@ -18,6 +18,7 @@ draws retail and plays with the same collision. Nothing here runs for a match wi
 """
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -475,6 +476,157 @@ def object_path(mesh):
     return None
 
 
+# FIX(turret-pack-turns) #661 (Tribes3MapTool#430, Option A): a turret model with no model.aim (T2-BASE) turns
+# from the pack's own game-neutral gameplay.turns: signed limits, a constant degrees-per-second or approach speed,
+# and the mounted part's turn_speed. Its mounted parts (swappable barrels) and each part's fire clips reach
+# runtime-fixes/turret_anim.lua too. Anything malformed leaves the static model, never the map.
+# Depends on: T3BackEndServer validate_asset_pack checking gameplay.turns and gameplay.parts (#1071) before
+# publishing; turret_anim.lua bind_turns reading this form; TA turrets keeping model.aim (they never reach here).
+TURN_AXES = ('yaw', 'pitch')
+MAX_TURNS, MAX_PARTS, MAX_FIRE_ROWS = 8, 16, 8
+NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}')
+
+
+def _number(value, low, high):
+    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+
+
+def _speed(speed):
+    """{kind, value} for a turn or part speed: constant degrees per second, or an approach rate per second."""
+    if not isinstance(speed, dict):
+        return None
+    if speed.get('kind') == 'constant' and _number(speed.get('value'), 0, 3600) and speed['value'] > 0:
+        return {'kind': 'constant', 'value': float(speed['value'])}
+    if speed.get('kind') == 'approach' and _number(speed.get('value'), 0, 100) and speed['value'] > 0:
+        return {'kind': 'approach', 'value': float(speed['value'])}
+    return None
+
+
+def _turn(row):
+    if not isinstance(row, dict) or row.get('part', 'role') != 'role':
+        return None  # Only turns on the role's own skeleton are drawn; a part's turn keeps the model still.
+    ident, bone, axis, vector = row.get('id'), row.get('bone'), row.get('axis'), row.get('axis_vector')
+    if not (isinstance(ident, str) and NAME.fullmatch(ident) and isinstance(bone, str) and NAME.fullmatch(bone)
+            and axis in TURN_AXES and isinstance(vector, list) and len(vector) == 3
+            and all(_number(value, -1, 1) for value in vector)):
+        return None
+    length = math.sqrt(sum(value * value for value in vector))
+    if abs(length - 1) > 1e-3:
+        return None
+    low, high, rest, speed = row.get('min'), row.get('max'), row.get('rest', 0), _speed(row.get('speed'))
+    limit = 90 if axis == 'pitch' else 180
+    if axis == 'yaw' and low is None and high is None:
+        limited = False
+    elif _number(low, -limit, limit) and _number(high, -limit, limit) and low <= high:
+        limited = True
+    else:
+        return None
+    if speed is None or not _number(rest, -limit, limit) or (limited and not low <= rest <= high):
+        return None  # The host refuses to aim with a turn whose speed was not read; so does the drawn model.
+    out = {'id': ident, 'bone': bone, 'axis': axis, 'axis_vector': [float(value) / length for value in vector],
+           'rest': float(rest), 'speed': speed}
+    if limited:
+        out['min'], out['max'] = float(low), float(high)
+    return out
+
+
+def _fire_rows(look, root):
+    """The fire clips a part's model.animation plays on a shot, in trigger order, or [] for none or a bad one."""
+    animation = look.get('animation')
+    if not isinstance(animation, dict):
+        return []
+    try:
+        sequences = {row['name']: row for row in animation['sequences']}
+        rows = []
+        for row in animation['triggers']:
+            if row['event'] != 'fire':
+                continue
+            clip = sequences[row['play']]
+            asset, length = clip['asset'], clip['length']
+            if (not isinstance(asset, str) or object_path(asset) is None or not asset.startswith(root)
+                    or '.' in asset or not _number(length, 0, 60) or length <= 0):
+                return []
+            out = {'asset': asset, 'length': float(length)}
+            if 'order' in row:
+                if type(row['order']) is not int or not 1 <= row['order'] <= MAX_FIRE_ROWS:
+                    return []
+                out['order'] = row['order']
+            if 'restart_after' in row:
+                if not _number(row['restart_after'], 0, 60) or row['restart_after'] <= 0:
+                    return []
+                out['restart_after'] = float(row['restart_after'])
+            rows.append(out)
+    except (TypeError, KeyError, AttributeError):
+        return []
+    ordered = [row for row in rows if 'order' in row]
+    if ordered and (len(ordered) != len(rows) or sorted(row['order'] for row in rows) != list(range(1, len(rows) + 1))):
+        return []  # Ordered rows take turns 1..n; a mix, a gap or a repeat plays nothing rather than both at once.
+    if ordered:
+        rows.sort(key=lambda row: row['order'])
+    return rows[:MAX_FIRE_ROWS]
+
+
+def _part(row, looks, root, turn_ids):
+    if not isinstance(row, dict) or row.get('parent') != 'role':
+        return None  # Parts mounted on parts wait for a pack that has them.
+    ident, socket, child = row.get('id'), row.get('parent_socket'), row.get('child_socket')
+    offset, group = row.get('offset'), row.get('swap_group')
+    look = looks.get(ident) if isinstance(looks, dict) else None
+    if not (isinstance(ident, str) and NAME.fullmatch(ident) and ident != 'role' and isinstance(socket, str)
+            and NAME.fullmatch(socket) and (child is None or (isinstance(child, str) and NAME.fullmatch(child)))
+            and (group is None or (isinstance(group, str) and NAME.fullmatch(group)))
+            and isinstance(offset, dict) and isinstance(look, dict)):
+        return None
+    location, rotation = offset.get('location'), offset.get('rotation')
+    if not all(isinstance(value, list) and len(value) == 3 and all(_number(item, -1e6, 1e6) for item in value)
+               for value in (location, rotation)):
+        return None
+    mesh, kind = object_path(look.get('mesh')), look.get('mesh_kind')
+    if mesh is None or not mesh.startswith(root) or kind not in MODEL_KINDS:
+        return None
+    out = {'id': ident, 'parent_socket': socket, 'location': [float(value) for value in location],
+           'rotation': [float(value) for value in rotation], 'mesh': mesh, 'kind': kind}
+    if child is not None:
+        out['child_socket'] = child
+    if group is not None:
+        out['swap_group'] = group
+    speeds = {}
+    for turn, speed in (row.get('turn_speed') or {}).items() if isinstance(row.get('turn_speed'), dict) else ():
+        checked = _speed(speed)
+        if turn not in turn_ids or checked is None:
+            return None
+        speeds[turn] = checked
+    if speeds:
+        out['turn_speed'] = speeds
+    fire = _fire_rows(look, root) if kind == 'skeletal' else []
+    if fire:
+        out['fire'] = fire
+    return out
+
+
+def turret_turns(entry, asset_root):
+    """{turns, parts} for a turret role without model.aim, or None (the model stays still)."""
+    try:
+        gameplay, model = entry['gameplay'], entry['model']
+        rows = gameplay.get('turns')
+        if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_TURNS or not isinstance(asset_root, str):
+            return None
+        turns = [_turn(row) for row in rows]
+        if any(turn is None for turn in turns) or len({turn['id'] for turn in turns}) != len(turns):
+            return None
+        root = asset_root.rstrip('/') + '/'
+        parts = []
+        for row in (gameplay.get('parts') or [])[:MAX_PARTS]:
+            part = _part(row, model.get('parts'), root, {turn['id'] for turn in turns})
+            if part is not None:
+                parts.append(part)
+        out = {'turns': turns, 'parts': parts}
+        apc.lua_value(out)
+        return out
+    except (TypeError, KeyError, AttributeError, apc.AssetPackError):
+        return None
+
+
 def _model(document, role, asset_root):
     """{mesh, kind} for a role's model under the pack's asset root, else None (retail look)."""
     # FIX(asset-pack-skeletal-models) #614
@@ -499,6 +651,10 @@ def _model(document, role, asset_root):
         drawn['turret'] = True
     if drawn.get('turret') and kind == 'skeletal' and isinstance(aim, dict):
         drawn['aim'] = {'look_at': aim.get('look_at') or [], 'recoil': aim.get('recoil') or []}
+    elif drawn.get('turret') and kind == 'skeletal':
+        turns = turret_turns(entry, asset_root)
+        if turns is not None:
+            drawn['turns'] = turns
     loop = _loop(model.get('animation'), asset_root) if kind == 'skeletal' else None
     if loop is not None:
         drawn['loop'] = loop
