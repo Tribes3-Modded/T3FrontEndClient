@@ -104,6 +104,16 @@ return function(env,world,view,probe)
       and same(s.car,r.pawn) and same(s.root,r.pawn.RootComponent)
       and same(s.camera.RootComponent:GetAttachParent(),s.root)
  end
+ -- FIX(vehicle-aim-said) T3BackEndServer#1205: what this player's screen centre is when they press fire, for the line
+ -- beside the host's VEHICLE_AIM: the chase camera's world yaw and pitch, the hull pawn's yaw it hangs from, the heading
+ -- sent as the control yaw and the look beside it. nil without this ride's chase view.
+ -- Depends on: chaseActive(); vehicle_driver.lua sending the heading as the control rotation's yaw.
+ function view.aimSeen(pc,r)
+  if not view.chaseActive(pc,r) then return end
+  local s=active
+  local cam,hull,sent=s.camera:K2_GetActorRotation(),s.car:K2_GetActorRotation(),pc:GetControlRotation()
+  return cam.Yaw,cam.Pitch,hull.Yaw,sent.Yaw,s.look or 0
+ end
  -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera goes around the hull to look this many degrees beside its
  -- heading. It keeps its distance and height.
  -- Depends on: clearance() probing that way; a new ride's camera starting straight behind the hull.
@@ -217,11 +227,12 @@ return function(env,world,view,probe)
  -- player's own on foot or the camera away from the eyes starts the cycle again, up to CYCLES times. It never acts while
  -- the game is in third person on its own, nor once the pawn has changed, died, lost its initialization or another view
  -- (death or spectator camera) has the screen. Every probe is read on its own; one line gives the values and probe errors.
- -- FIX(vehicle-exit-view-no-flash) #749: the body first settles in first person with no switch; the check then runs, and
- -- only a view it finds wrong gets a cycle. Each switch was a flash on screen (GS01 .003: four cycles over a view that
- -- was right, camera 2 cm from the eyes).
- -- Depends on: checkEyes() comparing the body with foot (vehicle-exit-view-own-body); a cycle still repairing a wrong
- -- view as before.
+ -- FIX(vehicle-exit-view-no-flash) #749, T3FrontEndClient#813: the body first settles in first person with no switch,
+ -- then gets exactly one cycle; the check runs after it, and only a view it finds wrong gets another. Each switch is a
+ -- flash on screen (GS01 .003: four cycles, view right). One cycle is what puts the view right: GS01 .004 made the
+ -- first one depend on the check and left the camera in the body, because nothing the check reads differs for that
+ -- fault (camera 2 cm from the eyes, body_hidden=0 and on_foot=0 both in a right view and in that one).
+ -- Depends on: vehicle-exit-view-settle's cycle repairing the view; checkEyes() for any repeat.
  -- Depends on: possessed() rejecting dead and spectating players; Pawn.CharacterMovement.MovementMode (1 walking,
  -- 3 falling); RootComponent:GetAttachParent(); GetActorEnableCollision(); TopPlayerController.IsThirdPerson/Toggle.
  local SETTLE_TICKS,SETTLE_S,CHECK_EVERY,CHECK_S,CYCLES,CAMERA_CM,OWED_S=3,3,.25,3,4,40,30
@@ -298,13 +309,12 @@ return function(env,world,view,probe)
    env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
    env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
    if s.phase=='first' then
-    -- vehicle-exit-view-no-flash: settle in first person, no switch; then the check, at once.
+    -- vehicle-exit-view-no-flash: settle in first person, no switch; then one cycle, on the next tick.
     if pc:IsThirdPerson()~=false then return stop('third_person') end
     local ok=bodyState(body)
     s.ticks=ok and s.ticks+1 or 0
     if s.ticks<SETTLE_TICKS and now>=s.since and now-s.since<=SETTLE_S then return end
-    returning=nil
-    checking={s=s,pc=pc,p=body,at=now,next=now}
+    s.phase,s.ticks='third',0
     return
    end
    if s.phase=='third' then

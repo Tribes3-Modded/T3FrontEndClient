@@ -197,6 +197,7 @@ return function(env)
  -- crashed the client (exit 3, Blueshift TA, test .011). The host refuses as well ('prematch').
  -- Depends on: env.matchLive (shared vehicle_runtime.lua) and tick() dropping order/request when not live.
  local locked='Vehicle station    •    Opens when the match starts'
+ local nearObserved -- vehicle-board-observed, below the poses it reads
  local function onFoot(now,p,live)
   local station=env.touching(p,pc.PlayerState.r_TeamId)
   local ok,why=pcall(stop,now,p,station)
@@ -212,6 +213,12 @@ return function(env)
    end
   end
   local car=view.nearPassenger and view.nearPassenger(pc)
+  -- FIX(vehicle-board-observed) T3BackEndServer#1231: else one known only from the host's poses.
+  -- Depends on: nearObserved() below.
+  if not car and nearObserved then
+   local ok,found=pcall(nearObserved,p,pc.PlayerState.r_TeamId)
+   if ok then car=found end
+  end
   local ride=pressed(use)
   local selection,count=nil,ride and 1 or 0
   for _,k in ipairs(keys) do
@@ -277,6 +284,19 @@ return function(env)
  local lastExit,heldSince
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
+ -- FIX(vehicle-aim-said) T3BackEndServer#1205: on a new press of a held gun, what the screen centre is (view.aimSeen()),
+ -- as angles in degrees: at most one line every 2 s and 200 in a match, so about one per clip. With the host's
+ -- VEHICLE_AIM for the same clip it says which of the camera, the pawn, the heading or the look is off.
+ -- Depends on: view.aimSeen() (vehicle_view.lua).
+ local aimAt,aimCount=-math.huge,0
+ local function sayAim(row,now)
+  if not view.aimSeen or aimCount>=200 or now>=aimAt and now<aimAt+2 then return end
+  local ok,camYaw,camPitch,pawnYaw,sent,look=pcall(view.aimSeen,pc,row)
+  if not ok or type(camYaw)~='number' then return end
+  aimAt,aimCount=now,aimCount+1
+  env.report(('VEHICLE_AIM_SEEN|%s|camera=%.1f/%.1f|pawn=%.1f|heading=%.1f|look=%.1f'):format(
+   tostring(row.id),camYaw,camPitch,pawnYaw,sent,look))
+ end
  -- FIX(grav-cycle-gun) backend #926: the Grav Cycle's driver holds fire, as in TA: 'fire' on the press and every RENEW
  -- while it is held, 'stop' on the release or whenever the seat can no longer fire. The host fires on its own clock in
  -- between. A new press goes no sooner than GAP after the last 'fire'. Other seats keep one request every 1.4 s. An older
@@ -481,6 +501,80 @@ return function(env)
   if r.model then pcall(r.model.release) end
   poses[id]=nil
  end
+ -- FIX(vehicle-board-observed) T3BackEndServer#1231: a vehicle this Starter knows only from the host's poses (the host's
+ -- own model never bound here: GS01 .003 and .004) is offered for boarding as a bound one is: the prompt, and G sends
+ -- board|<id>, for the driver's seat or a passenger's. The reach is the host's: within 240 cm across and 240 cm up or
+ -- down of the nearest of the role's hull boxes, placed at the drawn pose. The host decides as for every board request
+ -- (team, speed, free seat, clear path); nothing new is taken from this side.
+ -- Depends on: vehicle_host.lua sending the hull body's place and rotation (T3VehiclePoseV1) to all but its crew; the
+ -- role's boxes from env.shapes.world_shapes in that body's frame (vehicle_spawn.lua build()); the host's 240 cm reach
+ -- (vehicle_ground.lua hull()); onFoot() asking only when no bound vehicle is in reach.
+ local REACH_CM,IDENTITY=240,{position_cm={0,0,0},rotation_xyzw={0,0,0,1}}
+ local hullBoxes={}
+ local function boxesOf(role)
+  if hullBoxes[role]==nil then
+   local ok,made=pcall(function()
+    return assert(env.shapes.world_shapes(env.rows.roles[role],IDENTITY,env.rows.cm_per_unit))
+   end)
+   hullBoxes[role]=ok and type(made)=='table' and made or false
+  end
+  return hullBoxes[role] or nil
+ end
+ -- The squared distance to the nearest box within reach, or nil.
+ local function reach(r,at)
+  local boxes,v,shapes=boxesOf(r.role),r.at,env.shapes
+  if not boxes then return end
+  local q=shapes.rotator_quat({v[4],v[5],v[6]})
+  local best
+  for _,b in ipairs(boxes) do
+   if b.kind=='box' then
+    local o=shapes.rotate(q,{b.location.X,b.location.Y,b.location.Z})
+    local c={v[1]+o[1],v[2]+o[2],v[3]+o[3]}
+    local bq=shapes.quat_mul(q,b.rotation)
+    local d={at.X-c[1],at.Y-c[2],at.Z-c[3]}
+    local n={c[1],c[2],c[3]}
+    for i,e in ipairs({b.extent.X,b.extent.Y,b.extent.Z}) do
+     local unit={0,0,0}
+     unit[i]=1
+     local a=shapes.rotate(bq,unit)
+     local k=math.max(-e,math.min(e,d[1]*a[1]+d[2]*a[2]+d[3]*a[3]))
+     n[1],n[2],n[3]=n[1]+a[1]*k,n[2]+a[2]*k,n[3]+a[3]*k
+    end
+    local dx,dy,dz=at.X-n[1],at.Y-n[2],at.Z-n[3]
+    if dx*dx+dy*dy<=REACH_CM^2 and math.abs(dz)<=REACH_CM then
+     local g=dx*dx+dy*dy+dz*dz
+     if not best or g<best then best=g end
+    end
+   end
+  end
+  return best
+ end
+ nearObserved=function(p,team)
+  local at=p:K2_GetActorLocation()
+  local best,gap
+  for id,r in pairs(poses) do
+   if r.model and tonumber(r.team)==team and not wrecked[id] and not view.replica(id) then
+    local g=reach(r,at)
+    if g and (not gap or g<gap or g==gap and id<best.id) then best,gap=r,g end
+   end
+  end
+  return best
+ end
+ -- FIX(vehicle-bind-said) T3BackEndServer#1231: a vehicle drawn from poses says why the host's model didn't bind, once
+ -- per vehicle and reason, checked every 5 s while it is drawn so, at most 32 lines in a match.
+ -- Depends on: env.fleet.why() (vehicle_fleet.lua).
+ local whySaid,whyCount={},0
+ local function sayWhy(id,r,now)
+  if not env.fleet.why or whyCount>=32 or (r.whyAt and now<r.whyAt) then return end
+  r.whyAt=now+5
+  local ok,reason,near=pcall(env.fleet.why,{X=r.at[1],Y=r.at[2],Z=r.at[3]})
+  if not ok then reason,near='error',0 end
+  local key=id..'|'..tostring(reason)
+  if whySaid[key] then return end
+  whySaid[key]=true
+  whyCount=whyCount+1
+  env.report('VEHICLE_BIND_WHY|'..id..'|'..r.role..'|near='..tostring(near)..'|reason='..tostring(reason):sub(1,40))
+ end
  local function observers(now)
   for id,r in pairs(poses) do
    if wrecked[id] or now<r.seen or now-r.seen>1.5 or not localViewer(pc) or not env.matchLive()
@@ -499,6 +593,7 @@ return function(env)
      r.actor=r.model.observer(world,{X=v[1],Y=v[2],Z=v[3]},{Pitch=v[4],Yaw=v[5],Roll=v[6]})
      if not r.updated then env.report('VEHICLE_OBSERVER|draw|'..id..'|'..r.role) end
      r.updated=now
+     sayWhy(id,r,now)
     end)
     if not ok then
      clearPose(id,r)
@@ -682,6 +777,7 @@ return function(env)
     if holding then
      if pulling and pulling~=row.id then letGo() end
      if (not pulling and now>=pulled+GAP) or (pulling and now>=nextFire) then
+      if not pulling then sayAim(row,now) end
       nextFire,pulled,pulling,due=now+RENEW,now,row.id,0
       env.report('VEHICLE_ACTION|fire|'..row.id)
       fireState('sent')
