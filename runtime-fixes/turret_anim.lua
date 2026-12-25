@@ -125,54 +125,62 @@ return function(env)
   byOwner[item.key]=nil
   pcall(function() if valid(item.source) then item.source:SetVisibility(true,false) end end)
   pcall(function() if valid(item.pose) then item.pose:SetVisibility(false,false);item.pose:K2_DestroyComponent(item.owner) end end)
+  for _,c in ipairs(item.parts or {}) do pcall(function() if valid(c) then c:K2_DestroyComponent(item.owner) end end) end
   report(item,'ASSET_PACK_TURRET_STATIC','|reason='..tostring(reason):gsub('[\r\n|]',' '):sub(1,120))
+ end
+ -- The poseable copy of a checked turret model, and each bone's reference pose in component space. Returns a
+ -- function that lists a bone and every bone under it, from the mesh's own hierarchy.
+ local function copy_pose(item)
+  local source,owner=item.source,item.owner
+  local class=StaticFindObject('/Script/Engine.PoseableMeshComponent')
+  assert(valid(class) and class:GetFullName()=='Class /Script/Engine.PoseableMeshComponent','aim_class')
+  local p=owner:AddComponentByClass(class,true,{Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},
+                                                Scale3D={X=1,Y=1,Z=1}},false)
+  item.pose=p
+  assert(valid(p) and same(p:GetOwner(),owner),'aim_component')
+  p:SetVisibility(false,false)
+  p:SetCollisionEnabled(0)
+  p.VisibilityBasedAnimTickOption=0
+  assert(p:K2_AttachToComponent(source,FName('None'),2,2,2,false),'aim_attach')
+  p:SetSkinnedAssetAndUpdate(source:GetSkeletalMeshAsset(),true)
+  for i=0,source:GetNumMaterials()-1 do
+   local material=source:GetMaterial(i)
+   if valid(material) then p:SetMaterial(i,material) end
+  end
+  p:CopyPoseFromSkeletalComponent(source)
+  -- The model stays where client.lua placed it (absolute); aim is turned into its component space.
+  local r=source:K2_GetComponentRotation()
+  item.frame=quat({r.Pitch,r.Yaw,r.Roll})
+  -- Each driven bone and every bone under it, from the mesh's own hierarchy.
+  item.ref,item.below={},{}
+  local names,parent={},{}
+  for index=0,source:GetNumBones()-1 do
+   local name=source:GetBoneName(index):ToString()
+   names[#names+1]=name
+   local up=source:GetParentBone(FName(name))
+   parent[name]=up and up:ToString() or 'None'
+   local t=source:GetSocketTransform(FName(name),RTS_COMPONENT)
+   item.ref[name]={q=t.Rotation,p={t.Translation.X,t.Translation.Y,t.Translation.Z}}
+  end
+  local function under(bone)
+   local list,seen={bone},{[bone]=true}
+   local grew=true
+   while grew do
+    grew=false
+    for _,name in ipairs(names) do
+     if not seen[name] and seen[parent[name]] then seen[name]=true;list[#list+1]=name;grew=true end
+    end
+   end
+   return list
+  end
+  return under
  end
  -- A checked turret model: a poseable copy carries the pack's controls on top of the reference pose.
  local function bind(id,source,owner,spec,role)
   local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
   local ok,why=pcall(function()
    assert(type(spec)=='table' and type(spec.look_at)=='table' and #spec.look_at>0,'aim_spec')
-   local class=StaticFindObject('/Script/Engine.PoseableMeshComponent')
-   assert(valid(class) and class:GetFullName()=='Class /Script/Engine.PoseableMeshComponent','aim_class')
-   local p=owner:AddComponentByClass(class,true,{Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},
-                                                 Scale3D={X=1,Y=1,Z=1}},false)
-   item.pose=p
-   assert(valid(p) and same(p:GetOwner(),owner),'aim_component')
-   p:SetVisibility(false,false)
-   p:SetCollisionEnabled(0)
-   p.VisibilityBasedAnimTickOption=0
-   assert(p:K2_AttachToComponent(source,FName('None'),2,2,2,false),'aim_attach')
-   p:SetSkinnedAssetAndUpdate(source:GetSkeletalMeshAsset(),true)
-   for i=0,source:GetNumMaterials()-1 do
-    local material=source:GetMaterial(i)
-    if valid(material) then p:SetMaterial(i,material) end
-   end
-   p:CopyPoseFromSkeletalComponent(source)
-   -- The model stays where client.lua placed it (absolute); aim is turned into its component space.
-   local r=source:K2_GetComponentRotation()
-   item.frame=quat({r.Pitch,r.Yaw,r.Roll})
-   -- Each driven bone and every bone under it, from the mesh's own hierarchy.
-   item.ref,item.below={},{}
-   local names,parent={},{}
-   for index=0,source:GetNumBones()-1 do
-    local name=source:GetBoneName(index):ToString()
-    names[#names+1]=name
-    local up=source:GetParentBone(FName(name))
-    parent[name]=up and up:ToString() or 'None'
-    local t=source:GetSocketTransform(FName(name),RTS_COMPONENT)
-    item.ref[name]={q=t.Rotation,p={t.Translation.X,t.Translation.Y,t.Translation.Z}}
-   end
-   local function under(bone)
-    local list,seen={bone},{[bone]=true}
-    local grew=true
-    while grew do
-     grew=false
-     for _,name in ipairs(names) do
-      if not seen[name] and seen[parent[name]] then seen[name]=true;list[#list+1]=name;grew=true end
-     end
-    end
-    return list
-   end
+   local under=copy_pose(item)
    for _,row in ipairs(spec.look_at) do
     assert(item.ref[row.bone],'aim_bone='..tostring(row.bone))
     item.below[row.bone]=item.below[row.bone] or under(row.bone)
@@ -187,6 +195,180 @@ return function(env)
   items[#items+1]=item
   byOwner[item.key]=item
   report(item,'ASSET_PACK_TURRET_BIND','|look_at='..#spec.look_at..'|recoil='..#(spec.recoil or {}))
+ end
+ -- FIX(turret-pack-turns) #661 (Tribes3MapTool#430): a turret model without model.aim (T2-BASE) turns from the
+ -- pack's gameplay.turns. Each turn takes the aim's yaw (positive right) or pitch (positive up) in the placed
+ -- model's own frame, keeps it within its signed limits and moves toward it at its own speed: constant degrees per
+ -- second, or an approach rate. The mounted part's turn_speed replaces a turn's speed while that part is mounted.
+ -- Depends on: asset_packs.turret_turns giving {turns, parts} only for a turret without model.aim; the model's
+ -- reference pose showing each turn at its rest angle (yaw from +X, pitch from level); yaw turns listed before the
+ -- pitch turns they carry, as the skeleton parents them.
+ local function turn_speed(item,turn)
+  local part=item.part
+  return part and part.turn_speed and part.turn_speed[turn.id] or turn.speed
+ end
+ local function aim_angles(d)
+  return math.deg(math.atan(d[2],d[1])),math.deg(math.atan(d[3],math.sqrt(d[1]*d[1]+d[2]*d[2])))
+ end
+ -- One turn's next angle (degrees): toward want, within its limits, at its speed.
+ local function step_turn(turn,speed,angle,want,dt)
+  if turn.min then want=math.max(turn.min,math.min(turn.max,want)) end
+  local diff=want-angle
+  if not turn.min then diff=math.deg(wrap(math.rad(diff))) end
+  if speed.kind=='constant' then
+   local most=speed.value*dt
+   diff=math.max(-most,math.min(most,diff))
+  else
+   diff=diff*math.min(1,dt*speed.value)
+  end
+  angle=angle+diff
+  if turn.min then return math.max(turn.min,math.min(turn.max,angle)) end
+  return math.deg(wrap(math.rad(angle)))
+ end
+ local function solve_turns(item,d,dt)
+  local pose={}
+  for name,ref in pairs(item.ref) do pose[name]={q=ref.q,p=ref.p} end
+  local yaw,pitch=aim_angles(d)
+  local facing=0
+  for index,turn in ipairs(item.spec.turns) do
+   local state=item.look[index]
+   state.angle=step_turn(turn,turn_speed(item,turn),state.angle,turn.axis=='yaw' and yaw or pitch,dt)
+   local b=pose[turn.bone]
+   local k=rotate(b.q,turn.axis_vector)
+   -- The sign that turns the barrel right (yaw) or up (pitch) about this bone's axis.
+   local sign
+   if turn.axis=='yaw' then
+    sign=k[3]
+   else
+    local f={math.cos(math.rad(facing)),math.sin(math.rad(facing)),0}
+    sign=cross(k,f)[3]
+   end
+   assert(math.abs(sign)>1e-3,'turn_axis='..turn.id)
+   sign=sign>0 and 1 or -1
+   if turn.axis=='yaw' then facing=state.angle end
+   local turned=math.rad(state.angle-turn.rest)*sign
+   if turned~=0 then
+    local q=axis_quat(k,turned)
+    for _,name in ipairs(item.below[turn.bone]) do
+     local c=pose[name]
+     c.q=mul(q,c.q)
+     local r=rotate(q,{c.p[1]-b.p[1],c.p[2]-b.p[2],c.p[3]-b.p[3]})
+     c.p={b.p[1]+r[1],b.p[2]+r[2],b.p[3]+r[3]}
+    end
+   end
+  end
+  return pose
+ end
+ -- The mounted part this placement starts with: a part outside any swap group is always mounted; a group's part is
+ -- the one the map's layout entry names (parts = {group = part id}, T2's initialBarrel). Without a choice, no part
+ -- of that group is drawn and the role's own speeds apply.
+ local function chosen_parts(spec,choice)
+  local list={}
+  for _,part in ipairs(spec.parts or {}) do
+   if not part.swap_group or (type(choice)=='table' and choice[part.swap_group]==part.id) then list[#list+1]=part end
+  end
+  return list
+ end
+ -- A mounted part drawn on the poseable copy at its parent socket, so it follows the turned bones; its child socket
+ -- sits on the parent socket with the part's offset (rotation pitch, yaw, roll in degrees).
+ local function mount_part(item,part)
+  local class=StaticFindObject(part.kind=='skeletal' and '/Script/Engine.SkeletalMeshComponent'
+                               or '/Script/Engine.StaticMeshComponent')
+  assert(valid(class),'part_class')
+  local mesh=env.load_asset and env.load_asset(part.mesh)
+  assert(valid(mesh),'part_mesh='..part.id)
+  local c=item.owner:AddComponentByClass(class,true,{Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},
+                                                     Scale3D={X=1,Y=1,Z=1}},false)
+  assert(valid(c),'part_component')
+  item.parts[#item.parts+1]=c
+  c:SetVisibility(false,false)
+  c:SetCollisionEnabled(0)
+  if part.kind=='skeletal' then
+   c.VisibilityBasedAnimTickOption=0
+   c:SetSkinnedAssetAndUpdate(mesh,true)
+  else
+   assert(c:SetStaticMesh(mesh)~=false,'part_set_mesh')
+  end
+  -- A bone of the model, or a socket the mesh defines (the Map Tool may export a mount either way).
+  assert(item.ref[part.parent_socket] or item.pose:DoesSocketExist(FName(part.parent_socket)),
+         'part_socket='..part.parent_socket)
+  assert(c:K2_AttachToComponent(item.pose,FName(part.parent_socket),2,2,2,false),'part_attach')
+  local q,pos=quat(part.rotation),part.location
+  if part.child_socket then
+   local s=c:GetSocketTransform(FName(part.child_socket),RTS_COMPONENT)
+   q=mul(q,conj(s.Rotation))
+   local back=rotate(q,{s.Translation.X,s.Translation.Y,s.Translation.Z})
+   pos={pos[1]-back[1],pos[2]-back[2],pos[3]-back[3]}
+  end
+  c:K2_SetRelativeTransform({Rotation=q,Translation={X=pos[1],Y=pos[2],Z=pos[3]},Scale3D={X=1,Y=1,Z=1}},false,{},true)
+  return c
+ end
+ local function bind_turns(id,source,owner,spec,role,choice)
+  local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},
+              ticks=0,turns=true,parts={}}
+  local ok,why=pcall(function()
+   assert(type(spec)=='table' and type(spec.turns)=='table' and #spec.turns>0,'turns_spec')
+   local under=copy_pose(item)
+   for index,turn in ipairs(spec.turns) do
+    assert(item.ref[turn.bone],'turn_bone='..tostring(turn.bone))
+    item.below[turn.bone]=item.below[turn.bone] or under(turn.bone)
+    item.look[index]={angle=turn.rest}
+   end
+   for _,part in ipairs(chosen_parts(spec,choice)) do
+    -- A part that fails to mount is left off and reported; the turret still turns without it.
+    local before=#item.parts
+    local mounted,c=pcall(mount_part,item,part)
+    if mounted then
+     -- The part whose turn_speed and fire clips apply: the swappable one (a barrel), else the first mounted.
+     if part.swap_group or not item.part then item.part,item.partComponent=part,c end
+    else
+     for k=#item.parts,before+1,-1 do
+      local left=table.remove(item.parts,k)
+      pcall(function() if valid(left) then left:K2_DestroyComponent(item.owner) end end)
+     end
+     report(item,'ASSET_PACK_TURRET_PART','|part='..tostring(part.id)..'|reason='
+            ..tostring(c):gsub('[\r\n|]',' '):sub(1,120))
+    end
+   end
+  end)
+  if not ok then drop(item,why);return end
+  items[#items+1]=item
+  byOwner[item.key]=item
+  report(item,'ASSET_PACK_TURRET_BIND','|turns='..#spec.turns..'|part='..tostring(item.part and item.part.id or 'none')
+         ..'|fire='..#(item.part and item.part.fire or {}))
+ end
+ -- A shot plays the mounted part's fire clip. Rows with an order take turns, one per shot (T2's AA barrel: Fire1,
+ -- then Fire2), back to the first after the last or after restart_after seconds without a shot; otherwise the
+ -- first row plays (one clip at a time on the part).
+ local function fire_part(item,now)
+  local rows=item.part and item.part.fire
+  local c=item.partComponent
+  if not rows or #rows==0 or not valid(c) then return end
+  local index=1
+  if rows[1].order then
+   local after=rows[1].restart_after
+   index=item.fireNext or 1
+   if after and item.firedAt and now-item.firedAt>after then index=1 end
+   item.fireNext=index%#rows+1
+  end
+  item.firedAt=now
+  local row=rows[index]
+  local anim=item.fireAnims and item.fireAnims[index]
+  if not valid(anim) then
+   -- Found (or loaded) once per row, then kept for the turret's later shots.
+   local full=row.asset..'.'..assert(row.asset:match('([^/]+)$'),'fire_path')
+   anim=StaticFindObject(full)
+   if not valid(anim) and env.load_asset then anim=env.load_asset(full) end
+   assert(valid(anim),'fire_asset='..row.asset)
+   item.fireAnims=item.fireAnims or {}
+   item.fireAnims[index]=anim
+  end
+  c:SetAnimationMode(1,true)
+  c:SetAnimation(anim)
+  c:SetPlayRate(1)
+  c:SetPosition(0,false)
+  c:Play(false)
+  return index
  end
  local function apply(item,pose)
   for name,b in pairs(pose) do
@@ -219,11 +401,12 @@ return function(env)
       item.shown=true
       item.source:SetVisibility(false,false)
       item.pose:SetVisibility(true,false)
+      for _,c in ipairs(item.parts or {}) do if valid(c) then c:SetVisibility(true,false) end end
       report(item,'ASSET_PACK_TURRET_AIM')
      end
      local rotation=item.owner:K2_GetActorRotation()
      local d=aim_direction(item.frame,rotation.Yaw,item.owner.RemoteViewPitch)
-     apply(item,solve(item,d,dt))
+     apply(item,item.turns and solve_turns(item,d,dt) or solve(item,d,dt))
     end)
     if not ok then drop(item,why);table.remove(items,index) end
    end
@@ -233,6 +416,11 @@ return function(env)
  local function fired(owner)
   local item=valid(owner) and byOwner[tostring(owner:GetAddress())]
   if not item or item.dead then return end
+  if item.turns then
+   local ok,why=pcall(fire_part,item,env.clock and env.clock() or os.clock())
+   if not ok then report(item,'ASSET_PACK_TURRET_FIRE_SKIPPED','|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
+   return
+  end
   for index,row in ipairs(item.spec.recoil or {}) do
    local phase={rotation={},location={}}
    for _,part in ipairs({'rotation','location'}) do
@@ -249,6 +437,7 @@ return function(env)
  end
  -- FIX(turret-pose-clock) #640
  -- Depends on: bind adding checked models and stop clearing all bindings on travel.
- return {bind=bind,tick=tick,fired=fired,stop=stop,active=function() return #items>0 end,
-         aim_direction=aim_direction,turn_toward=turn_toward,solve=solve}
+ return {bind=bind,bind_turns=bind_turns,tick=tick,fired=fired,stop=stop,active=function() return #items>0 end,
+         aim_direction=aim_direction,turn_toward=turn_toward,solve=solve,solve_turns=solve_turns,step_turn=step_turn,
+         chosen_parts=chosen_parts,fire_part=fire_part}
 end
