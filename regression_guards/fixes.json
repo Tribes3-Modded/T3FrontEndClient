@@ -1603,6 +1603,25 @@
       ]
     },
     {
+      "id": "vehicle-shot-trail-ends",
+      "issues": [
+        874
+      ],
+      "summary": "A vehicle shot's trail goes the moment the shot ends (NiagaraComponent.DeactivateImmediate; hidden, then deactivated, where that can't be called), as a retail projectile's does with its actor, and it follows the shot also when the shot's light was taken for room. Deactivate() alone left the bolt already drawn where the shot ended, so shots seemed to hang in the air around what they hit (GS01 .003).",
+      "code": [
+        "runtime-fixes/vehicle_shot.lua"
+      ],
+      "depends_on": [
+        "NiagaraComponent.DeactivateImmediate, or SetVisibility and Deactivate; the trail spawned by vehicle_shot.lua alone (auto-destroy, no pooling)."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotVisualTests.test_guard_a_shots_trail_goes_when_the_shot_ends",
+        "test_vehicle_shot.ShotVisualTests.test_guard_a_shots_trail_flies_on_without_its_light",
+        "test_vehicle_shot.ShotVisualTests.test_undo_proof_the_trail_guards_fail_without_their_fix"
+      ],
+      "in_game": "pending (#874): on a test server, Grav Cycle shots leave no bolt hanging where they end, hit or miss."
+    },
+    {
       "id": "vehicle-exit-view",
       "issues": [
         258,
@@ -4358,6 +4377,46 @@
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails",
         "test_vehicle_client.VehicleClientTests.test_starter_logs_the_ride_end_and_the_wreck"
       ]
+    },
+    {
+      "id": "vehicle-exit-view-no-flash",
+      "issues": [
+        749
+      ],
+      "summary": "After a ride the body settles in first person with no third/first switch; the check then runs at once, and only a view it finds wrong (the camera away from the eyes, or the body unlike the player's own on foot) gets a cycle. Each switch was a flash on screen: GS01 .003 showed four cycles over a view that was right.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle-exit-view-own-body for what counts as wrong; vehicle-exit-view-settle's cycle still repairing a wrong view."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_settles_in_first_person_without_a_switch",
+        "test_vehicle_client.VehicleClientTests.test_native_first_person_refresh_only_after_acknowledged_infantry_return",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_exit_view_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (#749): on a test server, getting out of a vehicle goes to first person with no flash."
+    },
+    {
+      "id": "vehicle-exit-view-own-body",
+      "issues": [
+        749
+      ],
+      "summary": "The exit view's check compares the body's Mesh.bOwnerNoSee with the value the game gives this player's own body on foot in first person, read by vehicle_station.lua before the ride, instead of taking false for a fault; with no value read yet only the camera counts. The eyes are the body's place plus its eye height; Pawn:GetPawnViewLocation, which every GS01 exit failed with loaded_identity_required, is no longer called.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The view module's busy() (view.busy, set by vehicle_view.lua) keeping the on-foot read away from our own switches; env.infantry; TopPlayerController.IsThirdPerson; the body keeping its own flag while ridden."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_replays_the_gs01_003_exit",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_starts_again_when_a_check_sees_the_body",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_exit_view_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (#749): GS01 .003's VEHICLE_EXIT_VIEW line shows on_foot and no eyes error; a view put right after a real fault (the body lost after an exit) still repairs."
     },
     {
       "id": "vehicle-runtime-restart",

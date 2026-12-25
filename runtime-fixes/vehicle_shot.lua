@@ -97,10 +97,19 @@ return function(env,view)
   local c=lib:SpawnSystemAtLocation(world,asset,p,rotation,{X=1,Y=1,Z=1},true,true,0,true)
   if here(c) then return c end
  end
+ -- FIX(vehicle-shot-trail-ends) T3FrontEndClient#874: a shot's trail goes the moment the shot ends, as a retail
+ -- projectile's does with its actor. Deactivate() only stopped new particles: the bolt already drawn stayed where the
+ -- shot ended, so shots seemed to hang in the air around what they hit (GS01 .003). Where DeactivateImmediate can't be
+ -- called, the trail is hidden first.
+ -- Depends on: NiagaraComponent.DeactivateImmediate, or SetVisibility and Deactivate; the trail being ours alone (spawned
+ -- here, auto-destroy, no pooling).
  local function stopTrail(shot)
   local c=shot.trail
   shot.trail=nil
-  pcall(function() if here(c) then c:Deactivate() end end)
+  if not here(c) then return end
+  if pcall(function() c:DeactivateImmediate() end) then return end
+  pcall(function() c:SetVisibility(false,true) end)
+  pcall(function() c:Deactivate() end)
  end
 
  -- Shots -----------------------------------------------------------------------------------------------------------
@@ -315,15 +324,16 @@ return function(env,view)
     -- the light goes out there; the shot is kept a little longer for a hit record that arrives late.
     if s.glow then release(s.glow);s.glow=nil end
     stopTrail(s)
-   elseif s.glow then
-    if not alive(s.glow) then release(s.glow);s.glow=nil
-    else
-     local at=drawn(s,now)
+   elseif s.glow or s.trail then
+    -- vehicle-shot-trail-ends: the trail follows the shot also when its light was taken for room.
+    local at=drawn(s,now)
+    if s.glow and not alive(s.glow) then release(s.glow);s.glow=nil end
+    if s.glow then
      local u=s.ray and math.min(1,(now-s.t0)/s.flight) or math.min(1,(now-s.t0)/math.max(s.T,.09))
      s.glow.light:K2_SetWorldLocation(at,false,{},true)
      s.glow.light:SetIntensity(LOOK.flight.floor+(LOOK.flight.intensity-LOOK.flight.floor)*(1-u)^4)
-     if here(s.trail) then s.trail:K2_SetWorldLocation(at,false,{},true) end
     end
+    if here(s.trail) then s.trail:K2_SetWorldLocation(at,false,{},true) end
    end
   end
   for i=#lights,1,-1 do
