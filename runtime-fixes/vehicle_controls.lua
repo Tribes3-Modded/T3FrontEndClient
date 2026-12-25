@@ -65,12 +65,27 @@ local function look(read,later)
  function L.scale() return axes.yaw.value,axes.pitch.value end
  return L
 end
-local function controls(pc,motion,scale)
+-- FIX(vehicle-key) T3FrontEndClient#859: one key gets in and out of a vehicle, the player's own choice in the Starter, G by
+-- default as TA's Use key (DefaultInput.ini GBA_Use; TribesGame.int "Press [GBA_Use] to exit or enter vehicle"). E,
+-- F8, Home and BackSpace are no vehicle keys any more: E throws the flag for many players. A name that isn't a plain key
+-- name, or one the drive itself reads, is G: pressing it must never also leave.
+-- Depends on: the Starter's vehicle-key.json reaching env.vehicle_key (lua/client.lua); vehicle_client.lua taking the
+-- same key through key() below.
+local DRIVE={'W','S','A','D','Left','Right','SpaceBar','LeftControl','RightControl','LeftShift'}
+local function key(name)
+ if type(name)~='string' or not name:match('^%a[%w]*$') or #name>24 then return 'G' end
+ for _,k in ipairs(DRIVE) do if k==name then return 'G' end end
+ if name=='LeftMouseButton' or name=='RightMouseButton' or name=='MouseX' or name=='MouseY' or name=='Escape' then
+  return 'G'
+ end
+ return name
+end
+local function controls(pc,motion,scale,exit)
  local keys={}
- for _,name in ipairs({'W','S','A','D','Left','Right','SpaceBar','LeftControl','RightControl','LeftShift','E','Home',
-                       'BackSpace'}) do
+ for _,name in ipairs(DRIVE) do
   keys[name]={KeyName=FName(name)}
  end
+ keys.vehicleKey={KeyName=FName(key(exit))}
  local mouseX,mouseY={KeyName=FName('MouseX')},{KeyName=FName('MouseY')}
  local function mouse()
   return pc:GetInputAnalogKeyState(mouseX),pc:GetInputAnalogKeyState(mouseY)
@@ -129,12 +144,11 @@ local function controls(pc,motion,scale)
   if not enabled then armed=false elseif neutral then armed=true end
   local function held(k) return armed and down[k]==true end
   local function axis(a,b) return (held(a) and 1 or 0)-(held(b) and 1 or 0) end
-  local finish=held('BackSpace') and not previous.BackSpace
-  local toggle=(held('E') and not previous.E) or (held('Home') and not previous.Home)
+  local toggle=held('vehicleKey') and not previous.vehicleKey
   previous=down
-  if toggle or finish then
+  if toggle then
    armed=false;lift,bank=0,0;nose,target,steer=0,0,0
-   return {action=finish and 'end' or 'toggle'}
+   return {action='toggle'}
   end
   dt=math.min(0.1,math.max(0,dt))
   local turn=axis('D','A')
@@ -194,4 +208,4 @@ local function controls(pc,motion,scale)
  return read,step,mouse,accelerate,degrees
 end
 -- Called as before, controls(pc,motion[,scale]); look() rides along for vehicle_client.lua.
-return setmetatable({look=look,fixed=FIXED},{__call=function(_,...) return controls(...) end})
+return setmetatable({look=look,fixed=FIXED,key=key},{__call=function(_,...) return controls(...) end})

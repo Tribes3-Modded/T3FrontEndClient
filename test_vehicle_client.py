@@ -493,17 +493,31 @@ class VehicleClientTests(unittest.TestCase):
                 run = self.start('p.pos={X=15000,Y=0,Z=0}')
                 run(f"car=crewVehicle(42,'{role}');car.PlayerState=nil;car.Controller=nil")
                 run("""
-                    tick();tick({E=true});assert(actions[1]=='VEHICLE_ACTION|board|42')
+                    tick();tick({G=true});assert(actions[1]=='VEHICLE_ACTION|board|42')
                     car.PlayerState=ps;car.Controller=pc;possess(car)
-                    tick({E=true});tick({E=true});assert(#actions==1)
+                    tick({G=true});tick({G=true});assert(#actions==1)
                     assert(not label.text:find('W/S') and not label.text:find('Home'))
-                    tick();tick({E=true});tick({E=true})
+                    tick();tick({G=true});tick({G=true})
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42','VEHICLE_ACTION|exit|42'])
 
+    def test_guard_the_players_own_key_boards_and_leaves_and_no_other(self):
+        """FIX(vehicle-key) #859: one key gets in and out, the player's own from the Starter (G without one); E, F8,
+        Home and BackSpace do nothing in or near a vehicle."""
+        for chosen, key in (('nil', 'G'), ("'F'", 'F'), ("'W'", 'G')):
+            with self.subTest(chosen=chosen):
+                run = self.start(f'p.pos={{X=15000,Y=0,Z=0}};env.vehicle_key={chosen}')
+                run("car=crewVehicle(42,'grav_cycle');car.PlayerState=nil;car.Controller=nil")
+                run("for _,k in ipairs({'E','F8','Home','BackSpace'}) do tick();tick({[k]=true}) end;assert(#actions==0)")
+                run(f"tick();tick({{{key}=true}});assert(actions[1]=='VEHICLE_ACTION|board|42')")
+                run("car.PlayerState=ps;car.Controller=pc;possess(car)")
+                run("for _,k in ipairs({'E','F8','Home','BackSpace'}) do tick();tick({[k]=true}) end;assert(#actions==1)")
+                run(f"tick();tick({{{key}=true}});tick({{{key}=true}})")
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42', 'VEHICLE_ACTION|exit|42'])
+
     # FIX(vehicle-exit-first) T3FrontEndClient#856: drive, shoot, press E, with the simple drive and the full one.
     LEAVE = "mount(42,'ROLE',false);tick();for i=1,20 do tick({W=true},.05) end;for i=1,10 do tick(held,.05) end;" \
-            "tick({},.2);tick({E=true},.05)"
+            "tick({},.2);tick({G=true},.05)"
 
     def test_guard_e_leaves_the_vehicle_whatever_the_drive(self):
         for rules in ('nil', "{handling='full'}"):
@@ -1079,10 +1093,10 @@ class VehicleClientTests(unittest.TestCase):
 
     PRESSES = {
         # The host never answers: the exit is lost, or refused, and the ride goes on.
-        'once': "for _=1,22 do tick() end;tick({E=true});for _=1,60 do tick() end",
-        'every_half_second': "for _=1,60 do tick({E=true},.25);tick(nil,.25) end",
-        'every_second': "for _=1,30 do tick({E=true},.5);tick(nil,.5) end",
-        'every_three_seconds': "for _=1,10 do tick({E=true},.5);for _=1,5 do tick(nil,.5) end end",
+        'once': "for _=1,22 do tick() end;tick({G=true});for _=1,60 do tick() end",
+        'every_half_second': "for _=1,60 do tick({G=true},.25);tick(nil,.25) end",
+        'every_second': "for _=1,30 do tick({G=true},.5);tick(nil,.5) end",
+        'every_three_seconds': "for _=1,10 do tick({G=true},.5);for _=1,5 do tick(nil,.5) end end",
     }
 
     def test_guard_exit_presses_the_host_never_answers_never_stop_the_confirmations(self):
@@ -1145,14 +1159,14 @@ class VehicleClientTests(unittest.TestCase):
         confirmed at once; a fresh E in the ride's first second exits and the next confirmation keeps its 5 s."""
         bound, exits, end = self.timed("""
             tick();tick({F5=true});assert(actions[1]=='VEHICLE_ACTION|grav_cycle|0')
-            service.stationReply(pc,'grav_cycle|deploy');tick({E=true});tick();tick({E=true})
+            service.stationReply(pc,'grav_cycle|deploy');tick({G=true});tick();tick({G=true})
             car=crewVehicle(13,'grav_cycle');car.PlayerState,car.Controller=nil,nil
-            service.stationReply(pc,'grav_cycle|ready');tick({E=true});tick();tick({E=true})
+            service.stationReply(pc,'grav_cycle|ready');tick({G=true});tick();tick({G=true})
             assert(#actions==1 and #boundAt==0)
             car.PlayerState,car.Controller=ps,pc;possess(car)
-            tick({E=true});tick({E=true})
+            tick({G=true});tick({G=true})
             assert(#actions==1 and #boundAt==1 and boundAt[1]==now-.2)
-            tick();tick({E=true});assert(#actions==2)
+            tick();tick({G=true});assert(#actions==2)
             for _=1,60 do tick() end
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0', 'VEHICLE_ACTION|exit|13'])
@@ -1167,7 +1181,7 @@ class VehicleClientTests(unittest.TestCase):
         'host_ends_a_ride_with_the_chase_view': "assert(camera and pc.target==camera)\n" + HOST_ENDS,
         'exit_before_the_view_switched': """
             car=vehicle(13,'grav_cycle');possess(car);pc.target=p;tick();tick();assert(not camera)
-            tick({E=true});assert(actions[1]=='VEHICLE_ACTION|exit|13')
+            tick({G=true});assert(actions[1]=='VEHICLE_ACTION|exit|13')
         """ + HOST_ENDS,
         'host_ends_a_ride_with_a_menu_open_throughout': """
             pc.bShowMouseCursor=true;car=vehicle(13,'grav_cycle');possess(car)
@@ -1292,7 +1306,7 @@ class VehicleClientTests(unittest.TestCase):
             tick({},.02);assert(label.text:find('Reloading'))
             -- Starting to get out while holding fire lets go too.
             tick(held,.3);assert(#actions==6)
-            tick({LeftMouseButton=true,E=true},.05)
+            tick({LeftMouseButton=true,G=true},.05)
             assert(actions[7]=='VEHICLE_ACTION|stop|26','getting out kept the trigger')
         """)
         fire, stop = 'VEHICLE_ACTION|fire|26', 'VEHICLE_ACTION|stop|26'
@@ -1335,7 +1349,7 @@ class VehicleClientTests(unittest.TestCase):
                     tick(held,.6);tick();tick(held,.59);assert(#actions==1)
                     tick(held,.02);assert(#actions==2)
                     tick(held,2);assert(#actions==3)
-                    tick({LeftMouseButton=true,Home=true},1.5)
+                    tick({LeftMouseButton=true,G=true},1.5)
                     tick();tick(held,1.5)
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|26'] * 3 + ['VEHICLE_ACTION|exit|26'])
@@ -1354,7 +1368,7 @@ class VehicleClientTests(unittest.TestCase):
                     function c:GetAttachSocketName() return {ToString=function() return 'Passenger' end} end
                     function c:GetAttachParent() return root end
                     root.AttachChildren[1]=c
-                    tick();tick({E=true})
+                    tick();tick({G=true})
                 """)
                 self.assertEqual('board|42' in str(self.actions()), boards, self.actions())
 
@@ -1368,7 +1382,7 @@ class VehicleClientTests(unittest.TestCase):
                     assert(not label.text:find('LMB fire'))
                     tick();tick({W=true,D=true,LeftMouseButton=true})
                     assert(not visible[4].pawn.input and not pc.rotation)
-                    tick({BackSpace=true,LeftMouseButton=true},2)
+                    tick({G=true,LeftMouseButton=true},2)
                 """)
                 shots = ['VEHICLE_ACTION|fire|4'] if role == 'assault_tank' else []
                 self.assertEqual(self.actions(), shots + ['VEHICLE_ACTION|exit|4'])
@@ -2436,16 +2450,16 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start()
         run("""
             local car=crewVehicle(65,'grav_cycle')
-            tick({F8=true});assert(#actions==0)
+            tick({G=true});assert(#actions==0)
             assert(label.text:find('Grav Cycle') and label.text:find('F5  Grav Cycle'))
-            tick();tick({F8=true,F7=true});tick({F8=true})
-            tick();pc.bShowMouseCursor=true;tick({F8=true})
-            pc.bShowMouseCursor=false;tick({F8=true});assert(#actions==0)
-            tick();tick({F8=true});tick({F8=true},5);assert(#actions==1)
+            tick();tick({G=true,F7=true});tick({G=true})
+            tick();pc.bShowMouseCursor=true;tick({G=true})
+            pc.bShowMouseCursor=false;tick({G=true});assert(#actions==0)
+            tick();tick({G=true});tick({G=true},5);assert(#actions==1)
             tick();tick({F6=true});assert(#actions==2)
             p.pos.X=4200;car.pos.X=4200;tick(nil,5)
             assert(label.text:find('Grav Cycle') and not label.text:find('F5'))
-            tick({F8=true})
+            tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|65', 'VEHICLE_ACTION|assault_tank|0',
                                           'VEHICLE_ACTION|board|65'])
@@ -2457,7 +2471,7 @@ class VehicleClientTests(unittest.TestCase):
             phase='GamePhase.WaitingForPlayers'
             tick();assert(label.text:find('Opens when the match starts') and not label.text:find('F5'))
             tick({F5=true});assert(#actions==0 and label.text:find('Vehicle station locked'))
-            tick();tick({F7=true});tick({F8=true});assert(#actions==0)
+            tick();tick({F7=true});tick({G=true});assert(#actions==0)
             phase='GamePhase.WaitingShip';tick(nil,3);tick({F6=true});assert(#actions==0)
             phase='GamePhase.GameplayStartPhase'
             tick(nil,3);assert(label.text:find('F5  Grav Cycle'))
@@ -2663,15 +2677,15 @@ class VehicleClientTests(unittest.TestCase):
             local seat=ride(634);car.speed=2500
             pc.AcknowledgedPawn=p;tick();assert(not camera and not label.parent)
             assert(not service.hull(pc,seat))
-            pc.AcknowledgedPawn=seat;tick({Home=true})
+            pc.AcknowledgedPawn=seat;tick({G=true})
             assert(service.hull(pc,seat)==car and not service.hull(pc,p) and not service.hull(nil,seat))
             assert(pc.target==camera and camera.RootComponent.parent==car.RootComponent)
             assert(label.text:find('Passenger') and label.text:find('90 km/h') and not label.text:find('thrust'))
-            tick({Home=true});tick({W=true,D=true,F8=true},.4)
+            tick({G=true});tick({W=true,D=true,G=true},.4)
             assert(not car.input and not pc.rotation and #actions==0)
-            pc.ignoreLook=true;tick({BackSpace=true},5);assert(not label.parent)
-            pc.ignoreLook=false;tick({BackSpace=true});assert(#actions==0)
-            tick();tick({BackSpace=true});tick({BackSpace=true});assert(#actions==1)
+            pc.ignoreLook=true;tick({G=true},5);assert(not label.parent)
+            pc.ignoreLook=false;tick({G=true});assert(#actions==0)
+            tick();tick({G=true});tick({G=true});assert(#actions==1)
             service.stop();assert(camera.dead and pc.target==seat and not label.parent)
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|634'])
@@ -2690,7 +2704,7 @@ class VehicleClientTests(unittest.TestCase):
                     v=crewVehicle(63,'assault_tank')
                     v.parts={{extent={X=465,Y=280,Z=120},z=50,yaw=90}}
                 """)
-                run(f"p.pos={{X=15000+({x}),Y={y},Z={z}}};tick();tick({{F8=true}})")
+                run(f"p.pos={{X=15000+({x}),Y={y},Z={z}}};tick();tick({{G=true}})")
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|63'] if allowed else [])
 
     def test_f8_uses_nearest_valid_surface_without_enabling_remote_or_invalid_boxes(self):
@@ -2703,7 +2717,7 @@ class VehicleClientTests(unittest.TestCase):
             c.parts={{x=-980,extent={X=160,Y=40,Z=50}}}
             local bad=crewVehicle(14,'grav_cycle')
             bad.parts={{owner=object(),extent={X=60,Y=20,Z=10}}}
-            tick();assert(label.text:find('Beowulf'));tick({F8=true})
+            tick();assert(label.text:find('Beowulf'));tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|12'])
 
@@ -2719,7 +2733,7 @@ class VehicleClientTests(unittest.TestCase):
                      tick({W=true,D=true,LeftShift=true},dt)
                      assert(not v.input and not pc.rotation and not checkedDelta)
                     end
-                    tick();tick({Home=true})
+                    tick();tick({G=true})
                     possess(vehicle(92,'scout_flier'));tick();tick({W=true,D=true},.05)
                     assert(pc.Pawn.input and pc.rotation.Yaw>0)
                 """)
@@ -2732,12 +2746,12 @@ class VehicleClientTests(unittest.TestCase):
             local enemy=crewVehicle(2,'grav_cycle');enemy.PlayerState.r_TeamId=1
             local fast=crewVehicle(3,'grav_cycle');fast.speed=401
             crewVehicle(4,'assault_tank');ride(4);possess(p)
-            tick();tick({F8=true});assert(not label and #actions==0)
+            tick();tick({G=true});assert(not label and #actions==0)
             local first=crewVehicle(5,'grav_cycle');first.pos.X=15050
             tick();assert(label.text:find('Grav Cycle'))
-            crewVehicle(6,'assault_tank');tick({F8=true})
+            crewVehicle(6,'assault_tank');tick({G=true})
             assert(#actions==0 and label.text:find('Beowulf'))
-            tick();tick({F8=true})
+            tick();tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|6'])
 
@@ -2761,7 +2775,7 @@ class VehicleClientTests(unittest.TestCase):
                             else assert(car.input and car.input.X>0) end
                             for i=1,40 do tick({},.5) end
                             assert(writes==1 and label.parent and pc.target==camera)
-                            tick({Home=true});assert(actions[1]=='VEHICLE_ACTION|exit|53')
+                            tick({G=true});assert(actions[1]=='VEHICLE_ACTION|exit|53')
                             service.stop();assert(camera.dead)
                         """)
 
@@ -2822,16 +2836,16 @@ class VehicleClientTests(unittest.TestCase):
             local seat=ride(85)
             pc.AcknowledgedPawn=seat
             seat.CharacterMovement.MovementMode=1
-            tick();tick({Home=true,W=true},.2)
+            tick();tick({G=true,W=true},.2)
             assert(not service.hull(pc,seat) and not camera and #actions==0)
             assert(#events==0 or not table.concat(events,' '):find('VEHICLE_BOUND'))
             seat.CharacterMovement.MovementMode=0
-            tick({Home=true});tick()
+            tick({G=true});tick()
             assert(service.hull(pc,seat)==car and pc.target==camera and label.text:find('Passenger'))
             local original=camera
             for i=1,41 do tick({W=true,D=true},.5) end
             assert(camera==original and pc.target==original and not car.input and #actions==0)
-            tick({BackSpace=true})
+            tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|85'])
         self.assertEqual([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_BOUND|')],
@@ -2843,14 +2857,14 @@ class VehicleClientTests(unittest.TestCase):
             local car=crewVehicle(51,'grav_cycle')
             local seat=ride(51);tick();assert(camera and pc.target==camera)
             local first=camera
-            seat.RootComponent.socket='Other';tick({Home=true})
+            seat.RootComponent.socket='Other';tick({G=true})
             assert(first.dead and pc.target==seat and not label.parent)
-            seat.RootComponent.socket='Passenger';tick({Home=true})
+            seat.RootComponent.socket='Passenger';tick({G=true})
             assert(camera==first and pc.target==seat and #actions==0)
             local other=crewVehicle(52,'assault_tank')
-            local second=ride(52);tick({Home=true});assert(#actions==0)
+            local second=ride(52);tick({G=true});assert(#actions==0)
             assert(camera~=first and camera.RootComponent.parent==other.RootComponent)
-            tick();tick({Home=true});tick({Home=true})
+            tick();tick({G=true});tick({G=true})
             local external=object();pc.target=external;tick()
             assert(camera.dead and pc.target==external)
             tick();service.stop();assert(pc.target==external)
@@ -2945,14 +2959,14 @@ class VehicleClientTests(unittest.TestCase):
         run("""
             local other=vehicle(7,'scout_flier')
             local v=vehicle(84,'scout_flier');possess(v)
-            tick({W=true,Home=true});assert(not v.input and #actions==0)
+            tick({W=true,G=true});assert(not v.input and #actions==0)
             assert(pc.target==camera and camera.RootComponent.parent==v.RootComponent)
             assert(service.hull(pc,v)==v and not service.hull(pc,other))
             assert(label.text:find('Shrike') and not label.text:find('climb/dive'))
             tick();tick({W=true,SpaceBar=true,F5=true});assert(v.input.X>0 and v.input.Z>0 and not other.input)
-            pc.ignoreMove=true;tick({Home=true});assert(not label.parent)
-            pc.ignoreMove=false;tick({Home=true});assert(#actions==0)
-            tick();tick({Home=true});tick({Home=true});assert(#actions==1)
+            pc.ignoreMove=true;tick({G=true});assert(not label.parent)
+            pc.ignoreMove=false;tick({G=true});assert(#actions==0)
+            tick();tick({G=true});tick({G=true});assert(#actions==1)
             live=false;tick();service.stop()
             assert(not scheduled and not label.parent and camera.dead and pc.target==v)
             assert(drops==2 and groundReleased==1)
@@ -2963,14 +2977,14 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('env.player=false;ps.bIsSpectator=true')
         run("""
             local v=vehicle(73,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not camera and not label and not v.input and #actions==0)
             env.player=true;ps.bIsSpectator=false;pc.AcknowledgedPawn=p
-            tick();tick({W=true});tick({BackSpace=true})
+            tick();tick({W=true});tick({G=true})
             assert(not camera and (not label or not label.parent) and not v.input and #actions==0)
             pc.AcknowledgedPawn=v
-            tick({BackSpace=true});assert(camera and pc.target==camera and #actions==0)
-            tick();tick({BackSpace=true})
+            tick({G=true});assert(camera and pc.target==camera and #actions==0)
+            tick();tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|73'])
 
@@ -2980,9 +2994,9 @@ class VehicleClientTests(unittest.TestCase):
             local v=vehicle(91,'scout_flier');possess(v);tick()
             service.health(pc,'91|0|1500|1500');tick()
             assert(label.text:find('Hull 1500/1500'))
-            pc.PlayerState=nil;tick({W=true,Home=true})
+            pc.PlayerState=nil;tick({W=true,G=true})
             assert(not label.parent and not service.hull(pc,v) and drops==0)
-            pc.PlayerState=ps;ps.world=object();tick({W=true,Home=true})
+            pc.PlayerState=ps;ps.world=object();tick({W=true,G=true})
             assert(not label.parent and not service.hull(pc,v) and drops==0)
             ps.world=nil;tick()
             assert(service.hull(pc,v)==v and label.parent and not label.text:find('Hull'))
@@ -3004,7 +3018,7 @@ class VehicleClientTests(unittest.TestCase):
             pc.AcknowledgedPawn=p;tick();assert(count()==0)
             pc.AcknowledgedPawn=v;v.CharacterMovement.MovementMode=3;tick();assert(count()==0)
             v.CharacterMovement.MovementMode=5;tick();tick();assert(count()==1)
-            pc.bShowMouseCursor=true;tick({Home=true},5);assert(count()==2 and #actions==0)
+            pc.bShowMouseCursor=true;tick({G=true},5);assert(count()==2 and #actions==0)
             visible[91]=nil;tick(nil,6);assert(count()==2)
             pc.bShowMouseCursor=false;tick(nil,6);assert(count()==2)
         """)
@@ -3013,7 +3027,7 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('env.player=false')
         run("""
             local v=vehicle(55,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not label and not v.input and #actions==0)
             assert(not camera and pc.target==v,'spectator role must block camera before PlayerState flags arrive')
         """)
@@ -3022,7 +3036,7 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('ps.r_bDead=true')
         run("""
             local v=vehicle(61,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not label and not v.input and #actions==0)
             assert(not camera and pc.target==v,'dead player must not acquire a camera')
         """)
@@ -3031,7 +3045,7 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('ps.r_TeamId=1')
         run("""
             local v=vehicle(35,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not camera and not v.input and #actions==0)
             assert(not label,'opposing replica showed driver HUD')
         """)
@@ -3235,7 +3249,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(pc.rotation.Yaw==179)
             wall=false;tick({D=true},.05)
             assert(math.abs(turnDelta.yaw-2.9)<.0001)
-            tick({BackSpace=true})
+            tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|300'])
 
@@ -3246,7 +3260,7 @@ class VehicleClientTests(unittest.TestCase):
             tick();tick({W=true,SpaceBar=true});assert(tank.input.X>0)
             assert(label.text:find('Beowulf') and not label.text:find('Auto hover'))
             local external=object();pc.target=external;tick();assert(camera.dead)
-            tick({BackSpace=true});tick({BackSpace=true})
+            tick({G=true});tick({G=true})
             service.stop();tick();assert(not scheduled and pc.target==external and not label.parent)
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|301'])

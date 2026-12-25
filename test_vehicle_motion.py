@@ -95,7 +95,7 @@ function build(role,at)
  local ground=me.at.Z
  local env={valid=function(o)return type(o)=='table'end,scope=function()end,signature=function()end,
   report=function(s) if reports then reports[#reports+1]=s end end,
-  host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion,
+  host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion,vehicle_key=vehicleKey,
   directory=directory,vehicle_rules=vehicleRules,
   flight=flight,flightFactory=rules and function(r) return flight.of(r,rules) end}
  -- The height of the ground, and its normal, as the real line gives them: nothing on a face with a normal Z below .65.
@@ -156,8 +156,9 @@ class VehicleMotionTests(unittest.TestCase):
         return vm
 
     def test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground(self):
-        """FIX(vehicle-exit-first) T3FrontEndClient#856: E, Home and BackSpace hand back the exit on the frame they are
-        pressed, for each vehicle, with the full drive off and on, over ground, over none and as a wreck."""
+        """FIX(vehicle-exit-first) T3FrontEndClient#856: the vehicle key hands back the exit on the frame it is pressed,
+        for each vehicle, with the full drive off and on, over ground, over none and as a wreck. FIX(vehicle-key) #859:
+        the player's own key (G by default, here also F); E, Home and BackSpace leave no more."""
         grounds = {'ground': '', 'none': 'groundHeight=function(x,y) return x*10 end',
                    'wreck': 'driverView.destroyed=function() return true end'}
         for role, height, _, _ in ROLES:
@@ -165,14 +166,30 @@ class VehicleMotionTests(unittest.TestCase):
                 if rules and role == 'assault_tank':
                     continue  # the Beowulf has no full drive: with it on, it drives as with it off
                 for ground, setup in grounds.items():
-                    for key in ('E', 'Home', 'BackSpace'):
-                        with self.subTest(role=role, rules=rules, ground=ground, key=key):
-                            vm = self.start(role, height, rules=rules)
+                    for chosen, key, leaves in ((None, 'G', True), ('F', 'F', True), ('F', 'G', False),
+                                                (None, 'E', False), (None, 'Home', False), (None, 'BackSpace', False)):
+                        with self.subTest(role=role, rules=rules, ground=ground, chosen=chosen, key=key):
+                            vm = self.start(role, height, rules=rules,
+                                            before=f"vehicleKey={chosen and repr(chosen) or 'nil'}")
                             vm.execute(f'{setup};run(1,60,{{W=true}});run(.1,60)')
                             got = vm.eval(f"(function() keys={{{key}=true}};now=now+1/60\n"
                                           "local ok,a,b=pcall(driver.tick,pc,now,true)\n"
                                           "return tostring(ok)..'|'..tostring(a)..'|'..tostring(b==pawn) end)()")
-                            self.assertEqual(got, 'true|exit|true')
+                            if leaves:
+                                self.assertEqual(got, 'true|exit|true')
+                            else:
+                                self.assertNotIn('exit', got)
+
+    def test_guard_the_vehicle_key_is_a_plain_key_the_drive_doesnt_use(self):
+        """FIX(vehicle-key) #859: a name the drive reads, a mouse axis or button, or no key name at all is G."""
+        vm = LuaRuntime()
+        vm.execute('function FName(n) return n end')
+        key = vm.execute((RUNTIME / 'vehicle_controls.lua').read_text('utf-8')).key
+        for name, got in (('F', 'F'), ('Home', 'Home'), ('F9', 'F9'), ('ThumbMouseButton', 'ThumbMouseButton'),
+                          ('W', 'G'), ('SpaceBar', 'G'), ('LeftShift', 'G'), ('LeftMouseButton', 'G'), ('MouseX', 'G'),
+                          ('Escape', 'G'), ('', 'G'), ('F 9', 'G'), (None, 'G'), (7, 'G'), ('x' * 30, 'G')):
+            with self.subTest(name=name):
+                self.assertEqual(key(name), got)
 
     def test_top_speed_is_the_speed_asked_for_at_every_frame_rate(self):
         for role, height, speed, boost in ROLES:

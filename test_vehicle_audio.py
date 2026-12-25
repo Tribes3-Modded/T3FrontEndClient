@@ -106,7 +106,7 @@ class VehicleAudioTests(unittest.TestCase):
             assert(#voices.BuffStation_Place==1 and not voices.PortalAbility_Activate_UI)
             possess(car);tick();tick({W=true})
             assert(car.input.X>0 and #voices.PortalAbility_Activate_UI==1)
-            tick({},6);tick({Home=true});tick({},6)
+            tick({},6);tick({G=true});tick({},6)
             assert(#voices.PortalAbility_Activate_UI==1 and #voices.VendingMachine_Interact==1)
             possess(p);tick();tick()
             assert(#voices.VendingMachine_Interact==2 and voices.VendingMachine_Interact[2].pitch<1)

@@ -438,6 +438,34 @@ def pack_lua(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def vehicle_key_argument(value):
+    """--vehicle-key: one of the keys the Starter offers (T3FrontEndClient#859)."""
+    from player_profile import VEHICLE_KEYS
+    if value not in VEHICLE_KEYS:
+        raise argparse.ArgumentTypeError('unknown vehicle key')
+    return value
+
+
+def render_vehicle_key(template, args):
+    """Write the player's vehicle key into the match script's 'local vehicleKey=nil' line.
+
+    A spectator or headless run, a script without the line, or an unavailable preference keeps nil: the vehicle
+    runtime then uses G, and joining never fails for it."""
+    # FIX(vehicle-key-setting) T3FrontEndClient#859
+    # Depends on: lua/client.lua keeping its one 'local vehicleKey=nil' line and passing it as env.vehicle_key.
+    marker = 'local vehicleKey=nil'
+    if args.headless or args.spectate or template.count(marker) != 1:
+        return template
+    key = getattr(args, 'vehicle_key', None)
+    if key is None:
+        try:
+            from player_profile import load_vehicle_key
+            key = load_vehicle_key()
+        except (ImportError, OSError, ValueError):
+            return template
+    return template.replace(marker, 'local vehicleKey=' + json.dumps(key, ensure_ascii=True), 1)
+
+
 def apply_weapon_loadout(template, choice):
     from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, shared_light_finish,
                                 validated_weapon_loadout, weapon_skin_choices)
@@ -1138,6 +1166,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
+    parser.add_argument('--vehicle-key', type=vehicle_key_argument, help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--speed-caps', help=argparse.SUPPRESS)
@@ -1548,6 +1577,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             except (OSError, ValueError):
                 path_literal = 'nil'  # An unavailable preference must never prevent joining.
             template = template.replace('local minimapCenterFile=nil', 'local minimapCenterFile=' + path_literal, 1)
+        template = render_vehicle_key(template, args)
         server_label = getattr(args, 'match_server_label', None)
         if (not args.headless and isinstance(server_label, str) and server_label.strip()
                 and len(server_label) <= 160 and server_label.isprintable()):

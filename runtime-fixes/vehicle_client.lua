@@ -42,8 +42,11 @@ return function(env)
  local keys={{'F5','grav_cycle','Grav Cycle'},{'F6','assault_tank','Beowulf'},{'F7','scout_flier','Shrike'}}
  local titles={}
  for i,k in ipairs(keys) do k.index=i;k.key={KeyName=FName(k[1])};titles[k[2]]=k[3] end
- local use={KeyName=FName('E')}
- local board,home,back={KeyName=FName('F8')},{KeyName=FName('Home')},{KeyName=FName('BackSpace')}
+ -- FIX(vehicle-key) T3FrontEndClient#859: the player's one key for getting in and out, G by default; E, F8, Home and
+ -- BackSpace are no vehicle keys any more.
+ -- Depends on: vehicle_controls.lua's key() (the same name the drive leaves with); env.vehicle_key from lua/client.lua.
+ local named=type(env.controlsFactory)=='table' and env.controlsFactory.key
+ local use={KeyName=FName(named and named(env.vehicle_key) or 'G')}
  local armed,boardArmed,exitArmed,waiting,hint,due=false,nil,false,0,nil,0
  local taps=false
  pcall(function() taps=pc.WasInputKeyJustPressed~=nil end)
@@ -204,7 +207,7 @@ return function(env)
    end
   end
   local car=view.nearPassenger and view.nearPassenger(pc)
-  local ride=pressed(use) or pressed(board)
+  local ride=pressed(use)
   local selection,count=nil,ride and 1 or 0
   for _,k in ipairs(keys) do
    if pressed(k.key) then selection=k;count=count+1 end
@@ -595,7 +598,7 @@ return function(env)
   if not valid(clock) then return nil,'input_error' end
   if clock:IsGamePaused(world)~=false then return nil,'paused' end
   if not view.chaseActive or not view.chaseActive(pc,row) then return nil,'camera' end
-  if pressed(use) or pressed(home) or pressed(back) then return nil,'leaving' end
+  if pressed(use) then return nil,'leaving' end
   return pressed(trigger)
  end
  -- Lets go of the Grav Cycle's trigger, once, if a 'fire' went since the last release.
@@ -783,7 +786,7 @@ return function(env)
   if riderState and (not owner or not same(riderState,pc.PlayerState) or now<lastTick) then
    riderState,riderId=nil,nil
   end
-  local leaving=ok and passenger and (pressed(use) or pressed(home) or pressed(back))
+  local leaving=ok and passenger and pressed(use)
   if leaving and exitArmed and seated then
    action,pawn,id='exit',pc.Pawn,row.id
   end

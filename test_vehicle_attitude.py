@@ -70,7 +70,7 @@ class VehicleAttitudeTests(motion.VehicleMotionTests):
         """)
 
     def test_the_players_view_never_keeps_the_stick(self):
-        for how in ("run(1/60,60,{W=true,E=true})", "driver.tick(pc,now+1,false)", "driver.close()",
+        for how in ("run(1/60,60,{W=true,G=true})", "driver.tick(pc,now+1,false)", "driver.close()",
                     "pc.Pawn=nil;driver.tick(pc,now+1,true)"):
             with self.subTest(how=how):
                 vm = self.fly()

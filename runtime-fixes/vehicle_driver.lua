@@ -101,7 +101,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
   -- FIX(vehicle-own-mouse) T3BackEndServer#1157: the mouse moves the view by the player's own look on foot.
   -- Depends on: env.look from vehicle_client.lua; without it the controls keep their fixed degrees per count.
-  local read,step,mouse,accelerate,degrees=env.controlsFactory(pc,env.motion,env.look and env.look.scale)
+  -- FIX(vehicle-key) T3FrontEndClient#859: the player's key leaves. Depends on: env.vehicle_key (lua/client.lua).
+  local read,step,mouse,accelerate,degrees=env.controlsFactory(pc,env.motion,env.look and env.look.scale,env.vehicle_key)
   local hover,flight
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
@@ -144,7 +145,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- FIX(vehicle-exit-first) T3FrontEndClient#856: the exit goes out before anything else the frame does. An exit's
   -- command carries nothing but the action; the full drive's energy step read its thrust and broke off the Starter's
   -- vehicles, so neither the exit nor another seat confirmation went out until the host's 15 s ran out (#749's body).
-  -- Depends on: vehicle_controls.lua's step() returning {action=...} alone for E, Home and BackSpace.
+  -- Depends on: vehicle_controls.lua's step() returning {action=...} alone for the player's vehicle key (#859).
   if command.action then
    release()
    return 'exit',s.pawn
