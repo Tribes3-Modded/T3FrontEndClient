@@ -335,6 +335,14 @@ end
 """
 
 
+def presses(role, ride, count):
+    """The actions for count presses of fire, each released: the Grav Cycle's driver also lets go (backend #926)."""
+    fire, stop = f'VEHICLE_ACTION|fire|{ride}', f'VEHICLE_ACTION|stop|{ride}'
+    if role != 'grav_cycle':
+        return [fire] * count
+    return [fire, stop] * (count - 1) + [fire]
+
+
 WEAPON_FIXTURE = """
 env.rows.packs={{id='TA-BASE'},{id='TA-VEH',sha256='@digest@'}}
 held={LeftMouseButton=true}
@@ -1161,18 +1169,19 @@ class VehicleClientTests(unittest.TestCase):
             assert(not label.text:find('Waiting for hull') and #actions==1)
             local check=clock.IsGamePaused
             function clock:IsGamePaused() error('private input error') end
-            tick(held,2);assert(label.text:find('Weapon input unavailable') and #actions==1)
+            tick(held,2);assert(label.text:find('Weapon input unavailable') and #actions==2)
+            assert(actions[2]=='VEHICLE_ACTION|stop|27','an input error kept the trigger held')
             clock.IsGamePaused=check
-            tick(held);assert(#actions==1)
-            tick();tick(held);assert(#actions==2)
+            tick(held);assert(#actions==2)
+            tick();tick(held);assert(#actions==3)
         """)
         states = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_FIRE_STATE|')]
         self.assertEqual(states, ['VEHICLE_FIRE_STATE|' + code for code in
                                   ('no_hull', 'release', 'armed', 'sent', 'input_error')])
 
     def test_fire_interval_is_visible_without_queuing_a_second_click(self):
-        for role, passenger in (('grav_cycle', False), ('scout_flier', False),
-                                ('assault_tank', False), ('assault_tank', True)):
+        # The Grav Cycle's driver holds fire instead (test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger).
+        for role, passenger in (('scout_flier', False), ('assault_tank', False), ('assault_tank', True)):
             with self.subTest(role=role, passenger=passenger):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
@@ -1190,8 +1199,60 @@ class VehicleClientTests(unittest.TestCase):
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|42'] * 2)
 
+    def test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger(self):
+        """FIX(grav-cycle-gun) backend #926: 'fire' on the press and every 0.5 s while held, 'stop' on the release."""
+        run = self.start(WEAPON_FIXTURE)
+        run("mount(26,'grav_cycle')")
+        run("""
+            tick(held);assert(#actions==0)
+            tick();assert(#actions==0,'arming sent something')
+            tick(held);assert(#actions==1)
+            tick(held,.2);assert(#actions==1 and not label.text:find('Next trigger'))
+            tick(held,.2);assert(#actions==1)
+            tick(held,.15);assert(#actions==2,'no renewal after half a second')
+            tick({},.05);assert(#actions==3,'no release')
+            -- A new press goes no sooner than .15 s after the last fire.
+            tick(held,.02);assert(#actions==3,'pressed again too soon')
+            tick({},.02);assert(#actions==3,'a second release')
+            tick(held,.1);assert(#actions==4)
+            tick({},.05);assert(#actions==5)
+            service.stationReply(pc,'fire|26|reloading')
+            tick({},.02);assert(label.text:find('Reloading'))
+            -- Starting to get out while holding fire lets go too.
+            tick(held,.3);assert(#actions==6)
+            tick({LeftMouseButton=true,E=true},.05)
+            assert(actions[7]=='VEHICLE_ACTION|stop|26','getting out kept the trigger')
+        """)
+        fire, stop = 'VEHICLE_ACTION|fire|26', 'VEHICLE_ACTION|stop|26'
+        self.assertEqual(self.actions()[:7], [fire, fire, stop, fire, stop, fire, stop])
+
+    def test_guard_vehicle_guns_off_sends_no_fire_and_draws_no_guide(self):
+        """FIX(vehicle-guns-setting) backend #926: off, no seat fires, draws the aim guide or shows a fire hint."""
+        guided = """
+            local factory=modules.hud
+            modules.hud=function(e)
+             local hud,remove,guide=factory(e)
+             return hud,remove,function(row,...) if row then guides=(guides or 0)+1 end;return guide(row,...) end
+            end
+        """
+        for guns, expected in (('off', 0), ('on', 1), (None, 1)):
+            for role, passenger in (('grav_cycle', False), ('scout_flier', False), ('assault_tank', True)):
+                with self.subTest(guns=guns, role=role, passenger=passenger):
+                    rules = 'nil' if guns is None else f"{{guns='{guns}'}}"
+                    run = self.start(WEAPON_FIXTURE + guided + f'env.vehicle_rules={rules}')
+                    run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
+                    run("""
+                        guides=0
+                        tick(held,.02);tick({},.2);tick(held,.02)
+                        assert(not label.text:find('Next trigger') or EXPECTED==1)
+                        assert(not label.text:find('unavailable'))
+                    """.replace('EXPECTED', str(expected)))
+                    actions = [a for a in self.actions() if a.startswith('VEHICLE_ACTION|fire|')]
+                    self.assertEqual(len(actions) > 0, expected == 1)
+                    self.assertEqual(self.lua.globals().guides > 0, expected == 1)
+
     def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
-        for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
+        for role in ('assault_tank', 'scout_flier'):
             with self.subTest(role=role):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(26,'{role}')")
@@ -1255,7 +1316,8 @@ class VehicleClientTests(unittest.TestCase):
             tick();tick(held);assert(#actions==2)
             visible[2]=nil;tick(held,2)
         """)
-        self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|1', 'VEHICLE_ACTION|fire|2'])
+        # The Grav Cycle's trigger is let go when its ride goes (backend #926).
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|1', 'VEHICLE_ACTION|fire|2', 'VEHICLE_ACTION|stop|2'])
 
     def test_pilot_replica_handoff_keeps_chase_and_rearms_only_after_new_hull(self):
         for role in ('grav_cycle', 'scout_flier', 'assault_tank'):
@@ -1276,7 +1338,7 @@ class VehicleClientTests(unittest.TestCase):
                         service.stop()
                         assert(first.dead and pc.target==pc.Pawn)
                     """)
-                    self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|12'] * 5)
+                    self.assertEqual(self.actions(), presses(role, 12, 5))
 
     def test_pilot_handoff_cannot_claim_a_different_ride_or_view(self):
         for change in ('replica.id=13', 'replica.role="scout_flier"', 'replica.team=1',
@@ -1347,7 +1409,7 @@ class VehicleClientTests(unittest.TestCase):
                         service.stop()
                         assert(camera.dead and pc.target==pc.Pawn)
                     """)
-                    self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|42'] * 5)
+                    self.assertEqual(self.actions(), presses(role if not gunner else 'gunner', 42, 5))
 
     def test_delayed_chase_never_reclaims_a_foreign_view_or_extends_its_deadline(self):
         for change in ('pc.target=object()', 'pc.bShowMouseCursor=true', 'clock.paused=true',
