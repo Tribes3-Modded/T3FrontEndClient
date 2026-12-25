@@ -4908,15 +4908,17 @@
         749
       ],
       "must_stay_active": true,
-      "summary": "The driver hands back an exit (E, Home or BackSpace) before anything else of its frame. The exit's command carries only the action; the full drive's energy step read its thrust, broke off the Starter's vehicles, and with them the exit and every seat confirmation, so the player sat in the hull without a body until the host's 15 s ran out (binding_timeout).",
+      "summary": "The driver hands back an exit (E, Home or BackSpace) before anything else of its frame. The exit's command carries only the action; with the full drive on, the energy step read its thrust (the Grav Cycle's and the Shrike's), broke off the Starter's vehicles, and with them the exit and every seat confirmation, so the player sat in the hull without a body until the host's 15 s ran out (binding_timeout). The exit tests missed it: the client's ran every exit with the default, simple drive (no energy pool), and the motion tests that turn the full drive on never pressed an exit key.",
       "code": [
         "runtime-fixes/vehicle_driver.lua"
       ],
       "depends_on": [
         "vehicle_controls.lua step() returning {action=...} alone for E, Home and BackSpace.",
-        "vehicle_station.lua handing the exit with the driven pawn to vehicle_client.lua."
+        "vehicle_station.lua handing the exit with the driven pawn to vehicle_client.lua.",
+        "test_vehicle_motion.py's driverView, through which the guard marks the hull a wreck."
       ],
       "guards": [
+        "test_vehicle_motion.VehicleMotionTests.test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground",
         "test_vehicle_client.VehicleClientTests.test_guard_e_leaves_the_vehicle_whatever_the_drive",
         "test_vehicle_client.VehicleClientTests.test_guard_the_driver_hands_back_the_exit_before_its_drive"
       ],
