@@ -631,13 +631,37 @@ return log,generators
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertNotIn("'collision_failed='", source)
 
-    def test_anchor_drift_stops_the_game_before_join(self):
+    def test_a_retail_anchor_away_from_the_source_no_longer_stops_the_game(self):
+        # asset-pack-two-poses (T3BackEndServer#875): the anchor may be the T3 prop's corrected place. An actor that is
+        # neither at its source nor at that place stays retail on this Starter (no pack at a moved actor), logged.
         log, generators = self.run_lua(self.rows(), self.LAYOUT.replace('{1000.5,2000,300}', '{1100,2000,300}'))
         lines = list(log.values())
-        self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and 'anchor_drift' in line for line in lines),
-                        lines)
-        self.assertEqual(len(generators[1].added), 0)
-        self.assertEqual(generators[1].retail.enabled, 3)
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertIn('ASSET_PACK_HOST_RETAIL|id=g1|kind=generator|pose=unknown', lines)
+        self.assertEqual((len(generators[1].added), generators[1].retail.enabled), (0, 3))
+
+    def test_the_host_fell_back_so_this_starter_draws_no_pack_at_the_moved_actor(self):
+        # Guard for asset-pack-host-retail (T3BackEndServer#875): the host could not build the pack and moved the
+        # generator to its retail pose (anchor); the Starter builds no pack collision and no model there.
+        layout = self.LAYOUT.replace('{1000.5,2000,300}', '{1300,2000,300}')
+        log, generators = self.run_lua(self.rows(), layout, models=self.GENERATOR_MODEL,
+                                       generators='{generator(1,1300,2000,300)}')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertEqual(sum(line == 'ASSET_PACK_HOST_RETAIL|id=g1|kind=generator|pose=retail' for line in lines), 1)
+        self.assertFalse([line for line in lines if line.startswith('ASSET_PACK_PLACEMENT|id=g1')])
+        self.assertEqual((len(generators[1].added), generators[1].retail.enabled), (0, 3))
+        self.assertTrue(generators[1].retail.visible)  # the model is announced and loads, but is not drawn here
+        self.assertFalse([line for line in lines if line.startswith('ASSET_PACK_MODEL|id=g1')])
+
+    def test_a_pack_backed_actor_at_its_source_is_built_though_its_anchor_is_elsewhere(self):
+        # asset-pack-host-retail: a T2 generator's anchor carries its setback; the host stood it at its source.
+        layout = self.LAYOUT.replace('{1000.5,2000,300}', '{1300,2000,300}')
+        log, generators = self.run_lua(self.rows(), layout, generators='{generator(1,1000,2000,300)}')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=g1') for line in lines), 1)
+        self.assertEqual(len(generators[1].added), 17)
 
     def test_a_pack_map_without_pack_placements_stops_the_game(self):
         # The host's rule (pack_placements): a pack map must place a role its packs carry.
@@ -664,8 +688,10 @@ return log,generators
         self.assertEqual(list(log.values()), [])
         self.assertEqual(len(generators[1].added), 0)
 
+    GENERATOR_MODEL = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+
     def test_the_model_draws_only_when_announced_and_retail_is_hidden(self):
-        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+        models = self.GENERATOR_MODEL
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
         generator = generators[1]
         self.assertEqual(len(generator.added), 18)  # 16 copies, the explosion box, the model

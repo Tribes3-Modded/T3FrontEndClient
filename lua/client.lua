@@ -338,8 +338,11 @@ local asset_pack_runtime=function(env)
      local placed,none=module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)
      assert(placed,tostring(none)..'='..tostring(id))
      for index,entry in ipairs(layout) do
-      local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,entry.source_transform,
-                                                  entry.anchor_position_cm)
+      -- asset-pack-two-poses (T3BackEndServer#875): the rows are checked at their source; where the host stood each
+      -- actor is read per actor below (pack_made), and the anchor may be the T3 prop's corrected place.
+      local source=entry.source_transform
+      local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,source,
+                                                  type(source)=='table' and source.position_cm or nil)
       if made then
        assert(CLIENT_LAYOUT_ROLES[entry.role],'role_unsupported='..tostring(entry.role))
       else
@@ -365,15 +368,44 @@ local asset_pack_runtime=function(env)
   local place=actor:K2_GetActorLocation()
   local best,nearest
   for index,entry in ipairs(row.asset_pack_layout) do
-   local p=entry.anchor_position_cm
-   if entry.role==layoutRole and entry.team==team and not used[index] and type(p)=='table' then
-    local d=math.sqrt((p[1]-place.X)^2+(p[2]-place.Y)^2)
-    if d<=HORIZONTAL_CM and math.abs(place.Z-p[3])<=VERTICAL_CM and (not nearest or d<nearest) then
-     best,nearest=index,d
+   -- asset-pack-two-poses (T3BackEndServer#875): the host stands a pack-backed actor at its source and a fallen-back
+   -- one at its anchor (the T3 prop's corrected place), so either place matches.
+   local source=type(entry.source_transform)=='table' and entry.source_transform.position_cm or nil
+   for _,p in ipairs({entry.anchor_position_cm,source}) do
+    if entry.role==layoutRole and entry.team==team and not used[index] and type(p)=='table' then
+     local d=math.sqrt((p[1]-place.X)^2+(p[2]-place.Y)^2)
+     if d<=HORIZONTAL_CM and math.abs(place.Z-p[3])<=VERTICAL_CM and (not nearest or d<nearest) then
+      best,nearest=index,d
+     end
     end
    end
   end
   return best
+ end
+ -- FIX(asset-pack-host-retail) T3BackEndServer#875
+ -- Depends on: the host standing a pack-backed actor at its source_transform and moving one whose pack it could not
+ -- build to its retail pose (asset-pack-host-fallback-pose), and asset_pack_shapes.host_pose (shared, byte for byte).
+ -- This actor's pack shapes, or nil when the host fell back to retail for it: then this Starter builds no pack
+ -- collision and draws no model at the moved actor either (logged once: ASSET_PACK_HOST_RETAIL), so movement and
+ -- look match the host. A place that is neither its source nor its retail pose is treated the same way.
+ local hostRetail={}
+ local function pack_made(row,entry,kind,actor)
+  local source=entry.source_transform
+  local here=type(source)=='table' and source.position_cm or nil
+  if here then
+   local p=actor:K2_GetActorLocation()
+   local pose,bad=module().host_pose(source,entry.anchor_position_cm,{p.X,p.Y,p.Z},kind=='turret')
+   if pose~='pack' then
+    if not hostRetail[tostring(entry.id)] then
+     hostRetail[tostring(entry.id)]=true
+     report('ASSET_PACK_HOST_RETAIL|id='..tostring(entry.id)..'|kind='..kind..'|pose='..tostring(pose or bad))
+    end
+    return nil
+   end
+  end
+  local made,reason=module().placement_shapes(row.asset_pack_gameplay,kind,source,here)
+  assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
+  return made
  end
  -- The pack model, for exactly the announced version that this session's game holds (client_entry.py writes
  -- asset_pack_models only then). Any failure removes what was added and keeps the retail look; collision is the
@@ -783,17 +815,16 @@ local asset_pack_runtime=function(env)
       local slot=entry_for(row,generator,'generator',generator.r_TeamId)
       assert(slot,'generator_unmatched='..address)
       local entry=row.asset_pack_layout[slot]
-      local made,reason=module().placement_shapes(row.asset_pack_gameplay,'generator',entry.source_transform,
-                                                  entry.anchor_position_cm)
-      assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
-      local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},generator,made)
+      local made=pack_made(row,entry,'generator',generator)
+      local components,problem
+      if made then components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},generator,made) end
       used[slot],built[address]=true,true
       if components then
        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
        show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team)
        objective_bars().bind(entry.id,'generator',generator,components,module().source_transform(entry.source_transform),
                              row.asset_pack_gameplay.cm_per_unit)
-      else
+      elseif made then
        -- FIX(asset-pack-object-fallback) T3BackEndServer#903: one object stays retail (look and collision) and is
        -- logged, as on the host; the other pack objects are still built. Depends on: apply leaving it fully retail.
        report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=generator|reason='..tostring(problem))
@@ -827,17 +858,16 @@ local asset_pack_runtime=function(env)
        local slot=entry_for(row,turret,'turret',team)
        assert(slot,'turret_unmatched='..address)
        local entry=row.asset_pack_layout[slot]
-       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'turret',entry.source_transform,
-                                                   entry.anchor_position_cm)
-       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
-       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},turret,made)
+       local made=pack_made(row,entry,'turret',turret)
+       local components,problem
+       if made then components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},turret,made) end
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
         show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team)
         objective_bars().bind(entry.id,'base_turret',turret,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
-       else
+       elseif made then
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the turret fully retail.
         report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=turret|reason='..tostring(problem))
@@ -887,17 +917,16 @@ local asset_pack_runtime=function(env)
        local slot=entry_for(row,radar,'radar',team)
        assert(slot,'radar_unmatched='..address)
        local entry=row.asset_pack_layout[slot]
-       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'radar',entry.source_transform,
-                                                   entry.anchor_position_cm)
-       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
-       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},radar,made)
+       local made=pack_made(row,entry,'radar',radar)
+       local components,problem
+       if made then components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},radar,made) end
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
         show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)
         objective_bars().bind(entry.id,'sensor',radar,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
-       else
+       elseif made then
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the radar fully retail.
         report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=radar|reason='..tostring(problem))

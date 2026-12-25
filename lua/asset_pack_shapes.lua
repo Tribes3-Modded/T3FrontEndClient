@@ -169,11 +169,12 @@ local LAYOUT_ROLES={generator='generator',radar='sensor',turret='base_turret'}
 -- asset_pack_gameplay (asset_pack_contract.runtime_rows); a role the packs leave out stays fully retail.
 --
 -- FIX(asset-pack-anchor-drift) #857
--- Depends on: the Map Tool writing anchor_position_cm and source_transform for the same TA actor, and
--- network.lua passing the layout's anchor_position_cm here.
--- anchor is the retail actor's authored anchor (anchor_position_cm). The shapes hang on the retail actor,
--- which takes the damage and the interact point, so a pack placement whose anchor sits more than
--- ANCHOR_TOLERANCE_CM from its source_transform is refused (anchor_drift): collision and damage would part.
+-- Depends on: network.lua spawning a pack-backed actor at its source_transform and passing the actor's own position
+-- here (a turret's height is its capsule's: the pre-spawn sets it), and the Starter deciding per actor (host_pose).
+-- at is where the retail actor really stands. The shapes hang on it, and it takes the damage and the interact point,
+-- so a pack placement whose actor stands more than ANCHOR_TOLERANCE_CM from its source_transform is refused
+-- (anchor_drift): collision and damage would part. (Before #875 this read the authored anchor, which may now be the
+-- T3 prop's corrected place, and never the actor's pose after the floor snap.)
 local ANCHOR_TOLERANCE_CM=1  -- cm; Blueshift TA generators drift 0 (float rounding <0.01), 1 TA unit = 1.92 cm
 local function anchor_drift(anchor,placement)
  if not vector(anchor) or type(placement)~='table' or not vector(placement.position_cm) then return nil end
@@ -181,14 +182,41 @@ local function anchor_drift(anchor,placement)
  return math.sqrt((anchor[1]-p[1])^2+(anchor[2]-p[2])^2+(anchor[3]-p[3])^2)
 end
 
-local function placement_shapes(rows,layout_role,placement,anchor)
+-- FIX(asset-pack-two-poses) #875
+-- Depends on: the layout keeping the T3 prop's corrected pose in anchor_position_cm (the retail pose) and the source
+-- game's own in source_transform (the pack pose), and the host standing a pack-backed actor at its source and a
+-- fallen-back one at its retail pose (network.lua, asset-pack-host-fallback-pose).
+-- Where the host stood this placement's retail actor, from the actor's replicated place at: 'pack' (at its source:
+-- the host built the pack, so this side builds it too), 'retail' (at its retail pose: the host fell back) or
+-- 'unknown' (neither: treated as retail, so no pack model is ever drawn at a moved actor). When the two poses lie
+-- within POSE_SPLIT_CM of each other (TA: the anchor is the source) the place can't tell, and it stays 'pack', as
+-- before #875. horizontal compares across only: a turret's height is its capsule's, set by the pre-spawn.
+-- Both 3 cm (Map Tool review, #875): the host stands a pack-backed actor within 1 cm of its source and replicated
+-- places round to whole cm per axis (at most 0.9 cm), so 3 cm holds every pack-backed actor, while a T2 support raise
+-- (22-50 cm, height only) still reads as the retail pose after a fallback.
+local POSE_SPLIT_CM=3        -- the two poses closer than this can't be told apart by place
+local SOURCE_MATCH_CM=3      -- an actor this close to its source stands at its source
+local function host_pose(placement,anchor,at,horizontal)
+ if not vector(anchor) or not vector(at) or type(placement)~='table' or not vector(placement.position_cm) then
+  return nil,'pose'
+ end
+ local s=placement.position_cm
+ local function d(a,b) return math.sqrt((a[1]-b[1])^2+(a[2]-b[2])^2+(horizontal and 0 or (a[3]-b[3])^2)) end
+ if d(s,anchor)<=POSE_SPLIT_CM then return 'pack',nil end
+ local source,retail=d(at,s),d(at,anchor)
+ if source<=SOURCE_MATCH_CM then return 'pack',nil end
+ if retail<source then return 'retail',nil end
+ return 'unknown',nil
+end
+
+local function placement_shapes(rows,layout_role,placement,at)
  if type(rows)~='table' or type(rows.roles)~='table' then return nil,'no_asset_packs' end
  local role=LAYOUT_ROLES[layout_role]
  local row=role and rows.roles[role]
  if not row then return nil,'retail_role' end
  local shapes,why=world_shapes(row,placement,rows.cm_per_unit)
  if not shapes then return nil,why end
- local drift=anchor_drift(anchor,placement)
+ local drift=anchor_drift(at,placement)
  if drift==nil or drift>ANCHOR_TOLERANCE_CM then return nil,'anchor_drift' end
  return shapes,nil
 end
@@ -732,6 +760,7 @@ end
 
 return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
+        host_pose=host_pose,POSE_SPLIT_CM=POSE_SPLIT_CM,SOURCE_MATCH_CM=SOURCE_MATCH_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,
         pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,PLAIN_ROLES=PLAIN_ROLES,
         NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED,kept_actors=kept_actors,dressing_pad=dressing_pad}

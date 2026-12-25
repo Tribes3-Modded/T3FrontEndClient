@@ -34,7 +34,7 @@ class SensorRoleTest(unittest.TestCase):
         self.assertIn('CLIENT_LAYOUT_ROLES={generator=true,turret=true,radar=true}', CLIENT)
         self.assertIn("if type(packRoles)=='table' and packRoles.sensor then", CLIENT)
         self.assertIn("local slot=entry_for(row,radar,'radar',team)", CLIENT)
-        self.assertIn("module().placement_shapes(row.asset_pack_gameplay,'radar',entry.source_transform,", CLIENT)
+        self.assertIn("local made=pack_made(row,entry,'radar',radar)", CLIENT)
         self.assertIn("show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)", CLIENT)
         self.assertIn("if team~=1 and team~=2 then pcall(function() team=radar.r_TeamId end) end", CLIENT)
 
