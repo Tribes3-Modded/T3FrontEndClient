@@ -1,6 +1,9 @@
+import contextlib
+import math
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import patch
 
 from lupa.lua54 import LuaRuntime
 
@@ -476,10 +479,14 @@ class FlagReleaseLimitsTests(unittest.TestCase):
         result, logs, _ = self.throw(50, 0.30, (0, 1, 0), pickupAt=3)
         self.assertEqual(result.frames, 4)
         self.assertLess(result.endGap, 0.01)
-        # Another player's throw is seeded but its art is never eased.
+        # Another player's throw is seeded once; only its art eases, with no lead (#853).
         result, logs, _ = self.throw(30, 0.14, (0, 1, 0), remote=True)
-        self.assertEqual((result.writes, result.frames), (1, 0))
-        self.assertEqual(log_fields(logs[0])[1]['reason'], 'not_local')
+        self.assertEqual(result.writes, 1)
+        self.assertGreater(result.frames, 0)
+        self.assertLess(result.firstGap, 0.01)
+        self.assertLess(result.endGap, 0.01)
+        self.assertEqual(log_fields(logs[0])[1]['mode'], 'watch')
+        self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in logs))
 
     def test_log_lines_carry_the_fields(self):
         result, logs, distance = self.throw(30, 0.14, (0, 1, 0), age=0.05)
@@ -1128,5 +1135,148 @@ class FlagThrowLeadTests(unittest.TestCase):
 
     def test_lead_is_only_for_the_local_thrower(self):
         rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), remote=True)
-        self.assertLess(max(r['trail'] for r in rows), 0.01)
+        # Another player's art only eases onto the flag (#853), then stays on it: never ahead of it.
+        ease = log_fields(logs[0])[1]
+        self.assertEqual(ease['mode'], 'watch')
+        settled = [r for r in rows if r['t'] > int(ease['easeMs']) / 1000 + 0.02]
+        self.assertTrue(settled)
+        self.assertLess(max(r['trail'] for r in settled), 0.01)
         self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in logs))
+
+
+class FlagReleaseWatchTests(unittest.TestCase):
+    """FIX(flag-release-watch-ease) #853: another player's throw leaves from the carrier."""
+
+    SOURCE = Path(__file__).resolve().parent / 'runtime-fixes/flag_release_handoff.lua'
+
+    def factory(self, text=None):
+        lua = LuaRuntime()
+        module = lua.execute(text or self.SOURCE.read_text(encoding='utf-8'))
+        arc = lua.execute((self.SOURCE.parent / 'arc_trace.lua').read_text(encoding='utf-8'))
+        return lua, lua.execute(FLIGHT_FIXTURE, module, arc)
+
+    def watch(self, speed_ms, ping_ms=50, behind_cm=182.0, trail_s=0.02, text=None, dt=1 / 60, event=None):
+        """A carrier along +X throws forward. The watcher last drew the flag on the carrier,
+        behind_cm plus the carrier's travel over trail_s behind the host's first position."""
+        lua, factory = self.factory(text)
+        carrier = speed_ms * 100.0
+        api = factory(ping_ms, carrier, True, lua.table_from([]), None)
+        api.worldGravity = False
+        vf = (carrier + THROW_SPEED, 0.0, 0.0)
+        mount = (-(behind_cm + carrier * trail_s), 0.0, -70.0)
+        gap = sum(v * v for v in mount) ** 0.5
+
+        def vec(v):
+            return lua.table_from({'X': v[0], 'Y': v[1], 'Z': v[2]})
+
+        def server(t):
+            return (vf[0] * t, 0.0, -0.5 * GRAVITY * t * t), (vf[0], 0.0, -GRAVITY * t)
+
+        api.detach(vec(mount), *(vec(v) for v in server(0.0)))
+        first = tuple(api.shown())
+        rows, t = [], 0.0
+        for frame in range(90):
+            t += dt
+            location, velocity = server(t)
+            if event and event[0] == frame:
+                if event[1] == 'returned':
+                    server = lambda _t: ((5000.0, 5000.0, 0.0), (0.0, 0.0, 0.0))  # noqa: E731
+                    location, velocity = server(t)
+                elif event[1] == 'pickup':
+                    api.pickup()
+                else:
+                    api.reattach()
+            blending = api.step(dt, vec(location), vec(velocity), True)
+            shown = tuple(api.shown())
+            root = (api.position.X, api.position.Y, api.position.Z)
+            rows.append({'t': t, 'trail': math.dist(shown, root), 'root': root, 'server': location,
+                         'blending': blending})
+        api.service.retire()
+        logs = [api.logs[i + 1] for i in range(len(api.logs))]
+        return {'first': first, 'mount': mount, 'gap': gap, 'rows': rows, 'logs': logs, 'writes': api.writes}
+
+    def check_watchers(self, text=None):
+        for speed, ping in ((0, 50), (27, 50), (82, 50), (82, 300)):
+            with self.subTest(speed=speed, ping=ping):
+                case = self.watch(speed, ping, trail_s=0.02 if ping < 100 else 0.15, text=text)
+                # The first drawn frame is where the watcher saw the flag on the carrier.
+                self.assertLess(math.dist(case['first'], case['mount']), 0.01)
+                head, fields = log_fields(case['logs'][0])
+                self.assertEqual((head, fields['mode']), ('FLAG_RELEASE_HANDOFF', 'watch'))
+                ease = min(0.6, max(0.12, case['gap'] / 2500))
+                self.assertAlmostEqual(int(fields['easeMs']) / 1000, ease, delta=0.001)
+                previous = case['gap'] + 0.01
+                for row in case['rows']:
+                    # The art rides the moving flag: only the offset shrinks, never grows.
+                    s = min(row['t'] / ease, 1.0)
+                    self.assertLessEqual(row['trail'], case['gap'] * (1 - s * s * (3 - 2 * s)) + 0.01)
+                    self.assertLessEqual(row['trail'], previous)
+                    previous = row['trail'] + 1e-6
+                    if row['t'] >= ease + 2 / 60:
+                        self.assertLess(row['trail'], 0.01)
+                        self.assertFalse(row['blending'])
+                self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in case['logs']))
+
+    def check_root_untouched(self, text=None):
+        for speed in (0, 82):
+            with self.subTest(speed=speed):
+                case = self.watch(speed, 50, text=text)
+                # One seed at the server's position, as before; the root then follows only the server.
+                self.assertEqual(case['writes'], 1)
+                for row in case['rows']:
+                    self.assertLess(math.dist(row['root'], row['server']), 1e-6)
+
+    def test_watchers_see_the_flag_leave_the_carrier_standing_and_at_speed(self):
+        self.check_watchers()
+
+    def test_high_ping_watcher_still_eases_and_a_far_flag_snaps(self):
+        case = self.watch(82, 300, trail_s=0.15)
+        self.assertLess(math.dist(case['first'], case['mount']), 0.01)
+        self.assertGreater(case['gap'], 1000)
+        self.assertEqual(log_fields(case['logs'][0])[1]['mode'], 'watch')
+        # Past the speed-and-delay bound the flag is not eased (and not seeded), as before.
+        case = self.watch(27, 50, behind_cm=900.0)
+        self.assertEqual(case['writes'], 0)
+        self.assertEqual(log_fields(case['logs'][0])[1]['reason'], 'too_far')
+        self.assertFalse(any(row['blending'] for row in case['rows']))
+
+    def test_return_pickup_and_reattach_end_the_ease_at_once(self):
+        for kind in ('returned', 'pickup', 'reattach'):
+            with self.subTest(kind=kind):
+                case = self.watch(82, 50, event=(3, kind))
+                self.assertGreater(case['rows'][2]['trail'], 50)
+                self.assertLess(case['rows'][3]['trail'], 0.01)
+                self.assertFalse(case['rows'][3]['blending'])
+
+    def test_root_and_collision_stay_at_the_server_position(self):
+        self.check_root_untouched()
+
+    def test_guards_fail_without_the_watcher_ease(self):
+        text = self.SOURCE.read_text(encoding='utf-8')
+        old = "  local duration=ease_time(distance)\n"
+        self.assertEqual(text.count(old), 1)
+        mutations = {
+            'watchers snap': text.replace(old, "  if not release.localThrow then skipped('not_local',release,"
+                                               "distance,age,allowed,true);return end\n" + old),
+            'watchers get the lead': text.replace('release.localThrow and leadOK and', 'leadOK and'),
+            'fixed start point': text.replace(
+                "row.mesh:K2_SetRelativeLocation(nextPos,false,{},true)",
+                "row.mesh:K2_SetRelativeLocation(nextPos,false,{},true)\n"
+                "     if not release.localThrow and t<1 then local w=row.mesh:K2_GetComponentLocation();"
+                "row.mesh:K2_SetWorldLocation({X=w.X-flag:K2_GetActorLocation().X+release.fixedX,Y=w.Y,Z=w.Z},false,{},true) end"),
+        }
+        mutations['fixed start point'] = mutations['fixed start point'].replace(
+            "  local started=statics:GetTimeSeconds(world)\n",
+            "  local started=statics:GetTimeSeconds(world)\n  release.fixedX=flag:K2_GetActorLocation().X\n", 1)
+        quiet = lambda *_, **__: contextlib.nullcontext()  # noqa: E731
+        self.check_watchers(text)
+        for name, mutated in mutations.items():
+            self.assertNotEqual(mutated, text, name)
+            with patch.object(self, 'subTest', quiet):
+                try:
+                    self.check_watchers(mutated)
+                except AssertionError:
+                    caught = True
+                else:
+                    caught = False
+            self.assertTrue(caught, f'MISSED: {name}')

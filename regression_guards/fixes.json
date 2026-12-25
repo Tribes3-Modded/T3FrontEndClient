@@ -635,6 +635,30 @@
       "in_game": "pending: high- and low-ping throws forward, left, right, back and down at speed on the test server, watched from the thrower's view"
     },
     {
+      "id": "flag-release-watch-ease",
+      "issues": [
+        853
+      ],
+      "summary": "Another player's throw eases only the flag art from where it was drawn on the carrier onto the flag over the release ease (0.12-0.6 s by distance), so it leaves from the carrier instead of jumping ahead. The offset sits in the flag root's local space and shrinks to zero, so the art rides the moving flag at any carrier speed; no lead. The root and collision stay at the server's position (one seed, as before). Past the speed-and-delay limits nothing is eased. Pickup, reattachment, a return home and the match end stop the ease at once.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-release-handoff: the same limits, seed and ease.",
+        "The detach leaves the flag where the carrier held it until the first movement update.",
+        "retail-match-frame-callbacks (#833): frame callbacks belong to one match."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_watchers_see_the_flag_leave_the_carrier_standing_and_at_speed",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_high_ping_watcher_still_eases_and_a_far_flag_snaps",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_return_pickup_and_reattach_end_the_ease_at_once",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_root_and_collision_stay_at_the_server_position",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_guards_fail_without_the_watcher_ease"
+      ],
+      "in_game": "pending: watch another player throw standing and at speed on a test build; the flag leaves the carrier with no jump"
+    },
+    {
       "id": "minimap-flag-handoff",
       "issues": [
         34,
