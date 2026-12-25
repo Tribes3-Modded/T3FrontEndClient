@@ -5849,6 +5849,24 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_observed_board_guards_fail_without_their_fixes"
       ],
       "in_game": "pending (T3BackEndServer#1205): the next GS01 vehicle match's Starter log has VEHICLE_AIM_SEEN lines that pair with the host's."
+    },
+    {
+      "id": "station-pairs-nested-table",
+      "issues": [
+        "T3BackEndServer#1189"
+      ],
+      "summary": "asset_pack_contract.station_pairs reads a pack actor row that carries a nested table: a placement's starting parts (#1070, a flat string table) is read into the row, and any other nested value is skipped string-aware and its field ignored, so one such table never makes host or Starter lose every pack actor on the map (and with them the vehicles). A station or pad still needs its own fields, a broken table still refuses the map, and the Lua pack_actors already ignores the field.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the host's copy (shared-contracts.json).",
+        "The Map Tool writing each pack actor row on one line with double-quoted strings."
+      ],
+      "guards": [
+        "test_station_pairs_nested.NestedTableTest.test_a_nested_table_never_loses_the_maps_pack_actors"
+      ],
+      "in_game": "Not checked in game: no map writes parts on a pack actor yet. Source tests only."
     }
   ],
   "replaced": [
