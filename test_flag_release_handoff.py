@@ -630,6 +630,33 @@ def ballistic(p0, v0, tau, floor):
             (v0[0] * scale, v0[1] * scale, 0.0), land)
 
 
+BACKWARD_TOLERANCE = 10  # cm: a sparse-update stop estimate may settle back this much
+
+
+def throw_horizontal(speed_ms, aim):
+    """Horizontal speed of the perfect throw, cm/s."""
+    norm = sum(a * a for a in aim) ** 0.5
+    vx = speed_ms * 100.0 + aim[0] / norm * THROW_SPEED
+    vy = aim[1] / norm * THROW_SPEED
+    return (vx * vx + vy * vy) ** 0.5
+
+
+def largest_backward_step(rows, after):
+    """Largest one-frame move of the picture against the server flag's horizontal travel."""
+    worst = 0.0
+    for before, row in zip(rows, rows[1:]):
+        if row['t'] <= after:
+            continue
+        travel = (row['server'][0] - before['server'][0], row['server'][1] - before['server'][1])
+        size = (travel[0] ** 2 + travel[1] ** 2) ** 0.5
+        if size < 1e-6:
+            continue
+        step = ((row['shown'][0] - before['shown'][0]) * travel[0]
+                + (row['shown'][1] - before['shown'][1]) * travel[1]) / size
+        worst = max(worst, -step)
+    return worst
+
+
 def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, event=None,
              dt=1 / 60, update_every=None, floor=FLOOR, wall_at=None, bounce_at=None,
              trace_mode=None, duration=None):
@@ -796,6 +823,17 @@ class FlagThrowLeadTests(unittest.TestCase):
                         self.assertLess(max([r['ahead'] for r in rows if r['landed'] and r['t'] > 0.6] or [0]),
                                         bound)
                         self.assertGreater(min(r['shown'][2] for r in rows), FLOOR - 0.01)
+                        # Known limit: until the server's flag touches down, nothing says how it
+                        # will slide, so the picture waits at the landing point while the perfect
+                        # throw slides on. That lag is allowed up to one round trip of slide at the
+                        # touchdown speed; from the frame after the server's flag is on the floor
+                        # it is back within the bound.
+                        slide = throw_horizontal(speed, aim) * delay
+                        landed = [r for r in rows if r['landed'] and r['t'] > 0.6]
+                        self.assertLess(max([-r['ahead'] for r in landed] or [0]), bound + slide)
+                        down = next(r['t'] for r in rows if r['server'][2] <= FLOOR + 0.5)
+                        self.assertLess(max([-r['ahead'] for r in landed if r['t'] > down + 0.02] or [0]),
+                                        bound)
                         # At rest it sits exactly on the server's flag, with nothing left running.
                         self.assertLess(rows[-1]['trail'], 0.01)
                         self.assertFalse(rows[-1]['blending'])
@@ -810,6 +848,22 @@ class FlagThrowLeadTests(unittest.TestCase):
                             if after['t'] > 0.61:
                                 change = sum((after['lead'][i] - before['lead'][i]) ** 2 for i in range(3)) ** 0.5
                                 self.assertLess(change, 0.15 * largest + after['speed'] / 60 + 50)
+
+    def test_picture_never_steps_back_along_the_throw(self):
+        # After the release ease, the picture never moves backward along the server flag's
+        # horizontal direction of travel from one frame to the next: in flight, at a floor or
+        # wall, at a bounce, while sliding and with sparse updates. (During the ease the
+        # thrower's hands can be past the landing point; a return, pickup or reattach snaps by
+        # the server's word; the 10 s expiry fades back on purpose.)
+        cases = (('plain', {}), ('sparse', {'update_every': 0.2}), ('bounce', {'bounce_at': 0.5}),
+                 ('wall', {'floor': None, 'wall_at': 1.0, 'duration': 1.4}))
+        for name, aim in DIRECTIONS.items():
+            for speed in (15, 30, 50):
+                for delay in (0.05, 0.14, 0.30):
+                    for case, kwargs in cases:
+                        with self.subTest(direction=name, speed=speed, delay=delay, case=case):
+                            rows = self.fly(speed, delay, aim, **kwargs)[0]
+                            self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
 
     def test_surface_ahead_caps_the_picture(self):
         for name, aim in DIRECTIONS.items():

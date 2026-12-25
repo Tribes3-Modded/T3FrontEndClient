@@ -158,12 +158,15 @@ return function(env)
   if T*speed<1 then return ZERO end
   local g=state.grounded and 0 or (state.gravity or 0)
   local pc=env.controller
-  local clear=arc and valid(pc) and arc.sweep(pc,at,v,g,T,{flag,pc.Pawn})
+  -- Trace the margin past the lead too, so the cap takes hold before the
+  -- picture comes within the margin of a surface, not after (no step back).
+  local reach=T+TRACE_MARGIN_CM/math.max(length({X=v.X,Y=v.Y,Z=v.Z+g*T}),1)
+  local clear=arc and valid(pc) and arc.sweep(pc,at,v,g,reach,{flag,pc.Pawn})
   if not clear then state.failed=state.failed+1;return ZERO end
-  if clear<T then
-   state.capped=state.capped+1
+  if clear<reach then
    local hitSpeed=length({X=v.X,Y=v.Y,Z=v.Z+g*clear})
-   T=math.max(0,clear-TRACE_MARGIN_CM/math.max(hitSpeed,1))
+   local stop=math.max(0,clear-TRACE_MARGIN_CM/math.max(hitSpeed,1))
+   if stop<T then state.capped=state.capped+1;T=stop end
   end
   local lead=arc.at(ZERO,v,g,T)
   local size=length(lead)
@@ -200,9 +203,11 @@ return function(env)
    else state.turn=nil end
   end
   -- A lead may shrink at once (a surface) but grows no faster than the flag
-  -- moves, so a new lead (say, a landed flag starting to slide) never pops.
+  -- moves plus the whole lead over a turn fade, so a new lead (say, a landed
+  -- flag starting to slide) never pops and is caught up within TURN_FADE.
   if state.shown then
-   local grown,limit=length(out),length(state.shown)+math.max(speed,500)*frameTime
+   local grown=length(out)
+   local limit=length(state.shown)+(math.max(speed,500)+grown/TURN_FADE)*frameTime
    if grown>limit then out=scaled(out,limit/grown) end
   end
   state.shown=out

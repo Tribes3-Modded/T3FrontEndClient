@@ -597,7 +597,7 @@
     {
       "id": "flag-throw-lead",
       "issues": [],
-      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag along its arc by its replicated velocity and measured gravity x round trip (T3BackEndServer#1171, T3BackEndServer#1174): never past where a slowing flag stops or the first surface on the arc (a 3-segment line-trace sweep in arc_trace.lua, 30 cm short), at most 40 m and 10 s. A lead grows no faster than the flag moves, a turn over 60 degrees fades it out and in, the 10 s cap fades over 0.2 s; pickup, reattachment or return drop it at once. Picture only, local thrower only; a failed or unreadable sweep means no lead.",
+      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag along its arc by its replicated velocity and measured gravity x round trip (T3BackEndServer#1171, T3BackEndServer#1174): never past where a slowing flag stops or the first surface on the arc (a 3-segment line-trace sweep in arc_trace.lua, 30 cm short), at most 40 m and 10 s. The sweep runs the margin past the lead so the cap takes hold before the picture reaches a surface; the picture never steps back along the flag's horizontal travel after the ease (10 cm tolerance). Known limit: until the server's flag touches down nothing says how it will slide, so the picture waits at the landing point and may lag the perfect throw by up to one round trip of slide (9.2 m at 50 m/s and 300 ms); from the frame after touchdown it follows the server's slowing velocity. A lead grows no faster than the flag moves plus the whole lead over the 0.15 s turn fade, a turn over 60 degrees fades it out and in, the 10 s cap fades over 0.2 s; pickup, reattachment or return drop it at once. Picture only, local thrower only; a failed or unreadable sweep means no lead.",
       "code": [
         "runtime-fixes/flag_release_handoff.lua",
         "runtime-fixes/arc_trace.lua",
@@ -611,6 +611,7 @@
       ],
       "guards": [
         "test_flag_release_handoff.FlagThrowLeadTests.test_lead_keeps_every_throw_on_the_perfect_path",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_picture_never_steps_back_along_the_throw",
         "test_flag_release_handoff.FlagThrowLeadTests.test_surface_ahead_caps_the_picture",
         "test_flag_release_handoff.FlagThrowLeadTests.test_floor_under_a_falling_arc_caps_the_picture",
         "test_flag_release_handoff.FlagThrowLeadTests.test_floor_margin_and_falling_arc",
