@@ -53,6 +53,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #822 Asset packs: draw a vehicle pad with no station as dressing (TA Whiteout) (host + client, backend #1125)
 - [ ] #872 Asset packs: the Starter builds convex collision (paired with backend #1030)
 - [ ] #824 Asset packs: draw and block a placement's pack model variant (host + client, backend #1124)
+- [ ] T3BackEndServer#1220 Fog and liquid screens stay on (client)
 
 ## Progress log
 
@@ -192,3 +193,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-25: #872 (backend #1030): the Starter builds convex hulls at runtime through the shared asset_pack_contract.py and asset_pack_shapes.lua copies (ProceduralMeshComponent); fix asset-pack-convex-runtime with guards. Local branch reference/1030-convex; native check pending.
 - 2026-12-25: #872 (backend #1030): the Starter's copy reads the hull back and undoes to retail on a throw or empty cook (asset-pack-convex-built); hull rows carry bounds. Local commit.
 - 2026-12-25: #875 (backend paired): the Starter matches a pack actor at its source or its retail pose and, when the host fell back to retail for it, builds no pack collision and draws no model there (fix asset-pack-host-retail, ASSET_PACK_HOST_RETAIL); shared asset_pack_shapes.lua with host_pose. Local branch reference/875-two-poses on top of #872.
+- 2026-12-25: Fog and liquid screens stay on (T3BackEndServer#1220, dev/aoakeley): the client tick keeps the post-process materials setting on, logged and bounded; must-stay-active entry post-materials-stay-on with four guards and undo proofs. Targeted tests pass; nothing checked in game.

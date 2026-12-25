@@ -5867,6 +5867,29 @@
         "test_station_pairs_nested.NestedTableTest.test_a_nested_table_never_loses_the_maps_pack_actors"
       ],
       "in_game": "Not checked in game: no map writes parts on a pack actor yet. Source tests only."
+    },
+    {
+      "id": "post-materials-stay-on",
+      "issues": [
+        "T3BackEndServer#1220"
+      ],
+      "summary": "Fog and liquid screens stay on. The client tick keeps r.PostProcessing.DisableMaterials at 0: it reads it once a second, first thing after the game state check, for players and spectators; any other value is set back to 0 and logged (POST_MATERIALS_RESET, at most 20 lines a run), and each new world logs POST_MATERIALS_ON once. A failed call is logged and tried again the next second; it never stops the client script. The engine Fog show flag needs no change in the shipping build.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "KismetSystemLibrary ExecuteConsoleCommand and GetConsoleVariableIntValue working in the shipping client, as b570975 used them for render settings.",
+        "client_tick calling keep_post_materials(sys,gs) right after the game state check, before any return for players or spectators.",
+        "A console write taking priority over the value's other sources (console is the higher set-by priority)."
+      ],
+      "guards": [
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_tick_sets_a_changed_value_back_to_zero",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_a_failed_call_never_stops_the_client",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_check_runs_first_for_players_and_spectators",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_guards_fail_without_the_fix"
+      ],
+      "must_stay_active": true,
+      "in_game": "Not checked in game yet. The GS01 check is recorded on T3BackEndServer#1220."
     }
   ],
   "replaced": [
