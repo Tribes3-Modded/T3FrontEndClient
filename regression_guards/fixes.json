@@ -5656,5 +5656,15 @@
       ],
       "in_game": "pending (T3FrontEndClient#780): on DMW_Katabatic_TA, aim at each generator, turret and sensor from the Grav Cycle and on foot, far and close: only the game's own bar; the vehicle station shows ours."
     }
+  ],
+  "replaced": [
+    {
+      "fix": "objective-bars-yield-to-game",
+      "by": [
+        "objective-bars-game-overlay-roles"
+      ],
+      "issue": "T3FrontEndClient#780",
+      "reason": "DeadManWalking chose the game's own objective bar (Dec 25). Ours is no longer drawn for the generator, base turret and sensor, so there is nothing left to step aside: the on-screen check of the game's bar is removed. It never worked in the game: UserWidget.GetWidgetFromName is not callable from UE4SS, so every read failed and both bars showed on GS01 (test .003)."
+    }
   ]
 }
