@@ -1226,6 +1226,31 @@ class VehicleClientTests(unittest.TestCase):
         fire, stop = 'VEHICLE_ACTION|fire|26', 'VEHICLE_ACTION|stop|26'
         self.assertEqual(self.actions()[:7], [fire, fire, stop, fire, stop, fire, stop])
 
+    def test_guard_vehicle_guns_off_sends_no_fire_and_draws_no_guide(self):
+        """FIX(vehicle-guns-setting) backend #926: off, no seat fires, draws the aim guide or shows a fire hint."""
+        guided = """
+            local factory=modules.hud
+            modules.hud=function(e)
+             local hud,remove,guide=factory(e)
+             return hud,remove,function(row,...) if row then guides=(guides or 0)+1 end;return guide(row,...) end
+            end
+        """
+        for guns, expected in (('off', 0), ('on', 1), (None, 1)):
+            for role, passenger in (('grav_cycle', False), ('scout_flier', False), ('assault_tank', True)):
+                with self.subTest(guns=guns, role=role, passenger=passenger):
+                    rules = 'nil' if guns is None else f"{{guns='{guns}'}}"
+                    run = self.start(WEAPON_FIXTURE + guided + f'env.vehicle_rules={rules}')
+                    run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
+                    run("""
+                        guides=0
+                        tick(held,.02);tick({},.2);tick(held,.02)
+                        assert(not label.text:find('Next trigger') or EXPECTED==1)
+                        assert(not label.text:find('unavailable'))
+                    """.replace('EXPECTED', str(expected)))
+                    actions = [a for a in self.actions() if a.startswith('VEHICLE_ACTION|fire|')]
+                    self.assertEqual(len(actions) > 0, expected == 1)
+                    self.assertEqual(self.lua.globals().guides > 0, expected == 1)
+
     def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
         for role in ('assault_tank', 'scout_flier'):
             with self.subTest(role=role):

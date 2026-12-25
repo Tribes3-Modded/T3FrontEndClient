@@ -385,6 +385,23 @@ class VehicleEventsTest(unittest.TestCase):
             relay.shot.join(2)
         self.assertEqual(self.send.call_args_list[-1], call('stop', 12))
 
+    # FIX(vehicle-fire-spacing) backend #926: two presses the reader takes 0.1 s apart still leave 0.15 s apart.
+    def test_guard_fire_requests_leave_at_least_the_gap_apart(self):
+        import time as clock
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        sent = []
+        self.send.side_effect = lambda action, instance: sent.append((action, clock.monotonic())) or True
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|12\nVEHICLE_ACTION|fire|12\nVEHICLE_ACTION|stop|12\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.append(b'VEHICLE_ACTION|fire|12\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        fires = [at for action, at in sent if action == 'fire']
+        self.assertEqual([action for action, _ in sent], ['bound', 'fire', 'stop', 'fire'])
+        self.assertGreaterEqual(fires[1] - fires[0], .149, 'two presses left closer than the gap')
+
     def test_guard_a_release_belongs_to_its_ride_and_a_new_press_replaces_it(self):
         self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
         relay = VehicleActions(self.run_dir, self.send)

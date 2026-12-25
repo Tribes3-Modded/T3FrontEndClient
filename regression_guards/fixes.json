@@ -4851,6 +4851,40 @@
         "test_vehicle_actions.DirectVehicleTest.test_fire_route_never_consumes_a_seat_sequence_or_changes_the_bound_identity"
       ],
       "in_game": "Pending on GameServer01: hold fire on the Grav Cycle; 12 shots at 0.1 s, then Reloading for 2 s; let go and it stops within about 2 shots."
+    },
+    {
+      "id": "vehicle-fire-spacing",
+      "issues": [
+        926
+      ],
+      "summary": "The Starter sends fire requests at least 0.15 s apart, so two presses its reader takes in consecutive 0.1 s polls still arrive far enough apart for the host's relay (one press a tenth of a second).",
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "vehicle_client.lua's GAP (0.15 s); the host relay's FIRE_INTERVAL (0.1 s)."
+      ],
+      "guards": [
+        "test_vehicle_actions.VehicleEventsTest.test_guard_fire_requests_leave_at_least_the_gap_apart"
+      ],
+      "in_game": "Pending on GameServer01: tapping fire on the Grav Cycle fires one shot a tap, none refused."
+    },
+    {
+      "id": "vehicle-guns-setting",
+      "issues": [
+        926
+      ],
+      "summary": "With the lobby's Vehicle guns off (backend #926), no seat sends fire, and the Starter draws no aim guide, fire hint or weapon warning. Without the rule (an older host), guns are on.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "env.vehicle_rules.guns from the match's client rules; community_transport.CLIENT_RULES naming vehicle.guns."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_vehicle_guns_off_sends_no_fire_and_draws_no_guide"
+      ],
+      "in_game": "Pending on GameServer01: a private lobby with Vehicle guns off shows no aim guide and fires nothing."
     }
   ]
 }

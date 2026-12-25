@@ -579,8 +579,17 @@ return function(env)
    pulling=nil
   end
  end
+ -- FIX(vehicle-guns-setting) backend #926: with the lobby's vehicle guns off, no seat fires: no request, no aim
+ -- guide and no fire hint or warning.
+ -- Depends on: env.vehicle_rules.guns from the match's client rules (none: on, as an older host has guns).
+ local function gunsOff() return type(env.vehicle_rules)=='table' and env.vehicle_rules.guns=='off' end
  local function fire(row,passenger,enabled,seated,now)
   if now<lastTick then nextFire,armedFire,pulled=now,false,-math.huge;letGo();return false end
+  if gunsOff() then
+   letGo()
+   armedFire=false
+   return false
+  end
   if not seated then
    letGo()
    if next(fireStates) then fireStates={} end
@@ -811,7 +820,8 @@ return function(env)
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
     local energy=not passenger and view.boost and view.boost()
     if energy then status=status..('    •    Boost %.0f%%'):format(energy*100) end
-    local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
+    local warning=not weapons and not gunsOff() and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts
+                  or refusal or localWarning
     -- FIX(vehicle-fire-feedback) backend #926
     -- Depends on: the local trigger deadline and ready seat. Never mask host refusals.
     if showFire and not holding and not warning and now<nextFire and now>=due then

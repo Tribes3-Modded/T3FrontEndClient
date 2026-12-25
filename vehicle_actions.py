@@ -15,6 +15,11 @@ _BOUND = re.compile(rb'VEHICLE_BOUND\|([1-9][0-9]{0,7})\r?')
 _FIRE_STATE = re.compile(rb'VEHICLE_FIRE_STATE\|(controls|leaving|no_weapon|no_mounts|no_hull|destroyed|'
                          rb'paused|camera|input_error|release|armed|sent)\r?')
 _LIMIT = 1048576  # same bound as CommunityGame and the game adapter
+# FIX(vehicle-fire-spacing) backend #926: fire requests leave at least this far apart. The game asks for a press no
+# sooner than 0.15 s after its last 'fire', but the reader takes one batch of lines every 0.1 s, which can bring two
+# presses 0.1 s together; the host's relay refuses a press less than 0.1 s after the last one it took.
+# Depends on: vehicle_client.lua's GAP (0.15 s); the host relay's FIRE_INTERVAL (0.1 s).
+_FIRE_GAP = .15
 
 
 def valid_id(value):
@@ -106,6 +111,7 @@ class VehicleActions:
         # Depends on: _drain() running after every fire worker (_fire_then_drain).
         self.release = None
         self.releasing = False
+        self.fired = float('-inf')
         self.lock = threading.Lock()
         self.renewal = None
         self.renewal_accepted = None
@@ -175,6 +181,12 @@ class VehicleActions:
                 return self._outcome('unbound')
             if time.monotonic() > deadline:
                 return self._outcome('expired')
+            wait = self.fired + _FIRE_GAP - time.monotonic()
+            if wait > 0:
+                threading.Event().wait(min(wait, _FIRE_GAP))
+                if self.bound != instance or self.ride != ride:
+                    return self._outcome('unbound')
+            self.fired = time.monotonic()
             accepted = self.send('fire', instance)
             self._outcome('accepted' if accepted is True else 'unconfirmed')
         except (ImportError, AttributeError, OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError):
