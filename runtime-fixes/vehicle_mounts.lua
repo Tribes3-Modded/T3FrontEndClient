@@ -7,8 +7,9 @@
 -- Depends on: TA_VEHICLE_PACK naming the same sha256; each mount row folded from that pack's gameplay.skeleton.
 local digest='4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9'
 local mounts={
- -- Root / PilotGun01, PilotGun02. Alternate once per accepted shot.
- grav_cycle={{-14.6235,78.9666,56.4219},{13.3765,78.9666,56.4219}},
+ -- Root / PilotGun01, PilotGun02. Alternate once per accepted shot. sight: the barrels aim at the camera's point
+ -- (TrVehicle.GetWeaponAim), so the screen's centre is the reticle (sight() below).
+ grav_cycle={{-14.6235,78.9666,56.4219},{13.3765,78.9666,56.4219},sight=true},
  scout_flier={{75.5,-.1188,10.0463},{-75,-.1188,10.0463}},
  -- turretAim / PilotGun and turretTopRotate / GunnerGun are separate weapons.
  -- Barrel forward is local -X on these two, +X on the Root pairs.
@@ -93,5 +94,31 @@ return function(env)
   local goal=add(start,axis,range)
   if point(start) and point(goal) then return pos,start,goal,barrel end
  end
- return ray,step
+ -- FIX(vehicle-sight) T3BackEndServer#1205: where a seat's chase camera is and the way it looks, worked out the same
+ -- on the host and in the Starter: the camera sits boomFor's place behind and above the hull, swung around it by the
+ -- driver's look (yaw beside the hull, pitch up or down), and looks the look's way plus its own tilt. sight() returns
+ -- the camera's place and a unit vector along the screen's centre, or nil for a seat whose gun doesn't aim that way.
+ -- A wall that pulls the Starter's camera in moves it toward the hull, not its direction: a few metres beside a point
+ -- the gun's range away.
+ -- Depends on: env.boomFor (vehicle_runtime.lua) and vehicle_view.lua's look() and place() using it this way; the
+ -- camera attached to the hull's root.
+ local function sighted(role,passenger)
+  local profile=mounts[role]
+  return not passenger and type(profile)=='table' and profile.sight==true
+ end
+ local function sight(role,car,look,pitch)
+  local boom=env.boomFor and env.boomFor[role]
+  if not sighted(role) or not boom or not finite(look) or not finite(pitch) then return end
+  local pos,angle=car:K2_GetActorLocation(),car:K2_GetActorRotation()
+  local pitch0,roll=angle.Pitch or 0,angle.Roll or 0 -- an upright hull's root
+  if not point(pos) or not finite(pitch0) or not finite(angle.Yaw) or not finite(roll) then return end
+  local q=shapes.rotator_quat({pitch0,angle.Yaw,roll})
+  local p,l=math.rad(pitch),math.rad(look)
+  local x,z=boom.position.X,boom.position.Z
+  local bx,bz=x*math.cos(p)-z*math.sin(p),x*math.sin(p)+z*math.cos(p)
+  local eye=add(pos,shapes.rotate(q,{bx*math.cos(l),bx*math.sin(l),bz}),1)
+  local ahead=shapes.rotate(q,shapes.rotate(shapes.rotator_quat({boom.pitch+pitch,look,0}),{1,0,0}))
+  if point(eye) then return eye,{X=ahead[1],Y=ahead[2],Z=ahead[3]} end
+ end
+ return ray,step,sight,sighted
 end

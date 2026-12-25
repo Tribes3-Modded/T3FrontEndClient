@@ -104,10 +104,14 @@ return function(env)
  else
   env.controlsFactory,env.driverFactory,env.viewFactory=module('controls'),module('driver'),module('view')
   env.hud=module('hud')
-  local scale=rows.cm_per_unit/1.92
-  local function boom(x,z,pitch) return {position={X=x*scale,Y=0,Z=z*scale},pitch=pitch} end
-  env.boomFor={grav_cycle=boom(-590,240,-14),assault_tank=boom(-1400,620,-16),scout_flier=boom(-1150,345,-12)}
  end
+ -- FIX(vehicle-sight) T3BackEndServer#1205: each seat's chase camera, behind and above the hull and tilted down, is
+ -- one table for the Starter and the host: the Starter places its camera by it, the host aims the Grav Cycle gun at
+ -- that camera's point (vehicle_mounts.lua sight()).
+ -- Depends on: vehicle_view.lua placing and turning the camera only from boomFor and the look; vehicle_mounts.lua.
+ local scale=rows.cm_per_unit/1.92
+ local function boom(x,z,pitch) return {position={X=x*scale,Y=0,Z=z*scale},pitch=pitch} end
+ env.boomFor={grav_cycle=boom(-590,240,-14),assault_tank=boom(-1400,620,-16),scout_flier=boom(-1150,345,-12)}
  env.station=module('station')(env)
  local service=module(env.host and 'host' or 'client')(env)
  local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')

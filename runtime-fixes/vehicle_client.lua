@@ -27,7 +27,7 @@ return function(env)
  local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
- local loaded,ray=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
+ local loaded,ray,_,_,sighted=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
  local weapons=loaded and type(ray)=='function'
  if not weapons then
   ray=nil
@@ -874,7 +874,11 @@ return function(env)
    due=now+(picker and .05 or .10)
   end
   if guide then
-   guide(showFire and row or nil,not not passenger,ray,row and serial[row.id] or 0,now,row and aims[row.id])
+   -- FIX(vehicle-sight) #863, T3BackEndServer#1205: a seat whose gun aims at the screen's centre gets no mark of ours: the
+   -- game's own crosshair there is the one reticle, and the shots go to it (the host aims there).
+   -- Depends on: vehicle_mounts.lua sighted() naming the seats the host's vehicle_weapon.lua aims by sight().
+   local own=row and sighted and sighted(row.role,passenger)
+   guide(showFire and not own and row or nil,not not passenger,ray,row and serial[row.id] or 0,now,row and aims[row.id])
   end
   local driving=ok and row~=nil and not passenger and action~='exit' and not view.destroyed(row)
   sound('tick',now,driving and boost and row,wrecked)

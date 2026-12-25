@@ -37,6 +37,9 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #674 Vehicles: draw TA weapon effects from TA-VEH (muzzle flash, projectile, impact, sounds) (host + client)
 - [ ] #855 Vehicles: gullies drive like slopes
 - [ ] #856 Vehicle rides end by themselves after a few seconds
+- [ ] #860 Vehicles: after the vehicle code restarts, take the ride up again or leave it
+- [ ] #862 Vehicles: try again when a request to leave a vehicle gets no answer
+- [ ] #863 Vehicles: Grav Cycle shots go to the crosshair, one reticle in the seat
 
 ## Progress log
 
@@ -132,3 +135,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-25: #855 (branch pcreasec, not pushed): vehicles slide along steep creases the way they do on steep slopes. The shared contact law (vehicle_motion.lua's rise(), lift(), steepest()) counts the faces met together as one surface weighted by what each took; a gully the hull climbs drives like a slope of its angle, and on faces too steep to climb the drive adds no lift. The Starter passes its hover's own limit and weight in; vehicle_motion.lua and vehicle_hover.lua stay identical to the host's, pins moved together. Unit guards with undo proofs; source tests only, not checked in game.
 - 2026-12-25: #856 (branch pbindc, local commit, not pushed; backend #1199): the Starter confirms a vehicle seat while the player sits in it, whatever the cursor or input flags, keeps the binding over up to 1 s without the seat's row, sends one request per due confirmation (renewals at most every 5 s), and hands the station's move hold back exactly once. Guards with undo proofs, including a ride over 60 s through the real relay and sender; offline tests only, no match run.
 - 2026-12-25: E left a vehicle only when the full drive was off; with it on, the driver's energy step read the exit's missing thrust and broke off the Starter's vehicles, so no exit or confirmation went out until the host's 15 s ran out (#856, binding_timeout on GS01 2026.12.25.001; #749's missing body). Exit now handled first (vehicle-exit-first); an exit that isn't sent logs why (vehicle-exit-said). Branch pexit, local; client tests pass; not yet seen on GS01.
+- 2026-12-25: #863 with T3BackEndServer#1205 (branch p1205c, local): the shared sight() and the camera table moved to both sides; a seat whose gun aims at the screen's centre (the Grav Cycle's driver) gets no mark of ours, so the game's crosshair is the one reticle. A guard checks sight() against this camera for five looks. Source tests only; not seen on GS01.
