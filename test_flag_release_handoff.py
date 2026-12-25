@@ -676,7 +676,8 @@ def largest_backward_step(rows, after):
 
 def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, event=None,
              dt=1 / 60, update_every=None, floor=FLOOR, wall_at=None, bounce_at=None,
-             trace_mode=None, duration=None, fail_at=None, world_gravity=True, api=None, retire=True):
+             trace_mode=None, duration=None, fail_at=None, world_gravity=True, api=None, retire=True,
+             floor_bounce=None):
     """Fly one throw. The server path trails the perfect throw by the delay."""
     norm = sum(a * a for a in aim) ** 0.5
     aim = tuple(a / norm for a in aim)
@@ -685,6 +686,13 @@ def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, eve
     start = tuple(a * 80 for a in aim)
 
     def flight(tau):
+        if floor_bounce is not None:
+            # The flag bounces off the floor once, keeping floor_bounce of its fall speed.
+            first = ballistic(start, vf, 0.0, floor)[2]
+            if tau <= first:
+                return ballistic(start, vf, tau, floor)[:2]
+            p, v, _ = ballistic(start, vf, first, floor)
+            return ballistic(p, (v[0], v[1], -v[2] * floor_bounce), tau - first, floor)[:2]
         if bounce_at is None or tau <= bounce_at:
             return ballistic(start, vf, tau, floor)[:2]
         p, v, _ = ballistic(start, vf, bounce_at, floor)
@@ -1025,6 +1033,17 @@ class FlagThrowLeadTests(unittest.TestCase):
         rows, _, _, planes, _ = simulate(self.lua, self.factory, 30, 0.14, DIRECTIONS['forward'], floor=None,
                                          wall_at=1.0, duration=1.6, trace_mode='error', fail_at=1.3)
         self.assertGreater(min(r['trail'] for r in rows if r['t'] > 1.35), 0.9 * throw_horizontal(30, (1, 0, 0)) * 0.14)
+
+    def test_bounce_with_failing_sweeps_keeps_a_lead(self):
+        # Hits are read on the way down, then sweeps fail and the flag bounces off the
+        # floor: the old arc's cap is spent, so the bounce arc still leads.
+        for mode in ('error', 'unreadable'):
+            with self.subTest(mode=mode):
+                rows = self.fly(30, 0.30, DIRECTIONS['forward'], trace_mode=mode, fail_at=0.45,
+                                floor_bounce=0.6, duration=1.5)[0]
+                up = [r for r in rows if r['t'] > 0.75 and r['server'][2] > FLOOR + 20]
+                self.assertTrue(up)
+                self.assertGreater(min(r['trail'] for r in up), 0.5 * throw_horizontal(30, (1, 0, 0)) * 0.30)
 
     def test_read_cap_is_not_carried_to_the_next_throw(self):
         # Throw 1 reads its floor; throw 2 (same match, same line, no floor) cannot read
