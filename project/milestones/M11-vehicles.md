@@ -34,6 +34,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #813 Vehicles: view and animations after the vehicle is destroyed under its driver (host + client, backend #1107)
 - [ ] #814 Vehicle station and pad: smooth movement while standing on them (host + client)
 - [ ] #820 Minimap: the player's own arrow stays behind while driving a vehicle
+- [ ] #674 Vehicles: draw TA weapon effects from TA-VEH (muzzle flash, projectile, impact, sounds) (host + client)
 
 ## Progress log
 
@@ -124,3 +125,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-24: Grav Cycle trigger on the Starter (backend #926): 'fire' on the press and every 0.5 s while held, 'stop' on the release or when the seat can no longer fire; the release follows the press in flight and is never dropped. Source tests and undo proofs only; not checked in game.
 - 2026-12-24: Vehicle guns off (backend #926): the Starter sends no fire and draws no aim guide; fire requests leave at least 0.15 s apart. Source tests and undo proofs only.
 - 2026-12-24: T3BackEndServer#1037 (uncommitted, worktree from fd7c326): the Grav Cycle with the full drive takes faces as steep as its drive climbs as ground, within its hover wheel's reach; an empty hull and the other vehicles keep .65; a lobby value with no usable result keeps .65 and is said once. Unit guards pass. Not verified in game.
+- 2026-12-24: #674 (backend #926): vehicle shots drawn from the gun as shown. vehicle_shot.lua reads the host's new launch (L) and taken-out (X) records and the end record, matched by vehicle and shot in any order, reach from each record's own flight; the muzzle is the mount data's ray() on the hull as shown with the seat's aim (vehicle_client.lua); the shot eases onto the host path before it lands; engine lights by event kind; heard at the muzzle, gunner seat by vehicle.<role>.gunner.fire (vehicle_audio.lua). Registered vehicle-shot-from-shown-gun with undo proofs. Branch pshotc, uncommitted; source tests only, not checked in game; TA's own effects wait for Map Tool #453.

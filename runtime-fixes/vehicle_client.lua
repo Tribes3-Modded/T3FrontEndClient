@@ -34,6 +34,8 @@ return function(env)
   env.report('VEHICLE_WEAPON_UNAVAILABLE|no_mounts')
  end
  local fx=cosmetic(weapons,'shot')
+ -- vehicle-shot-from-shown-gun: set below, once the aim records exist.
+ local muzzleAt
  local trigger={KeyName=FName('LeftMouseButton')}
  local clock=weapons and StaticFindObject('/Script/Engine.Default__GameplayStatics')
  local serial={}
@@ -348,7 +350,7 @@ return function(env)
  end
  local function shot(controller,text)
   if localViewer(controller) and type(text)=='string' and #text>0 and #text<=88 then
-   local seq=fx('shot',text,lastTick,sound)
+   local seq=fx('shot',text,lastTick,sound,muzzleAt)
    if type(seq)=='table' then serial[seq[1]]=seq[2] end
   end
  end
@@ -474,6 +476,16 @@ return function(env)
  -- FIX(beowulf-seat-aim) #258 (backend #944)
  -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
  local aims={}
+ -- FIX(vehicle-shot-from-shown-gun) #674 (backend #926): where a seat's barrel is on the hull as this player shows it,
+ -- for drawing that seat's shots from it: the mount data's ray(), as the aiming guide uses it, with the seat's aim.
+ -- Depends on: vehicle_mounts ray() returning the barrel's start and its 1-based number for shot numbers 0, 1, ...
+ -- (barrel = shot % barrels + 1), seat 1 being the Beowulf gunner; row.hull.body following the vehicle as shown.
+ muzzleAt=function(row,seat,barrel)
+  if closed or not ray or type(row)~='table' or type(row.hull)~='table' or not valid(row.hull.body)
+     or (seat~=0 and seat~=1) or math.type(barrel)~='integer' or barrel<1 then return end
+  local _,start,_,b=ray(row.role,seat==1,row.hull.body,barrel-1,1,aims[row.id])
+  if start and b==barrel then return {X=start.X,Y=start.Y,Z=start.Z} end
+ end
  local function spawned(controller,text,tag)
   if tag=='t3vehicleposev1' then
    if type(text)=='string' and text:sub(1,4)=='aim|' then

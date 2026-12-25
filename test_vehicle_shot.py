@@ -207,14 +207,16 @@ class ShotVisualTests(unittest.TestCase):
 
     def test_observer_hears_one_resident_shot_and_tracks_flight_then_hit(self):
         self.scene("""
+        -- An end record with no launch record (an older host): a muzzle light and a flight light from its start.
         receipt();receipt()
-        assert(#lamps==1 and #trails==1 and lamps[1].at.X==100)
+        assert(#lamps==2 and #trails==1 and lamps[1].at.X==100 and lamps[2].at.X==100)
         assert(#voices.AUD_WEP_Light_Spinfusor_Fire==1)
         tick({},.045)
-        assert(math.abs(lamps[1].at.X-1100)<.01 and trails[1].at.X==lamps[1].at.X)
-        tick({},.05);assert(lamps[1].at.X==2100 and lamps[1].n>500)
-        tick({},.12);assert(lamps[1].dead and trails[1].off)
-        receipt();assert(#lamps==1)
+        assert(math.abs(lamps[2].at.X-1100)<.01 and trails[1].at.X==lamps[2].at.X)
+        -- Landed: the flight light goes, an impact light shows at the end.
+        tick({},.05);assert(lamps[1].dead and lamps[2].dead and #lamps==3 and lamps[3].at.X==2100 and lamps[3].n>500)
+        tick({},.12);assert(lamps[3].dead and trails[1].off)
+        receipt();assert(#lamps==3)
         """)
 
     def test_mounted_fire_attaches_once_at_world_muzzle_for_resident_and_pack(self):
@@ -241,7 +243,7 @@ class ShotVisualTests(unittest.TestCase):
             end
             receipt()
             assert(not voices['vehicle.scout_flier.fire'])
-            assert(#lamps==1)
+            assert(#lamps==2)
         """, audio='')
 
     def test_unknown_replica_foreign_controller_and_bad_coordinates_do_nothing(self):
@@ -257,10 +259,10 @@ class ShotVisualTests(unittest.TestCase):
     def test_resident_effect_optional_and_rewind_or_shutdown_releases_components(self):
         self.scene("""
         missing=true;receipt()
-        assert(#trails==0 and #lamps==1 and #voices['vehicle.scout_flier.fire']==1)
-        tick({},-.1);assert(lamps[1].dead)
-        receipt();assert(#lamps==2)
-        service.stop();assert(lamps[2].dead and voices['vehicle.scout_flier.fire'][1].stopped)
+        assert(#trails==0 and #lamps==2 and #voices['vehicle.scout_flier.fire']==1)
+        tick({},-.1);assert(lamps[1].dead and lamps[2].dead)
+        receipt();assert(#lamps==4)
+        service.stop();assert(lamps[4].dead and voices['vehicle.scout_flier.fire'][1].stopped)
         """, audio='')
 
     def test_no_light_on_replicating_pad_or_looped_sound(self):
@@ -268,3 +270,182 @@ class ShotVisualTests(unittest.TestCase):
         pad.bReplicates=true;looping=true
         receipt();assert(#lamps==0 and #trails==0 and not next(voices))
         """)
+
+
+# FIX(vehicle-shot-from-shown-gun) #674: vehicle shots start at the gun as this player shows the vehicle.
+GUN = """
+missing=true
+env.shapes.rotate,env.shapes.rotator_quat=maths.rotate,maths.rotator_quat
+env.rows.roles={scout_flier={pack='TA-VEH',source_scale=1},grav_cycle={pack='TA-VEH',source_scale=1},
+ assault_tank={pack='TA-VEH',source_scale=1}}
+local function place(id,role,at)
+ local v=id==6 and craft or crewVehicle(id,role)
+ v.pos=at
+ return v
+end
+place(6,'scout_flier',{X=100,Y=0,Z=0});place(7,'grav_cycle',{X=100,Y=2000,Z=0});place(8,'assault_tank',{X=100,Y=-2000,Z=0})
+tick()
+for id=6,8 do
+ local v,body=visible[id].pawn,visible[id].hull.body
+ function body:K2_GetComponentLocation() return v:K2_GetActorLocation() end
+ function body:K2_GetComponentRotation() return {Pitch=0,Yaw=-90,Roll=0} end
+end
+mray=modules.mounts(env)
+-- The muzzle as this player shows the vehicle: the mount data on the hull here.
+function shown(id,seat,barrel,aim)
+ local row=visible[id]
+ local _,start,_,b=mray(row.role,seat==1,row.hull.body,barrel-1,1,aim)
+ assert(start and b==barrel)
+ return start
+end
+function L(id,n,seat,barrel,s,v,life,age)
+ return table.concat({'L',id,n,seat,barrel,s.X,s.Y,s.Z,v.X,v.Y,v.Z,life,age},'|')
+end
+function E(id,n,s,e) return table.concat({id,n,s.X,s.Y,s.Z,e.X,e.Y,e.Z},'|') end
+function close(a,b,e) return math.abs(a.X-b.X)<(e or .01) and math.abs(a.Y-b.Y)<(e or .01) and math.abs(a.Z-b.Z)<(e or .01) end
+-- Lights by where they were made: an impact light is made at the end, a flight light at the muzzle.
+local make=pad.AddComponentByClass
+function pad:AddComponentByClass(cls,manual,tr,deferred)
+ local l=make(self,cls,manual,tr,deferred);l.born=tr.Translation;return l
+end
+function lampAt(at,e) local n=0;for _,l in ipairs(lamps) do if l.born and close(l.born,at,e) then n=n+1 end end;return n end
+"""
+
+
+class ShotFromGunTests(unittest.TestCase):
+    def scene(self, body, shot=None, client=None, audio=None):
+        lua = LuaRuntime()
+        lua.globals().hash = TA_VEHICLE_PACK[1]
+        lua.globals().modules = lua.table()
+        sources = {'shot': shot, 'client': client, 'audio': audio}
+        for name in MODULES:
+            source = sources.get(name) or (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+            lua.globals().modules[name] = lua.execute(source)
+        lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
+        lua.execute(FIXTURE + SOUND + SETUP + GUN + body + """
+            service.stop()
+            for _,event in ipairs(events) do
+             assert(not event:find('UNAVAILABLE',1,true),event)
+            end
+        """)
+
+    def test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping(self):
+        """Each role and seat at 300 ms ping, the host's start 30 m ahead of the vehicle as shown: the shot starts
+        at the shown muzzle, is on the host's path once eased, lands at the host's end (past 400 m), and is heard
+        at the muzzle with the seat's event."""
+        self.scene("""
+        ps.CompressedPing=75
+        local aim={driver={yaw=45,pitch=0},gunner={yaw=-90,pitch=0}}
+        local cases={{6,0,1,'vehicle.scout_flier.fire'},{6,0,2,'vehicle.scout_flier.fire'},
+                     {7,0,1,'vehicle.grav_cycle.fire'},{7,0,2,'vehicle.grav_cycle.fire'},
+                     {8,0,1,'vehicle.assault_tank.fire'},{8,1,1,'vehicle.assault_tank.gunner.fire'}}
+        for i,c in ipairs(cases) do
+         local id,seat,barrel,event=c[1],c[2],c[3],c[4]
+         -- The Beowulf's turrets turned by the host's aim record (fresh for a second).
+         service.spawned(pc,'aim|8|4500|0|-9000|0','t3vehicleposev1')
+         local m=shown(id,seat,barrel,id==8 and aim or nil)
+         local s={X=math.floor(m.X)+3000,Y=math.floor(m.Y),Z=math.floor(m.Z)}
+         local v={X=17280,Y=0,Z=0}
+         local first=#lamps
+         local t0=now
+         service.shot(pc,L(id,i,seat,barrel,s,v,10000,50))
+         -- The first drawn frame: the muzzle light and the flight light at the shown muzzle.
+         assert(#lamps==first+2,'lights '..#lamps-first)
+         assert(close(lamps[first+1].at,m) and close(lamps[first+2].at,m),'case '..i..' not at the shown muzzle')
+         local heard=voices[event] or {}
+         local voice=heard[#heard]
+         assert(voice and close(voice.at,m),'case '..i..' heard away from the muzzle')
+         -- Eased onto the host's path: its start plus velocity for the shot's age (50 ms) and half the ping.
+         tick({},1.8)
+         local h=s.X+17280*(.05+.15+(now-t0))
+         assert(math.abs(lamps[first+2].at.X-h)<1 and math.abs(lamps[first+2].at.Y-s.Y)<1,'case '..i..' off the path')
+         -- The host ends it 2.5 s out (43 200 cm); it lands there.
+         local e={X=s.X+43200,Y=s.Y,Z=s.Z}
+         tick({},.3);service.shot(pc,E(id,i,s,e));tick({},.2)
+         assert(lampAt(e)==1,'case '..i..' no impact at the end')
+         tick({},.2)
+        end
+        """, audio=None)
+
+    def test_guard_long_flights_and_out_of_order_ends_are_drawn(self):
+        """Ends in any order, a repeated end once, an expired shot and one taken out for room without an impact."""
+        self.scene("""
+        local m=shown(7,0,1)
+        local s={X=math.floor(m.X),Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        local v={X=17280,Y=0,Z=0}
+        for n=1,4 do service.shot(pc,L(7,n,0,(n-1)%2+1,s,v,1000,0)) end
+        local function at(k) return {X=s.X+math.floor(17280*k),Y=s.Y,Z=s.Z} end
+        local e1,e2,e3,e4=at(.3),at(1),at(.5),at(.4)
+        tick({},.35)
+        service.shot(pc,E(7,3,s,e3));service.shot(pc,E(7,1,s,e1));service.shot(pc,E(7,2,s,e2))
+        service.shot(pc,'X|7|4');service.shot(pc,E(7,4,s,e4))
+        for i=1,10 do tick({},.05) end
+        service.shot(pc,E(7,3,s,e3))
+        for i=1,10 do tick({},.05) end
+        assert(lampAt(e3)==1 and lampAt(e1)==1,'impacts of shots 3 and 1')
+        assert(lampAt(e2)==0,'an expired shot has no impact')
+        assert(lampAt(e4)==0,'a shot taken out for room has no impact')
+        -- A Grav Cycle shot ending 600 m out (beyond the instant ray's reach) is drawn.
+        service.shot(pc,L(7,5,0,1,s,{X=17280,Y=0,Z=0},10000,0))
+        local far=at(3.5)
+        tick({},3.3);service.shot(pc,E(7,5,s,far));tick({},.2)
+        assert(lampAt(far)==1,'the long shot landed')
+        """)
+
+    def test_guard_old_and_new_records_together(self):
+        """An end record with no launch (an older host) starts at the shown barrel nearest its start; bad records do
+        nothing."""
+        self.scene("""
+        local m=shown(8,1,1)
+        local s={X=math.floor(m.X)+40,Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        for _,bad in ipairs({'L|8|1|2|1|0|0|0|0|0|0|0|0','L|8|1|0|9|0|0|0|0|0|0|0|0','L|8|1|0|1|0|0|0|0|0|0|60001|0',
+            'L|8|1|0|1|0|0|0|0|0|0|0','X|8','L|08|1|0|1|0|0|0|0|0|0|0|0'}) do service.shot(pc,bad) end
+        assert(#lamps==0)
+        service.shot(pc,E(8,1,s,{X=s.X+2000,Y=s.Y,Z=s.Z}))
+        assert(#lamps==2 and close(lamps[1].at,m),'not from the shown gunner barrel')
+        assert(#voices['vehicle.assault_tank.gunner.fire']==1)
+        """)
+
+    def test_undo_proof_each_guard_fails_without_its_part(self):
+        from lupa.lua54 import LuaError
+        shot = (RUNTIME / 'vehicle_shot.lua').read_text('utf-8')
+        client = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        audio = (RUNTIME / 'vehicle_audio.lua').read_text('utf-8')
+        undo = [
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'shot',
+             '  shot.from=muzzleOf(shot) or s\n', '  shot.from=s\n'),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'shot',
+             '  return add(path(shot,t),shot.gap,w)\n', '  return add(shot.from,shot.v,math.max(0,t-shot.t0))\n'),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'shot',
+             "  sound('shot',shot.row,shot.from,shot.seat)\n", "  sound('shot',shot.row,shot.s,shot.seat)\n"),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'client',
+             'row.hull.body,barrel-1,1,aims[row.id])', 'row.hull.body,barrel-1,1,nil)'),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'audio',
+             "  if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then", '  if false then'),
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '   shot.reach=speed*shot.life+3\n', '   shot.reach=REACH\n'),
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '   if s then s.out=true end\n', ''),
+            # The old rule back: an end record older than the newest one seen for its vehicle is dropped.
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '  local s=shots[key]\n',
+             '  local s=shots[key]\n  newest=newest or {}\n'
+             "  if s and kind=='end' and v[2]<(newest[v[1]] or 0) then return end\n"
+             "  if kind=='end' then newest[v[1]]=math.max(newest[v[1]] or 0,v[2]) end\n"),
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '  local expired=len(sub(e,add(shot.s,shot.v,shot.life)))<=2+shot.life\n', '  local expired=false\n'),
+            ('test_guard_old_and_new_records_together', 'shot',
+             '  one.from=best and best.at or start\n', '  one.from=start\n'),
+        ]
+        sources = {'shot': shot, 'client': client, 'audio': audio}
+        for name, part, old, new in undo:
+            with self.subTest(guard=name, undo=old.strip()):
+                self.assertEqual(sources[part].count(old), 1, old)
+                changed = {part: sources[part].replace(old, new)}
+                original = self.scene
+                self.scene = lambda body, **kw: original(body, **changed)
+                try:
+                    with self.assertRaises(LuaError):
+                        getattr(self, name)()
+                finally:
+                    self.scene = original
