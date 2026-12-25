@@ -1583,6 +1583,8 @@ return function(env)
  assert(valid(statics) and valid(sys) and valid(projectileClass) and valid(characterClass) and valid(primitiveClass),
   'projectile_visual_native_classes_required')
  local NO_COLOUR={R=0,G=0,B=0,A=0}
+ -- Other players' shots: up to 8 m from the real path at launch, shrinking to 0 by 0.25 s.
+ local OTHER_GAP,OTHER_BLEND=800,.25
  -- The socket the weapons' own muzzle effects attach to (Heavy Bolt and Shock Lance effect actions).
  local MUZZLE=FName('MuzzleSocket')
  local gunReadable=pcall(signature,'/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
@@ -1610,7 +1612,11 @@ return function(env)
  -- Depends on: the begin-play hook for every projectile, the predicted own shot (the replicated own copy
  -- stays hidden), the shooter as Instigator, the third-person gun's MuzzleSocket for others' shots (else
  -- their eye), and native code leaving the moved parts' relative offsets alone.
+ -- Parts are looked up at the shot's start and on its first two frames (the trail can be added a frame
+ -- late), then kept for the rest of the blend.
  local function parts(row)
+  if row.lookups>=3 then return end
+  row.lookups=row.lookups+1
   local list=row.p:K2_GetComponentsByClass(primitiveClass)
   if type(list)~='table' or #list>32 then return end
   for _,item in ipairs(list) do
@@ -1660,7 +1666,8 @@ return function(env)
   end)
   return ok and ms/1000 or .25
  end
- -- The blend time grows with the gap it closes, so no speed or ping makes the ease a jump.
+ -- The shooter's own blend time grows with the gap it closes, so no speed or ping makes the ease a jump;
+ -- other players' shots are held to OTHER_BLEND (below).
  -- It always ends before the first surface on the path, so the shot is on its real path where it lands.
  local function plan(row,t)
   local v=vec(row.p:GetVelocity())
@@ -1694,11 +1701,16 @@ return function(env)
     if arrive*.8<wanted then wanted=math.max(t,arrive*.8);capped=true end
    end
   end
+  -- Another player's shot is a target's warning: it is shown at most OTHER_GAP from its real path at launch
+  -- (plus the shooter's own motion since the shot that it did not take over), about half that at the
+  -- midpoint, and exactly on its real path by OTHER_BLEND. The shooter's own shots keep the full blend.
+  local othersCapped=false
+  if row.who=='other' and wanted>OTHER_BLEND then wanted=OTHER_BLEND;othersCapped=true end
   row.T=wanted
   if shown<16 then
    shown=shown+1;row.logged=true
-   report(string.format('PROJECTILE_LAUNCH_VISUAL|who=%s|from=%s|class=%s|missingCms=%d|gapCm=%d|blendMs=%d|hitCapped=%s|parts=%d',
-    row.who,row.from,row.class,math.floor(missing+.5),math.floor(len(row.gap)+.5),math.floor(wanted*1000+.5),tostring(capped),#row.parts))
+   report(string.format('PROJECTILE_LAUNCH_VISUAL|who=%s|from=%s|class=%s|missingCms=%d|gapCm=%d|blendMs=%d|hitCapped=%s|othersCapped=%s|parts=%d',
+    row.who,row.from,row.class,math.floor(missing+.5),math.floor(len(row.gap)+.5),math.floor(wanted*1000+.5),tostring(capped),tostring(othersCapped),#row.parts))
   end
  end
  local function step(id,row)
@@ -1767,11 +1779,20 @@ return function(env)
    -- A shot that comes into view mid-flight, far from its shooter, is left where it is.
    local limit=(len(vec(p:GetVelocity()))+len(vs))*(ping_seconds()+.25)+500
    if len(gap)>limit then return end
+   -- A larger slide inside OTHER_BLEND would look worse than none, so such a shot stays native.
+   if len(gap)>OTHER_GAP then
+    if skipped<8 then
+     skipped=skipped+1
+     report(string.format('PROJECTILE_LAUNCH_VISUAL_SKIPPED|reason=gap_over_limit|gapCm=%d|limitCm=%d',
+      math.floor(len(gap)+.5),OTHER_GAP))
+    end
+    return
+   end
   end
   local s0=vec(pawn:K2_GetActorLocation())
   local class=p:GetClass():GetFullName():match('([%w_]+)$') or 'unknown'
   local row={p=p,root=root,pawn=pawn,who=own and 'own' or 'other',from=from,class=class,t0=now(),s0=s0,sLast=s0,vs=vs,aim=aim,
-   gap=gap,drift={X=0,Y=0,Z=0},inherited={X=0,Y=0,Z=0},parts={},seen={},native=0}
+   gap=gap,drift={X=0,Y=0,Z=0},inherited={X=0,Y=0,Z=0},parts={},seen={},native=0,lookups=0}
   local id=p:GetAddress()
   if blends[id] then finish(id,'reused') end
   blends[id]=row;count=count+1

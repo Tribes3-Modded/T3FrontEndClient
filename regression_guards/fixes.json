@@ -4852,7 +4852,7 @@
         740,
         1174
       ],
-      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them (another player's shot at their third-person gun's muzzle, else their eye), with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent.",
+      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them (another player's shot at their third-person gun's muzzle, else their eye), with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent. Other players' shots are shown up to 8 m from the real path at launch (plus the shooter's own uninherited motion since the shot), about half that at the midpoint and 0 by 0.25 s; a larger gap stays native. Parts are looked up at most three times per shot.",
       "code": [
         "runtime-fixes/projectile_launch_visual.lua",
         "lua/client.lua"
@@ -4871,7 +4871,11 @@
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_client_embeds_the_module_and_installs_it_once_per_world",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_starts_at_their_gun_muzzle",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_falls_back_to_the_eye",
-        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_catches_a_module_that_starts_others_at_the_eye"
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_catches_a_module_that_starts_others_at_the_eye",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_others_shots_stay_near_their_real_path_and_join_it_by_a_quarter_second",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_others_blend_is_capped_but_own_is_not",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_33_m_gap_is_left_native",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times"
       ],
       "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     }

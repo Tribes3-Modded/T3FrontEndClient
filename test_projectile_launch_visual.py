@@ -6,6 +6,7 @@ import unittest
 from lupa.lua54 import LuaRuntime
 
 ROOT = Path(__file__).resolve().parent
+LIMITS = {}
 MODULE = ROOT / 'runtime-fixes/projectile_launch_visual.lua'
 CLIENT = ROOT / 'lua/client.lua'
 
@@ -92,7 +93,8 @@ function S.shot(s, start, velocity, opts)
   p.HasAuthority=function() return opts.authority end
   p.GetVelocity=function(self) return self.v end
   p.GetClass=function() return object({GetFullName=function() return 'BlueprintGeneratedClass /Game/X.BP_Projectile_Test_C' end}) end
-  p.K2_GetComponentsByClass=function(self,c) assert(c==class('/Script/Engine.PrimitiveComponent')); return self.list end
+  p.lookups=0
+  p.K2_GetComponentsByClass=function(self,c) assert(c==class('/Script/Engine.PrimitiveComponent')); self.lookups=self.lookups+1; return self.list end
   p.K2_SetActorLocation=function() error('actor moved') end
   s.service.begin_play({get=function() return p end})
   return p
@@ -123,6 +125,7 @@ DIRECTIONS = {
 SPEEDS = (0, 1500, 3000, 5000)       # cm/s: 0, 15, 30 and 50 m/s
 PINGS = (0.05, 0.14, 0.30)           # seconds
 LAUNCH = 13500                       # Light Spinfusor launch speed (Dec 15 measurement)
+OTHER_GAP, OTHER_BLEND = 800, 0.25  # other players' shots: native over 8 m, on the real path by 0.25 s
 MUZZLE = (40, -25, 45)               # a third-person muzzle ahead, right of and below the eye (60 cm up)
 
 
@@ -201,6 +204,7 @@ def run_shot(module_text=None, *, own, direction, speed, ping, forward_pct=1.0, 
                         'trail': dict(S.trail(p)), 'mesh_rel': dict(p.mesh.RelativeLocation),
                         'trail_rel': dict(p.trail.RelativeLocation), 'sphere_writes': p.sphere.writes,
                         'deep_writes': p.deep.writes})
+    run_shot.last = p
     return samples, list(S.reports().values()), traces
 
 
@@ -268,11 +272,27 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
             for speed in SPEEDS:
                 for ping in PINGS:
                     with self.subTest(direction=direction, speed=speed, ping=ping):
-                        samples, _, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping)
-                        # The first frame shows the shot at the shooter as seen here.
-                        self.assertLess(dist(samples[0]['visual'], samples[0]['gun']), 1.0)
-                        self.check_launch(samples, speed, own=False,
-                                          gap0=dist(samples[0]['visual'], samples[0]['real']))
+                        samples, reports, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping)
+                        self.check_other(samples, reports, speed)
+
+    def check_other(self, samples, reports, speed):
+        """Another player's shot: blended within the limits, or left native. True when blended."""
+        gap0 = dist(samples[0]['gun'], samples[0]['real'])
+        if gap0 > OTHER_GAP:
+            for row in samples:
+                self.assertLess(dist(row['visual'], row['real']), 0.01, 'a shot over the limit must stay native')
+            self.assertTrue(any('SKIPPED|reason=gap_over_limit' in line for line in reports))
+            return False
+        # The first frame shows the shot at the shooter as seen here.
+        self.assertLess(dist(samples[0]['visual'], samples[0]['gun']), 1.0)
+        self.check_launch(samples, speed, own=False, gap0=gap0)
+        for row in samples:
+            if row['t'] >= OTHER_BLEND - 1e-9:
+                self.assertLess(dist(row['visual'], row['real']), 0.01, 'on the real path by 0.25 s')
+        blend = [int(re.search(r'blendMs=(\d+)', l).group(1)) for l in reports if '|who=other|' in l and 'blendMs' in l]
+        self.assertTrue(blend and max(blend) <= 250)
+        self.assertLessEqual(run_shot.last.lookups, 3)
+        return True
 
     def check_launch(self, samples, speed, *, own, gap0=0.0):
         missing = speed  # 0% lateral; forward is inherited only when moving forward
@@ -302,7 +322,7 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
         for direction in ('left', 'right', 'back', 'up'):
             for own in (True, False):
                 with self.subTest(direction=direction, own=own):
-                    samples, reports, traces = run_shot(own=own, direction=direction, speed=5000, ping=0.3,
+                    samples, reports, traces = run_shot(own=own, direction=direction, speed=5000, ping=0.05,
                                                         wall=1000)
                     self.assertTrue(traces)
                     arrive = 1000 / LAUNCH
@@ -375,10 +395,8 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
                     with self.subTest(direction=direction, speed=speed, ping=ping):
                         samples, reports, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping,
                                                        muzzle=MUZZLE)
-                        self.assertLess(dist(samples[0]['visual'], MUZZLE), 1.0)
-                        self.check_launch(samples, speed, own=False,
-                                          gap0=dist(samples[0]['visual'], samples[0]['real']))
-                        self.assertTrue(any('|who=other|from=muzzle|' in line for line in reports))
+                        if self.check_other(samples, reports, speed):
+                            self.assertTrue(any('|who=other|from=muzzle|' in line for line in reports))
 
     def test_other_players_shot_falls_back_to_the_eye(self):
         for why, gun in (('no socket', {'noSocket': True}), ('pose not on the shooter', {'unposed': True}),
@@ -390,6 +408,67 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
                 self.assertTrue(any('|who=other|from=eye|' in line for line in reports), why)
         samples, reports, _ = run_shot(own=False, direction='left', speed=3000, ping=0.14)
         self.assertTrue(any('|who=other|from=eye|' in line for line in reports), 'no third-person gun')
+
+    def test_others_shots_stay_near_their_real_path_and_join_it_by_a_quarter_second(self):
+        # The largest distance a target sees between another player's shot and its real path.
+        for speed in (1500, 3000, 5000):
+            for ping in PINGS:
+                worst, native = 0.0, 0
+                for direction in DIRECTIONS:
+                    samples, reports, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping,
+                                                   muzzle=MUZZLE)
+                    if not self.check_other(samples, reports, speed):
+                        native += 1
+                    worst = max(worst, max(dist(r['visual'], r['real']) for r in samples))
+                self.assertLessEqual(worst, OTHER_GAP + speed * OTHER_BLEND)
+                LIMITS[(speed, ping)] = (round(worst), native)
+
+    def test_guard_others_blend_is_capped_but_own_is_not(self):
+        # CAUGHT: without the cap another player's shot blends for its full time.
+        uncapped = MODULE.read_text(encoding='utf-8').replace(
+            "if row.who=='other' and wanted>OTHER_BLEND then", 'if false then')
+        self.assertNotEqual(uncapped, MODULE.read_text(encoding='utf-8'))
+        samples, reports, _ = run_shot(uncapped, own=False, direction='left', speed=5000, ping=0.05, muzzle=MUZZLE)
+        with self.assertRaises(AssertionError):
+            self.check_other(samples, reports, 5000)
+        # The shooter's own shot keeps its full blend.
+        samples, reports, _ = run_shot(own=True, direction='left', speed=7000, ping=0.05)
+        line = next(l for l in reports if '|who=own|' in l and 'blendMs' in l)
+        self.assertIn('othersCapped=false', line)
+        self.assertGreater(int(re.search(r'blendMs=(\d+)', line).group(1)), 250)
+
+    def test_guard_a_33_m_gap_is_left_native(self):
+        # A 60 m/s shot from a 20 m/s shooter at 100 ms can arrive about 33 m from the shooter shown here.
+        lua, S = lua_world()
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *a: False
+        s = S.new(lua.table_from({'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 2000, 0),
+                                  'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.3}))
+        p = S.shot(s, vec(lua, 3300, 0, 60), vec(lua, 6000, 0, 0), lua.table_from({'authority': False, 'launch': 6000}))
+        for _ in range(20):
+            S.frame(s, p, 1 / 60, 0)
+        self.assertEqual(p.mesh.writes + p.trail.writes, 0)
+        self.assertTrue(any('SKIPPED|reason=gap_over_limit|gapCm=3300|limitCm=800' in l for l in S.reports().values()))
+        # CAUGHT: without the limit the same shot is moved.
+        loose = MODULE.read_text(encoding='utf-8').replace('if len(gap)>OTHER_GAP then', 'if false then')
+        lua, S = lua_world(loose)
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *a: False
+        s = S.new(lua.table_from({'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 2000, 0),
+                                  'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.3}))
+        p = S.shot(s, vec(lua, 3300, 0, 60), vec(lua, 6000, 0, 0), lua.table_from({'authority': False, 'launch': 6000}))
+        self.assertGreater(p.mesh.writes, 0)
+
+    def test_guard_parts_are_looked_up_at_most_three_times(self):
+        for own in (True, False):
+            with self.subTest(own=own):
+                samples, _, _ = run_shot(own=own, direction='left', speed=3000, ping=0.05, frames=40)
+                self.assertLessEqual(run_shot.last.lookups, 3)
+                # The trail, added a frame late, is still found and kept on the visual.
+                self.assertLess(dist(samples[3]['trail'], samples[3]['visual']), 0.01)
+        # CAUGHT: looking up on every frame.
+        every = MODULE.read_text(encoding='utf-8').replace('  if row.lookups>=3 then return end\n', '')
+        self.assertNotEqual(every, MODULE.read_text(encoding='utf-8'))
+        run_shot(every, own=True, direction='left', speed=3000, ping=0.05, frames=40)
+        self.assertGreater(run_shot.last.lookups, 3)
 
     def test_guard_catches_a_module_that_starts_others_at_the_eye(self):
         # CAUGHT: the eye-only start (ce76f4d) puts another player's shot about half a metre off their gun.
