@@ -1,4 +1,9 @@
-"""Leave a retail match and join again in one game process: only the current match's callbacks run (#833)."""
+"""Leave a retail match and join again in one game process: only the current match's callbacks run (#833, #848).
+
+Each join loads a fresh match runtime through the real retail home bridge (phoenix_retail_menu.lua). The second
+match must still get its own frame chains, begin-play handlers and hooks: the flag marker placement hook, the flag
+release handoff and lead frames, and the shot launch picture.
+"""
 from pathlib import Path
 import re
 import tempfile
@@ -6,30 +11,24 @@ import unittest
 
 from lupa.lua54 import LuaRuntime
 
+import test_flag_marker_projection as marker_test
+import test_flag_release_handoff as handoff_test
+import test_projectile_launch_visual as shot_test
 
-LUA = Path(__file__).parent / 'lua'
-MENU = (LUA / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')
-CLIENT = (LUA / 'client.lua').read_text(encoding='utf-8')
 
-# A match runtime written like client.lua: a begin-play hook added once per runtime, a frame chain that
-# runs until the world it holds is gone, and a timer. Each records which match it belongs to.
-MATCH = r'''
-local id = MATCH_ID
-local world = {id=id}
-RegisterBeginPlayPostHook(function(actor) seen[#seen+1] = id .. ':' .. actor.id .. ':' .. world.id end)
-local function frame()
-    frames[id] = (frames[id] or 0) + 1
-    ExecuteInGameThreadAfterFrames(1, frame)
-end
-ExecuteInGameThreadAfterFrames(1, frame)
-ExecuteInGameThreadWithDelay(1000, function() ticks[id] = (ticks[id] or 0) + 1 end)
-'''
+ROOT = Path(__file__).parent
+MENU = (ROOT / 'lua/phoenix_retail_menu.lua').read_text(encoding='utf-8')
+CLIENT = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+HANDOFF = (ROOT / 'runtime-fixes/flag_release_handoff.lua').read_text(encoding='utf-8')
+SHOT = (ROOT / 'runtime-fixes/projectile_launch_visual.lua').read_text(encoding='utf-8')
 
+# The native UE4SS calls the bridge wraps. Hooks are kept by path; frames run when run_frames is called.
 FAKES = r'''
-seen, frames, ticks = {}, {}, {}
-nativeBeginPlay, queued, timers = {}, {}, {}
-function RegisterHook() return 1, 2 end
-function UnregisterHook() end
+seen, frames, ticks, reports, results = {}, {}, {}, {}, {}
+nativeBeginPlay, nativeHooks, queued, timers, unregistered = {}, {}, {}, {}, 0
+SYS = {LineTraceSingleForObjects=function() return false end}
+function RegisterHook(path, pre, post) nativeHooks[path] = {pre=pre, post=post}; return 1, 2 end
+function UnregisterHook(path) nativeHooks[path] = nil; unregistered = unregistered + 1 end
 function RegisterKeyBind() end
 function ExecuteInGameThread(fn) fn() end
 function ExecuteInGameThreadWithDelay(_, fn) timers[#timers+1] = fn end
@@ -48,13 +47,123 @@ end
 function begin_play(actor) for _, fn in ipairs(nativeBeginPlay) do fn(actor) end end
 '''
 
+# A match runtime written like client.lua: a begin-play hook added once per runtime, a frame chain that runs
+# until the world it holds is gone, and a timer. Each records which match it belongs to.
+SIMPLE = r'''
+local id = MATCH_ID
+local world = {id=id}
+RegisterBeginPlayPostHook(function(actor)
+    if actor.id == 'boom' then error('handler failed') end
+    seen[#seen+1] = id .. ':' .. actor.id .. ':' .. world.id
+end)
+RegisterBeginPlayPostHook(function(actor) if actor.id == 'boom' then seen[#seen+1] = id .. ':after-boom' end end)
+local function frame()
+    frames[id] = (frames[id] or 0) + 1
+    ExecuteInGameThreadAfterFrames(1, frame)
+end
+ExecuteInGameThreadAfterFrames(1, frame)
+ExecuteInGameThreadWithDelay(1000, function() ticks[id] = (ticks[id] or 0) + 1 end)
+'''
+
+
+def marker_runtime():
+    """client.lua's flag marker service with the test fixture, registering through the runtime's RegisterHook."""
+    source = CLIENT
+    start = source.index('local function flag_marker_placement(env)')
+    adapter = source[start:source.index('local shockLanceVisualFailed', start)]
+    helper = source.index('local function flag_hud_holder(flag,info,previousAttachment)')
+    adapter = source[helper:source.index('\nlocal ', helper + 10)] + '\n' + adapter
+    adapter = adapter.replace('local markerScale=1.0', 'local markerScale=0.5', 1)
+    setup = r'''
+f.reports={}
+local observe=flag_marker_policy({enabled=true,scope=function()end,valid=valid,signature=function() end,
+    flag_holder=flag_hud_holder,report=function(line) f.reports[#f.reports+1]=line end})
+local function tick(now) f.now=now; observe(pc,ps,gs) end
+'''
+    case = r'''
+f.overlay();tick(1)
+local flag,target=home({X=4200,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+results[MATCH_ID..':marker']=function()
+    native_write(widget,target)
+    local native=nativeHooks[root..'UpdatePosition_Vector']
+    if not native then return 'no hook' end
+    native.post({get=function() return widget end},{},{get=function() return target end})
+    return drawn(widget)==0.5 and position(widget).Y<ui(target).Y and 'placed' or 'not placed'
+end
+'''
+    return 'do\n' + marker_test.FIXTURE + adapter + setup + marker_test.PLACEMENT + case + '\nend\n'
+
+
+def handoff_runtime():
+    """The shared flag release handoff, with the throw fixture's frames and hooks going through the runtime."""
+    fixture = handoff_test.THROW_FIXTURE
+    swaps = [
+        ('    ExecuteInGameThreadAfterFrames = function(n, fn) assert(n == 1 and not frame); frame = fn end\n',
+         '    ExecuteInGameThreadAfterFrames = function(n, fn) assert(n == 1 and not frame); frame = true;'
+         ' return GATED_FRAMES(n, fn) end\n'),
+        ('        if path:find(\'AttachmentReplication\', 1, true) then attachment = before else movementUpdate = after end\n',
+         '        GATED_HOOK(path, before, after)\n'
+         '        if path:find(\'AttachmentReplication\', 1, true) then attachment = nativeHooks[path].pre\n'
+         '        else movementUpdate = nativeHooks[path].post end\n'),
+        ('        callback()\n', '        run_frames(1)\n'),
+    ]
+    for old, new in swaps:
+        assert fixture.count(old) == 1, old
+        fixture = fixture.replace(old, new)
+    return ('GATED_FRAMES, GATED_HOOK = ExecuteInGameThreadAfterFrames, RegisterHook\n'
+            f'local handoff = load({HANDOFF!r}, "handoff", "t", _ENV)()\n'
+            f'local run_case = load({fixture!r}, "throw", "t", _ENV)(handoff)\n'
+            'ExecuteInGameThreadAfterFrames, RegisterHook = GATED_FRAMES, GATED_HOOK\n'
+            'results[MATCH_ID..":throw"] = function(case)\n'
+            '    local result = run_case(case)\n'
+            '    ExecuteInGameThreadAfterFrames, RegisterHook = GATED_FRAMES, GATED_HOOK\n'
+            '    return result\n'
+            'end\n')
+
+
+def shot_runtime():
+    """client.lua's shot launch installer and the shared module, fed by the runtime's begin-play hook and frames."""
+    fixture = shot_test.FIXTURE
+    swaps = [
+        ("function ExecuteInGameThreadAfterFrames(n, fn) assert(n==1 and not queued, 'one pump per frame'); queued=fn end\n",
+         ''),
+        ('  s.service.begin_play({get=function() return p end})\n', '  begin_play({get=function() return p end})\n'),
+    ]
+    for old, new in swaps:
+        assert fixture.count(old) == 1, old
+        fixture = fixture.replace(old, new)
+    start = CLIENT.index('local projectileLaunchService,projectileLaunchWorld')
+    installer = CLIENT[start:CLIENT.index('\nend\n', start) + len('\nend\n')]
+    return (f'local S = load({fixture!r}, "shot", "t", _ENV)(load({SHOT!r}, "module", "t", _ENV)())\n'
+            'local function valid(o) return o ~= nil end\n'
+            'local function noop() end\n'
+            'local signature, scope, report = noop, noop, noop\n'
+            'local s\n'
+            'local projectileLaunchVisualFactory = function(env)\n'
+            '    s = S.new(SHOT_OPTIONS)\n'
+            '    return s.service\n'
+            'end\n'
+            + installer +
+            'local launchWorld = {GetAddress=function(self) return self end}\n'
+            'ensure_projectile_launch_visual({GetWorld=function() return launchWorld end}, "pc")\n'
+            'results[MATCH_ID..":shot"] = function(start, velocity)\n'
+            '    local before = #queued\n'
+            '    local p = S.shot(s, start, velocity, {authority=false, launch=13500})\n'
+            '    local shown = S.visual(p)\n'
+            '    local gap = S.len(S.sub(shown, p.RootComponent.loc))\n'
+            '    local pumped = #queued - before\n'
+            '    run_frames(1)\n'
+            '    return gap, pumped, p.mesh.writes\n'
+            'end\n')
+
 
 def bridge(exchange):
     keys = MENU[MENU.index('local keyHandlers = {}'):MENU.index('\n\n', MENU.index('local keyHandlers = {}'))]
     runtime = MENU[MENU.index('local function install_match_runtime'):MENU.index('local function check_retail_match')]
     return (f'local EXCHANGE = {exchange!r}\n'
             'local retailMatch, networkWorld, departure\n'
-            'local function report(_) end\n'
+            'local function report(line) reports[#reports+1] = line end\n'
             'local function write_match_state(_, _) end\n'
             + keys + '\n' + runtime + r'''
 function join(id)
@@ -67,42 +176,105 @@ function leave() finish_retail_match("RETURNED") end
 
 
 class RetailMatchCallbackTests(unittest.TestCase):
-    def run_two_joins(self):
-        with tempfile.TemporaryDirectory() as folder:
-            exchange = Path(folder).as_posix()
-            first, second = 'a' * 32, 'b' * 32
-            for match in (first, second):
-                (Path(folder) / f'match-{match}.lua').write_text(
-                    MATCH.replace('MATCH_ID', repr(match)), encoding='utf-8')
-            lua = LuaRuntime()
-            lua.execute(FAKES)
-            lua.execute(bridge(exchange))
-            lua.execute(f'''
-                join("{first}"); run_frames(3); begin_play({{id="one"}}); run_timers()
-                leave(); run_frames(3); begin_play({{id="menu"}}); run_timers()
-                join("{second}"); run_frames(3); begin_play({{id="two"}}); run_timers()
-            ''')
-            g = lua.globals()
-            seen = [g.seen[i] for i in range(1, len(g.seen) + 1)]
-            return first, second, seen, dict(g.frames), dict(g.ticks), len(g.nativeBeginPlay)
+    FIRST, SECOND = 'a' * 32, 'b' * 32
+
+    def lua_with_matches(self, script):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for match in (self.FIRST, self.SECOND):
+            (Path(folder.name) / f'match-{match}.lua').write_text(
+                f'local MATCH_ID = {match!r}\n' + script, encoding='utf-8')
+        lua = LuaRuntime()
+        lua.execute(FAKES)
+        lua.execute(bridge(Path(folder.name).as_posix()))
+        return lua
 
     def test_second_join_runs_only_the_current_match_callbacks(self):
-        first, second, seen, frames, ticks, native = self.run_two_joins()
+        first, second = self.FIRST, self.SECOND
+        lua = self.lua_with_matches(SIMPLE)
+        lua.execute(f'''
+            join("{first}"); run_frames(3); begin_play({{id="one"}}); run_timers()
+            leave(); run_frames(3); begin_play({{id="menu"}}); run_timers()
+            join("{second}"); run_frames(3); begin_play({{id="two"}}); run_timers()
+        ''')
+        g = lua.globals()
+        seen = [g.seen[i] for i in range(1, len(g.seen) + 1)]
         # The finished match's begin-play handler never sees the menu's or the next match's actors.
         self.assertEqual(seen, [f'{first}:one:{first}', f'{second}:two:{second}'])
         # Its frame chain stops when the match ends instead of running on into the next match.
-        self.assertEqual(frames[first], 3)
-        self.assertEqual(frames[second], 3)
-        self.assertEqual(ticks, {first: 1, second: 1})
+        self.assertEqual(dict(g.frames), {first: 3, second: 3})
+        self.assertEqual(dict(g.ticks), {first: 1, second: 1})
         # The begin-play hook can't be removed: the game process gets exactly one.
-        self.assertEqual(native, 1)
+        self.assertEqual(len(g.nativeBeginPlay), 1)
+
+    def test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once(self):
+        lua = self.lua_with_matches(SIMPLE)
+        lua.execute(f'join("{self.SECOND}"); begin_play({{id="boom"}}); begin_play({{id="boom"}})')
+        g = lua.globals()
+        seen = [g.seen[i] for i in range(1, len(g.seen) + 1)]
+        self.assertEqual(seen, [f'{self.SECOND}:after-boom'] * 2)
+        reports = [g.reports[i] for i in range(1, len(g.reports) + 1)]
+        errors = [line for line in reports if line.startswith('RETAIL_MATCH_BEGIN_PLAY_ERROR|detail=')]
+        self.assertEqual(len(errors), 1, reports)
+        self.assertLessEqual(len(errors[0]), len('RETAIL_MATCH_BEGIN_PLAY_ERROR|detail=') + 200)
+
+    def test_flag_marker_hook_is_registered_again_and_places_in_the_second_match(self):
+        first, second = self.FIRST, self.SECOND
+        lua = self.lua_with_matches(marker_runtime())
+        lua.execute(f'join("{first}")')
+        g = lua.globals()
+        self.assertEqual(g.results[f'{first}:marker'](), 'placed')
+        lua.execute('leave()')
+        self.assertGreaterEqual(g.unregistered, 1)
+        lua.execute(f'join("{second}")')
+        # #848: a process-wide "hooked" flag left the second match without the hook it needs.
+        self.assertEqual(g.results[f'{second}:marker'](), 'placed')
+
+    def test_second_match_runs_the_flag_handoff_and_lead_frames(self):
+        first, second = self.FIRST, self.SECOND
+        lua = self.lua_with_matches(handoff_runtime())
+        case = lua.table_from({'speed': 1000, 'to': lua.table_from({'X': -20, 'Y': 0, 'Z': 0}),
+                               'aim': lua.table_from({'X': 1, 'Y': 0, 'Z': 0}), 'age': 0.02, 'pingMs': 100})
+        g = lua.globals()
+        lua.execute(f'join("{first}")')
+        one = g.results[f'{first}:throw'](case)
+        self.assertGreater(one.frames, 0)
+        lua.execute(f'leave(); join("{second}")')
+        two = g.results[f'{second}:throw'](case)
+        self.assertGreater(two.frames, 0, 'the second match ran no handoff frames')
+        self.assertEqual((two.frames, two.writes), (one.frames, one.writes))
+        self.assertLess(two.endGap, 0.01)
+        # The first match's runtime runs nothing once it has ended.
+        stale = g.results[f'{first}:throw'](case)
+        self.assertEqual((stale.frames, stale.writes), (0, 0))
+
+    def test_second_match_blends_a_shot_from_its_begin_play_hook(self):
+        first, second = self.FIRST, self.SECOND
+        options = ('local SHOT_OPTIONS = {own=false, shooter={X=0,Y=0,Z=0}, shooterVel={X=1500,Y=0,Z=0},'
+                   ' aimRot={Pitch=0,Yaw=0,Roll=0}, ping=0.05}\n')
+        lua = self.lua_with_matches(options + shot_runtime())
+        g = lua.globals()
+        start = lua.table_from({'X': 13500 / 30 + 1500 * 0.025, 'Y': 0, 'Z': 60})
+        velocity = lua.table_from({'X': 13500 + 1500, 'Y': 0, 'Z': 0})
+        lua.execute(f'join("{first}")')
+        gap1, pumped1, _ = g.results[f'{first}:shot'](start, velocity)
+        self.assertGreater(gap1, 1)
+        self.assertEqual(pumped1, 1)
+        lua.execute(f'leave(); join("{second}")')
+        gap2, pumped2, writes2 = g.results[f'{second}:shot'](start, velocity)
+        # The shot is drawn at the shooter at once and the pump keeps blending it in the second match.
+        self.assertAlmostEqual(gap2, gap1, places=3)
+        self.assertEqual(pumped2, 1, 'no blend frame queued in the second match')
+        self.assertGreater(writes2, 1)
+        self.assertEqual(len(g.nativeBeginPlay), 1)
 
     def test_client_runtime_reaches_the_gated_names(self):
-        # client.lua runs in the match env; a _G. prefix or rawget would bypass the gate.
+        # client.lua runs in the match env; a _G. prefix, rawget or package.loaded would bypass the gate.
         self.assertIn('RegisterBeginPlayPostHook(function(context)', CLIENT)
         self.assertIn('ExecuteInGameThreadAfterFrames', CLIENT)
-        self.assertIsNone(re.search(r'_G\s*[.\[]|rawget\s*\(\s*_G|_ENV', CLIENT))
+        self.assertIsNone(re.search(r'_G\s*[.\[]|rawget\s*\(\s*_G|_ENV|package\.loaded', CLIENT))
         self.assertIn('FIX(retail-match-frame-callbacks)', MENU)
+        self.assertIn('FIX(flag-marker-hook-per-match)', CLIENT)
 
 
 if __name__ == '__main__':

@@ -969,7 +969,12 @@ local function install_match_runtime(match)
                 local current = retailMatch
                 for _, handler in ipairs(current and current.beginPlay or {}) do
                     if retailMatch ~= current then return end
-                    handler(...)
+                    -- One failing handler must not skip the others in the hook every later match shares.
+                    local ok, why = pcall(handler, ...)
+                    if not ok and not current.beginPlayFailed then
+                        current.beginPlayFailed = true
+                        report("RETAIL_MATCH_BEGIN_PLAY_ERROR|detail=" .. tostring(why):gsub("[\r\n|]", " "):sub(1, 200))
+                    end
                 end
             end)
         end

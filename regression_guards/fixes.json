@@ -5035,7 +5035,7 @@
       "issues": [
         833
       ],
-      "summary": "In the retail home, a match's per-frame callbacks and begin-play handlers run only while that match is current, like its timers and hooks, so a finished match's callbacks never touch the next match's actors with the old world.",
+      "summary": "In the retail home, a match's per-frame callbacks and begin-play handlers run only while that match is current, like its timers and hooks, so a finished match's callbacks never touch the next match's actors with the old world. One failing begin-play handler is reported once per match and doesn't stop the others.",
       "code": [
         "lua/phoenix_retail_menu.lua"
       ],
@@ -5045,9 +5045,32 @@
       ],
       "guards": [
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_join_runs_only_the_current_match_callbacks",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_runs_the_flag_handoff_and_lead_frames",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_blends_a_shot_from_its_begin_play_hook",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_client_runtime_reaches_the_gated_names"
       ],
       "in_game": "pending: Dev Starter, join a map, leave, join again several times"
+    },
+    {
+      "id": "flag-marker-hook-per-match",
+      "issues": [
+        848,
+        833
+      ],
+      "summary": "The flag marker placement hook is kept per match runtime, not per game process, so every retail match registers it again after the last match's cleanup removed it.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "retail-match-frame-callbacks",
+        "one marker service per runtime (#416: one hook per match)"
+      ],
+      "guards": [
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_flag_marker_hook_is_registered_again_and_places_in_the_second_match",
+        "test_flag_marker_projection.FlagMarkerPlacementTest.test_one_hook_per_runtime_across_marker_services"
+      ],
+      "in_game": "pending: Dev Starter, flag markers placed on a second join in one game run"
     }
   ]
 }
