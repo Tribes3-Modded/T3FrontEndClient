@@ -3,7 +3,8 @@
 These tests run the real lua/client.lua code: the keep_post_materials block and the head of client_tick, up to the
 first call after it. The engine is replaced by fakes that answer the way UE4SS calls do: GetConsoleVariableIntValue
 gives a Lua integer (0 for an unknown name), ExecuteConsoleCommand gives nothing back, and a failed UFunction call
-raises a Lua error.
+raises a Lua error. As in the engine, a value written through the console holds console priority: a later set from a
+lower-priority source (ini, scalability) is refused.
 """
 from pathlib import Path
 import unittest
@@ -21,6 +22,7 @@ local function object(address)
  return {IsValid=function() return true end,GetAddress=function() return address end}
 end
 local cvars={}
+local console={}
 local fail={read=0,write=0}
 local refuse=false
 local writes=0
@@ -43,7 +45,7 @@ function sys:ExecuteConsoleCommand(context,command,player)
  local key,value=command:match('^(%S+) (%-?%d+)$')
  assert(key,'console command shape')
  writes=writes+1
- if not refuse then cvars[key]=math.tointeger(tonumber(value)) end
+ if not refuse then cvars[key]=math.tointeger(tonumber(value));console[key]=true end
 end
 local function state() return gs end
 local function same_object(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
@@ -56,6 +58,7 @@ DRIVER = r'''
 return {
  tick=function() client_tick(sys) end,
  set=function(name,value) cvars[name]=value end,
+ low=function(name,value) if not console[name] then cvars[name]=value end end,
  get=function(name) return cvars[name] end,
  move=function(address) world=object(address) end,
  fail=function(reads,writes_) fail.read=reads;fail.write=writes_ or 0 end,
@@ -125,6 +128,18 @@ def guard_failed_call_never_stops_client(test, source=SOURCE):
                      ['POST_MATERIALS_ERROR', 'POST_MATERIALS_RESET', 'POST_MATERIALS_ERROR', 'POST_MATERIALS_RESET'])
 
 
+def guard_new_world_takes_console_priority(test, source=SOURCE):
+    api = runtime(source)
+    api.tick()  # already 0: written anyway
+    test.assertEqual(api.writes(), 1)
+    api.low(NAME, 1)  # a lower-priority source between two ticks
+    test.assertEqual(api.get(NAME), 0)
+    api.move(2)
+    api.tick()
+    test.assertEqual(api.writes(), 2)
+    test.assertEqual(lines(api), ['POST_MATERIALS_ON|now=0', 'POST_MATERIALS_ON|now=0'])
+
+
 class FogAndLiquidScreensStayOnTest(unittest.TestCase):
     def test_the_tick_sets_a_changed_value_back_to_zero(self):
         guard_set_back_on_tick(self)
@@ -139,14 +154,15 @@ class FogAndLiquidScreensStayOnTest(unittest.TestCase):
         self.assertEqual(after_state.splitlines()[1].split('--')[0].strip(), 'keep_post_materials(sys,gs)')
         self.assertLess(tick.index('keep_post_materials(sys,gs)'), tick.index('if SPECTATOR_ROLE=="spectator" then'))
 
-    def test_each_new_world_is_checked_and_logged_once(self):
+    def test_each_new_world_is_written_at_console_priority(self):
+        guard_new_world_takes_console_priority(self)
+
+    def test_a_world_is_written_once_and_then_only_read(self):
         api = runtime()
-        api.tick()
-        api.tick()
-        api.move(2)
-        api.tick()
-        self.assertEqual(lines(api), ['POST_MATERIALS_ON', 'POST_MATERIALS_ON'])
-        self.assertEqual(api.writes(), 0)
+        for _ in range(5):
+            api.tick()
+        self.assertEqual(api.writes(), 1)
+        self.assertEqual(lines(api), ['POST_MATERIALS_ON|now=0'])
 
     def test_an_unknown_value_is_written_as_zero_too(self):
         api = runtime()
@@ -178,8 +194,10 @@ class FogAndLiquidScreensStayOnTest(unittest.TestCase):
         undone = {
             'the tick no longer calls it': SOURCE.replace(call, ''),
             'nothing is written back': SOURCE.replace(write, ''),
-            'only a new world is checked': SOURCE.replace('            if value~=0 then\n',
-                                                          '            if fresh and value~=0 then\n'),
+            'only a new world is checked': SOURCE.replace('            if value~=0 or fresh then\n',
+                                                          '            if fresh then\n'),
+            'no write on a new world': SOURCE.replace('            if value~=0 or fresh then\n',
+                                                      '            if value~=0 then\n'),
             'a failed call escapes': SOURCE.replace('local ok,why=pcall(function()\n            local value=',
                                                     'local ok,why=true,(function()\n            local value=').replace(
                 '        end)\n        if ok then failing=false', '        end)()\n        if ok then failing=false'),
@@ -190,6 +208,9 @@ class FogAndLiquidScreensStayOnTest(unittest.TestCase):
         for what in ('the tick no longer calls it', 'nothing is written back', 'only a new world is checked'):
             with self.subTest(what), self.assertRaises(AssertionError):
                 guard_set_back_on_tick(self, undone[what])
+        for what in ('the tick no longer calls it', 'no write on a new world'):
+            with self.subTest(what), self.assertRaises(AssertionError):
+                guard_new_world_takes_console_priority(self, undone[what])
         for what in ('the tick no longer calls it', 'a failed call escapes'):
             with self.subTest(what), self.assertRaises((AssertionError, LuaError)):
                 guard_failed_call_never_stops_client(self, undone[what])
