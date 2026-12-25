@@ -4845,6 +4845,31 @@
         "test_vehicle_hover.VehicleHoverTests.test_guard_one_pair_on_a_steep_face_follows_the_face"
       ],
       "in_game": "pending: with the host's change (T3BackEndServer#1037), drive the Grav Cycle up a rounded face past 50 degrees with Original physics; it follows the face and goes on."
+    },
+    {
+      "id": "projectile-launch-visual",
+      "issues": [
+        740,
+        1174
+      ],
+      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them, with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent.",
+      "code": [
+        "runtime-fixes/projectile_launch_visual.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "RegisterBeginPlayPostHook reaching every ValProjectile on the client, with the shooter as Instigator.",
+        "The own shot shown as its predicted copy (the replicated own copy stays hidden), as recorded for the Heavy Bolt.",
+        "The mesh and trail being non-colliding direct children of the projectile root, and native code not rewriting their relative offsets after ours each frame (nativeMoved in the DONE line)."
+      ],
+      "guards": [
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_own_shot_leaves_the_gun_in_every_direction_speed_and_ping",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_leaves_the_shooter_they_see",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_blend_ends_before_the_first_surface",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_catches_a_module_without_the_shooter_term",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_client_embeds_the_module_and_installs_it_once_per_world"
+      ],
+      "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0)."
     }
   ]
 }

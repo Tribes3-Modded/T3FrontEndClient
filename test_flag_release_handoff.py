@@ -31,6 +31,7 @@ class FlagReleaseHandoffTests(unittest.TestCase):
             local apply_saved_sound_settings, update_match_music, configure_shield_wall_preview = noop, noop, noop
             local configurePerimeter, thirdPersonSki, configure_enemy_ping = noop, noop, noop
             local inheritanceSetting, bind_post_match_escape, configure_shock_lance = noop, noop, noop
+            local ensure_projectile_launch_visual = noop
             local function player_record() return {} end
             local world, pc
             local gs = {GetWorld=function() return world end, HasAuthority=function() return false end,
