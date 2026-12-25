@@ -45,6 +45,7 @@ HOST_FACTORIES = (
 STARTER_FACTORIES = (
     ('flag_release_handoff', 'flagReleaseFactory', 0),
     ('heavy_bolt_visual', 'heavyBoltVisualFactory', 0),
+    ('projectile_launch_visual', 'projectileLaunchVisualFactory', 0),
     ('weapon_input', 'weaponInputFactory', 2),
 )
 

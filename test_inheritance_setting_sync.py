@@ -249,6 +249,7 @@ local configure_draft_interior_lighting,configure_force_field_colors=noop,noop
 local configurePerimeter,thirdPersonSki,configure_enemy_ping=noop,noop,noop
 local update_match_music,configure_shield_wall_preview,refresh_match_server_label=noop,noop,noop
 local reconcile_score_bar,ensure_flag_release_handoff,bind_post_match_escape,configure_shock_lance=noop,noop,noop,noop
+local ensure_projectile_launch_visual=noop
 local observe_markers,refresh_radar_border,releaseRadarRuntime=noop,noop,{tick=noop}
 local loadouts=0
 local function starterWeaponLoadout() loadouts=loadouts+1;return true end
