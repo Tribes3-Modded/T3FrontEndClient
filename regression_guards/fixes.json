@@ -3007,7 +3007,7 @@
       "issues": [
         780
       ],
-      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show; ours is never drawn for these roles (objective-bars-game-overlay-roles).",
+      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show; ours is never drawn for these roles (objective-bars-game-overlay-roles); if the lift fails the overlay stays visible at the retail objective's own spot (DeadManWalking, Dec 25: a bar in the wrong place beats none).",
       "code": [
         "lua/client.lua"
       ],
@@ -3017,9 +3017,9 @@
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_static_model",
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_skeletal_model",
-        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_is_hidden_as_before",
+        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_stays_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_no_model_leaves_the_overlay_untouched",
-        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_hide_the_overlay",
+        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_leave_the_overlay_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was"
       ],
       "in_game": "not checked in game"
