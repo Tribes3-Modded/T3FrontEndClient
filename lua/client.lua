@@ -342,7 +342,8 @@ local asset_pack_runtime=function(env)
       -- actor is read per actor below (pack_made), and the anchor may be the T3 prop's corrected place.
       local source=entry.source_transform
       local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,source,
-                                                  type(source)=='table' and source.position_cm or nil)
+                                                  type(source)=='table' and source.position_cm or nil,
+                                                  entry.variant)
       if made then
        assert(CLIENT_LAYOUT_ROLES[entry.role],'role_unsupported='..tostring(entry.role))
       else
@@ -403,7 +404,7 @@ local asset_pack_runtime=function(env)
     return nil
    end
   end
-  local made,reason=module().placement_shapes(row.asset_pack_gameplay,kind,source,here)
+  local made,reason=module().placement_shapes(row.asset_pack_gameplay,kind,source,here,entry.variant)
   assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
   return made
  end
@@ -630,9 +631,27 @@ local asset_pack_runtime=function(env)
  end
  local modelReported={}
  -- Draw a role's model, reporting it per actor, or the retail fallback once per pack and role.
- local function show_model(row,owner,id,roleName,placement,hide_retail,team,parts)
+ -- FIX(asset-pack-model-variants) T3BackEndServer#1124: a placement naming a model variant draws that variant's
+ -- model, never the role's: a variant this Starter has no model for keeps the retail look, reported once.
+ -- Depends on: asset_packs.py writing model.variants[id]; the same variant passed to placement_shapes, as on the host.
+ local function show_model(row,owner,id,roleName,placement,hide_retail,team,parts,variant)
   local model=type(row.asset_pack_models)=='table' and row.asset_pack_models[roleName]
   if not model then return end
+  if variant~=nil then
+   local own=type(model.variants)=='table' and type(variant)=='string' and model.variants[variant]
+   if not own then
+    local key=roleName..':'..tostring(variant)
+    if not modelReported[key] then
+     modelReported[key]=true
+     report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role='..roleName..'|variant='..tostring(variant)..'|reason=variant_missing')
+    end
+    return
+   end
+   local drawn={}
+   for key,value in pairs(own) do drawn[key]=value end
+   drawn.pack,drawn.version=model.pack,model.version
+   model=drawn
+  end
   local drawn,missing,retail,kind=draw_model(row,owner,roleName,placement,model,hide_retail,team)
   if drawn then
    if kind=='skeletal' then
@@ -688,7 +707,7 @@ local asset_pack_runtime=function(env)
       local frame=module().source_transform(packActor.source_transform)
       local p=frame and frame.position
       local bare=p and ue.spawn({Rotation=frame.rotation,Translation={X=p[1],Y=p[2],Z=p[3]},Scale3D={X=1,Y=1,Z=1}})
-      if valid(bare) then show_model(row,bare,packActor.id,packActor.role,packActor.source_transform,false,packActor.team) end
+      if valid(bare) then show_model(row,bare,packActor.id,packActor.role,packActor.source_transform,false,packActor.team,nil,packActor.variant) end
       goto next_actor
      end
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
@@ -719,7 +738,7 @@ local asset_pack_runtime=function(env)
      -- Depends on: the host's apply_asset_pack_collision placing the same plain actors without gameplay.vehicles
      -- (asset-pack-plain-actors), and asset_pack_shapes.pack_actors never reading gameplay.vehicles.
      if not row.asset_pack_gameplay.vehicles or not vehicleScenery then
-      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team)
+      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team,nil,packActor.variant)
      end
      ::next_actor::
     end
@@ -829,7 +848,7 @@ local asset_pack_runtime=function(env)
       used[slot],built[address]=true,true
       if components then
        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
-       show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team)
+       show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team,nil,entry.variant)
        objective_bars().bind(entry.id,'generator',generator,components,module().source_transform(entry.source_transform),
                              row.asset_pack_gameplay.cm_per_unit)
       elseif made then
@@ -872,7 +891,7 @@ local asset_pack_runtime=function(env)
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
-        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts)
+        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts,entry.variant)
         objective_bars().bind(entry.id,'base_turret',turret,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
        elseif made then
@@ -931,7 +950,7 @@ local asset_pack_runtime=function(env)
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
-        show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)
+        show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team,nil,entry.variant)
         objective_bars().bind(entry.id,'sensor',radar,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
        elseif made then

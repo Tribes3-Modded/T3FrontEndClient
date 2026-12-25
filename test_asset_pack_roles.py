@@ -181,10 +181,12 @@ class TeamLookDrawTest(unittest.TestCase):
 
     def test_retail_placements_pass_their_layout_team(self):
         client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        for call in ("show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team)",
-                     "show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts)",
-                     "show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)",
-                     "show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team)"):
+        for call in ("show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team,nil,entry.variant)",
+                     "show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts,"
+                     "entry.variant)",
+                     "show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team,nil,entry.variant)",
+                     "show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team,"
+                     "nil,packActor.variant)"):
             self.assertIn(call, client)
 
 

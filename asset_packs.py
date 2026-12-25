@@ -640,7 +640,30 @@ def _model(document, role, asset_root):
     # skeletal kind with SkeletalMeshComponent.SetSkeletalMeshAsset. Static pose only: no animation or damage morphs.
     entry = document.get('roles', {}).get(role)
     model = entry.get('model') if isinstance(entry, dict) else None
-    if not isinstance(model, dict):
+    drawn = _drawn(role, entry, model, asset_root)
+    if drawn is None:
+        return None
+    # FIX(asset-pack-model-variants) T3BackEndServer#1124: each of the role's model variants, drawn like the role's
+    # model with its own team looks (never the role's). A variant out of shape is left out, so a placement naming it
+    # keeps the retail look rather than the role's model.
+    # Depends on: T3BackEndServer's validator checking model.variants; lua/client.lua show_model picking by variant.
+    variants = {}
+    listed = model.get('variants')
+    for variant in listed if isinstance(listed, list) else ():
+        ident = variant.get('id') if isinstance(variant, dict) else None
+        if not apc.variant_id(ident) or ident in variants:
+            continue
+        own = _drawn(role, variant, variant.get('model'), asset_root)
+        if own is not None:
+            variants[ident] = own
+    if variants:
+        drawn['variants'] = variants
+    return drawn
+
+
+def _drawn(role, entry, model, asset_root):
+    """{mesh, kind, ...} for one model (the role's or a variant's) under the asset root, else None."""
+    if not isinstance(entry, dict) or not isinstance(model, dict):
         return None
     mesh, kind = object_path(model.get('mesh')), model.get('mesh_kind')
     if mesh is None or not isinstance(asset_root, str) or not mesh.startswith(asset_root.rstrip('/') + '/'):
