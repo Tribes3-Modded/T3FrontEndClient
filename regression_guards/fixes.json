@@ -5670,6 +5670,44 @@
       "in_game": "pending (T3BackEndServer#1138): a match with bots on GS01, on foot and riding; the client log shows which line explains the neutral look."
     },
     {
+      "id": "team-hidden-lines",
+      "issues": [
+        1138
+      ],
+      "summary": "An enemy player's marker that holds Enemy and is in the viewer's clear sight (PlayerController.LineOfSightTo) is checked once a second: one line, once per distinct line, gives the path (overhead component or screen marker), the component's visibility and hidden flag, the widget's visibility and opacity, the distance band and the viewer's pawn kind. GS01 .004: enemy bots showed no marker or health bar although every marker held the right relation; this names why. Bounded by the team lines' cap.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "team-answer-lines' cap and reset",
+        "refresh_chevron reaching every enemy marker with roster.pc"
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_guard_an_enemy_in_sight_logs_its_marker_state",
+        "test_restored_hud.FlagHudTest.test_guard_an_enemy_out_of_sight_logs_nothing",
+        "test_restored_hud.FlagHudTest.test_undo_proof_the_hidden_and_turret_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending: next test release, a match with enemy bots, on foot and riding: HUD_TEAM_HIDDEN lines appear for enemies in sight."
+    },
+    {
+      "id": "team-lines-no-turrets",
+      "issues": [
+        1138
+      ],
+      "summary": "A base turret is the game's own bot pawn (BP_Topaz_BaseTurret_C) with a PlayerState on a team, so it is in the player list with its own turret marker. The team lines leave it out, so bot=1 always means a player bot (GS01 .004's widget_class_BP_OverlayWidget_Turret_C lines were the turrets).",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The retail base turret's class name BP_Topaz_BaseTurret_C."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_guard_base_turrets_are_left_out_of_the_team_lines",
+        "test_restored_hud.FlagHudTest.test_undo_proof_the_hidden_and_turret_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending: next test release on Katabatic: no team line names a turret."
+    },
+    {
       "id": "objective-bars-game-overlay-roles",
       "issues": [
         780

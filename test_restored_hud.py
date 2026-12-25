@@ -333,6 +333,48 @@ return {foe=foeIcon.CachedTeamRelation,mate=mateIcon.CachedTeamRelation,foeWrite
         result = self.neutral_markers_while_riding(0, setup='localState.PawnPrivate=foe.PawnPrivate')
         self.assertIn('HUD_TEAM_GATE|reason=pawn_private|viewer=1|pawn_team=1|kind=hull', result['reports'].split(';'))
 
+    # FIX(team-hidden-lines) guards (#1138): an enemy in the viewer's clear sight, whose marker holds Enemy, gets one line
+    # with the marker's drawn state; a teammate or an enemy out of sight gets none.
+    SIGHT = (
+        "function pc:LineOfSightTo(actor,at,alt) return SEEN end;"
+        "pc.PlayerCameraManager={GetCameraLocation=function() return {X=0,Y=0,Z=0} end};"
+        "function foe.PawnPrivate:K2_GetActorLocation() return {X=1000,Y=0,Z=0} end;"
+        "function foeIcon:GetVisibility() return 2 end;function foeIcon:GetRenderOpacity() return 1 end;"
+        "function mateIcon:GetVisibility() return 0 end;function mateIcon:GetRenderOpacity() return 1 end"
+    )
+    RIGHT = '(pawn.team==1 and 1 or 2)'
+
+    def test_guard_an_enemy_in_sight_logs_its_marker_state(self):
+        lines = self.neutral_markers_while_riding(self.RIGHT, setup=self.SIGHT.replace('SEEN', 'true'))['reports'].split(';')
+        hidden = [l for l in lines if l.startswith('HUD_TEAM_HIDDEN|')]
+        self.assertEqual(hidden, ['HUD_TEAM_HIDDEN|bot=0|team=2|kind=hull|path=screen|component_visible=-'
+                                  '|hidden_in_game=-|widget_visibility=2|opacity=1|distance=near'])
+
+    def test_guard_an_enemy_out_of_sight_logs_nothing(self):
+        lines = self.neutral_markers_while_riding(self.RIGHT, setup=self.SIGHT.replace('SEEN', 'false'))['reports'].split(';')
+        self.assertFalse([l for l in lines if l.startswith('HUD_TEAM_HIDDEN|')])
+
+    # FIX(team-lines-no-turrets) guard (#1138): a base turret's PlayerState is on a team, but no team line names it.
+    def test_guard_base_turrets_are_left_out_of_the_team_lines(self):
+        turret = ("foe.bIsABot=true;function foe.PawnPrivate:GetClass() return {GetFName=function() return "
+                  "{ToString=function() return 'BP_Topaz_BaseTurret_C' end} end} end;overlay.Players=panel()")
+        lines = self.neutral_markers_while_riding(0, setup=turret)['reports'].split(';')
+        self.assertFalse([l for l in lines if l.startswith('HUD_TEAM_SKIP|') and '|team=2|' in l], lines)
+        self.assertIn('HUD_TEAM_SKIP|reason=no_component|bot=0|team=1|viewer=1|kind=hull', lines)
+
+    def test_undo_proof_the_hidden_and_turret_guards_fail_without_their_fixes(self):
+        def no_hidden(source):
+            return source.replace('        if expected==2 and not row.turret then hidden_line(icon,component,row,roster) end\n', '', 1)
+        lines = self.neutral_markers_while_riding(self.RIGHT, no_hidden, self.SIGHT.replace('SEEN', 'true'))['reports']
+        self.assertNotIn('HUD_TEAM_HIDDEN|', lines)
+        def turrets_back(source):
+            source = source.replace('                if not row.turret then skipped[key]=skip end\n', '                skipped[key]=skip\n', 1)
+            return source.replace('                if is_base_turret(pawn) then return end\n', '', 1)
+        turret = ("foe.bIsABot=true;function foe.PawnPrivate:GetClass() return {GetFName=function() return "
+                  "{ToString=function() return 'BP_Topaz_BaseTurret_C' end} end} end;overlay.Players=panel()")
+        lines = self.neutral_markers_while_riding(0, turrets_back, turret)['reports'].split(';')
+        self.assertTrue([l for l in lines if l.startswith('HUD_TEAM_SKIP|') and '|team=2|' in l], lines)
+
     def test_the_lines_are_capped(self):
         source = SOURCE.read_text(encoding='utf-8')
         self.assertIn('local TEAM_LINES_MAX=96', source)

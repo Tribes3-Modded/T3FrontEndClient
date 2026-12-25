@@ -2866,6 +2866,48 @@ local ctfFlagHud=(function()
         local ok,bot=pcall(function() return state.bIsABot end)
         return ok and bot==true and 1 or 0
     end
+    -- FIX(team-lines-no-turrets) T3BackEndServer#1138: a base turret is the game's own bot pawn with a PlayerState on
+    -- a team, so it is in the player list; its marker is the turret's own (BP_OverlayWidget_Turret_C), never a
+    -- player's. The team lines leave it out, so a line with bot=1 is always a player bot.
+    -- Depends on: the retail base turret's class BP_Topaz_BaseTurret_C (/Game/Topaz/Game/AI/BotPawns).
+    local function is_base_turret(pawn)
+        local ok,name=pcall(function() return pawn:GetClass():GetFName():ToString() end)
+        return ok and name=='BP_Topaz_BaseTurret_C'
+    end
+    -- FIX(team-hidden-lines) T3BackEndServer#1138: an enemy whose marker holds the right relation, in the viewer's clear
+    -- sight, but whose marker or bar may not be drawn (GS01 .004: "I still don't see enemy IFF or heath bars"). Once
+    -- a second per enemy, the marker's state is one line, once per distinct line: path (overhead component or screen
+    -- marker), the component's visibility and hidden flag, the widget's visibility and opacity, how far, and the
+    -- viewer's pawn kind (body or hull). Line of sight is the viewer's own (PlayerController.LineOfSightTo).
+    -- Depends on: team_line's cap; refresh_chevron reaching every enemy marker with the roster's pc.
+    local hiddenNext={}
+    local function state_of(read)
+        local ok,value=pcall(read)
+        if not ok or value==nil then return '?' end
+        if value==true then return 1 elseif value==false then return 0 end
+        if type(value)=='number' then return value==math.floor(value) and value or ('%.1f'):format(value) end
+        return '?'
+    end
+    local function hidden_line(icon,component,row,roster)
+        local pc,now=roster.pc,os.clock()
+        if not valid(pc) or (hiddenNext[row.state] or 0)>now then return end
+        hiddenNext[row.state]=now+1
+        local ok,sight=pcall(function() return pc:LineOfSightTo(row.actor,{X=0,Y=0,Z=0},false) end)
+        if not ok or sight~=true then return end
+        local band='?'
+        pcall(function()
+            local eye,at=pc.PlayerCameraManager:GetCameraLocation(),row.actor:K2_GetActorLocation()
+            local m=math.sqrt((eye.X-at.X)^2+(eye.Y-at.Y)^2+(eye.Z-at.Z)^2)/100
+            band=m<25 and 'near' or m<75 and 'mid' or 'far'
+        end)
+        team_line('HUD_TEAM_HIDDEN|bot='..row.bot..'|team='..row.team..'|kind='..tostring(roster.kind)
+            ..'|path='..(component and 'overhead' or 'screen')
+            ..'|component_visible='..(component and state_of(function() return component:IsVisible() end) or '-')
+            ..'|hidden_in_game='..(component and state_of(function() return component.bHiddenInGame end) or '-')
+            ..'|widget_visibility='..state_of(function() return icon:GetVisibility() end)
+            ..'|opacity='..state_of(function() return icon:GetRenderOpacity() end)
+            ..'|distance='..band)
+    end
     local overlayClass='WidgetBlueprintGeneratedClass '..directory..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C'
     local characterClass,characterConfig
     local scanDelay=0
@@ -3007,6 +3049,7 @@ local ctfFlagHud=(function()
             controllerIdentity,worldIdentity=pc,world
             previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
             teamLines,teamLineCount={},0
+            hiddenNext={}
             characterClass,characterConfig=nil,nil
             retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
         end
@@ -3059,13 +3102,15 @@ local ctfFlagHud=(function()
             if not same_object(pawn.PlayerState,state) or not same_object(pawn:GetWorld(),world)
                 or pawnTeam~=team then
                 settled=false
+                if is_base_turret(pawn) then return end
                 team_line('HUD_TEAM_SKIP|reason='..(pawnTeam~=team and 'pawn_team' or 'pawn_state')..'|bot='..is_bot(state)
                           ..'|team='..team..'|pawn_team='..tostring(pawnTeam)..'|kind='..tostring(kind)
                           ..'|viewer='..tostring(viewer))
                 return
             end
             local key=state:GetAddress()
-            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn,bot=is_bot(state)}
+            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn,bot=is_bot(state),
+                          turret=is_base_turret(pawn)}
             count=count+1
         end)
         return {members=members,count=count,viewer=viewer,settled=settled}
@@ -3118,7 +3163,7 @@ local ctfFlagHud=(function()
     -- team, pawn or state changes (lost in the Nov 25 rollback, archived dd2becf and 7950208).
     -- Depends on: the replicated PlayerState team and PawnPrivate; the native overlay widget keeping
     -- CachedTeamRelation; reconcile_score_bar running each tick.
-    local function refresh_chevron(icon,row,roster,bindings,config)
+    local function refresh_chevron(icon,row,roster,bindings,config,component)
         local viewer=roster.viewer
         local key=icon:GetAddress()
         if bindings[key] then return end
@@ -3155,6 +3200,8 @@ local ctfFlagHud=(function()
             end
         end
         bindings[key]={viewer=viewer,team=row.team,pawn=row.pawn,state=row.state,wrong=stuck}
+        -- team-hidden-lines: an enemy player's marker, now holding Enemy, is checked for being drawn.
+        if expected==2 and not row.turret then hidden_line(icon,component,row,roster) end
     end
 
     local function refresh_overlays(roster,pc)
@@ -3169,7 +3216,7 @@ local ctfFlagHud=(function()
                 if valid(component) and same_object(component:GetOwner(),row.actor) then
                     local icon,config=component.OverlayWidget,component.OverlayConfig
                     if valid(config) and valid(icon) and icon:IsA(characterClass) then
-                        refresh_chevron(icon,row,roster,bindings,config)
+                        refresh_chevron(icon,row,roster,bindings,config,component)
                     elseif not valid(icon) then skip='no_widget'
                     elseif not valid(config) then skip='no_config'
                     else
@@ -3179,7 +3226,8 @@ local ctfFlagHud=(function()
                 else
                     skip=valid(component) and 'component_owner' or 'no_component'
                 end
-                skipped[key]=skip
+                -- team-lines-no-turrets: a base turret's own marker is no player's.
+                if not row.turret then skipped[key]=skip end
             end
         end
         -- Some HUD layouts reattach a screen-space widget by PlayerState.
@@ -3227,7 +3275,7 @@ local ctfFlagHud=(function()
             return
         end
         local roster=player_snapshot(gs,world,viewer)
-        roster.kind=kind
+        roster.kind,roster.pc=kind,pc
         for _,widget in ipairs(mapWidgets) do
             if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
                 reconcile_score_bar('minimap_players',function() refresh_players(widget,roster) end)
