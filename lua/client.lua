@@ -1587,22 +1587,41 @@ return function(env)
  local OTHER_GAP,OTHER_BLEND=800,.25
  -- The socket the weapons' own muzzle effects attach to (Heavy Bolt and Shock Lance effect actions).
  local MUZZLE=FName('MuzzleSocket')
+ -- The muzzle path uses only declared native calls; any layout that does not match leaves others at the eye.
  local gunReadable=pcall(signature,'/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+  and pcall(signature,'/Script/Engine.SceneComponent:DoesSocketExist',
+   {{'InSocketName','NameProperty',0},{'ReturnValue','BoolProperty',8}})
+  and pcall(signature,'/Script/Engine.SceneComponent:GetSocketLocation',
+   {{'InSocketName','NameProperty',0},{'ReturnValue','StructProperty',8}})
+ -- Where other players' shots started this match: written after the first 32 and again at map end.
+ local starts,startsLogged={muzzle=0,eye=0,no_mesh=0,no_socket=0,far=0,error=0,undeclared=0},false
+ local function report_starts()
+  report(string.format('PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=%d|eye=%d|reasons=no_mesh:%d,no_socket:%d,far:%d,error:%d,undeclared:%d',
+   starts.muzzle,starts.eye,starts.no_mesh,starts.no_socket,starts.far,starts.error,starts.undeclared))
+ end
  -- Another player's shot starts at the muzzle of their third-person gun as shown here. Without a readable
  -- muzzle, or with a pose that is not on the shooter (a mesh not yet posed), it starts at their eye.
  local function start_point(pawn)
   local eye=vec(pawn:GetPawnViewLocation())
+  local reason='undeclared'
   if gunReadable then
-   local ok,point=pcall(function()
+   local ok,point,why=pcall(function()
     local gun=pawn:GetGunMesh3P()
-    if not valid(gun) or not same(gun:GetOwner(),pawn) or gun:DoesSocketExist(MUZZLE)~=true then return end
+    if not valid(gun) or not same(gun:GetOwner(),pawn) then return nil,'no_mesh' end
+    if gun:DoesSocketExist(MUZZLE)~=true then return nil,'no_socket' end
     local at=vec(gun:GetSocketLocation(MUZZLE))
-    if len(sub(at,eye))>300 then return end
+    if len(sub(at,eye))>300 then return nil,'far' end
     return at
    end)
    if ok and point then return point,'muzzle' end
+   reason=ok and why or 'error'
   end
-  return eye,'eye'
+  return eye,'eye',reason
+ end
+ local function count_start(from,reason)
+  starts[from]=starts[from]+1
+  if reason then starts[reason]=starts[reason]+1 end
+  if not startsLogged and starts.muzzle+starts.eye>=32 then startsLogged=true;report_starts() end
  end
  local function now()return statics:GetTimeSeconds(world)end
 
@@ -1773,8 +1792,9 @@ return function(env)
    aim=forward(pc:GetControlRotation())
   else
    aim=forward(pawn:GetBaseAimRotation())
-   local point
-   point,from=start_point(pawn)
+   local point,reason
+   point,from,reason=start_point(pawn)
+   count_start(from,reason)
    gap=sub(point,at)
    -- A shot that comes into view mid-flight, far from its shooter, is left where it is.
    local limit=(len(vec(p:GetVelocity()))+len(vs))*(ping_seconds()+.25)+500
@@ -1814,6 +1834,7 @@ return function(env)
  return {begin_play=begin_play,retire=function()
   active=false
   for id in pairs(blends) do finish(id,'retired') end
+  if starts.muzzle+starts.eye>0 then pcall(report_starts) end
   return true
  end}
 end

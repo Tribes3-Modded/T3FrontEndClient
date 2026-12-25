@@ -32,7 +32,7 @@ local S = {}
 function S.new(opts)
   local world = object()
   local env = {world=world, valid=function(o) return o~=nil and not o.dead end, scope=function() end,
-    signature=function() end, report=function(line) reports[#reports+1]=line end}
+    signature=opts.signature or function() end, report=function(line) reports[#reports+1]=line end}
   local pawn = object({world=world, loc=opts.shooter, vel=opts.shooterVel, aim=opts.aimRot})
   pawn.GetWorld=function(self) return self.world end
   pawn.IsA=function(_,c) return c==class('/Script/Engine.Character') end
@@ -42,15 +42,19 @@ function S.new(opts)
   pawn.GetBaseAimRotation=function(self) return self.aim end
   if opts.muzzle then
     -- The third-person gun: its muzzle socket follows the shooter as shown here.
-    local gun = object({owner=opts.gunOwner and object() or pawn})
+    local gun = object({owner=opts.gunOwner and object() or pawn, socketCalls=0})
     gun.GetOwner=function(self) return self.owner end
-    gun.DoesSocketExist=function(_,name) return name==FName('MuzzleSocket') and not opts.noSocket end
+    gun.DoesSocketExist=function(self,name)
+      self.socketCalls=self.socketCalls+1
+      return name==FName('MuzzleSocket') and not opts.noSocket
+    end
     gun.GetSocketLocation=function(_,name)
       assert(name==FName('MuzzleSocket'))
       if opts.unposed then return {X=-90000,Y=0,Z=0} end -- a mesh never posed: the world origin
       return add(pawn.loc, opts.muzzle)
     end
     pawn.GetGunMesh3P=function() return gun end
+    pawn.gun=gun
   end
   local pc = object({PlayerState={CompressedPing=math.floor(opts.ping*1000/4)}})
   pc.GetControlRotation=function() return opts.aimRot end
@@ -472,8 +476,8 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
 
     def test_guard_catches_a_module_that_starts_others_at_the_eye(self):
         # CAUGHT: the eye-only start (ce76f4d) puts another player's shot about half a metre off their gun.
-        eye_only = MODULE.read_text(encoding='utf-8').replace('point,from=start_point(pawn)',
-                                                              "point,from=vec(pawn:GetPawnViewLocation()),'eye'")
+        eye_only = MODULE.read_text(encoding='utf-8').replace(
+            'point,from,reason=start_point(pawn)', "point,from,reason=vec(pawn:GetPawnViewLocation()),'eye','undeclared'")
         self.assertNotEqual(eye_only, MODULE.read_text(encoding='utf-8'))
         samples, _, _ = run_shot(eye_only, own=False, direction='right', speed=3000, ping=0.14, muzzle=MUZZLE)
         self.assertGreater(dist(samples[0]['visual'], MUZZLE), 40)
@@ -490,6 +494,68 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
         row = next(r for r in samples if r['t'] >= 0.05 - 1e-9)
         # The Dec 15 measurement: about 175 cm at 50 ms for 35 m/s sideways.
         self.assertGreater(dist(row['visual'], row['gun']), 150)
+
+    def other_world(self, module_text=None, signature=None, **gun):
+        lua, S = lua_world(module_text)
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *args: False
+        options = {'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 3000, 0),
+                   'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.14,
+                   'muzzle': vec(lua, *MUZZLE)}
+        options.update(gun)
+        if signature is not None:
+            options['signature'] = signature
+        s = S.new(lua.table_from(options))
+
+        def fire():
+            S.shot(s, vec(lua, LAUNCH / 30, 0, 60), vec(lua, LAUNCH, 0, 0),
+                   lua.table_from({'authority': False, 'launch': LAUNCH}))
+            return [line for line in S.reports().values() if 'MUZZLE|' in line]
+        return lua, S, s, fire
+
+    def test_muzzle_path_uses_declared_calls(self):
+        declared = {}
+
+        def record(path, fields):
+            declared[path] = [tuple(fields[i + 1].values()) for i in range(len(fields))]
+        lua, S, s, fire = self.other_world(signature=record)
+        self.assertEqual(declared['/Script/Engine.SceneComponent:DoesSocketExist'],
+                         [('InSocketName', 'NameProperty', 0), ('ReturnValue', 'BoolProperty', 8)])
+        self.assertEqual(declared['/Script/Engine.SceneComponent:GetSocketLocation'],
+                         [('InSocketName', 'NameProperty', 0), ('ReturnValue', 'StructProperty', 8)])
+        fire()
+        self.assertEqual(s.pawn.gun.socketCalls, 1)
+        # A socket call whose native layout does not match is never made: the shot starts at the eye.
+        for path in ('/Script/Engine.SceneComponent:DoesSocketExist', '/Script/Engine.SceneComponent:GetSocketLocation'):
+            with self.subTest(path=path):
+                def refuse(name, fields, path=path):
+                    if name == path:
+                        raise ValueError('function_parameter_changed=' + name)
+                lua, S, s, fire = self.other_world(signature=refuse)
+                fire()
+                self.assertEqual(s.pawn.gun.socketCalls, 0)
+                s.service.retire()
+                self.assertTrue(any('MUZZLE|muzzle=0|eye=1|' in line and 'undeclared:1' in line
+                                    for line in S.reports().values()))
+
+    def test_muzzle_summary_after_32_shots_and_at_map_end(self):
+        lua, S, s, fire = self.other_world()
+        for shot in range(1, 33):
+            lines = fire()
+            self.assertEqual(len(lines), 0 if shot < 32 else 1, shot)
+        self.assertEqual(lines[0], 'PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=32|eye=0|'
+                                   'reasons=no_mesh:0,no_socket:0,far:0,error:0,undeclared:0')
+        s.pawn.gun.owner = lua.execute('return {GetAddress=function(self) return self end}')
+        fire()
+        s.service.retire()
+        lines = [line for line in S.reports().values() if 'MUZZLE|' in line]
+        self.assertEqual(lines[-1], 'PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=32|eye=1|'
+                                    'reasons=no_mesh:1,no_socket:0,far:0,error:0,undeclared:0')
+        for reason, gun in (('no_socket', {'noSocket': True}), ('far', {'unposed': True})):
+            with self.subTest(reason=reason):
+                lua, S, s, fire = self.other_world(**gun)
+                fire()
+                s.service.retire()
+                self.assertTrue(any(f'{reason}:1' in line for line in S.reports().values()))
 
 
 if __name__ == '__main__':

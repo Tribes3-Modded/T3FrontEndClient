@@ -4888,6 +4888,7 @@
         "RegisterBeginPlayPostHook reaching every ValProjectile on the client, with the shooter as Instigator.",
         "The own shot shown as its predicted copy (the replicated own copy stays hidden), as recorded for the Heavy Bolt.",
         "ValCharacter:GetGunMesh3P and the gun mesh's MuzzleSocket (the socket the weapons' own muzzle effects use) being posed on the shooter as shown; otherwise the eye is used and logged as from=eye.",
+        "GetGunMesh3P, SceneComponent:DoesSocketExist (InSocketName at 0, bool at 8) and GetSocketLocation (InSocketName at 0, vector at 8) passing signature(); a layout that does not match keeps others at the eye, counted as undeclared in the PROJECTILE_LAUNCH_VISUAL_MUZZLE line (after 32 other players' shots and at map end).",
         "The mesh and trail being non-colliding direct children of the projectile root, and native code not rewriting their relative offsets after ours each frame (nativeMoved in the DONE line)."
       ],
       "guards": [
@@ -4902,7 +4903,9 @@
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_others_shots_stay_near_their_real_path_and_join_it_by_a_quarter_second",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_others_blend_is_capped_but_own_is_not",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_33_m_gap_is_left_native",
-        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times"
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_muzzle_path_uses_declared_calls",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_muzzle_summary_after_32_shots_and_at_map_end"
       ],
       "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     }
