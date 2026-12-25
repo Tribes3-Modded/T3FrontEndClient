@@ -5029,6 +5029,25 @@
         "test_vehicle_client.VehicleClientTests.test_guard_vehicle_guns_off_sends_no_fire_and_draws_no_guide"
       ],
       "in_game": "Pending on GameServer01: a private lobby with Vehicle guns off shows no aim guide and fires nothing."
+    },
+    {
+      "id": "retail-match-frame-callbacks",
+      "issues": [
+        833
+      ],
+      "summary": "In the retail home, a match's per-frame callbacks and begin-play handlers run only while that match is current, like its timers and hooks, so a finished match's callbacks never touch the next match's actors with the old world.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "retailMatch changes before the next match's world loads",
+        "client.lua calls ExecuteInGameThreadAfterFrames and RegisterBeginPlayPostHook by global name in the match env"
+      ],
+      "guards": [
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_join_runs_only_the_current_match_callbacks",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_client_runtime_reaches_the_gated_names"
+      ],
+      "in_game": "pending: Dev Starter, join a map, leave, join again several times"
     }
   ]
 }

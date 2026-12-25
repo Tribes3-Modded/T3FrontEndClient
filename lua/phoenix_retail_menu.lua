@@ -65,6 +65,8 @@ local retailMatch, lastRetailMatch
 -- The Starter page the player left for a match (the lobby or Live matches); the menu reopens on it.
 local returnPage
 local keyHandlers = {}
+-- One native begin-play hook per game process (it can't be removed); it calls only the current match's handlers.
+local beginPlayHooked = false
 
 -- The same process travels to a match, including spectator joins. Only change
 -- settings we can read back and restore. Do not write GameUserSettings.ini.
@@ -946,6 +948,31 @@ local function install_match_runtime(match)
     env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback)) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
         return ExecuteInGameThreadWithDelay(delay, owned(callback))
+    end
+    -- FIX(retail-match-frame-callbacks) #833: per-frame chains and begin-play handlers belong to one match, like
+    -- its timers and hooks. Ungated, a finished match's frame chains kept running and its begin-play handler kept
+    -- receiving the next match's actors, both holding the finished match's world, controller and widgets.
+    -- Depends on: retailMatch changing (finish_retail_match, then a new match table) before the next match's
+    -- world loads; client.lua and the files it loads calling these by their global names, which resolve in env.
+    if ExecuteInGameThreadAfterFrames then
+        env.ExecuteInGameThreadAfterFrames = function(frames, callback)
+            return ExecuteInGameThreadAfterFrames(frames, owned(callback))
+        end
+    end
+    if RegisterBeginPlayPostHook then
+        env.RegisterBeginPlayPostHook = function(callback)
+            match.beginPlay = match.beginPlay or {}
+            match.beginPlay[#match.beginPlay+1] = callback
+            if beginPlayHooked then return end
+            beginPlayHooked = true
+            RegisterBeginPlayPostHook(function(...)
+                local current = retailMatch
+                for _, handler in ipairs(current and current.beginPlay or {}) do
+                    if retailMatch ~= current then return end
+                    handler(...)
+                end
+            end)
+        end
     end
     env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
     match.cleanup = function()
