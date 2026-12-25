@@ -3390,6 +3390,12 @@ local function flag_marker_placement(env)
 end
 
 -- Use the retail Blueprint to own objective updates and the flag stand handoff.
+-- FIX(flag-marker-hook-per-match) #848: the placement hook belongs to this runtime, not the game process. The retail
+-- home loads a fresh runtime per match and removes its hooks when the match ends, so a process-wide flag kept the
+-- next match from registering the hook again and its flag markers were never placed.
+-- Depends on: one runtime per match in the retail home (phoenix_retail_menu.lua install_match_runtime) and one
+-- marker service per runtime, so this stays one hook per match (#416).
+local flagMarkerPlacementHook=nil
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
     local markerScale=1.0
@@ -3963,12 +3969,12 @@ local function flag_marker_policy(env)
     local place
     local function install_placement()
         place=flag_marker_placement(env)
-        -- One hook per game process: a later match in the same process replaces the
+        -- One hook per runtime: a later service in the same runtime replaces the
         -- handler instead of adding a second hook (seen as duplicate registrations, #416).
-        local shared=package.loaded['phoenix.flag_marker_placement']
+        local shared=flagMarkerPlacementHook
         if type(shared)~='table' then
             shared={}
-            package.loaded['phoenix.flag_marker_placement']=shared
+            flagMarkerPlacementHook=shared
             local register=env.register or RegisterHook
             register('/Script/ValhallaUI.ValRHUIGameOverlay:UpdatePosition_Vector',function() end,
                 function(context,_,location)
