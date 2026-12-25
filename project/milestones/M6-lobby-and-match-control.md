@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #837 Open Ranked PUG from a Discord match invitation
 - [x] #718 Refresh team cooldown tips during public lobby polling
 - [ ] #588 Create and save weapon and armor designs and download official skins in Starter (host + client)
 - [ ] #420 Move public matches into Play with a Play Now button
@@ -286,3 +287,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-24: Outposts and the flag rules show where the host says the room has them, not by the mode's name (#821). Unit tests only; not checked in a lobby.
 - 2026-12-24: Refs #826. The Starter puts the player's own lobby settings back in a new lobby and after a map or mode change, one by one when the host refuses some, names each one it can't use in a window, and logs what it sent. Tested on Windows with a stand-in host; not yet checked in game.
 - 2026-12-24: Refs #829. The window with lobby settings that aren't in use names each one again only when something about it changes, and a damaged settings file is kept under another name. Tested on Windows with a stand-in host; not yet checked in game.
+- 2026-12-24: Added the optional ranked launch shortcut and Starter check-in display (#837). Focused tests passed. Installed Windows verification pending.
