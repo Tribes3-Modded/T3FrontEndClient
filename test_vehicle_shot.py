@@ -60,12 +60,15 @@ function receipt(s)service.shot(pc,s or msg)end
 
 
 class ShotVisualTests(unittest.TestCase):
-    def scene(self, body, audio=RETAIL):
+    def scene(self, body, audio=RETAIL, shot=None):
         lua = LuaRuntime()
         lua.globals().hash = TA_VEHICLE_PACK[1]
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+            source = (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+            if name == 'shot' and shot is not None:
+                source = shot
+            lua.globals().modules[name] = lua.execute(source)
         lua.execute(FIXTURE + SOUND + audio + SETUP + body + """
             service.stop()
             for _,event in ipairs(events) do
@@ -220,6 +223,60 @@ class ShotVisualTests(unittest.TestCase):
         tick({},.12);assert(lamps[3].dead and trails[1].off)
         receipt();assert(#lamps==3)
         """)
+
+    # FIX(vehicle-shot-trail-ends) #874: the shot of test_observer_hears_one_resident_shot_and_tracks_flight_then_hit
+    # lands at X 2100 about .095 s after it is drawn.
+    def trail_ends(self, shot=None):
+        self.scene("""
+        receipt();receipt()
+        trails[1].DeactivateImmediate=function(self) self.gone=true end
+        tick({},.045);tick({},.05)
+        assert(trails[1].gone,'the trail stayed after its shot ended')
+        """, shot=shot)
+
+    def trail_hidden(self, shot=None):
+        # Where DeactivateImmediate can't be called: hidden, then deactivated.
+        self.scene("""
+        receipt();receipt()
+        trails[1].SetVisibility=function(self,on,children) self.hidden=on==false and children==true end
+        tick({},.045);tick({},.05)
+        assert(trails[1].hidden and trails[1].off,'the trail stayed in view after its shot ended')
+        """, shot=shot)
+
+    def trail_follows(self, shot=None):
+        # The flight light taken (room for another): the trail still flies with the shot to its end.
+        self.scene("""
+        receipt();receipt()
+        lamps[2].dead=true
+        tick({},.045)
+        assert(math.abs(trails[1].at.X-1100)<.01,'the trail stopped with its light')
+        """, shot=shot)
+
+    def test_guard_a_shots_trail_goes_when_the_shot_ends(self):
+        self.trail_ends()
+        self.trail_hidden()
+
+    def test_guard_a_shots_trail_flies_on_without_its_light(self):
+        self.trail_follows()
+
+    def test_undo_proof_the_trail_guards_fail_without_their_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_shot.lua').read_text('utf-8')
+        undo = (
+            ((("  if pcall(function() c:DeactivateImmediate() end) then return end\n", ""),), self.trail_ends),
+            ((("  pcall(function() c:SetVisibility(false,true) end)\n", ""),), self.trail_hidden),
+            ((("   elseif s.glow or s.trail then\n", "   elseif s.glow then\n"),
+              ("    if here(s.trail) then s.trail:K2_SetWorldLocation", "    if s.glow and here(s.trail) then s.trail:K2_SetWorldLocation")),
+             self.trail_follows),
+        )
+        for changes, guard in undo:
+            with self.subTest(guard=guard.__name__):
+                broken = source
+                for old, new in changes:
+                    self.assertEqual(broken.count(old), 1, old)
+                    broken = broken.replace(old, new)
+                with self.assertRaises(LuaError):
+                    guard(broken)
 
     def test_mounted_fire_attaches_once_at_world_muzzle_for_resident_and_pack(self):
         for audio, event in ((RETAIL, 'AUD_WEP_Light_Spinfusor_Fire'), ('', 'vehicle.scout_flier.fire')):

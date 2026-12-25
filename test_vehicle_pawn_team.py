@@ -62,8 +62,13 @@ class PawnTeamTest(unittest.TestCase):
         # FIX(vehicle-pawn-team) guard: the roster snapshot, the viewer check and force-field access read the team of
         # a player's pawn only through pawn_team.
         source = CLIENT.read_text(encoding='utf-8')
-        self.assertIn('or pawn_team(pawn)~=team then settled=false;return end', source)
-        self.assertIn('or not same_object(pawn.PlayerState,state) or pawn_team(pawn)~=viewer then return end', source)
+        # Both read pawn_team once and keep its kind for the team lines (T3BackEndServer#1138).
+        snapshot = source.split('local function player_snapshot', 1)[1].split('\n    end\n', 1)[0]
+        self.assertIn('local pawnTeam,kind=pawn_team(pawn)', snapshot)
+        self.assertIn('or pawnTeam~=team then', snapshot)
+        viewer = source.split('function runtime.players', 1)[1].split('local roster=', 1)[0]
+        self.assertIn('local pawnTeam,kind=pawn_team(pawn)', viewer)
+        self.assertIn("or not same_object(pawn.PlayerState,state) and 'pawn_state' or pawnTeam~=viewer and 'pawn_team'", viewer)
         self.assertIn('   local team=pawn_team(pawn)\n', source)
         self.assertNotRegex(source, r'pawn:GetTeamId\(\)~=(team|viewer)')
         self.assertNotIn('valid(pawn) and pawn:GetTeamId() or nil', source)
