@@ -191,6 +191,20 @@ class VehicleGroundTests(unittest.TestCase):
             close();assert(shot()==nil and #queries==4)
         """)
 
+    def test_guard_the_ground_probe_takes_a_steeper_face_only_when_asked(self):
+        # FIX(vehicle-steep-face) T3BackEndServer#1037
+        self.lua.execute("""
+            arm()
+            -- A 60 degree face: under .65, the least a face takes without a minZ.
+            responses=function()return {{component=wall,point=vec(0,0,100),normal=vec(-.866,0,.5)}}end
+            assert(floor(car,0,0,200,10)==nil,'no minZ: .65')
+            for _,bad in ipairs({0,-.3,1.5,0/0,1/0,'.3'}) do assert(floor(car,0,0,200,10,bad)==nil,tostring(bad)) end
+            local z,n=floor(car,0,0,200,10,.45);assert(z==100 and n==.5)
+            assert(floor(car,0,0,200,10,.55)==nil,'steeper than asked')
+            -- The next look without one is .65 again.
+            assert(floor(car,0,0,200,10)==nil)
+        """)
+
     def test_mount_cast_stops_at_first_cover_player_or_physical_hull(self):
         self.lua.execute("""
             arm()

@@ -74,7 +74,7 @@ return function(env,rangeOnly)
  env.signature(primitive..'GetCollisionObjectType',{{'ReturnValue','ByteProperty',0}})
  env.signature(primitive..'GetCollisionEnabled',{{'ReturnValue','ByteProperty',0}})
  env.signature(primitive..'GetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'ReturnValue','ByteProperty',1}})
- local pending,closed,reported,blocked
+ local pending,closed,reported,blocked,least  -- least: the floor trace's own minZ, while it runs
  local function unavailable(reason)
   if not reported and env.report then
    reported=true
@@ -178,7 +178,7 @@ return function(env,rangeOnly)
     if not blocked then q.name=c:GetFullName() end
    elseif hit.bBlockingHit==true and hit.bStartPenetrating==false then
     local z,n=hit.ImpactPoint.Z,hit.ImpactNormal.Z
-    if finite(z) and finite(n) and n>=.65 and n<=1 then
+    if finite(z) and finite(n) and n>=(q.least or .65) and n<=1 then
      q.z,q.n=z,n
      -- FIX(vehicle-uphill-drive) #1037
      -- Depends on: vehicle_hover.lua reading the slope from it. Copied, because the hit is only borrowed.
@@ -210,7 +210,7 @@ return function(env,rangeOnly)
   assert(here(capsule) and same(capsule:GetOwner(),pawn),'invalid pawn capsule')
   local channel=capsule:GetCollisionObjectType()
   assert(finite(channel) and channel%1==0 and channel>=0 and channel<32,'invalid capsule channel')
-  local q={path=path,pawn=pawn,channel=channel,ray=path==line and detail,camera=path==box and detail==true,
+  local q={path=path,pawn=pawn,channel=channel,ray=path==line and detail,camera=path==box and detail==true,least=least,
            drive=path==box and detail=='drive',bodies=path==box and detail=='bodies' and {} or nil,seen_bodies={}}
   local call=path==line and sys.LineTraceMultiForObjects or sys.BoxTraceMultiForObjects
   pending=q
@@ -248,12 +248,17 @@ return function(env,rangeOnly)
   if q.opaque then return true end
   return true,q.component,q.point
  end
- local function floor(pawn,x,y,topZ,bottomZ)
+ -- FIX(vehicle-steep-face) T3BackEndServer#1037: minZ, optional: the least normal Z a face may have to count as ground,
+ -- for a hover that sees faces as steep as its drive climbs. nil, or anything but a number above 0 and up to 1, keeps .65.
+ -- Depends on: vehicle_hover.lua passing it only for a driven hull; every other caller passing none.
+ local function floor(pawn,x,y,topZ,bottomZ,minZ)
   if closed or pending then return nil end
   env.scope()
   if not (finite(x) and finite(y) and finite(topZ) and finite(bottomZ) and topZ>bottomZ) then return nil end
+  least=finite(minZ) and minZ>0 and minZ<=1 and minZ or nil
   local ok,q=pcall(trace,line,pawn,nil,{X=x,Y=y,Z=topZ},{X=x,Y=y,Z=bottomZ},
                      {0},true,{pawn},0,{},true,clear,clear,0)
+  least=nil
   if not ok then unavailable(q);return nil end
   if q.z and q.z>=bottomZ and q.z<=topZ then return q.z,q.n,q.normal end
   return nil
