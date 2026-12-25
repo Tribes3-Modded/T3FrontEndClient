@@ -4348,21 +4348,23 @@
     {
       "id": "vehicle-exit-view-no-flash",
       "issues": [
-        749
+        749,
+        813
       ],
-      "summary": "After a ride the body settles in first person with no third/first switch; the check then runs at once, and only a view it finds wrong (the camera away from the eyes, or the body unlike the player's own on foot) gets a cycle. Each switch was a flash on screen: GS01 .003 showed four cycles over a view that was right.",
+      "summary": "After a ride the body settles in first person with no third/first switch, then gets exactly one cycle on the next tick; the check runs after it, and only a view it still finds wrong (the camera away from the eyes, or the body unlike the player's own on foot) gets another. GS01 .003 showed four cycles over a view that was right; GS01 .004 made the first cycle depend on the check, whose readings are the same in a right view and in a camera left inside the body, and left the camera there (#813). The same restore runs after a wreck and for passengers.",
       "code": [
         "runtime-fixes/vehicle_view.lua"
       ],
       "depends_on": [
-        "vehicle-exit-view-own-body for what counts as wrong; vehicle-exit-view-settle's cycle still repairing a wrong view."
+        "vehicle-exit-view-settle's cycle repairing the view; vehicle-exit-view-own-body and checkEyes() for any repeat."
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_settles_in_first_person_without_a_switch",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_replays_the_gs01_004_exit",
         "test_vehicle_client.VehicleClientTests.test_native_first_person_refresh_only_after_acknowledged_infantry_return",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_exit_view_guards_fail_without_their_fixes"
       ],
-      "in_game": "pending (#749): on a test server, getting out of a vehicle goes to first person with no flash."
+      "in_game": "pending (#749, #813): on a test server, getting out of a vehicle, a wreck or a passenger seat goes to first person with one flash at most and never leaves the camera in the body."
     },
     {
       "id": "vehicle-exit-view-own-body",
@@ -5725,6 +5727,63 @@
         "test_asset_packs.ClientLuaTest.test_the_host_fell_back_so_this_starter_draws_no_pack_at_the_moved_actor"
       ],
       "in_game": "Not checked in game."
+    },
+    {
+      "id": "vehicle-board-observed",
+      "issues": [
+        1231
+      ],
+      "summary": "A vehicle this Starter knows only from the host's poses (its model never bound: GS01 .003 and .004) is offered for boarding as a bound one is: the prompt, and G sends board|<id>, for the driver's or a passenger's seat. The reach is the host's (240 cm across and 240 cm up or down of the nearest of the role's hull boxes at the drawn pose). The host decides as for every board request; nothing new is taken from the Starter.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer vehicle_host.lua sending the hull body's place and rotation to all but its crew; the role's boxes from env.shapes.world_shapes in that body's frame; the host's 240 cm reach (vehicle_ground.lua hull())."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_a_vehicle_known_only_from_poses_can_be_boarded",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_observed_board_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): on GS01, getting back on a Grav Cycle after leaving it."
+    },
+    {
+      "id": "vehicle-bind-said",
+      "issues": [
+        1231
+      ],
+      "summary": "A vehicle drawn from the host's poses says why the host's model did not bind (VEHICLE_BIND_WHY with the shared fleet's reason and how many replicated models are within 5 m), once per vehicle and reason, checked every 5 s while drawn so, at most 32 lines in a match.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_fleet.lua"
+      ],
+      "depends_on": [
+        "vehicle_fleet.lua's why() and inspect() giving the reason second (shared with T3BackEndServer)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_a_vehicle_known_only_from_poses_says_why_its_model_did_not_bind",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_fleet_says_why_a_vehicle_model_does_not_bind",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_observed_board_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): the next GS01 vehicle match's Starter log names the reason."
+    },
+    {
+      "id": "vehicle-aim-said",
+      "issues": [
+        1205
+      ],
+      "summary": "As the launch record of shots 1, 11, 21 ... of the vehicle this player drives arrives, the Starter says what the screen centre is: the chase camera's world yaw and pitch, the hull pawn's yaw, the heading sent as the control yaw, the look beside it, and the trail's angles from the record, with the host's shot number and the record's age; at most 200 lines a match. The host's VEHICLE_AIM for the same vehicle and number says where it aimed.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "The host's launch record carrying the shot number (T3BackEndServer vehicle_weapon.lua launched()) and its VEHICLE_AIM on the same numbers; view.aimSeen() reading the active chase view; vehicle_driver.lua sending the heading as the control rotation's yaw."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_shot_records_say_what_the_screen_centre_is",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_observed_board_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): the next GS01 vehicle match's Starter log has VEHICLE_AIM_SEEN lines that pair with the host's."
     }
   ],
   "replaced": [
