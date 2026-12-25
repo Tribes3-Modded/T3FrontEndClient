@@ -253,13 +253,21 @@ return function(env)
  local lastExit,heldSince
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
+ -- FIX(grav-cycle-gun) backend #926: the Grav Cycle's driver holds fire, as in TA: 'fire' on the press and every RENEW
+ -- while it is held, 'stop' on the release or whenever the seat can no longer fire. The host fires on its own clock in
+ -- between. A new press goes no sooner than GAP after the last 'fire'. Other seats keep one request every 1.4 s. An older
+ -- host takes each 'fire' as one shot and turns 'stop' down.
+ -- Depends on: the host holding the trigger longer than RENEW (backend vehicle_weapon.lua HOLD, 1 s) and its relay
+ -- accepting a 'fire' every 0.1 s and a 'stop' at once after one; vehicle_actions.py passing 'stop' on.
+ local RENEW,GAP,holding,pulling,pulled=.5,.15,false,nil,-math.huge
  -- FIX(vehicle-fire-feedback) backend #926
  -- Depends on: the host's private T3VehicleStationV1 receipt and the exact
  -- bound crew member. Never render raw server text or another ride's reason.
  local fireMessages={
   no_mounts='Vehicle weapon unavailable',no_weapon='No weapon in this seat',
   not_ready='Weapon not ready',not_confirmed='Waiting for seat confirmation',
-  cooldown='Weapon recharging',muzzle_blocked='Muzzle blocked',
+  cooldown='Weapon recharging',muzzle_blocked='Muzzle blocked',reloading='Reloading',
+  out_of_cone='Turn toward the target',
   trace_unavailable='Weapon trace unavailable',ray_unconfirmed='Shot not confirmed',
   weapon_error='Vehicle weapon unavailable'
  }
@@ -564,14 +572,32 @@ return function(env)
   if pressed(use) or pressed(home) or pressed(back) then return nil,'leaving' end
   return pressed(trigger)
  end
+ -- Lets go of the Grav Cycle's trigger, once, if a 'fire' went since the last release.
+ local function letGo()
+  if pulling then
+   env.report('VEHICLE_ACTION|stop|'..pulling)
+   pulling=nil
+  end
+ end
+ -- FIX(vehicle-guns-setting) backend #926: with the lobby's vehicle guns off, no seat fires: no request, no aim
+ -- guide and no fire hint or warning.
+ -- Depends on: env.vehicle_rules.guns from the match's client rules (none: on, as an older host has guns).
+ local function gunsOff() return type(env.vehicle_rules)=='table' and env.vehicle_rules.guns=='off' end
  local function fire(row,passenger,enabled,seated,now)
-  if now<lastTick then nextFire,armedFire=now,false;return false end
+  if now<lastTick then nextFire,armedFire,pulled=now,false,-math.huge;letGo();return false end
+  if gunsOff() then
+   letGo()
+   armedFire=false
+   return false
+  end
   if not seated then
+   letGo()
    if next(fireStates) then fireStates={} end
    armedFire=false
    return false
   end
   local reason
+  holding=row.role=='grav_cycle' and not passenger
   if not enabled then reason='controls'
   elseif exiting then reason='leaving'
   elseif passenger and row.role~='assault_tank' then reason='no_weapon'
@@ -582,6 +608,7 @@ return function(env)
    local success,down,blocked=pcall(focusedFire,row)
    if not success or down==nil then reason=blocked or 'input_error'
    elseif not down then
+    letGo()
     armedFire=true
     fireState('armed')
     return true
@@ -589,7 +616,14 @@ return function(env)
     fireState('release')
     return true,'Release fire to arm'
    else
-    if now>=nextFire then
+    if holding then
+     if pulling and pulling~=row.id then letGo() end
+     if (not pulling and now>=pulled+GAP) or (pulling and now>=nextFire) then
+      nextFire,pulled,pulling,due=now+RENEW,now,row.id,0
+      env.report('VEHICLE_ACTION|fire|'..row.id)
+      fireState('sent')
+     end
+    elseif now>=nextFire then
      nextFire=now+1.4
      due=0
      env.report('VEHICLE_ACTION|fire|'..row.id)
@@ -599,6 +633,7 @@ return function(env)
    end
   end
   armedFire=false
+  letGo()
   fireState(reason)
   if reason=='no_hull' then return false,'Waiting for hull confirmation' end
   if reason=='input_error' then return false,'Weapon input unavailable' end
@@ -785,10 +820,11 @@ return function(env)
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
     local energy=not passenger and view.boost and view.boost()
     if energy then status=status..('    •    Boost %.0f%%'):format(energy*100) end
-    local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
+    local warning=not weapons and not gunsOff() and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts
+                  or refusal or localWarning
     -- FIX(vehicle-fire-feedback) backend #926
     -- Depends on: the local trigger deadline and ready seat. Never mask host refusals.
-    if showFire and not warning and now<nextFire and now>=due then
+    if showFire and not holding and not warning and now<nextFire and now>=due then
      local tenths=math.min(14,math.ceil((nextFire-now)*10))
      warning=('Next trigger in %.1f s'):format(tenths/10)
     end
