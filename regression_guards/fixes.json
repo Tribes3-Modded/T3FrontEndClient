@@ -5562,6 +5562,27 @@
         "test_vehicle_steering.VehicleNoseAimDriverTests.test_undo_proof_without_the_ground_room_check_the_boxes_go_inside"
       ],
       "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
+    },
+    {
+      "id": "team-answer-lines",
+      "issues": [
+        1138
+      ],
+      "summary": "T3BackEndServer#1138: enemy bots kept the neutral look for DeadManWalking (test .003, .005) and no match ever logged HUD_TEAM_RELATION_SET, so the marker correction either never reached the bots or never found their answer wrong. The Starter now logs each wrong team answer (HUD_TEAM_WRONG: what the widget had, what a rebind gave, what is expected) and each skip (HUD_TEAM_GATE for the viewer check, HUD_TEAM_SKIP for a roster player dropped because the body answers another team than its PlayerState, or one no marker reaches), with bot or player, teams and the viewer's pawn kind; once per distinct line, at most 96 a match.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "report writing the client event log; APlayerState.bIsABot replicating to the client; the marker correction (driver-neutral-markers) and the roster (player_snapshot) staying the paths the lines sit in."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_each_wrong_answer_is_logged_once_with_its_values",
+        "test_restored_hud.FlagHudTest.test_a_bot_whose_body_answers_another_team_is_logged",
+        "test_restored_hud.FlagHudTest.test_a_player_no_marker_reaches_is_logged_with_why",
+        "test_restored_hud.FlagHudTest.test_a_viewer_gate_is_logged",
+        "test_restored_hud.FlagHudTest.test_the_lines_are_capped"
+      ],
+      "in_game": "pending (T3BackEndServer#1138): a match with bots on GS01, on foot and riding; the client log shows which line explains the neutral look."
     }
   ]
 }
