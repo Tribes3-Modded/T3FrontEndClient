@@ -1,4 +1,5 @@
 """T3FrontEndClient#859: one changeable key for getting in and out of a vehicle, G by default."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import contextlib
 import io
 import json
