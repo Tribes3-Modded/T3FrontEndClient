@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-24
+- Updated: 2026-12-25
 - Target: not set
 - Repos: client, backend
 
@@ -35,11 +35,13 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #534 Dropped flag icon disappears mid-flight on Map Tool maps
 - [ ] #545 Map Tool stands show the away diamond at match start and after a rejoin
 - [ ] #584 Guard the client flag handoff and radar together with host death drops
+- [ ] #853 Thrown flag jumps for other players - watcher art eases from the carrier onto the flag
 - [ ] #640 Turrets: follow live aim, recoil and state poses with TA's controls
 - [ ] #648 Draw TA's base turret on retail turrets: model, live aim, fire and impact effects
 - [ ] #660 Client release lacks turret_anim.lua; players dropped from TA-BASE maps
 - [ ] #692 TA-BASE maps: no health bar on base objectives (TA draws one per objective)
 - [ ] #780 Retail maps show two objective health bars; use the game's own widget instead of ours
+- [ ] #876 Vehicle station bar: match the game's own objective bar look
 - [ ] #713 Objective health bars cover the target; move them above its on-screen top
 - [ ] #715 Objective bars trail the target when the view moves (updated once a second)
 - [ ] #753 TA force fields: owners see a field they can pass, rolled fields colour-matched; lobby force field rules (T3BackEndServer#995)
@@ -124,3 +126,6 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-24: Flag throw lead on landing (T3BackEndServer#1171, #1174), Starter worktree on 1af2d8f: the surface sweep runs its 30 cm margin past the lead so the picture never steps back at a floor; the lead catches up within the 0.15 s turn fade after the server's flag touches down. Guards: no backward step along the throw after the ease (10 cm tolerance) in plain, sparse, bounce and wall cases; landed lag allowed up to one round trip of slide before touchdown (known limit, up to 9.2 m at 50 m/s and 300 ms) and within the bound from the frame after it. Source and simulation checks only; no native run.
 - 2026-12-24: Flag throw lead trace fallback (T3BackEndServer#1171, #1174; PR #843 review), Starter worktree on 3462166: a failed (refused) or unreadable sweep keeps the cap read earlier on the same arc of the same throw, else the uncapped lead as in #842, counted as traceFailed/traceUnreadable/traceRefused; if the first 3 sweeps of a match that hit or fail all fail, sweeping stops and FLAG_RELEASE_LEAD_TRACE|unreadable|reason=... is logged once. Hits are read from ImpactPoint or Location, on the OutHit table or nested under OutHit; the first sweeps use the world's gravity until the flag's is measured. Guards for each; failure-mode slip equals #842's in the simulation. Source and simulation checks only; whether the hit is readable after a plain call is still unproven in game.
 - 2026-12-24: Flag throw lead trace fallback follow-up (T3BackEndServer#1171, #1174), Starter worktree on faed64f: a cap read on one arc is cleared when the flag lands or lifts off and once the server flag reaches it, so a bounce while sweeps fail keeps a lead. Guard: bounce with failing sweeps. Source and simulation checks only.
+- 2026-12-25: #853 (detached worktree on test 9431a1d, PR to follow): other players' view of a throw now eases only the flag art from where it was drawn on the carrier onto the flag (0.12-0.6 s, offset in the flag's own space so it rides the flag at any speed, no lead); root and collision stay at the server's position; pickup, reattachment, a return home and the match end stop it. Offline lupa guards and revert proofs only; not seen in game.
+- 2026-12-25: #780: DeadManWalking chose the game's own objective bar; ours is no longer drawn for the generator, base turret and sensor (fix objective-bars-game-overlay-roles), and the on-screen check of the game's bar (objective-bars-yield-to-game, replaced) is removed: it used GetWidgetFromName, which UE4SS can't call, so both bars showed on GS01 test .003. Vehicle station keeps ours. Targeted tests pass, not checked in game.
+- 2026-12-25: #780: if lifting the game's overlay above a pack model fails, it now stays visible at the retail spot instead of being hidden (DMW: a bar in the wrong place beats none); guards objective-overlay-kept renamed to match. Light targeted tests pass, not checked in game.

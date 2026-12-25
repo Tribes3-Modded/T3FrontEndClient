@@ -631,13 +631,37 @@ return log,generators
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertNotIn("'collision_failed='", source)
 
-    def test_anchor_drift_stops_the_game_before_join(self):
+    def test_a_retail_anchor_away_from_the_source_no_longer_stops_the_game(self):
+        # asset-pack-two-poses (T3BackEndServer#875): the anchor may be the T3 prop's corrected place. An actor that is
+        # neither at its source nor at that place stays retail on this Starter (no pack at a moved actor), logged.
         log, generators = self.run_lua(self.rows(), self.LAYOUT.replace('{1000.5,2000,300}', '{1100,2000,300}'))
         lines = list(log.values())
-        self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and 'anchor_drift' in line for line in lines),
-                        lines)
-        self.assertEqual(len(generators[1].added), 0)
-        self.assertEqual(generators[1].retail.enabled, 3)
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertIn('ASSET_PACK_HOST_RETAIL|id=g1|kind=generator|pose=unknown', lines)
+        self.assertEqual((len(generators[1].added), generators[1].retail.enabled), (0, 3))
+
+    def test_the_host_fell_back_so_this_starter_draws_no_pack_at_the_moved_actor(self):
+        # Guard for asset-pack-host-retail (T3BackEndServer#875): the host could not build the pack and moved the
+        # generator to its retail pose (anchor); the Starter builds no pack collision and no model there.
+        layout = self.LAYOUT.replace('{1000.5,2000,300}', '{1300,2000,300}')
+        log, generators = self.run_lua(self.rows(), layout, models=self.GENERATOR_MODEL,
+                                       generators='{generator(1,1300,2000,300)}')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertEqual(sum(line == 'ASSET_PACK_HOST_RETAIL|id=g1|kind=generator|pose=retail' for line in lines), 1)
+        self.assertFalse([line for line in lines if line.startswith('ASSET_PACK_PLACEMENT|id=g1')])
+        self.assertEqual((len(generators[1].added), generators[1].retail.enabled), (0, 3))
+        self.assertTrue(generators[1].retail.visible)  # the model is announced and loads, but is not drawn here
+        self.assertFalse([line for line in lines if line.startswith('ASSET_PACK_MODEL|id=g1')])
+
+    def test_a_pack_backed_actor_at_its_source_is_built_though_its_anchor_is_elsewhere(self):
+        # asset-pack-host-retail: a T2 generator's anchor carries its setback; the host stood it at its source.
+        layout = self.LAYOUT.replace('{1000.5,2000,300}', '{1300,2000,300}')
+        log, generators = self.run_lua(self.rows(), layout, generators='{generator(1,1000,2000,300)}')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=g1') for line in lines), 1)
+        self.assertEqual(len(generators[1].added), 17)
 
     def test_a_pack_map_without_pack_placements_stops_the_game(self):
         # The host's rule (pack_placements): a pack map must place a role its packs carry.
@@ -664,8 +688,10 @@ return log,generators
         self.assertEqual(list(log.values()), [])
         self.assertEqual(len(generators[1].added), 0)
 
+    GENERATOR_MODEL = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+
     def test_the_model_draws_only_when_announced_and_retail_is_hidden(self):
-        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+        models = self.GENERATOR_MODEL
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
         generator = generators[1]
         self.assertEqual(len(generator.added), 18)  # 16 copies, the explosion box, the model
@@ -758,21 +784,26 @@ return log,generators
         self.assertEqual(generator.overlay.at.Z, generator.added[18].transform.Translation.Z + 450)
         self.assertIn('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=1', list(log.values()))
 
-    def test_an_overlay_that_cannot_be_lifted_is_hidden_as_before(self):
+    def test_an_overlay_that_cannot_be_lifted_stays_at_its_retail_spot(self):
+        # DeadManWalking, Dec 25: ours is never drawn on these roles, so a bar in the wrong place beats none.
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds='bad')
-        self.assertFalse(generators[1].overlay.visible)
+        self.assertTrue(generators[1].overlay.visible)
+        self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
         self.assertFalse(generators[1].retail.visible)
         lines = [l for l in log.values() if l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY')]
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=0|reason='), lines)
 
-    def test_bounds_with_no_height_or_no_end_hide_the_overlay(self):
+    def test_bounds_with_no_height_or_no_end_leave_the_overlay_at_its_retail_spot(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
         for bounds in ('flat', 'inf'):
             with self.subTest(bounds=bounds):
-                _, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds=bounds)
-                self.assertFalse(generators[1].overlay.visible)
+                log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds=bounds)
+                self.assertTrue(generators[1].overlay.visible)
+                self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
+                self.assertTrue(any(l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=0|reason=')
+                                    for l in log.values()))
 
     def test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'
@@ -1176,6 +1207,45 @@ class PlainActorClientTest(unittest.TestCase):
     def test_the_entry_passes_the_layouts_pack_actors(self):
         entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
         self.assertIn('row.asset_pack_actors=layout.pack_actors', entry)
+
+
+class ConvexClientTest(unittest.TestCase):
+    """FIX(asset-pack-convex-runtime) #1030: the Starter builds a pack's hull from its own points, as the host does."""
+
+    def setUp(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.api = self.lua.execute(SHAPES.read_text(encoding='utf-8'))
+
+    def rows(self, points):
+        document = json.loads(FIXTURE.read_bytes())
+        document['roles']['generator']['gameplay']['collision'][0] = {'kind': 'convex', 'vertices': points,
+                                                                     'source': 'x'}
+        return apc.runtime_rows([('TA-BASE', document['version'], 'a' * 64, document)], 50)
+
+    def test_the_starter_builds_the_hull_from_the_packs_points(self):
+        corners = [[x, y, z] for x in (-10, 10) for y in (-5, 5) for z in (0, 30)]
+        rows = self.rows(corners)
+        role = rows['roles']['generator']
+        placement = {'position_cm': [100, 0, 0], 'rotation_xyzw': [0, 0, 0, 1]}
+        shapes, why = self.api.world_shapes(self.lua.execute('return ' + apc.lua_value(role)),
+                                            self.lua.execute('return ' + apc.lua_value(placement)), rows['cm_per_unit'])
+        self.assertIsNone(why)
+        hull = shapes[1]
+        self.assertEqual((hull.kind, hull.location.X, len(list(hull.points.values()))), ('convex', 100, 8))
+        cm, mesh = rows['cm_per_unit'], role['source_scale'] * rows['cm_per_unit']
+        for point, corner in zip(hull.points.values(), corners):
+            for axis, index in (('X', 0), ('Y', 1), ('Z', 2)):
+                self.assertAlmostEqual(getattr(point, axis), role['pivot'][index] * cm + corner[index] * mesh, places=6)
+        # The components themselves come from the byte-pinned shared copy, guarded in the backend (ConvexTest).
+
+    def test_a_flat_hull_keeps_the_role_retail_and_both_tests_agree(self):
+        flat = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]
+        self.assertIn('generator', self.rows(flat)['retail'])
+        tetra = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        for points in (tetra, flat, tetra[:3], [[1, 2, 3]] * 4, tetra + [[5, 5, 5]] * 253):
+            with self.subTest(points=points[:4]):
+                lua_points = self.lua.execute('return ' + apc.lua_value(points))
+                self.assertEqual(bool(self.api.hull_solid(lua_points)), apc.hull_solid(points))
 
 
 class SharedCopyTest(unittest.TestCase):

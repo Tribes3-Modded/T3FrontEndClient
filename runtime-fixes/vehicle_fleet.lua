@@ -40,6 +40,7 @@ return function(env,choices,factory)
 
  local pattern='^'..prefix:lower()..'([a-z_]+)_t([12])_i([1-9]%d*)$'
  local world,records,visible,byPawn,warnings=nil,{},{},{},{}
+ local lost=setmetatable({},{__mode='k'})  -- vehicle-row-lost-said: rows already reported
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function prepare(w)
   scope()
@@ -212,13 +213,22 @@ return function(env,choices,factory)
   if not r then return end
   -- An attachment can change between scans. Let only a fresh, unambiguous
   -- scan readmit that pawn. Never return the stale row or stop the fleet.
+  local why='stale_row'
   if same(r.pawn,p) and same(p:GetWorld(),world) and valid(r.actor)
       and p.bReplicates==true and ((r~=localRow and r.actor.bReplicates==true)
         or (r==localRow and r.actor.bReplicates==false and owns(r))) then
    local ok,c=pcall(r.model.find,p,r.actor)
    if ok and same(c,r.actor.RootComponent) and r.model.team()==r.team then return r,c end
+   why=not ok and tostring(c) or not valid(c) and 'no_visual' or 'other_visual_or_team'
   end
   byPawn[key]=nil
+  -- FIX(vehicle-row-lost-said) T3BackEndServer#1204: a row that drops out says why, once per row; it went silently
+  -- before, and the ride ended 15 s later with nothing in the log but the host's binding_timeout.
+  -- Depends on: env.report; lost[] keyed weakly by the row.
+  if not lost[r] then
+   lost[r]=true
+   env.report('VEHICLE_ROW_LOST|'..tostring(r.id)..'|'..(r==localRow and 'local' or 'replica')..'|'..why:sub(1,140))
+  end
  end
  local function observer(role,id)
   if byRole[role] then return make(byRole[role],id) end

@@ -74,7 +74,18 @@ return function(env)
   return best
  end
  env.fleet=module('fleet')(env,choices,module('model'))
- env.spawnFactory,env.groundFactory=module('spawn'),module('ground')
+ env.spawnFactory=module('spawn')
+ -- FIX(vehicle-object-blocks-hull) #1180 [MUST STAY ACTIVE]: every ground, the host's and the Starter's, is told which
+ -- characters are players or bots by the shared vehicle_hold.lua, so both stop a hull at any other character.
+ -- Without that file the ground counts every character, as before.
+ -- Depends on: vehicle_hold.lua's armored(); vehicle_ground.lua's walker() asking env.crowdBody.
+ local ground=module('ground')
+ local holdRead,holdRules=pcall(function() return module('hold')({valid=valid}) end)
+ local armored=holdRead and type(holdRules)=='table' and holdRules.armored or nil
+ function env.groundFactory(ctx,...)
+  if armored and ctx.crowdBody==nil then ctx.crowdBody=armored end
+  return ground(ctx,...)
+ end
  -- FIX(vehicle-full-drive) #1037
  -- Depends on: env.vehicle_rules holding the same values on the host and the Starter; none keeps the simple drive.
  local hover=module('hover')
@@ -104,9 +115,38 @@ return function(env)
  else
   env.controlsFactory,env.driverFactory,env.viewFactory=module('controls'),module('driver'),module('view')
   env.hud=module('hud')
-  local scale=rows.cm_per_unit/1.92
-  local function boom(x,z,pitch) return {position={X=x*scale,Y=0,Z=z*scale},pitch=pitch} end
-  env.boomFor={grav_cycle=boom(-590,240,-14),assault_tank=boom(-1400,620,-16),scout_flier=boom(-1150,345,-12)}
+ end
+ -- FIX(vehicle-sight) T3BackEndServer#1205: each seat's chase camera, behind and above the hull, is
+ -- one table for the Starter and the host: the Starter places its camera by it, the host aims the Grav Cycle gun at
+ -- that camera's point (vehicle_mounts.lua sight()).
+ -- Depends on: vehicle_view.lua placing and turning the camera only from boomFor and the look; vehicle_mounts.lua.
+ -- FIX(vehicle-camera-ta) T3FrontEndClient#873: the camera is TA's (UTVehicle.VehicleCalcCamera, TrVehicle.GetCameraFocus,
+ -- TribesGame.u/UTGame.u): a pivot at the mesh's ViewSocket plus the seat's CameraBaseOffset, fixed on the hull; from
+ -- it the view's up axis times the seat's EyeHeight (110; LookForwardDist 0) and the view's direction times
+ -- CameraOffset x SeatCameraScale (1.0). It looks exactly the view's way: no tilt. Without bRotateCameraUnderVehicle
+ -- (Grav Cycle, Beowulf) looking up shortens the arm by (|d|-|dz|)/(|d|+|dz|). Pivots in TA units in the hull's frame:
+ -- the TA-VEH pack's ViewSocket on Root, folded as the mounts are, plus CameraBaseOffset (-20,0,10), (-65,0,30),
+ -- (-150,0,0). CameraLag (0.02 s) is not carried.
+ -- Depends on: TA-VEH 2026.12.21.001's skeletons (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.
+ local unit=rows.cm_per_unit
+ local function boom(px,py,pz,eye,arm,under)
+  return {pivot={X=px*unit,Y=py*unit,Z=pz*unit},eye=eye*unit,arm=arm*unit,under=under,
+          position={X=arm*unit,Y=0,Z=eye*unit},pitch=0}
+ end
+ env.boomFor={grav_cycle=boom(-9.7601,.6235,46.6719,110,-250,false),
+              assault_tank=boom(-148.6044,.6621,170.4399,110,-500,false),
+              scout_flier=boom(-155.6188,0,51.0463,110,-300,true)}
+ -- vehicle-camera-ta: the arm from the pivot for a look this many degrees up (negative: down), along the look's
+ -- heading (x) and up (z).
+ function env.boomArm(b,pitch)
+  local p=math.rad(pitch or 0)
+  local dx,dz=b.arm*math.cos(p),b.arm*math.sin(p)
+  if not b.under and dz<0 then
+   local n=math.abs(b.arm)
+   local k=(n-math.abs(dz))/(n+math.abs(dz))
+   dx,dz=dx*k,dz*k
+  end
+  return dx-b.eye*math.sin(p),dz+b.eye*math.cos(p)
  end
  env.station=module('station')(env)
  local service=module(env.host and 'host' or 'client')(env)

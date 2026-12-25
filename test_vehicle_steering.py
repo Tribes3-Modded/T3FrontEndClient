@@ -18,8 +18,10 @@ function off(a) return math.abs((yaw-a+180)%360-180) end"""
 class VehicleSteeringDriverTests(unittest.TestCase):
     """Through the Starter's own driver and controls."""
 
-    def start(self, rules):
-        vm = motion.VehicleMotionTests().start('grav_cycle', 95, '', rules and f'{{{rules}}}')
+    def start(self, rules, driver=None):
+        # driver: a changed vehicle_driver.lua, for an undo proof.
+        before = '' if driver is None else 'driverFactory=load([=====[' + driver + ']=====])()'
+        vm = motion.VehicleMotionTests().start('grav_cycle', 95, '', rules and f'{{{rules}}}', before)
         vm.execute(MOUSE + ';run(.1,60)')
         return vm
 
@@ -88,22 +90,30 @@ class VehicleSteeringViewTests(unittest.TestCase):
             function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseX' and (mx or 0) or 0 end
             mount(13,'grav_cycle',false);tick();tick()
             local lens,car=camera.RootComponent,visible[13].pawn
-            assert(lens.loc.X==-590 and lens.loc.Y==0 and lens.loc.Z==240)
+            -- vehicle-camera-ta: measured from the seat's pivot; TA's distance R and eye height H.
+            local b=env.boomFor.grav_cycle
+            local pv,R,H=b.pivot,-b.position.X,b.position.Z
+            local function rel() local l=lens.loc return l.X-pv.X,l.Y-pv.Y,l.Z-pv.Z end
+            local x,y,z=rel()
+            assert(math.abs(x+R)<1e-6 and math.abs(y)<1e-6 and math.abs(z-H)<1e-6)
             local before=lens.rot.Yaw
             mx=250;tick({},.016);mx=0
             local look=lens.rot.Yaw-before
             assert(look>20 and look<=40,'look '..look)
-            -- Behind the hull as seen along the view, at the same distance and height.
-            assert(math.abs(math.deg(math.atan(-lens.loc.Y,-lens.loc.X))-look)<.01,lens.loc.Y)
-            assert(math.abs(math.sqrt(lens.loc.X^2+lens.loc.Y^2)-590)<.01 and lens.loc.Z==240)
+            -- Behind the pivot as seen along the view, at the same distance and height.
+            x,y,z=rel()
+            assert(math.abs(math.deg(math.atan(-y,-x))-look)<.01,y)
+            assert(math.abs(math.sqrt(x^2+y^2)-R)<.01 and math.abs(z-H)<1e-6)
             -- The way to the camera is checked there, not behind the hull.
-            wallAt=300;tick({},.016)
+            wallAt=R*.6;tick({},.016)
             look=lens.rot.Yaw-before
-            assert(math.sqrt(lens.loc.X^2+lens.loc.Y^2)<=300)
+            x,y,z=rel()
+            assert(math.sqrt(x^2+y^2)<=R*.6+1e-6)
             -- The probe goes to where the camera stood before this tick's turn.
             tick({},.016);assert(math.abs((heading-look-180-car:K2_GetActorRotation().Yaw+180)%360-180)<1,heading..' '..look)
             look=lens.rot.Yaw-before
-            assert(math.abs(math.deg(math.atan(-lens.loc.Y,-lens.loc.X))-look)<.01)
+            x,y,z=rel()
+            assert(math.abs(math.deg(math.atan(-y,-x))-look)<.01)
             service.stop()
         """)
         test.assert_healthy(test.lua)
@@ -161,19 +171,29 @@ class VehicleViewPitchCameraTests(unittest.TestCase):
                     function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseY' and (my or 0) or 0 end
                     mount(13,'grav_cycle',false);tick();tick()
                     local lens=camera.RootComponent
-                    local level,reach=lens.rot.Pitch,math.sqrt(590^2+240^2)
-                    assert(lens.loc.X==-590 and lens.loc.Z==240)
+                    -- vehicle-camera-ta: measured from the seat's pivot; TA's distance R and eye height H.
+                    local b=env.boomFor.grav_cycle
+                    local pv,R,H=b.pivot,-b.position.X,b.position.Z
+                    local function rel() local l=lens.loc return l.X-pv.X,l.Y-pv.Y,l.Z-pv.Z end
+                    local level=lens.rot.Pitch
+                    local x,y,z=rel()
+                    assert(level==0 and math.abs(x+R)<1e-6 and math.abs(z-H)<1e-6)
                     my=100;tick({{}},.016);my=0
                     local up=math.min(14.5,{up})
                     assert(math.abs(lens.rot.Pitch-level-up)<.01,lens.rot.Pitch)
-                    -- Looking up it swings down behind the hull, at the same distance.
+                    -- Looking up it swings down behind the pivot; the Grav Cycle (no bRotateCameraUnderVehicle)
+                    -- shortens the arm below the pivot as TA does, then adds the eye height up the view.
                     local a=math.rad(up)
-                    assert(math.abs(lens.loc.X-(-590*math.cos(a)-240*math.sin(a)))<.01 and math.abs(lens.loc.Y)<.01)
-                    assert(math.abs(lens.loc.Z-(-590*math.sin(a)+240*math.cos(a)))<.01)
-                    assert(math.abs(math.sqrt(lens.loc.X^2+lens.loc.Z^2)-reach)<.01)
+                    local dx,dz=-R*math.cos(a),-R*math.sin(a)
+                    if dz<0 then local k=(R-math.abs(dz))/(R+math.abs(dz));dx,dz=dx*k,dz*k end
+                    x,y,z=rel()
+                    assert(math.abs(x-(dx-H*math.sin(a)))<.01 and math.abs(y)<.01,x)
+                    assert(math.abs(z-(dz+H*math.cos(a)))<.01,z)
+                    if up>0 then assert(math.sqrt(x^2+z^2)<math.sqrt(R^2+H^2),'looking up it comes in') end
                     my=-1000;for i=1,30 do tick({{}},.016) end;my=0
                     assert(math.abs(lens.rot.Pitch-level+{down})<.01,lens.rot.Pitch)
-                    assert(lens.loc.Z>240,'looking down it rises behind')
+                    x,y,z=rel()
+                    assert(z>H,'looking down it rises behind')
                     service.stop()
                 """)
                 test.assert_healthy(test.lua)
@@ -393,3 +413,80 @@ class VehicleKeySteeringTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VehicleNoseAimDriverTests(unittest.TestCase):
+    """FIX(vehicle-nose-aim) T3BackEndServer#1204: with the lobby's setting on, the Starter leans the nose for the
+    look it sends the host, at the setting's rate and within its limit; off, and without the setting, the hull stays
+    as W and S and the ground leave it. Through the Starter's own driver and controls."""
+
+    def lean(self, rules, counts, seconds=.5, frames=1, driver=None):
+        # vehicle-nose-drawn (T3BackEndServer#1204): the look leans the drawn mesh (pilotPose) only, never the boxes.
+        vm = VehicleSteeringDriverTests.start(self, rules, driver)
+        vm.execute('drivenRow.pilotPose=function(p,r) drawnRot=r end;' + MOUSE_Y +
+                   f';run(.5,60);level=-drivenRow.hull.body.RelativeRotation.Roll;drawnLevel=-drawnRot.Roll'
+                   f';my={counts};run({frames}/60,60);my=0;run({seconds},60)')
+        self.assertAlmostEqual(vm.eval('-drivenRow.hull.body.RelativeRotation.Roll-level'), 0, delta=1e-9,
+                               msg='the boxes take no look')
+        return vm.eval('-drawnRot.Roll-drawnLevel'), vm.eval('pitch')
+
+    def test_guard_the_nose_follows_the_look_the_host_gets(self):
+        for rules, limit, rate in ((VIEW + ",grav_cycle_nose_follows_aim='on'", 25, 90),
+                                   ("grav_cycle_nose_follows_aim='on',grav_cycle_nose_aim_limit=10,"
+                                    "grav_cycle_nose_aim_rate=30", 10, 30)):
+            with self.subTest(rules=rules):
+                nose, pitch = self.lean(rules, 100, 1)
+                self.assertAlmostEqual(pitch, 14.5, delta=.001)
+                self.assertAlmostEqual(nose, min(14.5, limit), delta=.01)
+                nose, pitch = self.lean(rules, 300, 1, 3)  # at most 20.3 degrees a frame
+                self.assertAlmostEqual(nose, limit, delta=.01)
+                nose, _ = self.lean(rules, 100, 1 / 60)
+                self.assertAlmostEqual(nose, rate * 2 / 60, delta=.01, msg='at its rate')
+
+    def test_undo_proof_with_the_look_on_the_query_boxes_the_guard_fails(self):
+        # FIX(vehicle-nose-drawn) T3BackEndServer#1204: the boxes leaning by the drawn attitude fail the look guard.
+        import test_vehicle_client as client_tests
+        source = (client_tests.RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        old = 'a,shown,gap,_,tilt=s.hover.update('
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaisesRegex(AssertionError, 'the boxes take no look'):
+            self.lean(VIEW + ",grav_cycle_nose_follows_aim='on'", 100, 1,
+                      driver=source.replace(old, 'a,tilt,gap,_,shown=s.hover.update('))
+
+    def test_guard_off_and_without_the_setting_the_look_leans_nothing(self):
+        for rules in (VIEW + ",grav_cycle_nose_follows_aim='off'", VIEW, None):
+            with self.subTest(rules=rules):
+                nose, pitch = self.lean(rules, 100, 1)
+                self.assertAlmostEqual(pitch, 14.5, delta=.001)
+                self.assertAlmostEqual(nose, 0, delta=1e-9)
+
+    # On a 15 degree slope at rest the hull leans with the ground; a box ends up inside something once it leans more
+    # than 5 degrees either way.
+    ROOM = """
+        groundHeight=function(x,y) return x*math.tan(math.rad(15)) end
+        boxIn=function(d) return math.abs(drivenRow.hull.body.RelativeRotation.Roll)>5 end
+        most=0
+        for i=1,120 do run(1/60,60);most=math.max(most,math.abs(drivenRow.hull.body.RelativeRotation.Roll)) end
+    """
+
+    def test_guard_on_the_ground_a_tilt_with_a_box_inside_is_not_taken(self):
+        # FIX(vehicle-ground-tilt-room) T3BackEndServer#1204: as on the host, the Starter's query hull takes a ground
+        # tilt only where none of its boxes ends up inside something.
+        vm = VehicleSteeringDriverTests.start(self, "handling='full'")
+        vm.execute(self.ROOM)
+        self.assertLessEqual(vm.eval('most'), 5)
+        self.assertGreater(vm.eval('most'), 1, 'the scene leans the hull at all')
+
+    def test_undo_proof_without_the_ground_room_check_the_boxes_go_inside(self):
+        import test_vehicle_client as client_tests
+        source = (client_tests.RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        old = "    if not (ok and (hit==false or (c~=nil and not c.inside))) then s.hover.keep();tilt=nil end\n"
+        self.assertEqual(source.count(old), 1)
+        vm = VehicleSteeringDriverTests.start(self, "handling='full'", source.replace(old, ''))
+        vm.execute(self.ROOM)
+        self.assertGreater(vm.eval('most'), 5)
+
+    def test_the_starter_knows_the_settings(self):
+        self.assertEqual(set(CLIENT_RULES['vehicle.grav_cycle_nose_follows_aim']), {'on', 'off'})
+        self.assertEqual((CLIENT_RULES['vehicle.grav_cycle_nose_aim_limit'],
+                          CLIENT_RULES['vehicle.grav_cycle_nose_aim_rate']), ((), ()))

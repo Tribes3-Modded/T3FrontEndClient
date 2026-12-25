@@ -113,5 +113,58 @@ class VehicleRuntimeSteepestReport(unittest.TestCase):
                 self.assertEqual(self.run_side(side, ''), '')
 
 
+class VehicleRuntimeCrowdBody(unittest.TestCase):
+    """FIX(vehicle-object-blocks-hull) T3BackEndServer#1180 [MUST STAY ACTIVE]: every ground, the host's and the
+    Starter's, is handed the shared vehicle_hold.lua's armor answer as crowdBody."""
+    HOLD = Path(__file__).parent / 'runtime-fixes/vehicle_hold.lua'
+
+    def grounds(self, source=None):
+        vm = LuaRuntime()
+        vm.globals().factory = vm.execute(source or RUNTIME.read_text(encoding='utf-8'))
+        vm.globals().holdSource = self.HOLD.read_text(encoding='utf-8')
+        vm.execute(FIXTURE)
+        return vm.execute("""
+            local stub=loadfile
+            function loadfile(path)
+             if path:find('vehicle_hold.lua',1,true) then return load(holdSource) end
+             if path:find('vehicle_ground.lua',1,true) then
+              return function() return function(ctx) seen=ctx;return 'ground' end end
+             end
+             return stub(path)
+            end
+            local function body(name) return {GetClass=function() return {GetFullName=function() return name end} end} end
+            for _,side in ipairs({true,false}) do
+             start(side)
+             local given={}
+             assert(made.groundFactory(given)=='ground' and seen==given,'the ground was not built from the caller ctx')
+             local ask=given.crowdBody
+             assert(type(ask)=='function','no armor answer handed to the ground')
+             for _,armor in ipairs({'Light','Medium','Heavy'}) do
+              assert(ask(body('BlueprintGeneratedClass /Game/X.BP_TopazCharacter_'..armor..'_C'))==true,armor)
+             end
+             assert(ask(body('BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'))==false)
+             assert(ask(body('BlueprintGeneratedClass /Game/AI/BotPawns/BP_Turret_Deployable.BP_Turret_Deployable_C'))==false)
+             assert(ask({})==false,'an unreadable class is an obstacle')
+             -- A caller's own answer is kept.
+             local own=function() return true end
+             local mine={crowdBody=own}
+             made.groundFactory(mine)
+             assert(mine.crowdBody==own)
+            end
+            return true
+        """)
+
+    def test_guard_host_and_starter_grounds_get_the_armor_answer(self):
+        self.assertIs(self.grounds(), True)
+
+    def test_guard_fails_without_handing_it_on(self):
+        from lupa.lua54 import LuaError
+        source = RUNTIME.read_text(encoding='utf-8')
+        old = '  if armored and ctx.crowdBody==nil then ctx.crowdBody=armored end\n'
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaises(LuaError):
+            self.grounds(source.replace(old, ''))
+
+
 if __name__ == '__main__':
     unittest.main()

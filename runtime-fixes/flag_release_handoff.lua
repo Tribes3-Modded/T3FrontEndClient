@@ -44,7 +44,7 @@ return function(env)
  local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics')
  assert(valid(statics),'flag_release_native_world_rebase_required')
  -- Keep native flight and pickup collision at the server position. Only the
- -- thrower's non-colliding flag art bridges the one-off position correction.
+ -- non-colliding flag art bridges the one-off position correction.
  -- FIX(flag-release-handoff) #533, #536, #563: ease only the thrower's non-colliding flag art.
  -- Allowed distance = carrier speed x (age + round trip) + 4 m, at most 40 m;
  -- allowed age = 0.2 s + round trip, at most 1 s; ease time grows with distance.
@@ -316,7 +316,8 @@ return function(env)
   end
   if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
-  local leadTime=leadOK and release.ping and release.ping*LEAD_SHARE or 0
+  -- Only the thrower's own art leads; other players' art eases with no lead (flag-release-watch-ease).
+  local leadTime=release.localThrow and leadOK and release.ping and release.ping*LEAD_SHARE or 0
   if leadTime>0 then blend.lead={time=leadTime,began=started,when=started,maxCm=0,endCm=0,capped=0,failed=0,unreadable=0,refused=0} end
   local function frame()
    if blends[id]~=blend then return end
@@ -336,6 +337,18 @@ return function(env)
      if not lead then return size end
      state.startCm=state.startCm or size
      state.maxCm,state.endCm=math.max(state.maxCm,size),size
+    else
+     -- With no lead, a return home ends the ease at once too (the lead's own rule).
+     local at=flag:K2_GetActorLocation()
+     if not bounded_vector(at) then return 'gone' end
+     local moved=blend.at and length({X=at.X-blend.at.X,Y=at.Y-blend.at.Y,Z=at.Z-blend.at.Z}) or 0
+     if not blend.at or moved>0 then
+      local speed=length(flight_velocity(flag))
+      if blend.at and moved>math.max(speed,blend.speed)*math.max(now-blend.moved,0)+RETURN_JUMP_CM then
+       return 'returned'
+      end
+      blend.at,blend.moved,blend.speed=at,now,speed
+     end
     end
     if t>=1 and size<1 and resting then return blend.lead and 'rest' or 'done' end
     -- Ease the correction in the moving root's local space. Never chase
@@ -425,7 +438,12 @@ return function(env)
   if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
    skipped('seed_refused',release,distance,age,allowed);return
   end
-  if not release.localThrow then skipped('not_local',release,distance,age,allowed,true);return end
+  -- FIX(flag-release-watch-ease) #853: another player's throw also eases only the flag art, from where it
+  -- was drawn on the carrier onto the flag, so it leaves from the carrier instead of jumping ahead. The
+  -- offset is held in the flag root's local space and shrinks to zero, so the art rides the moving flag;
+  -- the root and collision stay at the server's position. No lead: that is the thrower's own picture.
+  -- Depends on: flag-release-handoff (the same limits, seed and ease), the detach leaving the flag
+  -- where the carrier held it until the first movement update, and owned frame callbacks (#833).
   local duration=ease_time(distance)
   local ok,started=false,false
   if visualOK and valid(meshClass) then
@@ -434,7 +452,7 @@ return function(env)
   end
   if ok and started then
    note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
-    ..string.format('|easeMs=%.0f|mode=blend',duration*1000))
+    ..string.format('|easeMs=%.0f|mode=%s',duration*1000,release.localThrow and 'blend' or 'watch'))
   else
    skipped('no_visual',release,distance,age,allowed,true)
   end

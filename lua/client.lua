@@ -266,10 +266,10 @@ local asset_pack_runtime=function(env)
    radar:SetActorHiddenInGame(true)
   end)
   -- FIX(station-radar-overlay-off) #780: hiding the actor leaves its overlay component's own flags visible, so turn
-  -- the radar's overlay off too: the game's radar bar never shows on a station, and our station bar never steps
-  -- aside for it (objective-bars-yield-to-game).
+  -- the radar's overlay off too: the game's radar bar (radar icon, radar health) never shows on a station, which
+  -- keeps our bar (objective-bars-game-overlay-roles).
   -- Depends on: the station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent) and
-  -- objective-bars-yield-to-game also counting an overlay whose owner actor is hidden as not shown.
+  -- objective-bars-game-overlay-roles leaving vehicle_station out of the roles the game draws its own bar for.
   pcall(function()
    local parts=radar:K2_GetComponentsByClass(env.load_class('/Script/Engine.PrimitiveComponent')) or {}
    for i=1,#parts do
@@ -338,8 +338,11 @@ local asset_pack_runtime=function(env)
      local placed,none=module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)
      assert(placed,tostring(none)..'='..tostring(id))
      for index,entry in ipairs(layout) do
-      local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,entry.source_transform,
-                                                  entry.anchor_position_cm)
+      -- asset-pack-two-poses (T3BackEndServer#875): the rows are checked at their source; where the host stood each
+      -- actor is read per actor below (pack_made), and the anchor may be the T3 prop's corrected place.
+      local source=entry.source_transform
+      local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,source,
+                                                  type(source)=='table' and source.position_cm or nil)
       if made then
        assert(CLIENT_LAYOUT_ROLES[entry.role],'role_unsupported='..tostring(entry.role))
       else
@@ -365,15 +368,44 @@ local asset_pack_runtime=function(env)
   local place=actor:K2_GetActorLocation()
   local best,nearest
   for index,entry in ipairs(row.asset_pack_layout) do
-   local p=entry.anchor_position_cm
-   if entry.role==layoutRole and entry.team==team and not used[index] and type(p)=='table' then
-    local d=math.sqrt((p[1]-place.X)^2+(p[2]-place.Y)^2)
-    if d<=HORIZONTAL_CM and math.abs(place.Z-p[3])<=VERTICAL_CM and (not nearest or d<nearest) then
-     best,nearest=index,d
+   -- asset-pack-two-poses (T3BackEndServer#875): the host stands a pack-backed actor at its source and a fallen-back
+   -- one at its anchor (the T3 prop's corrected place), so either place matches.
+   local source=type(entry.source_transform)=='table' and entry.source_transform.position_cm or nil
+   for _,p in ipairs({entry.anchor_position_cm,source}) do
+    if entry.role==layoutRole and entry.team==team and not used[index] and type(p)=='table' then
+     local d=math.sqrt((p[1]-place.X)^2+(p[2]-place.Y)^2)
+     if d<=HORIZONTAL_CM and math.abs(place.Z-p[3])<=VERTICAL_CM and (not nearest or d<nearest) then
+      best,nearest=index,d
+     end
     end
    end
   end
   return best
+ end
+ -- FIX(asset-pack-host-retail) T3BackEndServer#875
+ -- Depends on: the host standing a pack-backed actor at its source_transform and moving one whose pack it could not
+ -- build to its retail pose (asset-pack-host-fallback-pose), and asset_pack_shapes.host_pose (shared, byte for byte).
+ -- This actor's pack shapes, or nil when the host fell back to retail for it: then this Starter builds no pack
+ -- collision and draws no model at the moved actor either (logged once: ASSET_PACK_HOST_RETAIL), so movement and
+ -- look match the host. A place that is neither its source nor its retail pose is treated the same way.
+ local hostRetail={}
+ local function pack_made(row,entry,kind,actor)
+  local source=entry.source_transform
+  local here=type(source)=='table' and source.position_cm or nil
+  if here then
+   local p=actor:K2_GetActorLocation()
+   local pose,bad=module().host_pose(source,entry.anchor_position_cm,{p.X,p.Y,p.Z},kind=='turret')
+   if pose~='pack' then
+    if not hostRetail[tostring(entry.id)] then
+     hostRetail[tostring(entry.id)]=true
+     report('ASSET_PACK_HOST_RETAIL|id='..tostring(entry.id)..'|kind='..kind..'|pose='..tostring(pose or bad))
+    end
+    return nil
+   end
+  end
+  local made,reason=module().placement_shapes(row.asset_pack_gameplay,kind,source,here)
+  assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
+  return made
  end
  -- The pack model, for exactly the announced version that this session's game holds (client_entry.py writes
  -- asset_pack_models only then). Any failure removes what was added and keeps the retail look; collision is the
@@ -385,14 +417,16 @@ local asset_pack_runtime=function(env)
  local MODEL_CLASSES={static='/Script/Engine.StaticMeshComponent',skeletal='/Script/Engine.SkeletalMeshComponent'}
  -- FIX(objective-overlay-kept) #780: the retail objective's own overlay (TopOverlayComponent, the game's icon and
  -- bars) stays when the pack model hides the retail parts, lifted to just above the model's top, so the game's bar
- -- shows by its own rules and ours yields (objective-bars-yield-to-game). Only the overlay is spared; every other
- -- retail part is hidden as before. If the lift fails the overlay is hidden as before and ours draws.
+ -- shows by its own rules; ours is never drawn for these roles (objective-bars-game-overlay-roles). Only the overlay
+ -- is spared; every other retail part is hidden as before. If the lift fails the overlay stays visible where the
+ -- retail objective put it (DeadManWalking, Dec 25: a bar in the wrong place beats none); logged as
+ -- ASSET_PACK_OBJECTIVE_OVERLAY kept=0 with the reason.
  -- Depends on: the overlay being a PrimitiveComponent of class TopOverlayComponent on the retail generator, turret
  -- or sensor (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds on the drawn model, and
- -- objective-bars-yield-to-game hiding ours while the game's bar is on screen.
+ -- objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor.
  local OVERLAY_LIFT_CM=50
  local overlayReported={}
- -- Lift each kept overlay above the drawn model's top; on failure hide them, as before #780.
+ -- Lift each kept overlay above the drawn model's top; on failure leave them visible where they are.
  local function keep_overlays(retail,model,roleName)
   local overlays={}
   for i=1,#retail do
@@ -412,9 +446,6 @@ local asset_pack_runtime=function(env)
     part:K2_SetWorldLocation({X=at.X,Y=at.Y,Z=o.Z+e.Z+OVERLAY_LIFT_CM},false,{},true)
    end
   end)
-  if not ok then
-   for _,part in ipairs(overlays) do pcall(function() part:SetVisibility(false,false) end) end
-  end
   local key=roleName..(ok and '|kept' or '|failed')  -- each role's first success and first failure
   if not overlayReported[key] then
    overlayReported[key]=true
@@ -719,6 +750,9 @@ local asset_pack_runtime=function(env)
      -- means a lobby on its defaults. The vehicle files read them from env.vehicle_rules, as on the host.
      -- Depends on: client_entry writing --client-rules into this line.
      local clientRules=nil
+     -- FIX(vehicle-key-setting) T3FrontEndClient#859: the player's key for getting in and out; client_entry writes the
+     -- Starter's choice here. Depends on: this local staying in scope of vehicleEnv below.
+     local vehicleKey=nil
      -- FIX(vehicle-deleted-replica) T3BackEndServer#1107 [MUST STAY ACTIVE]: UE4SS calls a deleted actor valid until
      -- the engine frees it; the engine's own IsValid tells a hull the host has removed from one still here. Looked up
      -- the first time it is asked; if the engine has none, that is reported once and only UE4SS's word is left.
@@ -743,6 +777,8 @@ local asset_pack_runtime=function(env)
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       vehicle_rules=(clientRules or {}).vehicle,
+      -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
+      vehicle_key=vehicleKey or 'G',
       -- vehicle-station-stop (T3BackEndServer#991): a station stops a player only while its team has power, as on the host.
       powered=team_powered,
       -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's prediction sweep leaves out, for
@@ -785,17 +821,16 @@ local asset_pack_runtime=function(env)
       local slot=entry_for(row,generator,'generator',generator.r_TeamId)
       assert(slot,'generator_unmatched='..address)
       local entry=row.asset_pack_layout[slot]
-      local made,reason=module().placement_shapes(row.asset_pack_gameplay,'generator',entry.source_transform,
-                                                  entry.anchor_position_cm)
-      assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
-      local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},generator,made)
+      local made=pack_made(row,entry,'generator',generator)
+      local components,problem
+      if made then components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},generator,made) end
       used[slot],built[address]=true,true
       if components then
        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
        show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team)
        objective_bars().bind(entry.id,'generator',generator,components,module().source_transform(entry.source_transform),
                              row.asset_pack_gameplay.cm_per_unit)
-      else
+      elseif made then
        -- FIX(asset-pack-object-fallback) T3BackEndServer#903: one object stays retail (look and collision) and is
        -- logged, as on the host; the other pack objects are still built. Depends on: apply leaving it fully retail.
        report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=generator|reason='..tostring(problem))
@@ -829,17 +864,16 @@ local asset_pack_runtime=function(env)
        local slot=entry_for(row,turret,'turret',team)
        assert(slot,'turret_unmatched='..address)
        local entry=row.asset_pack_layout[slot]
-       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'turret',entry.source_transform,
-                                                   entry.anchor_position_cm)
-       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
-       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},turret,made)
+       local made=pack_made(row,entry,'turret',turret)
+       local components,problem
+       if made then components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},turret,made) end
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
         show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts)
         objective_bars().bind(entry.id,'base_turret',turret,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
-       else
+       elseif made then
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the turret fully retail.
         report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=turret|reason='..tostring(problem))
@@ -889,17 +923,16 @@ local asset_pack_runtime=function(env)
        local slot=entry_for(row,radar,'radar',team)
        assert(slot,'radar_unmatched='..address)
        local entry=row.asset_pack_layout[slot]
-       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'radar',entry.source_transform,
-                                                   entry.anchor_position_cm)
-       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
-       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},radar,made)
+       local made=pack_made(row,entry,'radar',radar)
+       local components,problem
+       if made then components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},radar,made) end
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
         show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)
         objective_bars().bind(entry.id,'sensor',radar,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
-       else
+       elseif made then
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the radar fully retail.
         report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=radar|reason='..tostring(problem))
@@ -2815,6 +2848,22 @@ local ctfFlagHud=(function()
     local playerSnapshots={}
     local overlayWidgets,overlayBindings={},{}
     local relationSet=false  -- driver-neutral-markers: HUD_TEAM_RELATION_SET is reported once per session
+    -- FIX(team-answer-lines) T3BackEndServer#1138: every wrong team answer and every player the marker correction
+    -- skips is logged with its values, once per distinct line, at most TEAM_LINES_MAX lines a match. DeadManWalking's
+    -- matches logged no HUD_TEAM_RELATION_SET at all, so the correction either never saw a bot or never found it wrong.
+    -- Depends on: report writing the client event log; APlayerState.bIsABot replicating to the client.
+    local TEAM_LINES_MAX=96
+    local teamLines,teamLineCount={},0
+    local function team_line(text)
+        if teamLines[text] or teamLineCount>=TEAM_LINES_MAX then return end
+        teamLines[text]=true
+        teamLineCount=teamLineCount+1
+        report(text)
+    end
+    local function is_bot(state)
+        local ok,bot=pcall(function() return state.bIsABot end)
+        return ok and bot==true and 1 or 0
+    end
     local overlayClass='WidgetBlueprintGeneratedClass '..directory..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C'
     local characterClass,characterConfig
     local scanDelay=0
@@ -2955,6 +3004,7 @@ local ctfFlagHud=(function()
             drops=nil
             controllerIdentity,worldIdentity=pc,world
             previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
+            teamLines,teamLineCount={},0
             characterClass,characterConfig=nil,nil
             retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
         end
@@ -3003,10 +3053,17 @@ local ctfFlagHud=(function()
             if team~=1 and team~=2 then return end
             local pawn=state.PawnPrivate
             if not valid(pawn) then return end
+            local pawnTeam,kind=pawn_team(pawn)
             if not same_object(pawn.PlayerState,state) or not same_object(pawn:GetWorld(),world)
-                or pawn_team(pawn)~=team then settled=false;return end
+                or pawnTeam~=team then
+                settled=false
+                team_line('HUD_TEAM_SKIP|reason='..(pawnTeam~=team and 'pawn_team' or 'pawn_state')..'|bot='..is_bot(state)
+                          ..'|team='..team..'|pawn_team='..tostring(pawnTeam)..'|kind='..tostring(kind)
+                          ..'|viewer='..tostring(viewer))
+                return
+            end
             local key=state:GetAddress()
-            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn}
+            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn,bot=is_bot(state)}
             count=count+1
         end)
         return {members=members,count=count,viewer=viewer,settled=settled}
@@ -3059,7 +3116,8 @@ local ctfFlagHud=(function()
     -- team, pawn or state changes (lost in the Nov 25 rollback, archived dd2becf and 7950208).
     -- Depends on: the replicated PlayerState team and PawnPrivate; the native overlay widget keeping
     -- CachedTeamRelation; reconcile_score_bar running each tick.
-    local function refresh_chevron(icon,row,viewer,bindings,config)
+    local function refresh_chevron(icon,row,roster,bindings,config)
+        local viewer=roster.viewer
         local key=icon:GetAddress()
         if bindings[key] then return end
         local old=overlayBindings[key]
@@ -3082,6 +3140,11 @@ local ctfFlagHud=(function()
         end
         local answer=icon.CachedTeamRelation
         local stuck=wrong and answer==relation
+        -- team-answer-lines: each wrong answer, with what the widget had, what a rebind gave and what is set.
+        if (wrong and old) or answer~=expected then
+            team_line('HUD_TEAM_WRONG|bot='..row.bot..'|team='..row.team..'|viewer='..tostring(viewer)..'|kind='
+                      ..tostring(roster.kind)..'|had='..tostring(relation)..'|rebound='..tostring(answer)..'|expected='..expected)
+        end
         if (answer==0 or answer==1 or answer==2) and answer~=expected then
             icon.CachedTeamRelation=expected
             if not relationSet then
@@ -3095,17 +3158,26 @@ local ctfFlagHud=(function()
     local function refresh_overlays(roster,pc)
         characterClass=characterClass or StaticFindObject('/Script/Topaz.TopOverlayWidget_Character')
         if not valid(characterClass) then characterClass=nil;return end
-        local bindings={}
+        local bindings,skipped,reached={},{},{}
         local selfKey=pc.PlayerState:GetAddress()
         for key,row in pairs(roster.members) do
             if key~=selfKey then
                 local component=row.actor.TopOverlayComponent
+                local skip
                 if valid(component) and same_object(component:GetOwner(),row.actor) then
                     local icon,config=component.OverlayWidget,component.OverlayConfig
                     if valid(config) and valid(icon) and icon:IsA(characterClass) then
-                        refresh_chevron(icon,row,roster.viewer,bindings,config)
+                        refresh_chevron(icon,row,roster,bindings,config)
+                    elseif not valid(icon) then skip='no_widget'
+                    elseif not valid(config) then skip='no_config'
+                    else
+                        local ok,name=pcall(function() return icon:GetClass():GetFName():ToString() end)
+                        skip='widget_class_'..(ok and tostring(name) or '?')
                     end
+                else
+                    skip=valid(component) and 'component_owner' or 'no_component'
                 end
+                skipped[key]=skip
             end
         end
         -- Some HUD layouts reattach a screen-space widget by PlayerState.
@@ -3119,13 +3191,22 @@ local ctfFlagHud=(function()
                         local state=icon:GetOwningPlayerState()
                         local key=valid(state) and state:GetAddress() or nil
                         local row=roster.members[key]
+                        if row and key~=selfKey then reached[key]=true end
                         if row and key~=selfKey and not bindings[icon:GetAddress()] then
                             characterConfig=characterConfig or StaticFindObject('/Game/Topaz/Common/Overlays/Config/OverlayConfig_Character.OverlayConfig_Character')
-                            if valid(characterConfig) then refresh_chevron(icon,row,roster.viewer,bindings,characterConfig)
+                            if valid(characterConfig) then refresh_chevron(icon,row,roster,bindings,characterConfig)
                             else characterConfig=nil end
                         end
                     end
                 end
+            end
+        end
+        -- team-answer-lines: a player neither marker path reached, with why the overhead one skipped it.
+        for key,skip in pairs(skipped) do
+            local row=roster.members[key]
+            if not reached[key] then
+                team_line('HUD_TEAM_SKIP|reason='..skip..'|bot='..row.bot..'|team='..row.team..'|viewer='
+                          ..tostring(roster.viewer)..'|kind='..tostring(roster.kind))
             end
         end
         overlayBindings=bindings
@@ -3134,9 +3215,17 @@ local ctfFlagHud=(function()
     function runtime.players(pc,world,gs,viewer)
         if #mapWidgets==0 and #overlayWidgets==0 then return end
         local state,pawn=pc.PlayerState,pc.Pawn
-        if not valid(state) or not valid(pawn) or not same_object(pawn,state.PawnPrivate)
-            or not same_object(pawn.PlayerState,state) or pawn_team(pawn)~=viewer then return end
+        if not valid(state) or not valid(pawn) then return end
+        local pawnTeam,kind=pawn_team(pawn)
+        local gate=not same_object(pawn,state.PawnPrivate) and 'pawn_private'
+            or not same_object(pawn.PlayerState,state) and 'pawn_state' or pawnTeam~=viewer and 'pawn_team'
+        if gate then
+            team_line('HUD_TEAM_GATE|reason='..gate..'|viewer='..tostring(viewer)..'|pawn_team='..tostring(pawnTeam)
+                      ..'|kind='..tostring(kind))
+            return
+        end
         local roster=player_snapshot(gs,world,viewer)
+        roster.kind=kind
         for _,widget in ipairs(mapWidgets) do
             if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
                 reconcile_score_bar('minimap_players',function() refresh_players(widget,roster) end)
@@ -3396,6 +3485,12 @@ local function flag_marker_placement(env)
 end
 
 -- Use the retail Blueprint to own objective updates and the flag stand handoff.
+-- FIX(flag-marker-hook-per-match) #848: the placement hook belongs to this runtime, not the game process. The retail
+-- home loads a fresh runtime per match and removes its hooks when the match ends, so a process-wide flag kept the
+-- next match from registering the hook again and its flag markers were never placed.
+-- Depends on: one runtime per match in the retail home (phoenix_retail_menu.lua install_match_runtime) and one
+-- marker service per runtime, so this stays one hook per match (#416).
+local flagMarkerPlacementHook=nil
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
     local markerScale=1.0
@@ -3969,12 +4064,12 @@ local function flag_marker_policy(env)
     local place
     local function install_placement()
         place=flag_marker_placement(env)
-        -- One hook per game process: a later match in the same process replaces the
+        -- One hook per runtime: a later service in the same runtime replaces the
         -- handler instead of adding a second hook (seen as duplicate registrations, #416).
-        local shared=package.loaded['phoenix.flag_marker_placement']
+        local shared=flagMarkerPlacementHook
         if type(shared)~='table' then
             shared={}
-            package.loaded['phoenix.flag_marker_placement']=shared
+            flagMarkerPlacementHook=shared
             local register=env.register or RegisterHook
             register('/Script/ValhallaUI.ValRHUIGameOverlay:UpdatePosition_Vector',function() end,
                 function(context,_,location)
@@ -6910,7 +7005,7 @@ return function(env)
  local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics')
  assert(valid(statics),'flag_release_native_world_rebase_required')
  -- Keep native flight and pickup collision at the server position. Only the
- -- thrower's non-colliding flag art bridges the one-off position correction.
+ -- non-colliding flag art bridges the one-off position correction.
  -- FIX(flag-release-handoff) #533, #536, #563: ease only the thrower's non-colliding flag art.
  -- Allowed distance = carrier speed x (age + round trip) + 4 m, at most 40 m;
  -- allowed age = 0.2 s + round trip, at most 1 s; ease time grows with distance.
@@ -7182,7 +7277,8 @@ return function(env)
   end
   if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
-  local leadTime=leadOK and release.ping and release.ping*LEAD_SHARE or 0
+  -- Only the thrower's own art leads; other players' art eases with no lead (flag-release-watch-ease).
+  local leadTime=release.localThrow and leadOK and release.ping and release.ping*LEAD_SHARE or 0
   if leadTime>0 then blend.lead={time=leadTime,began=started,when=started,maxCm=0,endCm=0,capped=0,failed=0,unreadable=0,refused=0} end
   local function frame()
    if blends[id]~=blend then return end
@@ -7202,6 +7298,18 @@ return function(env)
      if not lead then return size end
      state.startCm=state.startCm or size
      state.maxCm,state.endCm=math.max(state.maxCm,size),size
+    else
+     -- With no lead, a return home ends the ease at once too (the lead's own rule).
+     local at=flag:K2_GetActorLocation()
+     if not bounded_vector(at) then return 'gone' end
+     local moved=blend.at and length({X=at.X-blend.at.X,Y=at.Y-blend.at.Y,Z=at.Z-blend.at.Z}) or 0
+     if not blend.at or moved>0 then
+      local speed=length(flight_velocity(flag))
+      if blend.at and moved>math.max(speed,blend.speed)*math.max(now-blend.moved,0)+RETURN_JUMP_CM then
+       return 'returned'
+      end
+      blend.at,blend.moved,blend.speed=at,now,speed
+     end
     end
     if t>=1 and size<1 and resting then return blend.lead and 'rest' or 'done' end
     -- Ease the correction in the moving root's local space. Never chase
@@ -7291,7 +7399,12 @@ return function(env)
   if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
    skipped('seed_refused',release,distance,age,allowed);return
   end
-  if not release.localThrow then skipped('not_local',release,distance,age,allowed,true);return end
+  -- FIX(flag-release-watch-ease) #853: another player's throw also eases only the flag art, from where it
+  -- was drawn on the carrier onto the flag, so it leaves from the carrier instead of jumping ahead. The
+  -- offset is held in the flag root's local space and shrinks to zero, so the art rides the moving flag;
+  -- the root and collision stay at the server's position. No lead: that is the thrower's own picture.
+  -- Depends on: flag-release-handoff (the same limits, seed and ease), the detach leaving the flag
+  -- where the carrier held it until the first movement update, and owned frame callbacks (#833).
   local duration=ease_time(distance)
   local ok,started=false,false
   if visualOK and valid(meshClass) then
@@ -7300,7 +7413,7 @@ return function(env)
   end
   if ok and started then
    note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
-    ..string.format('|easeMs=%.0f|mode=blend',duration*1000))
+    ..string.format('|easeMs=%.0f|mode=%s',duration*1000,release.localThrow and 'blend' or 'watch'))
   else
    skipped('no_visual',release,distance,age,allowed,true)
   end

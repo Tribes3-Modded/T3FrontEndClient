@@ -635,6 +635,30 @@
       "in_game": "pending: high- and low-ping throws forward, left, right, back and down at speed on the test server, watched from the thrower's view"
     },
     {
+      "id": "flag-release-watch-ease",
+      "issues": [
+        853
+      ],
+      "summary": "Another player's throw eases only the flag art from where it was drawn on the carrier onto the flag over the release ease (0.12-0.6 s by distance), so it leaves from the carrier instead of jumping ahead. The offset sits in the flag root's local space and shrinks to zero, so the art rides the moving flag at any carrier speed; no lead. The root and collision stay at the server's position (one seed, as before). Past the speed-and-delay limits nothing is eased. Pickup, reattachment, a return home and the match end stop the ease at once.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-release-handoff: the same limits, seed and ease.",
+        "The detach leaves the flag where the carrier held it until the first movement update.",
+        "retail-match-frame-callbacks (#833): frame callbacks belong to one match."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_watchers_see_the_flag_leave_the_carrier_standing_and_at_speed",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_high_ping_watcher_still_eases_and_a_far_flag_snaps",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_return_pickup_and_reattach_end_the_ease_at_once",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_root_and_collision_stay_at_the_server_position",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_guards_fail_without_the_watcher_ease"
+      ],
+      "in_game": "pending: watch another player throw standing and at speed on a test build; the flag leaves the carrier with no jump"
+    },
+    {
       "id": "minimap-flag-handoff",
       "issues": [
         34,
@@ -1207,7 +1231,7 @@
       "issues": [
         614
       ],
-      "summary": "Shared with T3BackEndServer#857: a pack placement whose retail anchor_position_cm is more than ANCHOR_TOLERANCE_CM from its source_transform is refused; on the client that stops the game before it joins.",
+      "summary": "Shared with T3BackEndServer#857: a pack placement whose retail anchor_position_cm is more than ANCHOR_TOLERANCE_CM from its source_transform is refused; on the client that stops the game before it joins. Since T3BackEndServer#875 (asset-pack-two-poses) the check reads the actor, not the authored anchor; an actor off its source stays retail on this Starter instead of stopping the join.",
       "code": [
         "runtime-fixes/asset_pack_shapes.lua",
         "lua/asset_pack_shapes.lua"
@@ -1217,7 +1241,8 @@
         "lua/client.lua passing the layout entry's anchor_position_cm to placement_shapes."
       ],
       "guards": [
-        "test_asset_packs.ClientLuaTest.test_anchor_drift_stops_the_game_before_join"
+        "test_asset_packs.ClientLuaTest.test_a_retail_anchor_away_from_the_source_no_longer_stops_the_game",
+        "test_asset_packs.ClientLuaTest.test_the_host_fell_back_so_this_starter_draws_no_pack_at_the_moved_actor"
       ],
       "in_game": "pending"
     },
@@ -1553,6 +1578,49 @@
         "test_vehicle_shot.ShotVisualTests.test_guide_mark_holds_still_when_the_shot_number_changes",
         "test_vehicle_shot.ShotVisualTests.test_only_local_crew_projects_steady_bore_mark_and_clears_guide_on_menu"
       ]
+    },
+    {
+      "id": "vehicle-shot-from-shown-gun",
+      "issues": [
+        674
+      ],
+      "summary": "Every vehicle shot (Grav Cycle, Shrike, both Beowulf seats) starts at the muzzle of the vehicle as this player sees it, at any speed and ping, then eases onto the host's path by a smoothstep and is on it before it lands. The host's launch record (T3BackEndServer#926, vehicle-shot-launch-record) names the seat and barrel; the muzzle is the mount data's ray() on the hull as shown, with the seat's aim. Records are matched by vehicle and shot in any order; the reach allowed is the record's own flight. An end record without a launch (an older host) is drawn as an instant ray from the shown barrel nearest its start. A flying shot with no end record by its life ended in the open (the host sends none then): its light goes out at its life, and it is kept 2 s longer for a late hit record. Engine point lights by event kind (muzzle, flight, impact), no vehicle names; the shot is heard at the muzzle, the gunner seat by vehicle.<role>.gunner.fire when the map's sound pack binds it.",
+      "code": [
+        "runtime-fixes/vehicle_shot.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "in_game": "pending (#674): GS01 with the paired host: the Grav Cycle, Shrike and both Beowulf seats seen firing from their guns, by the shooter and by another player, at speed.",
+      "depends_on": [
+        "The host's vehicle_weapon.lua sending the L, X and eight-number records, none for a shot that expires (T3BackEndServer vehicle-shot-launch-record).",
+        "vehicle_mounts ray() returning a barrel's start and its 1-based number (barrel = shot % barrels + 1), seat 1 the Beowulf gunner, and row.hull.body following the vehicle as shown."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotFromGunTests.test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_long_flights_and_out_of_order_ends_are_drawn",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_old_and_new_records_together",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands",
+        "test_vehicle_shot.ShotFromGunTests.test_undo_proof_each_guard_fails_without_its_part"
+      ]
+    },
+    {
+      "id": "vehicle-shot-trail-ends",
+      "issues": [
+        874
+      ],
+      "summary": "A vehicle shot's trail goes the moment the shot ends (NiagaraComponent.DeactivateImmediate; hidden, then deactivated, where that can't be called), as a retail projectile's does with its actor, and it follows the shot also when the shot's light was taken for room. Deactivate() alone left the bolt already drawn where the shot ended, so shots seemed to hang in the air around what they hit (GS01 .003).",
+      "code": [
+        "runtime-fixes/vehicle_shot.lua"
+      ],
+      "depends_on": [
+        "NiagaraComponent.DeactivateImmediate, or SetVisibility and Deactivate; the trail spawned by vehicle_shot.lua alone (auto-destroy, no pooling)."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotVisualTests.test_guard_a_shots_trail_goes_when_the_shot_ends",
+        "test_vehicle_shot.ShotVisualTests.test_guard_a_shots_trail_flies_on_without_its_light",
+        "test_vehicle_shot.ShotVisualTests.test_undo_proof_the_trail_guards_fail_without_their_fix"
+      ],
+      "in_game": "pending (#874): on a test server, Grav Cycle shots leave no bolt hanging where they end, hit or miss."
     },
     {
       "id": "vehicle-exit-view",
@@ -2940,17 +3008,17 @@
         780,
         947
       ],
-      "summary": "The vehicle station's hidden retail radar also has its own overlay switched off, so the game's radar bar never shows on a station and our station bar never steps aside for an overlay that is not drawn.",
+      "summary": "The vehicle station's hidden retail radar also has its own overlay switched off, so the game's radar bar (radar icon, radar health) never shows on a station; the station keeps our bar (objective-bars-game-overlay-roles).",
       "code": [
         "lua/client.lua",
         "runtime-fixes/objective_bars.lua"
       ],
       "depends_on": [
-        "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-yield-to-game counting an overlay whose owner actor is hidden (bHidden) as not shown."
+        "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-game-overlay-roles leaving vehicle_station out of the roles the game draws its own bar for."
       ],
       "guards": [
         "test_station_radar_client.StationRadarPassTest.test_a_station_radar_is_hidden_and_never_a_radar",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
+        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours"
       ],
       "in_game": "not checked in game"
     },
@@ -2959,58 +3027,20 @@
       "issues": [
         780
       ],
-      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show and ours yields.",
+      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show; ours is never drawn for these roles (objective-bars-game-overlay-roles); if the lift fails the overlay stays visible at the retail objective's own spot (DeadManWalking, Dec 25: a bar in the wrong place beats none).",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-yield-to-game hiding our bar while the game's is on screen."
+        "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor."
       ],
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_static_model",
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_skeletal_model",
-        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_is_hidden_as_before",
+        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_stays_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_no_model_leaves_the_overlay_untouched",
-        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_hide_the_overlay",
+        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_leave_the_overlay_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was"
-      ],
-      "in_game": "not checked in game"
-    },
-    {
-      "id": "objective-bars-yield-to-game",
-      "issues": [
-        780,
-        692
-      ],
-      "summary": "T24085 saw the game's own objective bars and ours on the same objective. Each retail objective's TopOverlayComponent holds the game's widget (BP_OverlayWidget_Generator_C, _Turret_C, _Radar_C; probe run 2, local Katabatic, Dec 23). Ours now stays hidden while the game's bar for that objective is really on screen: the component visible and not hidden in game, its widget visible, and its HealthWidget (or FocusedGroup) visible with every parent up to the widget's root. It is checked on every aim poll and every frame ours is drawn, so the two never show together. Anything missing or unreadable counts as not on screen, so ours draws (logged once) and no objective is left without a bar; the vehicle station's radar overlay is off (#947), so ours stays there.",
-      "code": [
-        "runtime-fixes/objective_bars.lua"
-      ],
-      "depends_on": [
-        "The retail objective's TopOverlayComponent holding the game's widget in OverlayWidget or as the WidgetComponent's user widget, that widget naming its bar group FocusedGroup (or its HealthWidget) for UserWidget.GetWidgetFromName, UWidget.GetParent reaching the root of the widget tree, and the component's location projecting where the widget is drawn."
-      ],
-      "guards": [
-        "test_objective_bars.YieldToGameTest.test_the_game_bar_on_screen_hides_ours_on_the_next_frame_and_back",
-        "test_objective_bars.YieldToGameTest.test_never_both_and_never_neither_over_a_scripted_run",
-        "test_objective_bars.YieldToGameTest.test_bars_flagged_visible_under_a_hidden_group_are_not_on_screen",
-        "test_objective_bars.YieldToGameTest.test_any_part_of_the_bar_group_on_screen_hides_ours",
-        "test_objective_bars.YieldToGameTest.test_a_hidden_component_or_widget_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_a_see_through_group_is_not_on_screen",
-        "test_objective_bars.YieldToGameTest.test_a_game_widget_off_the_screen_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_the_widget_of_a_plain_widget_component_counts",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_without_a_widget_or_node_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_that_appears_or_is_replaced_later_is_found_within_one_aim_poll",
-        "test_objective_bars.YieldToGameTest.test_the_overlay_class_itself_is_used_when_the_game_has_it",
-        "test_objective_bars.YieldToGameTest.test_the_remote_params_are_unwrapped",
-        "test_objective_bars.YieldToGameTest.test_a_read_error_leaves_ours_drawing_and_logs_once",
-        "test_objective_bars.YieldToGameTest.test_a_failing_search_is_logged",
-        "test_objective_bars.YieldToGameTest.test_an_unreadable_viewport_size_counts_as_on_screen",
-        "test_objective_bars.YieldToGameTest.test_another_component_class_is_not_the_game_overlay",
-        "test_objective_bars.YieldToGameTest.test_an_unreadable_opacity_leaves_visibility_to_decide",
-        "test_objective_bars.YieldToGameTest.test_one_components_read_error_does_not_hide_the_next",
-        "test_objective_bars.YieldToGameTest.test_an_objective_destroyed_while_aimed_drops_ours_at_once",
-        "test_objective_bars.YieldToGameTest.test_on_screen_needs_every_parent_visible",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
       ],
       "in_game": "not checked in game"
     },
@@ -3420,7 +3450,7 @@
       "issues": [
         622
       ],
-      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",
+      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record says what took over; straight at production or main another admin approves the record, into test nobody has to (T3BackEndServer#1002).",
       "code": [
         "tools/check_fix_removal.py"
       ],
@@ -3442,6 +3472,10 @@
         "test_check_fix_removal.Workflow.test_ci_runs_it_on_every_pull_request_with_full_history",
         "test_check_fix_removal.WholeCheck.test_an_emptied_guard_fails",
         "test_check_fix_removal.EmptiedGuards.test_a_guard_that_no_longer_checks_fails",
+        "test_check_fix_removal.WholeCheck.test_into_test_a_complete_record_is_enough",
+        "test_check_fix_removal.WholeCheck.test_into_test_the_record_itself_stays_as_strict",
+        "test_check_fix_removal.WholeCheck.test_straight_at_production_a_record_needs_another_admin",
+        "test_check_fix_removal.WholeCheck.test_a_promotion_lists_what_was_replaced",
         "test_check_fix_removal.ApprovalLookup.test_a_refused_or_empty_role_is_reported_and_never_raises"
       ],
       "in_game": "Not gameplay: CI only."
@@ -3735,6 +3769,33 @@
         "test_vehicle_motion.VehicleMotionTests.test_a_wall_ahead_stops_the_vehicle_without_entering_it",
         "test_vehicle_motion.VehicleMotionTests.test_the_host_replays_a_contact_without_a_correction"
       ]
+    },
+    {
+      "id": "vehicle-crease-slide",
+      "issues": [
+        855
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: vehicles slide along steep creases the way they do on steep slopes. The faces a hull meets together count as one surface, each weighted by the speed it took (vehicle_motion.lua's rise()). A surface no steeper than the hull's own climb allows (steepest(), from the hover's climb) drives like a slope of that angle: gullies drive like slopes. On faces too steep to climb the drive adds no lift: the slide turns up them only the speed the hull had, its weight counted, and the speed after is never more than before (lift()). The Starter passes its hover's own limit and weight to contact(); vehicle_motion.lua and vehicle_hover.lua are the host's own files.",
+      "code": [
+        "runtime-fixes/vehicle_motion.lua",
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "vehicle_motion.lua's rise(), lift(), along() and steepest(), the same file in the host (shared-contracts.json).",
+        "vehicle_hover.lua's climb (the hull's climb law) and fall."
+      ],
+      "guards": [
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_a_crease_within_the_limit_passes_the_drive",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_a_crease_beyond_the_limit_drops_the_drive",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_a_grazed_sliver_cannot_make_a_steep_crease_ground",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_deflection_only_is_never_faster",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_the_limit_is_the_hulls_own_climb",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_the_guards_fail_without_each_rule",
+        "test_vehicle_motion.VehicleUphillTests.test_speed_carried_into_a_face_still_counts"
+      ],
+      "in_game": "pending: a Grav Cycle drives up a gully as up a slope of its angle and only slides along a steeper one, with no corrections on honest drives."
     },
     {
       "id": "vehicle-attitude",
@@ -4285,6 +4346,46 @@
       ]
     },
     {
+      "id": "vehicle-exit-view-no-flash",
+      "issues": [
+        749
+      ],
+      "summary": "After a ride the body settles in first person with no third/first switch; the check then runs at once, and only a view it finds wrong (the camera away from the eyes, or the body unlike the player's own on foot) gets a cycle. Each switch was a flash on screen: GS01 .003 showed four cycles over a view that was right.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle-exit-view-own-body for what counts as wrong; vehicle-exit-view-settle's cycle still repairing a wrong view."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_settles_in_first_person_without_a_switch",
+        "test_vehicle_client.VehicleClientTests.test_native_first_person_refresh_only_after_acknowledged_infantry_return",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_exit_view_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (#749): on a test server, getting out of a vehicle goes to first person with no flash."
+    },
+    {
+      "id": "vehicle-exit-view-own-body",
+      "issues": [
+        749
+      ],
+      "summary": "The exit view's check compares the body's Mesh.bOwnerNoSee with the value the game gives this player's own body on foot in first person, read by vehicle_station.lua before the ride, instead of taking false for a fault; with no value read yet only the camera counts. The eyes are the body's place plus its eye height; Pawn:GetPawnViewLocation, which every GS01 exit failed with loaded_identity_required, is no longer called.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The view module's busy() (view.busy, set by vehicle_view.lua) keeping the on-foot read away from our own switches; env.infantry; TopPlayerController.IsThirdPerson; the body keeping its own flag while ridden."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_replays_the_gs01_003_exit",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_starts_again_when_a_check_sees_the_body",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_exit_view_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (#749): GS01 .003's VEHICLE_EXIT_VIEW line shows on_foot and no eyes error; a view put right after a real fault (the body lost after an exit) still repairs."
+    },
+    {
       "id": "vehicle-runtime-restart",
       "issues": [
         1107
@@ -4492,6 +4593,33 @@
       ],
       "gap": "Two parts change nothing these tests can see, so no guard fails without them: the cut of motion's owed (at most 0.3 times the speed in cm/s2) and the boost test reading the drive's own acceleration (the stop's acceleration reaches the limit for one frame at most). The Starter has no body_loadout, so it takes the least TA health of the body's armor. Whether a remote body reads bInitialized and its collision on the Starter as on the host is not checked in a match.",
       "in_game": "pending: drive a Grav Cycle into a teammate standing against a wall: on the driver's screen the hull stops before them, with no snap back."
+    },
+    {
+      "id": "vehicle-object-blocks-hull",
+      "issues": [
+        852
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: a driven hull passes through, and its crowd lists, only the bodies the shared vehicle_hold.lua's armored() calls a player's or bot's (one wearing a class's armor). Any other character, such as a base turret, stops the hull's sweep as a wall does, in the Starter's prediction as on the host, as TA's vehicles stop at anything that isn't a pawn (T3BackEndServer#1180). vehicle_runtime.lua hands armored() to every ground as crowdBody. The three files stay byte for byte the host's.",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua",
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_runtime.lua"
+      ],
+      "depends_on": [
+        "vehicle_station.lua making the driver's ground through env.groundFactory, so the armor answer reaches it.",
+        "shared-contracts.json pinning vehicle_hold.lua, vehicle_ground.lua and vehicle_runtime.lua to the host's copies; an older host keeps its own rule and corrects the prediction."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleObjectBlocksHullTests.test_guard_only_a_players_armor_makes_a_walking_body",
+        "test_vehicle_hold.VehicleObjectBlocksHullTests.test_guard_fails_when_any_class_counts",
+        "test_vehicle_ground.VehicleObjectBlocksHullTests.test_guard_an_object_stops_every_driving_sweep_and_a_player_never_does",
+        "test_vehicle_ground.VehicleObjectBlocksHullTests.test_guard_the_crowd_lists_players_and_bots_only",
+        "test_vehicle_ground.VehicleObjectBlocksHullTests.test_guard_fails_without_the_armor_answer",
+        "test_vehicle_runtime_restart.VehicleRuntimeCrowdBody.test_guard_host_and_starter_grounds_get_the_armor_answer",
+        "test_vehicle_runtime_restart.VehicleRuntimeCrowdBody.test_guard_fails_without_handing_it_on"
+      ],
+      "in_game": "pending: drive into a base turret on a test server: on the driver's screen the hull stops at it with no snap back, and players beside it are still driven through."
     },
     {
       "id": "vehicle-held-body",
@@ -4806,6 +4934,109 @@
       "in_game": "pending (#1107): on a test server, ride a Grav Cycle and press E repeatedly where the exit is refused or blocked; the Starter log keeps a VEHICLE_BOUND line at least every 6 s and the host log shows no binding_timeout for that ride."
     },
     {
+      "id": "vehicle-seat-confirm",
+      "issues": [
+        856
+      ],
+      "must_stay_active": true,
+      "summary": "The seat confirmation follows only the seat: while the player sits in it (the same ride, the same vehicle, the player's own body and state), it is sent every 5 s whatever the mouse cursor, a menu or ignored input do; those still stop every input and action of the player's own. Up to 1 s without the seat's row is the same binding. The host still checks the pawn, the ride and the grant of every confirmation, so a confirmation alone never keeps a seat longer than sitting in it.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "view.driverRow and view.passengerRow naming a seat only while this player sits in it (vehicle_driver.lua current(), movement mode 5).",
+        "The host's 15 s binding deadline and its checks of pawn, ride and grant for every confirmation (T3BackEndServer vehicle_host.lua).",
+        "vehicle_actions.py spacing the confirmations it sends (vehicle-seat-renewal-once)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_seat_is_confirmed_while_the_player_sits_in_it",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_short_gap_keeps_the_binding_and_a_long_one_ends_it"
+      ],
+      "in_game": "pending (#856): on a test server, ride each vehicle for over a minute, opening the menu and shooting; the ride never ends by itself and the host log shows no binding_timeout."
+    },
+    {
+      "id": "vehicle-exit-first",
+      "issues": [
+        856,
+        749
+      ],
+      "must_stay_active": true,
+      "summary": "The driver hands back an exit (E, Home or BackSpace) before anything else of its frame. The exit's command carries only the action; with the full drive on, the energy step read its thrust (the Grav Cycle's and the Shrike's), broke off the Starter's vehicles, and with them the exit and every seat confirmation, so the player sat in the hull without a body until the host's 15 s ran out (binding_timeout). The exit tests missed it: the client's ran every exit with the default, simple drive (no energy pool), and the motion tests that turn the full drive on never pressed an exit key.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "vehicle_controls.lua step() returning {action=...} alone for the vehicle key (#859).",
+        "vehicle_station.lua handing the exit with the driven pawn to vehicle_client.lua.",
+        "test_vehicle_motion.py's driverView, through which the guard marks the hull a wreck."
+      ],
+      "guards": [
+        "test_vehicle_motion.VehicleMotionTests.test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground",
+        "test_vehicle_client.VehicleClientTests.test_guard_e_leaves_the_vehicle_whatever_the_drive",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_driver_hands_back_the_exit_before_its_drive"
+      ],
+      "in_game": "pending (#856, #749): on a test server with the full drive on, drive a Grav Cycle, shoot, press E: the player is on foot at once with a body, and the host log has no binding_timeout."
+    },
+    {
+      "id": "vehicle-exit-said",
+      "issues": [
+        856
+      ],
+      "summary": "Every exit press is sent, or the Starter's log says why not, with a closed code: VEHICLE_EXIT_NOT_SENT|not_ready, no_seat, other_body or other_ride. It comes after the trigger's release, as the exit line did.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle_driver.lua and the passenger keys handing back the body and ride they left.",
+        "fire() running before it, so a press that gets out while firing lets go first."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_an_exit_that_cannot_be_sent_says_why"
+      ],
+      "in_game": "pending (#856): a match with exits shows VEHICLE_ACTION|exit or VEHICLE_EXIT_NOT_SENT for each press."
+    },
+    {
+      "id": "vehicle-seat-renewal-once",
+      "issues": [
+        856
+      ],
+      "must_stay_active": true,
+      "summary": "The Starter sends one request per confirmation: repeats of the same seat in one read are one request, a confirmed seat is renewed at most every 5 s and an unconfirmed one asked again at most every 1 s; one that comes too soon goes once it is due. The first confirmation of a seat, a seat change, exits and orders go at once. So no burst of confirmations can use up the host's seat budget and leave the ride unconfirmed.",
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "vehicle_client.lua confirming a seat every 5 s (vehicle-seat-confirm).",
+        "The host's 15 s binding deadline, its 0.25 s seat interval and its budget of 60 seat requests a minute per player (T3BackEndServer direct_service.py, host_vehicle_actions.py)."
+      ],
+      "guards": [
+        "test_vehicle_actions.SeatRenewalTest.test_guard_duplicate_confirmations_in_one_read_are_one_request",
+        "test_vehicle_actions.SeatRenewalTest.test_guard_a_seat_is_renewed_at_most_every_5_s_and_a_due_one_goes_without_a_new_line",
+        "test_vehicle_actions.SeatRenewalTest.test_guard_a_ride_through_the_real_sender_keeps_its_seat_past_60_s"
+      ],
+      "in_game": "pending (#856): on a test server, a ride of over a minute keeps its seat; the host's VEHICLE_SEAT_RELAY line (T3BackEndServer#1199) shows bound:accepted about every 5 s and no limited or too_frequent seat outcomes."
+    },
+    {
+      "id": "vehicle-station-hold-once",
+      "issues": [
+        856
+      ],
+      "must_stay_active": true,
+      "summary": "The vehicle station's 1 s move hold uses the engine's counted SetIgnoreMoveInput and is handed back exactly once on every path: on time, a new body (every seat is one), death, a time reset, a world change, the Starter stopping and a runtime error. It never resets the count, so another holder's hold stays.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "AController::SetIgnoreMoveInput counting holds, clamped at 0.",
+        "stop() taking a hold only when none is held; vehicle_runtime.lua calling close() on every stop and error."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_station_hold_is_handed_back_exactly_once",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hold_always_ends"
+      ],
+      "in_game": "pending (#856): on a test server, step onto a station, board within the second; movement and the menus work normally afterwards."
+    },
+    {
       "id": "vehicle-exit-view-any-ride",
       "issues": [
         1107
@@ -4928,6 +5159,25 @@
       "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     },
     {
+      "id": "lobby-finished-match-error",
+      "issues": [
+        "T3BackEndServer#1181"
+      ],
+      "summary": "The Starter's lobby line shows the server's reason for a stopped, ended or failed match (for example a host whose script did not load); with no reason it shows the phase alone, as before.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The lobby room's top-level error being player-safe text (T3BackEndServer lobby_controller._sync)."
+      ],
+      "guards": [
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_finished_match_shows_the_servers_reason",
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_without_an_error_the_text_is_unchanged",
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_running_match_keeps_its_progress_line"
+      ],
+      "in_game": "pending: a test-server match whose host script does not load shows the server's message in the Starter lobby."
+    },
+    {
       "id": "vehicle-steep-face",
       "issues": [
         1037
@@ -5037,6 +5287,451 @@
         "test_turret_starting_parts.StartingPartsTest.test_the_shared_python_readers_read_the_map_alike_with_parts"
       ],
       "in_game": "pending: needs a T2-BASE rebuilt with the barrel choice and fire order (DeadManWalking's go), and the host aiming at the pack's speed (T3BackEndServer#1187)"
+    },
+    {
+      "id": "retail-match-frame-callbacks",
+      "issues": [
+        833
+      ],
+      "summary": "In the retail home, a match's per-frame callbacks and begin-play handlers run only while that match is current, like its timers and hooks, so a finished match's callbacks never touch the next match's actors with the old world. One failing begin-play handler is reported once per match and doesn't stop the others.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "retailMatch changes before the next match's world loads",
+        "client.lua calls ExecuteInGameThreadAfterFrames and RegisterBeginPlayPostHook by global name in the match env"
+      ],
+      "guards": [
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_join_runs_only_the_current_match_callbacks",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_runs_the_flag_handoff_and_lead_frames",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_blends_a_shot_from_its_begin_play_hook",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_client_runtime_reaches_the_gated_names"
+      ],
+      "in_game": "pending: Dev Starter, join a map, leave, join again several times"
+    },
+    {
+      "id": "flag-marker-hook-per-match",
+      "issues": [
+        848,
+        833
+      ],
+      "summary": "The flag marker placement hook is kept per match runtime, not per game process, so every retail match registers it again after the last match's cleanup removed it.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "retail-match-frame-callbacks",
+        "one marker service per runtime (#416: one hook per match)"
+      ],
+      "guards": [
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_flag_marker_hook_is_registered_again_and_places_in_the_second_match",
+        "test_flag_marker_projection.FlagMarkerPlacementTest.test_one_hook_per_runtime_across_marker_services"
+      ],
+      "in_game": "pending: Dev Starter, flag markers placed on a second join in one game run"
+    },
+    {
+      "id": "vehicle-sight",
+      "summary": "The Grav Cycle gun aims each barrel at the point the gun's range ahead of the chase camera the Starter shows (TA's TrVehicle.GetWeaponAim), so its shots go to the screen's centre, where the game's own crosshair is. The camera's place and tilt are one table for both (vehicle_runtime.lua boomFor), and sight() in the shared vehicle_mounts.lua works out the camera from the hull and the driver's look the same way on both. The lobby's 'under' aims at the first thing the screen's centre shows past the hull instead. Before, the host aimed along the look from the hull's centre without the camera's 14 degree tilt, so the shots flew above the crosshair. The Starter draws no mark of its own for such a seat.",
+      "issues": [
+        863
+      ],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_mounts.lua",
+        "runtime-fixes/vehicle_runtime.lua"
+      ],
+      "depends_on": [
+        "vehicle_view.lua's look() and place() placing the camera from boomFor as sight() assumes.",
+        "The host's vehicle_weapon.lua aiming every seat that sighted() names by sight()."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
+    },
+    {
+      "id": "vehicle-camera-ta",
+      "summary": "Each seat's chase camera is TA's (UTVehicle.VehicleCalcCamera, TrVehicle.GetCameraFocus in TribesGame.u): it turns around a pivot fixed on the hull (the mesh's ViewSocket plus the seat's CameraBaseOffset), sits EyeHeight 110 up the view's up axis and CameraOffset back along the view (Grav Cycle 250, Shrike 300, Beowulf 500), and looks exactly the view's way. Without bRotateCameraUnderVehicle (Grav Cycle, Beowulf) looking up shortens the arm as TA does. Before, a camera of our own sat further back and higher, tilted down 12 to 16 degrees, so the screen's centre line ran through the hull and the hull hid what the driver aimed at. One table (vehicle_runtime.lua boomFor, boomArm) for the Starter's view and the host's aim.",
+      "issues": [
+        873
+      ],
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "TA-VEH 2026.12.21.001's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
+        "vehicle_view.lua's place(), look(), flight() and clearance() all measuring from boomFor's pivot and boomArm."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_each_seats_view_starts_where_tas_camera_is",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_seat_view_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#873): on a test server, the hull no longer hides the target, and shots still go to the crosshair."
+    },
+    {
+      "id": "scout-flier-gun",
+      "issues": [
+        927
+      ],
+      "summary": "The Shrike's pilot holds fire as the Grav Cycle's driver does ('fire' while held, 'stop' on the release), the seats named by the shared vehicle_mounts.lua holds(), so the host fires TA's Shrike gun on its own clock; the pilot sees only the game's crosshair, as the shots go to the screen's centre (the profile's sight); the simple drive sends the Shrike's nose as the control pitch too, as the camera tilts with it, so the host aims from it. A hover still sends its look's pitch. Before, the Shrike sent one request at a time and the host fired the provisional ray.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer scout-flier-gun: the host's vehicle_weapon.lua firing every role with <role>_gun_* rules on its clock, and vehicle_host.lua reading the control pitch as the nose only for a hull without a hover.",
+        "grav-cycle-gun: the held-fire path (RENEW, GAP, 'stop') this seat now takes.",
+        "vehicle-sight: sighted() leaving the mark off for a seat that aims at the screen's centre; vehicle_view.lua flight() tilting the Shrike's camera by the nose."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_shrike_pilot_holds_fire_too",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark",
+        "test_vehicle_flight.SimpleNoseTests.test_guard_the_simple_drive_sends_the_shrikes_nose",
+        "test_vehicle_flight.SimpleNoseTests.test_undo_proof_the_nose_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#927): on a test server, holding fire in a Shrike fires TA's bursts with either drive, a tap fires three, and the shots land on the crosshair with the nose up and down."
+    },
+    {
+      "id": "vehicle-nose-aim",
+      "summary": "With the lobby setting vehicle_grav_cycle_nose_follows_aim on (our default; TA's is off), the Grav Cycle's nose leans toward where the driver looks up and down, on the ground and in the air, within the setting's limit (25 degrees) at its rate (90 a second), W and S on top. In the air the two together lean no further than either may alone, and the total never beyond what the hull may lean at all. Only the drawn attitude changes: the drive, the hover and the movement checks read the pawn. One law in the shared vehicle_hover.lua; no setting is off, so an older host or lobby draws as before.",
+      "issues": [
+        864
+      ],
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_hover.lua",
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The host's vehicle_pose.lua leaning the nose by the same law from the pitch sent here.",
+        "vehicle_hover.lua's view holding the look within the lobby's limits."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_the_nose_follows_the_look_the_host_gets",
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_off_and_without_the_setting_the_look_leans_nothing"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): the Starter's Grav Cycle leans with the look as the host draws it."
+    },
+    {
+      "id": "vehicle-sight-probe",
+      "summary": "Once per ride, after the Starter confirmed its seat, the host asks the driver of a hover or a flyer how finely the roll of the control rotation arrives (sight|<id>|ask). A new Starter sends a probe roll (12.37 degrees, outside every stick and boost value and off every one-byte step) for 0.5 s, its stick and boost released and its own drive going as the host reads it. The host reads the roll for 1.5 s from the ask and decides: fine (at least 3 reads within 0.01 degrees), coarse (on the nearest one-byte step) or none. It logs VEHICLE_SIGHT|<id>|fine|coarse|none once and answers on (fine only) or off. Every roll stays the stick and the boost as before and the probe is neither, so an old Starter drives on unchanged and an old host never asks. Nothing reads or packs the look's yaw yet: the answer only says whether it may come (#1205's yaw pair).",
+      "issues": [
+        1205
+      ],
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_flight.lua"
+      ],
+      "depends_on": [
+        "The host's vehicle_host.lua sending sight|<id>|ask, on or off to the driver only, once per ride.",
+        "vehicle_flight.lua's SIGHT being the host's too (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_the_ask_gets_the_probe_for_half_a_second_without_stick_or_boost",
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_an_old_host_never_gets_a_probe",
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_only_this_rides_well_formed_word_counts",
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_the_answer_is_kept_per_ride_and_an_ask_starts_over"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): the Starter answers the host's ask in a vehicle match."
+    },
+    {
+      "id": "vehicle-sight-pack",
+      "summary": "After the host's 'on' (the probe read fine), the Starter's roll carries the stick in 0.1 steps, the boost and the look's yaw beside the heading (0.25 degrees up to 20, whole degrees out to 105) in one roll between 20 and 340 degrees, a range no older reader takes for a boost and the probe never reaches. Each stick and boost has its own block of cells with an empty cell at each end, so a read off by half a cell is exact and one off by a cell and a half changes at most the offset, never the stick or the boost. 'fine' asks for a quarter of a cell. The host unpacks only after it said 'on'; any other roll is read as before, so the moves before the Starter heard 'on' drive and aim as today. The gun takes the offset only when it is a number within the firing cone and its allowance, else the shot goes along the heading; it aims the shot and nothing else. The pose takes a packed roll's stick, within -1..1 as any stick. With 'coarse' or 'none' nothing is packed and the shot follows the heading.",
+      "issues": [
+        1205
+      ],
+      "must_stay_active": true,
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_flight.lua"
+      ],
+      "depends_on": [
+        "The host unpacking only after its 'on' and holding the offset to the firing cone (T3BackEndServer vehicle_host.lua, vehicle_weapon.lua).",
+        "vehicle_flight.lua's pack() and unpack() being the host's too (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.SightPackTests.test_guard_after_on_the_roll_carries_stick_boost_and_offset",
+        "test_vehicle_sight_probe.SightPackTests.test_guard_the_offset_is_the_look_beside_the_heading",
+        "test_vehicle_sight_probe.SightPackTests.test_guard_without_on_nothing_is_packed",
+        "test_vehicle_sight_probe.SightPackTests.test_guard_an_ask_after_on_starts_over",
+        "test_vehicle_sight_probe.SightPackTests.test_undo_proof_packing_without_on_fails_the_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): the Starter packs after the host's 'on' in a vehicle match."
+    },
+    {
+      "id": "vehicle-key-setting",
+      "issues": [
+        859
+      ],
+      "summary": "One key gets a player in and out of a vehicle: G unless they choose another in the Starter's settings (Windows and Linux). The choice is kept in the player's own settings folder, so it survives updates, and reaches the vehicle runtime as env.vehicle_key when a match starts. Keys the vehicle drive uses and F5-F7 cannot be chosen; a missing or bad choice plays with G and never stops a join.",
+      "code": [
+        "player_profile.py",
+        "client_entry.py",
+        "lua/client.lua",
+        "community_game.py",
+        "desktop_launcher.py",
+        "ubuntu_starter.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "lua/client.lua keeping its one 'local vehicleKey=nil' line in scope of vehicleEnv, which passes it as vehicle_key.",
+        "The vehicle runtime reading env.vehicle_key for getting in and out (runtime-fixes/vehicle_*.lua).",
+        "The Linux join worker passing the Starter's key to the game script as --vehicle-key."
+      ],
+      "guards": [
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_the_list_offers_g_by_default_and_no_drive_or_vehicle_choice_key",
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_a_saved_key_survives_and_a_missing_or_bad_file_gives_g",
+        "test_vehicle_key_setting.VehicleKeyJoin.test_guard_the_saved_key_reaches_the_vehicle_runtime_at_join",
+        "test_vehicle_key_setting.VehicleKeyJoin.test_guard_spectators_headless_runs_and_a_failed_read_keep_nil",
+        "test_vehicle_key_setting.VehicleKeyHandoff.test_guard_the_linux_handoff_passes_its_key_to_the_game_script"
+      ],
+      "in_game": "pending (T3FrontEndClient#859): board and leave with G, choose another key in the Starter, start the next match and board and leave with it, on Windows and on Linux."
+    },
+    {
+      "id": "vehicle-key",
+      "issues": [
+        859
+      ],
+      "summary": "One key gets in and out of a vehicle, the player's own choice in the Starter, G by default as TA's Use key (DefaultInput.ini GBA_Use; TribesGame.int EnterVehicle). E, F8, Home and BackSpace are no vehicle keys any more (E throws the flag for many players). vehicle_controls.lua key() turns a name the drive reads, a mouse axis or button, or no key name into G, so pressing a drive key never also leaves. The screen names the key: 'Press G to get in: <vehicle>' next to a vehicle, 'Press G to get out' in the seat's status line, with the player's own key.",
+      "code": [
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "The Starter's vehicle-key.json reaching env.vehicle_key (vehicle-key-setting, lua/client.lua).",
+        "vehicle_client.lua and the drive taking the same name through key()."
+      ],
+      "guards": [
+        "test_vehicle_motion.VehicleMotionTests.test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground",
+        "test_vehicle_motion.VehicleMotionTests.test_guard_the_vehicle_key_is_a_plain_key_the_drive_doesnt_use",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_players_own_key_boards_and_leaves_and_no_other",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_screen_names_the_players_key_to_get_in_and_out",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_must_name_the_key"
+      ],
+      "in_game": "pending (T3FrontEndClient#859): G gets in and out of every vehicle and seat; E throws the flag and leaves no vehicle; a key chosen in the Starter works from the next match."
+    },
+    {
+      "id": "vehicle-nose-drawn",
+      "issues": [
+        864
+      ],
+      "must_stay_active": true,
+      "summary": "The look leans only what is drawn (T3BackEndServer#1204): the Starter's query boxes take the hull's own attitude, the fifth value of the shared hover's update(), and its own Grav Cycle mesh (pilotPose) the drawn one. The station's refresh no longer mirrors the drawn attitude onto the boxes of the ride this player drives (driver.body()). Shots and the aiming guide find the barrel with the query body turned to the drawn attitude for the ray only (drawn() in vehicle_client.lua). A look can then never wedge a query box in the ground and stop the drive.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle_hover.lua's update() returning the hull's attitude as its fifth value.",
+        "vehicle_driver.lua's body() naming the query body of the ride it drives.",
+        "row.actor.RootComponent carrying the drawn attitude in the frame the query body uses."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_the_nose_follows_the_look_the_host_gets",
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_undo_proof_with_the_look_on_the_query_boxes_the_guard_fails",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_station_leaves_the_driven_hulls_boxes_to_its_driver",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_mirroring_the_driven_hull_fails_the_guard",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_a_shot_starts_at_the_drawn_barrel_and_the_boxes_keep_the_hull",
+        "test_vehicle_shot.ShotFromGunTests.test_undo_proof_the_drawn_barrel_guard_fails_without_it"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
+    },
+    {
+      "id": "vehicle-tilt-readback",
+      "issues": [
+        864
+      ],
+      "must_stay_active": true,
+      "summary": "The Starter's own Grav Cycle mesh tilted to the hover's most (exactly 32 degrees) can read back a few millionths of a degree over it; the fleet's find() then failed, the ride's row was dropped without a word, and the Starter stopped driving and confirming its seat until the host ended the ride (T3BackEndServer#1204, binding_timeout). The read-back check gets .001 degrees of slack; what is set still gets none.",
+      "code": [
+        "runtime-fixes/vehicle_model.lua"
+      ],
+      "depends_on": [
+        "tilt() and pilotPose() checking what they set with aligned() and no slack; oriented() alone passing SLACK."
+      ],
+      "guards": [
+        "test_vehicle_model.VehicleModelTests.test_guard_a_local_pilot_tilted_to_the_limit_keeps_its_row",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_local_pilot_pose_past_the_limit_is_not_drawn",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_without_the_readback_slack_the_ride_loses_its_row"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
+    },
+    {
+      "id": "vehicle-row-lost-said",
+      "issues": [
+        864
+      ],
+      "summary": "A ride's row that drops out of the Starter's fleet (lookup) is reported once per row as VEHICLE_ROW_LOST with the id, local or replica, and why; before, it dropped silently and the ride ended 15 s later on the host's binding_timeout with nothing in the Starter's log (DMW's ride 1, #1204). T3BackEndServer#1204.",
+      "code": [
+        "runtime-fixes/vehicle_fleet.lua"
+      ],
+      "depends_on": [
+        "env.report reaching the Starter's events log; lost[] keyed weakly by the row."
+      ],
+      "guards": [
+        "test_vehicle_model.VehicleModelTests.test_guard_a_ride_row_that_drops_says_why_once",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_a_silent_drop_fails_the_row_lost_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): a Grav Cycle ride whose row drops out writes VEHICLE_ROW_LOST with its reason to the Starter's events log."
+    },
+    {
+      "id": "vehicle-ground-tilt-room",
+      "issues": [
+        864
+      ],
+      "summary": "As on the host (T3BackEndServer#1037, #1204): on the ground the Starter's query hull takes a new tilt only where none of its boxes ends up inside something; the new attitude alone is tried and put back, and a refused one keeps the old tilt (hover.keep()).",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "vehicle_ground.lua's sweep reporting a start inside as contact.inside."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_on_the_ground_a_tilt_with_a_box_inside_is_not_taken",
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_undo_proof_without_the_ground_room_check_the_boxes_go_inside"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
+    },
+    {
+      "id": "asset-pack-convex-runtime",
+      "issues": [
+        1030
+      ],
+      "summary": "As on the host (T3BackEndServer#1030): the Starter builds a pack's convex hull at runtime from its own vertices with retail's ProceduralMeshComponent (AddCollisionConvexMesh), through the byte-pinned shared asset_pack_contract.py and runtime-fixes/asset_pack_shapes.lua; a hull whose points enclose no volume keeps its role retail, with the same test in Python and Lua.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "Retail TRIBES 3 shipping /Script/ProceduralMeshComponent (T3BackEndServer#1030 native check).",
+        "The backend's ConvexTest guarding add_copies in the same shared file."
+      ],
+      "guards": [
+        "test_asset_packs.ConvexClientTest.test_the_starter_builds_the_hull_from_the_packs_points",
+        "test_asset_packs.ConvexClientTest.test_a_flat_hull_keeps_the_role_retail_and_both_tests_agree"
+      ],
+      "in_game": "Not checked in game: waits for the #1030 native check."
+    },
+    {
+      "id": "asset-pack-convex-built",
+      "issues": [
+        1030
+      ],
+      "summary": "As on the host (T3BackEndServer#1030): the Starter reads the hull back from the component's body after AddCollisionConvexMesh (exactly one convex element); a throw or an empty cook undoes every copy, so the actor stays retail. Shared byte-pinned runtime-fixes/asset_pack_shapes.lua.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The backend's ConvexTest guarding the read-back in the same shared file."
+      ],
+      "guards": [
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "Not checked in game: the #1030 native check reads the same count."
+    },
+    {
+      "id": "team-answer-lines",
+      "issues": [
+        1138
+      ],
+      "summary": "T3BackEndServer#1138: enemy bots kept the neutral look for DeadManWalking (test .003, .005) and no match ever logged HUD_TEAM_RELATION_SET, so the marker correction either never reached the bots or never found their answer wrong. The Starter now logs each wrong team answer (HUD_TEAM_WRONG: what the widget had, what a rebind gave, what is expected) and each skip (HUD_TEAM_GATE for the viewer check, HUD_TEAM_SKIP for a roster player dropped because the body answers another team than its PlayerState, or one no marker reaches), with bot or player, teams and the viewer's pawn kind; once per distinct line, at most 96 a match.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "report writing the client event log; APlayerState.bIsABot replicating to the client; the marker correction (driver-neutral-markers) and the roster (player_snapshot) staying the paths the lines sit in."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_each_wrong_answer_is_logged_once_with_its_values",
+        "test_restored_hud.FlagHudTest.test_a_bot_whose_body_answers_another_team_is_logged",
+        "test_restored_hud.FlagHudTest.test_a_player_no_marker_reaches_is_logged_with_why",
+        "test_restored_hud.FlagHudTest.test_a_viewer_gate_is_logged",
+        "test_restored_hud.FlagHudTest.test_the_lines_are_capped"
+      ],
+      "in_game": "pending (T3BackEndServer#1138): a match with bots on GS01, on foot and riding; the client log shows which line explains the neutral look."
+    },
+    {
+      "id": "objective-bars-game-overlay-roles",
+      "issues": [
+        780
+      ],
+      "summary": "DeadManWalking chose the game's own objective bar (\"we prefer the retail health bar, it's cleaner\", Dec 25). Ours is never drawn for a role whose retail objective carries the game's overlay (generator, base turret, radar sensor): those roles never bind in objective_bars.lua, and the role decides, never the map. It replaces objective-bars-yield-to-game, whose check of whether the game's bar was on screen never worked in the game: it used UserWidget.GetWidgetFromName, plain C++ that UE4SS can't call, so every read failed and both bars showed (GS01, test .003, Dec 25, enemy turret from the Grav Cycle, generator on foot). The vehicle station has no overlay of the game's and keeps ours.",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The retail generator, base turret and radar sensor each carrying the game's overlay (TopOverlayComponent, probe runs 1 and 2, Dec 23), objective-overlay-kept keeping it shown above the pack model, and station-radar-overlay-off keeping the station's radar overlay off."
+      ],
+      "guards": [
+        "test_objective_bars.GameOverlayRolesTest.test_roles_with_the_games_overlay_never_draw_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_no_read_of_the_games_widget_is_left",
+        "test_objective_bars.GameOverlayRolesTest.test_undo_proof_without_the_role_rule_both_bars_show"
+      ],
+      "in_game": "pending (T3FrontEndClient#780): on DMW_Katabatic_TA, aim at each generator, turret and sensor from the Grav Cycle and on foot, far and close: only the game's own bar; the vehicle station shows ours."
+    },
+    {
+      "id": "asset-pack-host-retail",
+      "issues": [
+        875
+      ],
+      "summary": "The host stands a pack-backed actor at its source_transform and moves one whose pack it could not build to its retail pose (T3BackEndServer#875). The Starter matches the replicated actor at either place, reads which with the shared asset_pack_shapes.host_pose, and for a fallen-back actor (or one at neither place) builds no pack collision and draws no model, logged once as ASSET_PACK_HOST_RETAIL, so movement and look match the host. When only this Starter's model fails, the retail look stays at the server's pose, as before.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The host's asset-pack-host-fallback-pose (T3BackEndServer network.lua).",
+        "asset_pack_shapes.host_pose, shared byte for byte with the host."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_host_fell_back_so_this_starter_draws_no_pack_at_the_moved_actor",
+        "test_asset_packs.ClientLuaTest.test_a_retail_anchor_away_from_the_source_no_longer_stops_the_game",
+        "test_asset_packs.ClientLuaTest.test_a_pack_backed_actor_at_its_source_is_built_though_its_anchor_is_elsewhere"
+      ],
+      "in_game": "Not checked in game."
+    },
+    {
+      "id": "asset-pack-two-poses",
+      "issues": [
+        875
+      ],
+      "summary": "Shared with the host (T3BackEndServer#875): a pack placement's anchor_position_cm is the T3 prop's corrected place and source_transform the source game's own; placement_shapes checks the pack against where the actor stands, never the anchor, and host_pose says which pose the host stood an actor at. Both host_pose limits are 3 cm, so a T2 support raise (22-50 cm) reads as the retail pose after a host fallback.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's copy of asset_pack_shapes.lua, byte for byte (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_a_pack_backed_actor_at_its_source_is_built_though_its_anchor_is_elsewhere",
+        "test_asset_packs.ClientLuaTest.test_the_host_fell_back_so_this_starter_draws_no_pack_at_the_moved_actor"
+      ],
+      "in_game": "Not checked in game."
+    }
+  ],
+  "replaced": [
+    {
+      "fix": "objective-bars-yield-to-game",
+      "by": [
+        "objective-bars-game-overlay-roles"
+      ],
+      "issue": "T3FrontEndClient#780",
+      "reason": "DeadManWalking chose the game's own objective bar (Dec 25). Ours is no longer drawn for the generator, base turret and sensor, so there is nothing left to step aside: the on-screen check of the game's bar is removed. It never worked in the game: UserWidget.GetWidgetFromName is not callable from UE4SS, so every read failed and both bars showed on GS01 (test .003)."
     }
   ]
 }

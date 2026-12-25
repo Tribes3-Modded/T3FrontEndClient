@@ -95,10 +95,15 @@ return function(env,rangeOnly)
  -- FIX(vehicle-crowd-clear) #1036: a walking body (a player or bot) is a character whose capsule is its root and was
  -- hit. A vehicle's own capsule never collides (cast below), so another vehicle is only ever hit by its hull boxes.
  -- Depends on: pack hull boxes being separate components of the vehicle pawn, never its capsule.
+ -- FIX(vehicle-object-blocks-hull) #1180 [MUST STAY ACTIVE]: only a character env.crowdBody calls a player's or bot's is
+ -- a walking body. Any other character stops a driving sweep like a wall and is never in the crowd, on the host and in
+ -- the Starter's prediction alike. With no env.crowdBody (an older caller), every such character is one, as before.
+ -- Depends on: vehicle_runtime.lua's groundFactory handing vehicle_hold.lua's armored() as env.crowdBody.
+ local crowdBody=env.crowdBody
  local function walker(c)
   local owner=here(c) and c:GetOwner()
   if here(owner) and same(owner.CapsuleComponent,c) and same(owner.RootComponent,c)
-     and valid(owner.CharacterMovement) then return owner end
+     and valid(owner.CharacterMovement) and (not crowdBody or select(2,pcall(crowdBody,owner))==true) then return owner end
  end
  -- A shot uses the physical projectile response (WorldDynamic, channel 1).
  -- Keep the first solid surface regardless of team or whether it can take

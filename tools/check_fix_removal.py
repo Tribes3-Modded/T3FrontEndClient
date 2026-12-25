@@ -19,8 +19,11 @@ The only way out is a replacement record, never a deletion. Add it to "replaced"
     ]
 
 ``by`` names entries of this registry; for ``dropped`` guard tests or files it names what the entry lists now. A
-marked fix may only be replaced by another marked fix. A new record needs the approval of an admin other than the pull
-request's author, on its newest commit. A promotion between shared branches needs the record but not a second review.
+marked fix may only be replaced by another marked fix. The pull request's base branch decides who approves a new record:
+
+- into ``test``, nobody: authors approve their own pull requests there;
+- a promotion between shared branches needs the approval GitHub's rules ask for, and this check lists the new records;
+- any other branch straight at ``production`` or ``main`` needs an admin other than the author, on the newest commit.
 
     python tools/check_fix_removal.py                                      before you push
     python tools/check_fix_removal.py --base <sha> --head <sha> --pr <n>   in CI
@@ -269,6 +272,18 @@ def is_promotion(pr, repo):
     return same and head.get('ref') in SHARED and base.get('ref') in SHARED
 
 
+def needs_approval(pr, repo):
+    """A new record needs another admin, except into test (authors approve their own there) and on a promotion."""
+    return (pr.get('base') or {}).get('ref') != 'test' and not is_promotion(pr, repo)
+
+
+def record_note(record):
+    """One line for the reviewer: what was replaced, by what and why."""
+    dropped = f' ({", ".join(record["dropped"])})' if record.get('dropped') else ''
+    return (f'Replaced: "{record["fix"]}"{dropped} by {", ".join(record["by"])}, {record["issue"]}. '
+            f'Reason: {record["reason"]}')
+
+
 def git(*args):
     done = subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True)
     if done.returncode:
@@ -357,12 +372,13 @@ def lookup_note(repo, number):
 def review_problem(repo, number, head_sha):
     """Why a new replacement record isn't approved yet, or None."""
     pr = api(f'repos/{repo}/pulls/{number}')
-    if is_promotion(pr, repo):
+    if not needs_approval(pr, repo):
         return None
     if approved(pr['user']['login'], head_sha, all_reviews(repo, number), lambda login: role_of(repo, login)):
         return None
-    return ('A replacement record needs the approval of a T3-Mod-Admins member other than the author, on the newest '
-            'commit. After the approval, run this check again.')
+    return ('Straight at production or main, a replacement record needs the approval of a T3-Mod-Admins member other '
+            'than the author, on the newest commit. After the approval, run this check again. Into test the record '
+            'alone is enough.')
 
 
 def main(argv=None):
@@ -388,11 +404,13 @@ def main(argv=None):
             for kept, more in zip((problems, notes, new), result):
                 kept += [item for item in more if item not in kept]
         if new and not problems:
+            notes += [record_note(record) for record in new]
             if args.pr:
                 problem = review_problem(args.repo, args.pr, head_sha)
                 problems += [problem] if problem else []
             else:
-                notes.append('The new replacement record needs an admin\'s approval on the pull request.')
+                notes.append('A new replacement record needs no admin approval into test. Straight at production or '
+                             'main it does.')
         elif args.pr:
             notes.append(lookup_note(args.repo, args.pr))
     except CheckError as error:

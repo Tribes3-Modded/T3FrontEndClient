@@ -793,6 +793,12 @@ def match_phase_text(room):
         progress = match.get('progress') if isinstance(match, dict) else None
         if isinstance(progress, str) and progress.strip():
             text += ' — ' + progress.strip()
+    # FIX(lobby-finished-match-error) T3BackEndServer#1181: a finished match shows the server's reason, such as
+    # "The server couldn't start this match. ..."; a server that sends none shows the phase as before.
+    # Depends on: the lobby room's top-level 'error' being player-safe text (lobby_controller._sync).
+    error = room.get('error')
+    if room['phase'] in FINISHED_MATCH_PHASES and isinstance(error, str) and error.strip():
+        text += ' — ' + error.strip()
     return text
 
 
@@ -5071,6 +5077,7 @@ class Desktop:
         tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
         self.add_flag_marker_percent_setting(game)
+        self.add_vehicle_key_setting(game)
         self.button(game, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         if self.embedded:
@@ -5333,6 +5340,41 @@ class Desktop:
         size.trace_add('write', save_marker_size)
         tk.Label(window, textvariable=size_status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
+
+    def add_vehicle_key_setting(self, window):
+        from player_profile import ProfileError, VEHICLE_KEYS, load_vehicle_key, save_vehicle_key, vehicle_key_clash
+
+        # FIX(vehicle-key-setting) T3FrontEndClient#859: the key for getting in and out of a vehicle.
+        # Depends on: client_entry reading the saved key when a match starts, so the hint says the next match.
+        tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
+        tk.Label(window, text='Vehicle key: get in and out', bg=BG, fg=TEXT,
+                 font=('Segoe UI', 11, 'bold'), anchor='w').pack(fill='x')
+        key = tk.StringVar(window, value=load_vehicle_key())
+        picker = ttk.Combobox(window, textvariable=key, values=VEHICLE_KEYS, state='readonly', width=20)
+        picker.pack(anchor='w', pady=(6, 0))
+        hint = tk.StringVar(window)
+
+        def describe(prefix=''):
+            text = prefix + 'Applies from the next match.'
+            clash = vehicle_key_clash(key.get())
+            if clash:
+                text += (f' {key.get()} is also bound in the game to: {", ".join(clash)}. '
+                         "Choose another key or change the game's binding.")
+            hint.set(text)
+
+        def save(_event=None):
+            try:
+                save_vehicle_key(key.get())
+            except (OSError, ProfileError) as exc:
+                hint.set(f'Could not save the vehicle key. {exc}')
+                return
+            describe('Saved. ')
+
+        picker.bind('<<ComboboxSelected>>', save)
+        describe()
+        tk.Label(window, textvariable=hint, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                 justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
+        return picker, hint
 
     def show_projectile_settings(self, parent):
         from community_transport import PROJECTILE_INHERITANCE_CLASSES

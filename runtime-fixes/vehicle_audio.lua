@@ -113,8 +113,15 @@ return function(env,view)
  local function wake(row)
   if not closed then effect('vehicle.'..row.role..'.wake',row.pawn:K2_GetActorLocation(),.65) end
  end
- local function shot(row,at)
-  if not closed then effect('vehicle.'..row.role..'.fire',at,.8,row) end
+ -- FIX(vehicle-shot-from-shown-gun) #674: a shot is heard at the gun as shown (vehicle_shot.lua gives the muzzle).
+ -- The gunner seat (1) plays the pack's vehicle.<role>.gunner.fire when the map's sound pack binds it, else the
+ -- vehicle's vehicle.<role>.fire, as every other seat.
+ -- Depends on: vehicle_shot.lua passing the muzzle point and the host's seat number.
+ local function shot(row,at,seat)
+  if closed then return end
+  local event='vehicle.'..row.role..'.fire'
+  if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then event='vehicle.'..row.role..'.gunner.fire' end
+  effect(event,at,.8,row)
  end
  local function wreck(id)
   local t=tracks[id]

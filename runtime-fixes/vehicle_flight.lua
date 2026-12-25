@@ -51,6 +51,79 @@ function M.read(roll)
  local on=roll==roll and roll>BOOST/2 and roll<BOOST*2
  return on and roll-BOOST or roll,on
 end
+-- FIX(vehicle-sight-probe) T3BackEndServer#1205: how finely the roll of the control rotation reaches the host, asked once per
+-- ride before the look's yaw may ride on it. The host says 'sight|<id>|ask'; the Starter sends PROBE as its roll for
+-- HOLD seconds instead of its stick and boost; the host reads the roll for WINDOW seconds from its ask and decides with
+-- sight(): 'fine' (at least READS reads within FINE of PROBE), 'coarse' (at least READS reads on the one step of a
+-- one-byte roll nearest PROBE, STEP) or 'none'. PROBE lies outside every stick (-1..1) and boost (BOOST/2..BOOST*2)
+-- value and off every byte step, so a probe read is never taken for either (probe()), and 'coarse' is told apart.
+-- Depends on: the host asking only a Starter that confirmed its seat, and an older Starter never answering.
+M.SIGHT={probe=12.37,band=2,hold=.5,window=1.5,reads=3,step=360/256,most=64}
+-- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on', the roll carries the stick
+-- (0.1 steps), the boost and the look's yaw beside the heading (OFFSETS: 0.25 degrees up to 20, whole degrees out to
+-- 105), as one of BLOCKS blocks (one stick and boost each) of CELLS cells (one offset each) in FROM..TO, a range no
+-- older reader takes for a boost (read()) and the probe never reaches. A cell is WIDTH wide, with one empty cell at
+-- each end of every block: a read off by up to WIDTH/2 is the same offset, one off by up to WIDTH and a half is at most
+-- the next offset, and never another stick or boost. 'fine' asks for a quarter of a cell, twice what a 16-bit roll can
+-- be off by.
+-- Depends on: the host unpacking only after its 'on', and the Starter packing only after it; the host holding the
+-- offset to the firing cone (vehicle_weapon.lua).
+local PACK={from=20,to=340,steps=10,near=20,fine=.25,most=105}
+PACK.sticks=2*PACK.steps+1
+PACK.blocks=2*PACK.sticks
+PACK.half=math.floor(PACK.near/PACK.fine+.5)+(PACK.most-PACK.near)  -- offsets on each side of zero
+PACK.cells=2*PACK.half+1
+PACK.block=(PACK.to-PACK.from)/PACK.blocks
+PACK.width=PACK.block/(PACK.cells+2)
+M.PACK=PACK
+M.SIGHT.fine=PACK.width/4
+local function rounded(x) return math.floor(x+.5) end
+-- The offset's cell, 0 to CELLS-1, for any finite yaw; held to MOST.
+local function cell(yaw)
+ local a=math.min(math.abs(yaw),PACK.most)
+ local k=a<=PACK.near and rounded(a/PACK.fine) or PACK.near/PACK.fine+rounded(a-PACK.near)
+ return PACK.half+(yaw<0 and -k or k)
+end
+local function offset(c)
+ local k=c-PACK.half
+ local a=math.abs(k)
+ local yaw=a<=PACK.near/PACK.fine and a*PACK.fine or PACK.near+(a-PACK.near/PACK.fine)
+ return k<0 and -yaw or yaw
+end
+-- The roll for a stick (-1..1), a boost and an offset in degrees; nil when one is not a number.
+function M.pack(stick,on,yaw)
+ if type(stick)~='number' or stick~=stick or type(yaw)~='number' or yaw~=yaw or math.abs(yaw)==math.huge then return end
+ yaw=(yaw+180)%360-180
+ local block=2*math.max(0,math.min(PACK.sticks-1,rounded((stick+1)*PACK.steps)))+(on and 1 or 0)
+ return PACK.from+block*PACK.block+(cell(yaw)+1.5)*PACK.width
+end
+-- The stick, the boost and the offset a packed roll carries; nil for a roll outside FROM..TO or not a number.
+function M.unpack(roll)
+ if type(roll)~='number' or roll~=roll or math.abs(roll)==math.huge then return end
+ local p=roll%360-PACK.from
+ if p<0 or p>=PACK.to-PACK.from then return end
+ local block=math.min(PACK.blocks-1,math.floor(p/PACK.block))
+ local c=math.max(0,math.min(PACK.cells-1,math.floor((p-block*PACK.block)/PACK.width)-1))
+ return (block//2)/PACK.steps-1,block%2==1,offset(c)
+end
+-- Whether a roll is the probe, read finely or coarsely: never a stick or a boost.
+function M.probe(roll)
+ if type(roll)~='number' or roll~=roll then return false end
+ return math.abs((roll+180)%360-180-M.SIGHT.probe)<=M.SIGHT.band
+end
+function M.sight(reads)
+ local S=M.SIGHT
+ local fine,coarse=0,0
+ local snap=math.floor(S.probe/S.step+.5)*S.step
+ for _,r in ipairs(type(reads)=='table' and reads or {}) do
+  if type(r)=='number' and r==r then
+   r=(r+180)%360-180
+   if math.abs(r-S.probe)<=S.fine then fine=fine+1
+   elseif math.abs(r-snap)<=S.step/64 then coarse=coarse+1 end
+  end
+ end
+ return fine>=S.reads and 'fine' or coarse>=S.reads and 'coarse' or 'none'
+end
 -- The last word on a frame's acceleration: what is above the cap (most) is gone at once, down to `to` if that is less.
 function M.held(a,v,dt,most,to)
  local x,y,z=v.X+a.X*dt,v.Y+a.Y*dt,v.Z+a.Z*dt

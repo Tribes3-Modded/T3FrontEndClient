@@ -21,6 +21,9 @@ READY = b'REMOTE_PAWN_READY|role=client\n'
 
 class VehicleEventsTest(unittest.TestCase):
     def setUp(self):
+        # These cases send confirmations back to back to test the renewal itself; the spacing of renewals
+        # (vehicle-seat-renewal-once) has its own guards.
+        self.enterContext(patch.multiple('vehicle_actions', RENEW_SECONDS=0, RETRY_SECONDS=0))
         self.run_dir = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.file = self.run_dir / 'events.txt'
         self.send = Mock(return_value=True)
@@ -486,6 +489,9 @@ class VehicleEventsTest(unittest.TestCase):
 
 class DirectVehicleTest(unittest.TestCase):
     def setUp(self):
+        # These cases send confirmations back to back to test the renewal itself; the spacing of renewals
+        # (vehicle-seat-renewal-once) has its own guards.
+        self.enterContext(patch.multiple('vehicle_actions', RENEW_SECONDS=0, RETRY_SECONDS=0))
         self.connection = self.enterContext(patch('community_transport.PinnedHTTPSConnection'))
         self.http = self.connection.return_value
         self.response = self.http.getresponse.return_value
@@ -789,3 +795,102 @@ class DirectVehicleTest(unittest.TestCase):
         self.assertEqual(json.loads(self.http.request.call_args.kwargs['body'])['action'], 'grav_cycle')
         args = game.owner.run_owned_job.call_args.args[0]
         self.assertFalse(any('b'*32 in arg or self.client.direct_session in arg for arg in args))
+
+
+# FIX(vehicle-seat-renewal-once) #856: one request per due confirmation, spaced for the host's seat rules.
+# Depends on: vehicle_actions.RENEW_SECONDS / RETRY_SECONDS left at their values here (the classes above set them to 0).
+class SeatRenewalTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 100.0
+        self.enterContext(patch('vehicle_actions.time', SimpleNamespace(monotonic=lambda: self.now)))
+        self.run_dir = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.send = Mock(return_value=True)
+        self.relay = VehicleActions(self.run_dir, self.send)
+
+    def poll(self, data=b''):
+        if data:
+            with (self.run_dir / 'events.txt').open('ab') as stream:
+                stream.write(data)
+        result = self.relay.poll(lambda: True)
+        if self.relay.renewal is not None:
+            self.relay.renewal.join(2)
+        return result
+
+    def test_guard_duplicate_confirmations_in_one_read_are_one_request(self):
+        self.assertTrue(self.poll(READY + b'VEHICLE_BOUND|42\n' * 5))
+        self.assertEqual(self.send.call_args_list, [call('bound', 42)])
+        # A seat change still goes at once, and so does an exit.
+        self.assertTrue(self.poll(b'VEHICLE_BOUND|17\nVEHICLE_BOUND|17\nVEHICLE_ACTION|exit|17\n'))
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('bound', 17), call('exit', 17)])
+
+    def test_guard_a_seat_is_renewed_at_most_every_5_s_and_a_due_one_goes_without_a_new_line(self):
+        self.poll(READY + b'VEHICLE_BOUND|42\n')
+        for _ in range(49):
+            self.now += .1
+            self.poll(b'VEHICLE_BOUND|42\n')
+        self.assertEqual(self.send.call_count, 1)
+        self.now += .15
+        self.poll()
+        self.assertEqual(self.send.call_args_list, [call('bound', 42)] * 2)
+        # Refused: asked again after 1 s, not on every line.
+        self.send.return_value = None
+        self.now += 5
+        self.poll(b'VEHICLE_BOUND|42\n')
+        for _ in range(9):
+            self.now += .1
+            self.poll(b'VEHICLE_BOUND|42\n')
+        self.assertEqual(self.send.call_count, 3)
+        self.now += .15
+        self.poll()
+        self.assertEqual(self.send.call_count, 4)
+
+    def test_guard_a_ride_through_the_real_sender_keeps_its_seat_past_60_s(self):
+        """A burst of confirmations (10 a second) through the real Direct sender, against the host's seat rules: a
+        budget of 60 seat requests a minute counted before the relay, 0.25 s between seat actions, and the ride ended
+        when no confirmation is accepted for 15 s."""
+        connection = dict(format=1, hostname='localhost', public_address='127.0.0.1',
+                          https_port=18443, first_udp_port=18000, last_udp_port=18004, access_token='x'*43)
+        http = self.enterContext(patch('community_transport.PinnedHTTPSConnection')).return_value
+        client = DirectClient(connection, test_source='127.0.0.2')
+        self.addCleanup(client.close)
+        grant = dict(matchId='a'*32, id='b'*32, key='f'*64, port=18004)
+        proxy = SimpleNamespace(port=20500, grant=grant, close=Mock(), stop=threading.Event(),
+                                clock=lambda: 1, deadline=100)
+        self.enterContext(patch('direct_client.UdpClient', return_value=proxy))
+        pack = dict(id='TA-VEH', version='2026.12.19.001', sha256='1'*64, bytes=100)
+        match = dict(id=grant['matchId'], map='Katabatic', contentHash='e'*64, address='127.0.0.1', port=18004,
+                     udpGrant=grant, assetPacks=dict(style='source_game_default', packs=[pack]))
+        relay = VehicleActions(self.run_dir, client.vehicle_sender(client._validated_target(match, match['map'])))
+        budget, host = [], dict(last=None, until=None, ended=None, accepted=0)
+
+        def request(method, path, *, body, headers):
+            data = json.loads(body)
+            budget[:] = [t for t in budget if t > self.now - 60] + [self.now]
+            status, reply = 200, {'accepted': True}
+            if len(budget) > 60 or (host['last'] is not None and self.now - host['last'] < .25):
+                status, reply = 429, {'error': 'Too many requests.'}
+            else:
+                host['last'] = self.now
+                if data['action'] == 'bound':
+                    host['until'], host['accepted'] = self.now + 15, host['accepted'] + 1
+            http.getresponse.return_value = SimpleNamespace(
+                status=status, read=lambda _limit: json.dumps(reply).encode(),
+                getheader=lambda *_: 'application/json')
+
+        http.request.side_effect = request
+        events = self.run_dir / 'events.txt'
+        with events.open('ab') as stream:
+            stream.write(READY)
+        start = self.now
+        while self.now - start < 80:
+            with events.open('ab') as stream:
+                stream.write(b'VEHICLE_BOUND|42\n')
+            self.assertTrue(relay.poll(lambda: True))
+            if relay.renewal is not None:
+                relay.renewal.join(2)
+            if host['until'] is not None and self.now >= host['until'] and host['ended'] is None:
+                host['ended'] = self.now - start
+            self.now += .1
+        self.assertIsNone(host['ended'], host)
+        self.assertLessEqual(host['accepted'], 80 / 5 + 1)
+        self.assertGreaterEqual(host['accepted'], 80 / 6)

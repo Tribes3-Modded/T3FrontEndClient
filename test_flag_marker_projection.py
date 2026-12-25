@@ -1526,7 +1526,7 @@ hook(bare,target);hook(bare,target)
 assert(reported('FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagObjective_C|missing=Container')==1)
 ''', scale=0.5)
 
-    def test_one_hook_per_game_process_across_matches(self):
+    def test_one_hook_per_runtime_across_marker_services(self):
         self.placement(r'''
 local second=flag_marker_policy(policy_env())
 second(pc,ps,gs)

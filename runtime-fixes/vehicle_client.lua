@@ -27,21 +27,31 @@ return function(env)
  local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
- local loaded,ray=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
+ local loaded,ray,_,_,sighted,holds=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
  local weapons=loaded and type(ray)=='function'
  if not weapons then
   ray=nil
   env.report('VEHICLE_WEAPON_UNAVAILABLE|no_mounts')
  end
  local fx=cosmetic(weapons,'shot')
+ -- vehicle-shot-from-shown-gun: set below, once the aim records exist.
+ local muzzleAt
  local trigger={KeyName=FName('LeftMouseButton')}
  local clock=weapons and StaticFindObject('/Script/Engine.Default__GameplayStatics')
  local serial={}
  local keys={{'F5','grav_cycle','Grav Cycle'},{'F6','assault_tank','Beowulf'},{'F7','scout_flier','Shrike'}}
  local titles={}
  for i,k in ipairs(keys) do k.index=i;k.key={KeyName=FName(k[1])};titles[k[2]]=k[3] end
- local use={KeyName=FName('E')}
- local board,home,back={KeyName=FName('F8')},{KeyName=FName('Home')},{KeyName=FName('BackSpace')}
+ -- FIX(vehicle-key) T3FrontEndClient#859: the player's one key for getting in and out, G by default; E, F8, Home and
+ -- BackSpace are no vehicle keys any more.
+ -- Depends on: vehicle_controls.lua's key() (the same name the drive leaves with); env.vehicle_key from lua/client.lua.
+ local named=type(env.controlsFactory)=='table' and env.controlsFactory.key
+ local useName=named and named(env.vehicle_key) or 'G'
+ local use={KeyName=FName(useName)}
+ -- FIX(vehicle-key) T3FrontEndClient#859: the screen names that key next to a vehicle and in the seat, so a player
+ -- finds it: 'Press G to get in' and 'Press G to get out', with the key the player set.
+ -- Depends on: useName above, the same name the board and leave presses read.
+ local getIn,getOut=('Press %s to get in'):format(useName),('Press %s to get out'):format(useName)
  local armed,boardArmed,exitArmed,waiting,hint,due=false,nil,false,0,nil,0
  local taps=false
  pcall(function() taps=pc.WasInputKeyJustPressed~=nil end)
@@ -111,6 +121,11 @@ return function(env)
  local STOP_SPEED=setting('station_stop_speed',0)*env.rows.cm_per_unit
  local HOLD=setting('station_hold_ms',1000)/1000
  local touched,held
+ -- FIX(vehicle-station-hold-once) #856 [MUST STAY ACTIVE]: the engine counts SetIgnoreMoveInput holds (clamped at 0),
+ -- so the station's one hold is handed back exactly once: release() forgets it before giving it back, and never uses a
+ -- reset that would also clear another holder's. It ends on time, on a new body (every seat is one), death, a time
+ -- reset, and in close() (world change, the Starter stopping, a runtime error).
+ -- Depends on: stop() taking a hold only when none is held; vehicle_runtime.lua calling close() on every stop and error.
  local function release()
   if not held then return end
   held=nil
@@ -197,7 +212,7 @@ return function(env)
    end
   end
   local car=view.nearPassenger and view.nearPassenger(pc)
-  local ride=pressed(use) or pressed(board)
+  local ride=pressed(use)
   local selection,count=nil,ride and 1 or 0
   for _,k in ipairs(keys) do
    if pressed(k.key) then selection=k;count=count+1 end
@@ -236,12 +251,21 @@ return function(env)
   local prompt=station and 'Vehicle station\nF5  Grav Cycle     F6  Beowulf     F7  Shrike'
   -- FIX(vehicle-picker-fallback) #258
   -- Depends on: retaining the text prompt and the passenger action when both are in range.
-  local boardHint=car and titles[car.role]
+  local boardHint=car and (getIn..': '..titles[car.role])
   if not station then return boardHint end
   if boardHint then prompt=prompt..'     '..boardHint end
   return prompt,{message=boardHint or 'Vehicle station'}
  end
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
+ -- FIX(vehicle-seat-confirm) #856 [MUST STAY ACTIVE]: the seat confirmation follows only the seat: the same ride id,
+ -- the same vehicle pawn, this player's own body and state. Menus, the mouse cursor and ignored input never stop it
+ -- (they still stop every input and action of the player's own). A moment without the seat's row (a movement-mode
+ -- correction, a fleet rescan) keeps the binding for up to SEAT_GAP s; when the row is back the ride is confirmed on
+ -- its usual 5 s, or at once if it was due or the row is a new one (which also re-arms fire, as before).
+ -- Depends on: view.driverRow/passengerRow naming the seat only while this player sits in it (vehicle_driver.lua
+ -- current(), vehicle_station.lua); the host's 15 s binding deadline and its own checks of pawn, ride and grant.
+ local SEAT_GAP=1
+ local boundLost
  -- FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: an exit request holds back the ride's next confirmation
  -- until EXIT_WAIT s after the latest exit, so the host reads the exit first (it keeps only the newest action per
  -- player and reads them every 0.1 s). The hold never lasts more than EXIT_WAIT s past the time the confirmation
@@ -257,6 +281,8 @@ return function(env)
  -- while it is held, 'stop' on the release or whenever the seat can no longer fire. The host fires on its own clock in
  -- between. A new press goes no sooner than GAP after the last 'fire'. Other seats keep one request every 1.4 s. An older
  -- host takes each 'fire' as one shot and turns 'stop' down.
+ -- FIX(scout-flier-gun) backend #927: every seat vehicle_mounts.lua holds() names holds fire this way: the Grav Cycle's
+ -- driver and the Shrike's pilot.
  -- Depends on: the host holding the trigger longer than RENEW (backend vehicle_weapon.lua HOLD, 1 s) and its relay
  -- accepting a 'fire' every 0.1 s and a 'stop' at once after one; vehicle_actions.py passing 'stop' on.
  local RENEW,GAP,holding,pulling,pulled=.5,.15,false,nil,-math.huge
@@ -290,6 +316,16 @@ return function(env)
   -- FIX(vehicle-ride-end) T3BackEndServer#1107: the host says why a ride ended (end|<vehicle>|<reason>). For the log
   -- only: nothing here decides health, damage or the view from it. A Starter without this branch ignores the message.
   -- Depends on: the host sending it once per ride end, to that rider only; the closed list of reasons below.
+  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: sight|<vehicle>|ask, on or off, for the ride this player drives only.
+  -- Depends on: the host sending it to the driver only; vehicle_station.lua's view.sight().
+  local seen,word=text:match('^sight|([1-9]%d*)|(%l+)$')
+  if seen then
+   if #seen<=8 and (word=='ask' or word=='on' or word=='off') and boundRow and boundRow.id==tonumber(seen)
+      and admitted() and view.sight and view.driverRow(pc)==boundRow then
+    view.sight(tonumber(seen),word)
+   end
+   return
+  end
   local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
   if ended then
    if #ended<=8 and endReasons[why] then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end
@@ -348,7 +384,7 @@ return function(env)
  end
  local function shot(controller,text)
   if localViewer(controller) and type(text)=='string' and #text>0 and #text<=88 then
-   local seq=fx('shot',text,lastTick,sound)
+   local seq=fx('shot',text,lastTick,sound,muzzleAt)
    if type(seq)=='table' then serial[seq[1]]=seq[2] end
   end
  end
@@ -474,6 +510,33 @@ return function(env)
  -- FIX(beowulf-seat-aim) #258 (backend #944)
  -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
  local aims={}
+ -- FIX(vehicle-shot-from-shown-gun) #674 (backend #926): where a seat's barrel is on the hull as this player shows it,
+ -- for drawing that seat's shots from it: the mount data's ray(), as the aiming guide uses it, with the seat's aim.
+ -- Depends on: vehicle_mounts ray() returning the barrel's start and its 1-based number for shot numbers 0, 1, ...
+ -- (barrel = shot % barrels + 1), seat 1 being the Beowulf gunner; row.hull.body following the vehicle as shown.
+ -- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: a barrel is where it is drawn: the hull's query
+ -- body takes the shown vehicle's attitude (the look's lean on top of the hull's) for the ray alone and is put back;
+ -- its boxes never keep it.
+ -- Depends on: row.actor.RootComponent carrying the drawn attitude (the host's model, or pilotPose for a local pilot)
+ -- in the frame the body uses (vehicle_station.lua mirrors one onto the other for every other row).
+ local function drawn(row,...)
+  local body,c=row.hull.body,valid(row.actor) and row.actor.RootComponent
+  local shown=valid(c) and c.RelativeRotation
+  if not shown then return ray(...) end
+  local r=body.RelativeRotation
+  local was={Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
+  body:K2_SetRelativeRotation({Pitch=shown.Pitch,Yaw=shown.Yaw,Roll=shown.Roll},false,{},true)
+  local out=table.pack(pcall(ray,...))
+  body:K2_SetRelativeRotation(was,false,{},true)
+  if not out[1] then error(out[2],0) end
+  return table.unpack(out,2,out.n)
+ end
+ muzzleAt=function(row,seat,barrel)
+  if closed or not ray or type(row)~='table' or type(row.hull)~='table' or not valid(row.hull.body)
+     or (seat~=0 and seat~=1) or math.type(barrel)~='integer' or barrel<1 then return end
+  local _,start,_,b=drawn(row,row.role,seat==1,row.hull.body,barrel-1,1,aims[row.id])
+  if start and b==barrel then return {X=start.X,Y=start.Y,Z=start.Z} end
+ end
  local function spawned(controller,text,tag)
   if tag=='t3vehicleposev1' then
    if type(text)=='string' and text:sub(1,4)=='aim|' then
@@ -569,7 +632,7 @@ return function(env)
   if not valid(clock) then return nil,'input_error' end
   if clock:IsGamePaused(world)~=false then return nil,'paused' end
   if not view.chaseActive or not view.chaseActive(pc,row) then return nil,'camera' end
-  if pressed(use) or pressed(home) or pressed(back) then return nil,'leaving' end
+  if pressed(use) then return nil,'leaving' end
   return pressed(trigger)
  end
  -- Lets go of the Grav Cycle's trigger, once, if a 'fire' went since the last release.
@@ -597,7 +660,7 @@ return function(env)
    return false
   end
   local reason
-  holding=row.role=='grav_cycle' and not passenger
+  holding=holds and holds(row.role,passenger) or false
   if not enabled then reason='controls'
   elseif exiting then reason='leaving'
   elseif passenger and row.role~='assault_tank' then reason='no_weapon'
@@ -721,6 +784,28 @@ return function(env)
    end
   end
  end
+ -- FIX(vehicle-exit-view-own-body) T3FrontEndClient#749: twice a second, on foot in first person, the flag the game
+ -- gives this player's own body (Mesh.bOwnerNoSee), for the exit view's check (vehicle_view.lua checkEyes()). Never
+ -- while the view module is at work, nor in a vehicle: the value is the game's own, not one after our switches.
+ -- Depends on: vehicle_view.lua's view.busy(); env.infantry; TopPlayerController.IsThirdPerson.
+ -- A player hosting a listen server has no value here (a remote player controller only): only the camera distance
+ -- decides their exit. A read that never succeeds writes no line of its own; the exit line then ends on_foot=?.
+ local foot,footAt
+ local function footFlag(now)
+  if footAt and now>=footAt and now<footAt+.5 then return end
+  footAt=now
+  if view.busy and view.busy() then return end
+  if not (valid(pc) and same(pc:GetWorld(),world) and pc:IsLocalPlayerController() and not pc:HasAuthority()) then return end
+  local p=pc.Pawn
+  if not (valid(p) and env.infantry(p) and p.bInitialized and same(p.Controller,pc) and same(pc:GetViewTarget(),p)) then
+   return
+  end
+  env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+  if pc:IsThirdPerson()~=false then return end
+  local v=p.Mesh.bOwnerNoSee
+  if type(v)=='boolean' then foot=v end
+ end
+ function view.onFoot() return foot end
  local function tick(now)
   if now<lastTick then serial={};padOrders={};aims={} end
   for id,a in pairs(aims) do if wrecked[id] or now>=a.expires then aims[id]=nil end end
@@ -736,6 +821,7 @@ return function(env)
   -- vehicle-station-stop: the hold ends on time, on a new body, a time reset or when the player is no longer admitted.
   if held and (now>=held.untilTime or now<lastTick or not owner or not same(pc.Pawn,held.pawn)) then release() end
   local ok=owner and not pc.bShowMouseCursor and (held~=nil or not pc:IsMoveInputIgnored()) and not pc:IsLookInputIgnored()
+  pcall(footFlag,now)
   local action,pawn,id,boost=view.tick(pc,now,ok)
   if next(poses) then observers(now) end
   if next(pending) or next(effects) then deployment(now) end
@@ -745,13 +831,19 @@ return function(env)
   local passenger=owner and not row and view.passengerRow and view.passengerRow(pc)
   row=row or passenger
   local seated=row and row==boundRow and same(bound,pc.Pawn) and same(boundState,pc.PlayerState)
+  if seated then boundLost=nil end
   if refusal and (not seated or now<lastTick or now>=untilTime or action=='exit') then refusal=nil;due=0 end
-  if bound and not seated then bound,boundRow,boundState=nil,nil,nil;due=0 end
+  if bound and not seated then
+   -- vehicle-seat-confirm: no row for a moment, same body and state: still bound, for SEAT_GAP s at most.
+   local brief=not row and same(bound,pc.Pawn) and same(boundState,pc.PlayerState) and now>=lastTick
+      and now<(boundLost or now)+SEAT_GAP
+   if brief then boundLost=boundLost or now else bound,boundRow,boundState,boundLost=nil,nil,nil,nil;due=0 end
+  end
   if reading and (not seated or now>=expires or now<lastTick) then reading=nil;due=0 end
   if riderState and (not owner or not same(riderState,pc.PlayerState) or now<lastTick) then
    riderState,riderId=nil,nil
   end
-  local leaving=ok and passenger and (pressed(use) or pressed(home) or pressed(back))
+  local leaving=ok and passenger and pressed(use)
   if leaving and exitArmed and seated then
    action,pawn,id='exit',pc.Pawn,row.id
   end
@@ -773,7 +865,7 @@ return function(env)
   if heldSince and (now<heldSince or not row) then heldSince=nil end
   if row and action=='exit' then
    lastExit={id=row.id,at=now}
-  elseif row and (ok or seated) and (not seated or now>=nextConfirm or now<nextConfirm-5) then
+  elseif row and (not seated or now>=nextConfirm or now<nextConfirm-5) then -- vehicle-seat-confirm: never on ok
    local hold=lastExit and lastExit.id==row.id and now<lastExit.at+EXIT_WAIT
    if hold then heldSince=heldSince or now end
    if not hold or now>=heldSince+EXIT_WAIT then
@@ -804,11 +896,16 @@ return function(env)
   else
    armed,boardArmed=false,nil
   end
+  -- FIX(vehicle-exit-said) T3FrontEndClient#856: every exit is sent, or says why not: VEHICLE_EXIT_NOT_SENT|<code>
+  -- (not_ready, no_seat, other_body, other_ride), once per press, never with names or numbers.
+  -- Depends on: the driver and the passenger keys handing back the body and ride they left (vehicle_driver.lua tick());
+  -- coming after fire(), so a press that gets out while firing lets go of the trigger first.
+  if action=='exit' then
+   local why=not ok and 'not_ready' or not row and 'no_seat' or not same(pc.Pawn,pawn) and 'other_body'
+             or row.id~=id and 'other_ride' or nil
+   env.report(why and 'VEHICLE_EXIT_NOT_SENT|'..why or 'VEHICLE_ACTION|exit|'..id)
+  end
   if ok and row then
-   local p=pc.Pawn
-   if action=='exit' and same(p,pawn) and row.id==id then
-    env.report('VEHICLE_ACTION|exit|'..id)
-   end
    local v=row.pawn:GetVelocity()
    local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)*.036
    local status=('%s    •    %s    •    %.0f km/h'):format(titles[row.role],passenger and 'Passenger' or 'Driver',speed)
@@ -820,6 +917,7 @@ return function(env)
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
     local energy=not passenger and view.boost and view.boost()
     if energy then status=status..('    •    Boost %.0f%%'):format(energy*100) end
+    status=status..'    •    '..getOut
     local warning=not weapons and not gunsOff() and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts
                   or refusal or localWarning
     -- FIX(vehicle-fire-feedback) backend #926
@@ -837,7 +935,12 @@ return function(env)
    due=now+(picker and .05 or .10)
   end
   if guide then
-   guide(showFire and row or nil,not not passenger,ray,row and serial[row.id] or 0,now,row and aims[row.id])
+   -- FIX(vehicle-sight) #863, T3BackEndServer#1205: a seat whose gun aims at the screen's centre gets no mark of ours: the
+   -- game's own crosshair there is the one reticle, and the shots go to it (the host aims there).
+   -- Depends on: vehicle_mounts.lua sighted() naming the seats the host's vehicle_weapon.lua aims by sight().
+   local own=row and sighted and sighted(row.role,passenger)
+   guide(showFire and not own and row or nil,not not passenger,ray and function(...) return drawn(row,...) end,
+         row and serial[row.id] or 0,now,row and aims[row.id])
   end
   local driving=ok and row~=nil and not passenger and action~='exit' and not view.destroyed(row)
   sound('tick',now,driving and boost and row,wrecked)

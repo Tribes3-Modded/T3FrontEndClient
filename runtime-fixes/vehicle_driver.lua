@@ -6,6 +6,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local valid=env.valid
  local session,closed,unheard
  local told={} -- the host's last word on each vehicle's boost energy
+ -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight words for each ride: 'ask' starts the probe (HOLD seconds
+ -- of the probe roll, stick and boost released), 'on' or 'off' is its answer; after 'on' the roll is packed (below).
+ -- Depends on: vehicle_flight.lua's SIGHT; vehicle_client.lua handing on only sight|<id>|ask, on or off for its ride.
+ local sights={}
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
@@ -101,7 +105,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
   -- FIX(vehicle-own-mouse) T3BackEndServer#1157: the mouse moves the view by the player's own look on foot.
   -- Depends on: env.look from vehicle_client.lua; without it the controls keep their fixed degrees per count.
-  local read,step,mouse,accelerate,degrees=env.controlsFactory(pc,env.motion,env.look and env.look.scale)
+  -- FIX(vehicle-key) T3FrontEndClient#859: the player's key leaves. Depends on: env.vehicle_key (lua/client.lua).
+  local read,step,mouse,accelerate,degrees=env.controlsFactory(pc,env.motion,env.look and env.look.scale,env.vehicle_key)
   local hover,flight
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
@@ -141,13 +146,30 @@ return function(env,world,view,floor,sweep,crowd,evict)
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
   end
   local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy,s.pilot,s.wheel)
+  -- FIX(vehicle-exit-first) T3FrontEndClient#856: the exit goes out before anything else the frame does. An exit's
+  -- command carries nothing but the action; the full drive's energy step read its thrust and broke off the Starter's
+  -- vehicles, so neither the exit nor another seat confirmation went out until the host's 15 s ran out (#749's body).
+  -- Depends on: vehicle_controls.lua's step() returning {action=...} alone for the player's vehicle key (#859).
+  if command.action then
+   release()
+   return 'exit',s.pawn
+  end
   -- FIX(vehicle-own-mouse) T3BackEndServer#1157: up and down by the player's own look, at most 20.3 degrees a frame (as
   -- 140 counts were before).
   -- Depends on: the controls' degrees().
   local up=s.degrees and select(2,s.degrees(0,dy)) or dy*.145
   up=math.max(-20.3,math.min(20.3,up))
+  -- vehicle-sight-probe: from the first frame after the ask, for HOLD seconds, the probe is sent in place of the stick and
+  -- the boost, and this drive goes as the host reads it: no stick, no boost.
+  local probing=env.flight and env.flight.SIGHT
+  local word=probing and sights[s.id]
+  if word and word.ask then
+   word.from=word.from or now
+   if now>=word.from+probing.hold or now<word.from then word.ask=nil end
+  end
+  if not (word and word.ask) then probing=nil end
   if s.hover then
-   if not command.armed then s.stick=0
+   if not command.armed or probing then s.stick=0
    elseif s.hover.control=='throttle' then s.stick=-command.thrust
    elseif s.hover.control=='mouse' then
     -- As much turn per count as the Shrike's nose gets.
@@ -160,6 +182,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if s.hover.view and command.armed then
     s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+up)
    end
+   -- FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose leans for the same look the host reads, when the lobby says so.
+   -- Depends on: vehicle_hover.lua's nose; the host's vehicle_pose.lua reading the pitch sent below.
+   command.aim=s.hover.view and s.lookPitch or 0
   end
   -- FIX(vehicle-full-drive) T3BackEndServer#1037
   -- Depends on: vehicle_flight.lua's pool() and signal(); the host's boost message, before which no boost starts.
@@ -168,30 +193,40 @@ return function(env,world,view,floor,sweep,crowd,evict)
    told[s.id]=nil
    local may=command.thrust>0
    if s.flight then may=s.flight.may(command.thrust) end
-   command.boost,command.limits=s.fuel.step(command.armed and command.key==true,may,now,dt)
+   command.boost,command.limits=s.fuel.step(command.armed and command.key==true and not probing,may,now,dt)
    if s.fuel.unheard and not unheard then unheard=true;env.report('VEHICLE_BOOST|unheard|'..s.id) end
   end
   local pawn=s.pawn
-  if command.action then
-   release()
-   return 'exit',pawn
-  end
   -- Still handle exit while a wreck is waiting for an open route.
   if not command.armed or (view.destroyed and view.destroyed(row)) then settle(s);return end
   local move=pawn.CharacterMovement
   local limit=move.MaxAcceleration
   if not finite(limit) or limit<=0 then release();return end
   local v=pawn:GetVelocity()
-  local a,tilt
+  local a,tilt,shown
   if s.hover then
    local gap
-   a,tilt,gap=s.hover.update(pawn,pawn:K2_GetActorLocation(),v,command.heading,command,now,dt)
-   -- As on the host: in the air a tilt needs room.
+   -- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: the query boxes lean by the hull's own attitude
+   -- (the fifth value); the look's lean is drawn by the host's model only, so a look never wedges a box in the ground.
+   -- Depends on: vehicle_hover.lua's update() returning the hull's attitude as its fifth value.
+   a,shown,gap,_,tilt=s.hover.update(pawn,pawn:K2_GetActorLocation(),v,command.heading,command,now,dt)
+   -- As on the host: in the air a tilt needs room for its arc.
    if s.hover.airborne(gap) then
     local d={X=0,Y=0,Z=.5,tilt={from=s.body.RelativeRotation,to=tilt}}
     local obstructed=sweep(pawn,pawn,row.hull.boxes,d)
     if not matches(s,pc,current(pc)) then release();return end
     if obstructed~=false then s.hover.keep();tilt=nil end
+   else
+    -- FIX(vehicle-ground-tilt-room) T3BackEndServer#1204: as on the host (env.groundTilt), on the ground the new
+    -- attitude alone is tried on the query hull and taken back; one that leaves a box inside something is not taken.
+    -- Depends on: vehicle_ground.lua's sweep reporting a start inside as contact.inside.
+    local r=s.body.RelativeRotation
+    local was={Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
+    s.body:K2_SetRelativeRotation(tilt,false,{},true)
+    local ok,hit,_,c=pcall(sweep,pawn,pawn,row.hull.boxes,{X=0,Y=0,Z=.5})
+    s.body:K2_SetRelativeRotation(was,false,{},true)
+    if not matches(s,pc,current(pc)) then release();return end
+    if not (ok and (hit==false or (c~=nil and not c.inside))) then s.hover.keep();tilt=nil end
    end
    -- The query hull belongs to this viewer. The replicated visual belongs to the server.
    if tilt then s.body:K2_SetRelativeRotation(tilt,false,{},true) end
@@ -222,6 +257,13 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
   -- FIX(vehicle-contact-slide) #1037
   -- Depends on: vehicle_ground.lua's sweep returning the nearest blocking contact {t,normal,inside}.
+  -- FIX(vehicle-crease-slide) T3FrontEndClient#855 [MUST STAY ACTIVE]: vehicles slide along steep creases the way
+  -- they do on steep slopes: the faces met together are one surface, and on one too steep to climb the drive adds no
+  -- lift. s.climb: the steepest face the hover's own climb takes, and its weight.
+  -- Depends on: vehicle_motion.lua's contact(), rise() and steepest(); vehicle_hover.lua's climb and fall.
+  if s.hover and not s.climb then
+   s.climb={limit=env.motion.steepest(s.hover.climb,.7),gravity=s.hover.fall}
+  end
   local frame=math.max(dt,.004)
   local lead=math.min(.07,math.max(.025,frame*2))
   local touched
@@ -235,7 +277,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    return blocked,contact
   -- FIX(vehicle-uphill-drive) #1037
   -- Depends on: vehicle_hover.lua's face().
-  end,s.hover and command.thrust~=0 and s.hover.face(command) or nil)
+  end,s.hover and command.thrust~=0 and s.hover.face(command) or nil,s.climb)
   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
   if drive and touched then a=drive.hold(a,v,frame,command.limits,command.down) end
   -- FIX(vehicle-held-prediction) #1044: no part of the move into a held player; the turn waits, as it does at a wall.
@@ -288,7 +330,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
      tilt=nil
     end
    end
-   if tilt then row.pilotPose(pawn,tilt) end
+   -- vehicle-nose-drawn: the drawn mesh takes the look's lean too, once the hull's own attitude was taken.
+   if tilt then row.pilotPose(pawn,shown or tilt) end
   end
   -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera looks where the driver looks, not where the hull points.
   -- Depends on: vehicle_view.lua's look(); vehicle_hover.lua's wheel.
@@ -298,10 +341,25 @@ return function(env,world,view,floor,sweep,crowd,evict)
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
-  s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or s.stick
+  local on=drive and (command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or false
+  s.sent=drive and drive.signal(s.stick,on) or s.stick
   s.boosted=s.sent>1
+  if probing then s.sent,s.boosted=probing.probe,false
+  -- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on' for this ride, the roll
+  -- carries the stick, the boost and the look's yaw beside the heading together (vehicle_flight.lua pack()); the shot
+  -- goes where the camera looks.
+  -- Depends on: the host unpacking only after its 'on'; an ask (a new ride or a reseat) ending the 'on' (sight()).
+  elseif word and word.on and env.flight and env.flight.pack then
+   local packed=env.flight.pack(s.stick,s.boosted,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0)
+   if packed then s.sent=packed end
+  end
   -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
-  pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or s.lookPitch or 0,Yaw=s.yaw,Roll=s.sent})
+  -- FIX(scout-flier-gun) backend #927: with the simple drive too, as the camera tilts with it (vehicle_view.lua
+  -- flight()): the host aims a flyer's gun at that camera's point. A hover sends its look's pitch, as before.
+  -- Depends on: the host's vehicle_host.lua reading it as d.nosePitch only for a hull without a hover, and the simple
+  -- drive reading no pitch (vehicle_pose.lua reads it only with the original's flight).
+  local nose=not s.hover and type(command.pitch)=='number' and command.pitch or nil
+  pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or nose or s.lookPitch or 0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
   return nil,nil,command.boost
  end
@@ -315,5 +373,16 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local f=session and session.fuel
   return f and f.known and math.max(0,f.energy)/session.drive.numbers.energy_pool or nil
  end
- return {tick=tick,current=current,told=count,energy=energy,close=function()closed=true;release() end}
+ -- vehicle-nose-drawn: the query body this driver leans by the hull's own attitude; vehicle_station.lua leaves it be.
+ local function body() return session and session.body end
+ local function sight(id,said)
+  if type(id)~='number' or (said~='ask' and said~='on' and said~='off') then return end
+  if said=='ask' then
+   sights={[id]={ask=true}}
+  elseif sights[id] then
+   sights[id].on=said=='on'
+  end
+ end
+ return {tick=tick,current=current,told=count,energy=energy,body=body,sight=sight,
+         sighted=function(id) return sights[id] and sights[id].on end,close=function()closed=true;release() end}
 end

@@ -54,13 +54,98 @@ function M.submit(state,want,v,dt)
  state.owed=n>most and add({X=0,Y=0,Z=0},owed,most/n) or owed
  return a
 end
+-- FIX(vehicle-crease-slide) T3FrontEndClient#855 [MUST STAY ACTIVE]: vehicles slide along steep creases the way they
+-- do on steep slopes. The faces a hull is against count as one surface: their normals, each weighted by the speed it
+-- took (took[i]), so a face that took little counts little. Gullies drive like slopes: when that surface is no steeper
+-- than limit (the steepest normal Z the hull climbs), this returns nil. Otherwise it returns the way up along it (unit),
+-- for lift().
+-- Depends on: nothing but the normals and their shares.
+function M.rise(normals,took,limit)
+ local sum,weight={X=0,Y=0,Z=0},0
+ for i,n in ipairs(normals) do
+  local w=tonumber(took and took[i]) or 0
+  if w>0 and w<math.huge then sum,weight=add(sum,n,w),weight+w end
+ end
+ if weight<=0 then for _,n in ipairs(normals) do sum=add(sum,n,1) end end
+ local l=size(sum)
+ if not (l>1e-6) or not (tonumber(limit)) then return end
+ local n=add({X=0,Y=0,Z=0},sum,1/l)
+ if n.Z>=limit then return end
+ local up=add({X=0,Y=0,Z=1},n,-n.Z)
+ local u=size(up)
+ if u<1e-6 then return end
+ return add({X=0,Y=0,Z=0},up,1/u)
+end
+-- FIX(vehicle-crease-slide) T3FrontEndClient#855 [MUST STAY ACTIVE]: the limit rise() takes: the steepest face (normal
+-- Z) the hull's own climb law (climb(n,speed), vehicle_hover.lua's climb) still pushes it up from a standstill, and
+-- never steeper than most, the face that carries it anyway (TA's walkable floor, .7). A law with no say: most.
+-- Depends on: climb() falling as faces get steeper.
+function M.steepest(climb,most)
+ most=tonumber(most) or .7
+ local function up(z)
+  local a=climb({X=math.sqrt(math.max(0,1-z*z)),Y=0,Z=z},0)
+  return type(a)=='number' and a>0
+ end
+ if type(climb)~='function' or not up(most) then return most end
+ if up(0) then return 0 end
+ local low,high=0,most
+ for _=1,40 do
+  local z=(low+high)/2
+  if up(z) then high=z else low=z end
+ end
+ return high
+end
+-- x with what goes into the faces taken out, as a slide along them leaves it: along one face, along the crease of
+-- two, or nothing when they close it off.
+function M.along(x,normals)
+ for i,n in ipairs(normals) do
+  local k=dot(x,n)
+  if k<0 then x=add(x,n,-k) end
+  for j=1,i-1 do
+   local o=normals[j]
+   if dot(x,o)<-1e-6 then
+    local e={X=n.Y*o.Z-n.Z*o.Y,Y=n.Z*o.X-n.X*o.Z,Z=n.X*o.Y-n.Y*o.X}
+    local l=dot(e,e)
+    x=l>1e-6 and add({X=0,Y=0,Z=0},e,dot(x,e)/l) or {X=0,Y=0,Z=0}
+    for q=1,i do if dot(x,normals[q])<-1e-3 then return {X=0,Y=0,Z=0} end end
+   end
+  end
+ end
+ return x
+end
+-- FIX(vehicle-crease-slide) T3FrontEndClient#855 [MUST STAY ACTIVE]: on faces too steep to climb the drive adds no
+-- lift. v: the velocity after sliding along them; from: before them; had: the velocity the hull had without the
+-- drive, its weight counted. Where the slide turned v upward (faster up than from), it keeps only what had keeps
+-- along them, or from's own upward speed as far as had has it: the rest is taken back along the way up r (rise()).
+-- v is never faster than from.
+-- Depends on: rise(); along().
+function M.lift(v,from,had,normals,r)
+ if v.Z<=from.Z or r.Z<=1e-6 then return v end
+ local most=math.max(M.along(had,normals).Z,math.min(from.Z,had.Z))
+ if v.Z<=most then return v end
+ v=add(v,r,(most-v.Z)/r.Z)
+ local speed,top=size(v),size(from)
+ if speed>top then v=add({X=0,Y=0,Z=0},v,top/speed) end
+ return v
+end
 -- FIX(vehicle-contact-slide) #1037
 -- Depends on: vehicle_ground.lua's sweep returning the nearest blocking contact {t,normal,inside}.
 -- probe(delta) returns blocked,contact. face(normal,want,v), if given, says what the drive can do on that surface
 -- (vehicle_hover.lua). Returns the acceleration to submit and whether a contact shaped it.
-function M.contact(want,v,dt,lead,probe,face)
+-- climb, if given: {limit=the steepest normal Z the hull climbs, gravity=cm/s2}. The faces met together then shape
+-- the drive as one surface (vehicle-crease-slide): on one too steep to climb the drive adds no lift.
+function M.contact(want,v,dt,lead,probe,face,climb)
  local touched=false
- local normals={}
+ local normals,took={},{}
+ -- vehicle-crease-slide: the drive lifts the hull up no surface it can't climb.
+ local from=add(v,want,dt)
+ local function shaped(a)
+  local r=climb and #normals>0 and M.rise(normals,took,climb.limit)
+  if not r then return a end
+  local nextV=add(v,a,dt)
+  local had=add(v,{X=0,Y=0,Z=-(tonumber(climb.gravity) or 0)},dt)
+  return add(a,add(M.lift(nextV,from,had,normals,r),nextV,-1),1/dt)
+ end
  for _=1,PLANES do
   local nextV=add(v,want,dt)
   local delta={X=nextV.X*lead,Y=nextV.Y*lead,Z=nextV.Z*lead}
@@ -68,7 +153,7 @@ function M.contact(want,v,dt,lead,probe,face)
   if length==0 then return want,touched end
   local reach=add(delta,delta,SKIN/length)
   local blocked,c=probe(reach)
-  if blocked==false then return want,touched end
+  if blocked==false then return shaped(want),touched end
   if not (c and c.normal) then break end
   touched=true
   local n=c.normal
@@ -81,14 +166,16 @@ function M.contact(want,v,dt,lead,probe,face)
   end
   local gap=c.inside and 0 or math.max(0,-dot(reach,n)*c.t-SKIN)
   local need=-gap/lead-dot(nextV,n)
-  if need<=0 then return want,touched end
+  if need<=0 then return shaped(want),touched end
   want=add(want,n,need/dt)
   normals[#normals+1]=n
+  took[#normals]=need
   for i=1,#normals-1 do
    local lost=-dot(add(v,want,dt),normals[i])
-   if lost>0 then want=add(want,normals[i],lost/dt) end
+   if lost>0 then want=add(want,normals[i],lost/dt);took[i]=took[i]+lost end
   end
  end
+ want=shaped(want)
  local nextV=add(v,want,dt)
  local length=size(nextV)
  if length>0 then

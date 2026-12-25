@@ -19,7 +19,7 @@ for about four seconds. A blocked pad or loss of power cancels boarding.
 The holographic picker displays three rotating vehicle previews in the
 match HUD. The bay turns amber when you request it. Read the message
 below the controls for host feedback. A highlight only means a request
-was made. Use E beside a friendly vehicle to board.
+was made. Use G (changeable in the Starter's settings) beside a friendly vehicle to board.
 Walking away, opening a menu or taking a seat clears the picker. If the
 artwork cannot be displayed the keyboard prompt remains available.
 
@@ -31,19 +31,18 @@ Direct builder needs its paired picker allowlist before packaging.
 | Control | Action |
 | --- | --- |
 | F5 / F6 / F7 | Grav Cycle / Beowulf / Shrike |
-| E | Pilot a parked vehicle, ride with a teammate or exit |
+| G (changeable in the Starter's settings) | Pilot a parked vehicle, ride with a teammate or exit |
 | W / S | Forward / reverse |
 | Mouse | Shrike yaw and pitch. Bank follows turns. |
 | A / D | Turn |
 | Left Shift | Boost forward |
 | Space / Ctrl | Add vertical thrust up / down |
 | Left mouse | Fire the mounted gun from an armed seat |
-| F8 / Home or Backspace | Alternate board / exit controls |
 
 Release the controls once after boarding or returning from a menu.
 The Grav Cycle and Beowulf hover automatically. They have one passenger
 seat each. The Shrike is pilot only. To ride along, approach the free
-seat without a flag and have the driver slow to 14 km/h or less. Press E.
+seat without a flag and have the driver slow to 14 km/h or less. Press G (changeable in the Starter's settings).
 Each occupant gets a chase camera, seat label and speed
 display. Only the driver steers. Spectators can see the craft.
 
@@ -53,10 +52,10 @@ vertically. The host still checks occupancy, team and an unobstructed
 path. At zero hull health, thrust and turning stop even if a blocked
 exit keeps the crew in the vehicle. Exit keys remain active.
 
-Press E to leave independently. Leave room on
+Press G (changeable in the Starter's settings) to leave independently. Leave room on
 either side of the hull. If the driver exits first, the host unloads
 the passenger before parking the vehicle. It keeps its damage and counts
-toward the team limit. A nearby teammate can take the controls with E.
+toward the team limit. A nearby teammate can take the controls with G (changeable in the Starter's settings).
 
 For TA-VEH .001, release the left mouse button after seating. When the
 hull reading arrives, click to fire or hold for a shot every 1.4

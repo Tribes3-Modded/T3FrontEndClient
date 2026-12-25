@@ -8,6 +8,19 @@ from test_vehicle_audio import RETAIL, SOUND
 from test_vehicle_client import FIXTURE, MODULES, RUNTIME
 
 
+# FIX(vehicle-steady-guide) #747: no TA seat aims along two bores since the Shrike's gun aims at the screen's centre
+# (FIX(scout-flier-gun) T3BackEndServer#927); the Shrike without its sight stands in for one, so the mark's midpoint
+# between two bores stays guarded.
+SHRIKE_SIGHT = '{-75,-.1188,10.0463},sight=true,held=true}'
+
+
+def bore_source(name):
+    source = (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+    if name == 'mounts':
+        assert source.count(SHRIKE_SIGHT) == 1
+        source = source.replace(SHRIKE_SIGHT, '{-75,-.1188,10.0463},held=true}')
+    return source
+
 SETUP = """
 env.rows.packs={{id='TA-VEH',sha256=hash}}
 pad,lamps,trails=object(),{},{}
@@ -60,12 +73,15 @@ function receipt(s)service.shot(pc,s or msg)end
 
 
 class ShotVisualTests(unittest.TestCase):
-    def scene(self, body, audio=RETAIL):
+    def scene(self, body, audio=RETAIL, shot=None):
         lua = LuaRuntime()
         lua.globals().hash = TA_VEHICLE_PACK[1]
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+            source = (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+            if name == 'shot' and shot is not None:
+                source = shot
+            lua.globals().modules[name] = lua.execute(source)
         lua.execute(FIXTURE + SOUND + audio + SETUP + body + """
             service.stop()
             for _,event in ipairs(events) do
@@ -79,7 +95,7 @@ class ShotVisualTests(unittest.TestCase):
         lua.globals().hash = TA_VEHICLE_PACK[1]
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+            lua.globals().modules[name] = lua.execute(bore_source(name))
         lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
         lua.execute(FIXTURE + """
         env.rows.packs={{id='TA-VEH',sha256=hash}}
@@ -137,17 +153,19 @@ class ShotVisualTests(unittest.TestCase):
         """)
 
     def test_guide_mark_holds_still_when_the_shot_number_changes(self):
-        # FIX(vehicle-steady-guide) #747, interim until backend #927: a weapon with two barrels shows
-        # one mark at the midpoint of their bores, the same before and after every shot. The
-        # one-barrel Beowulf seats keep their own bore.
-        for role, passenger, mid in (('scout_flier', False, (75.5 - 75) / 2), ('grav_cycle', False, (-14.6235 + 13.3765) / 2),
+        # FIX(vehicle-steady-guide) #747: a weapon with two barrels shows one mark at the midpoint of their bores, the
+        # same before and after every shot (bore_source()'s sightless Shrike). The one-barrel Beowulf seats keep their
+        # own bore. The Grav Cycle's driver and the Shrike's pilot get no mark at all: their guns aim at the screen's
+        # centre (vehicle-sight, T3BackEndServer#1205 and #927; test_vehicle_client
+        # test_guard_only_a_seat_aiming_elsewhere_gets_the_mark).
+        for role, passenger, mid in (('scout_flier', False, (75.5 - 75) / 2),
                                      ('assault_tank', False, None), ('assault_tank', True, None)):
             with self.subTest(role=role, passenger=passenger):
                 lua = LuaRuntime()
                 lua.globals().hash = TA_VEHICLE_PACK[1]
                 lua.globals().modules = lua.table()
                 for name in MODULES:
-                    lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+                    lua.globals().modules[name] = lua.execute(bore_source(name))
                 lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
                 lua.globals().role, lua.globals().passenger = role, passenger
                 lua.globals().mid = mid
@@ -207,15 +225,71 @@ class ShotVisualTests(unittest.TestCase):
 
     def test_observer_hears_one_resident_shot_and_tracks_flight_then_hit(self):
         self.scene("""
+        -- An end record with no launch record (an older host): a muzzle light and a flight light from its start.
         receipt();receipt()
-        assert(#lamps==1 and #trails==1 and lamps[1].at.X==100)
+        assert(#lamps==2 and #trails==1 and lamps[1].at.X==100 and lamps[2].at.X==100)
         assert(#voices.AUD_WEP_Light_Spinfusor_Fire==1)
         tick({},.045)
-        assert(math.abs(lamps[1].at.X-1100)<.01 and trails[1].at.X==lamps[1].at.X)
-        tick({},.05);assert(lamps[1].at.X==2100 and lamps[1].n>500)
-        tick({},.12);assert(lamps[1].dead and trails[1].off)
-        receipt();assert(#lamps==1)
+        assert(math.abs(lamps[2].at.X-1100)<.01 and trails[1].at.X==lamps[2].at.X)
+        -- Landed: the flight light goes, an impact light shows at the end.
+        tick({},.05);assert(lamps[1].dead and lamps[2].dead and #lamps==3 and lamps[3].at.X==2100 and lamps[3].n>500)
+        tick({},.12);assert(lamps[3].dead and trails[1].off)
+        receipt();assert(#lamps==3)
         """)
+
+    # FIX(vehicle-shot-trail-ends) #874: the shot of test_observer_hears_one_resident_shot_and_tracks_flight_then_hit
+    # lands at X 2100 about .095 s after it is drawn.
+    def trail_ends(self, shot=None):
+        self.scene("""
+        receipt();receipt()
+        trails[1].DeactivateImmediate=function(self) self.gone=true end
+        tick({},.045);tick({},.05)
+        assert(trails[1].gone,'the trail stayed after its shot ended')
+        """, shot=shot)
+
+    def trail_hidden(self, shot=None):
+        # Where DeactivateImmediate can't be called: hidden, then deactivated.
+        self.scene("""
+        receipt();receipt()
+        trails[1].SetVisibility=function(self,on,children) self.hidden=on==false and children==true end
+        tick({},.045);tick({},.05)
+        assert(trails[1].hidden and trails[1].off,'the trail stayed in view after its shot ended')
+        """, shot=shot)
+
+    def trail_follows(self, shot=None):
+        # The flight light taken (room for another): the trail still flies with the shot to its end.
+        self.scene("""
+        receipt();receipt()
+        lamps[2].dead=true
+        tick({},.045)
+        assert(math.abs(trails[1].at.X-1100)<.01,'the trail stopped with its light')
+        """, shot=shot)
+
+    def test_guard_a_shots_trail_goes_when_the_shot_ends(self):
+        self.trail_ends()
+        self.trail_hidden()
+
+    def test_guard_a_shots_trail_flies_on_without_its_light(self):
+        self.trail_follows()
+
+    def test_undo_proof_the_trail_guards_fail_without_their_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_shot.lua').read_text('utf-8')
+        undo = (
+            ((("  if pcall(function() c:DeactivateImmediate() end) then return end\n", ""),), self.trail_ends),
+            ((("  pcall(function() c:SetVisibility(false,true) end)\n", ""),), self.trail_hidden),
+            ((("   elseif s.glow or s.trail then\n", "   elseif s.glow then\n"),
+              ("    if here(s.trail) then s.trail:K2_SetWorldLocation", "    if s.glow and here(s.trail) then s.trail:K2_SetWorldLocation")),
+             self.trail_follows),
+        )
+        for changes, guard in undo:
+            with self.subTest(guard=guard.__name__):
+                broken = source
+                for old, new in changes:
+                    self.assertEqual(broken.count(old), 1, old)
+                    broken = broken.replace(old, new)
+                with self.assertRaises(LuaError):
+                    guard(broken)
 
     def test_mounted_fire_attaches_once_at_world_muzzle_for_resident_and_pack(self):
         for audio, event in ((RETAIL, 'AUD_WEP_Light_Spinfusor_Fire'), ('', 'vehicle.scout_flier.fire')):
@@ -241,7 +315,7 @@ class ShotVisualTests(unittest.TestCase):
             end
             receipt()
             assert(not voices['vehicle.scout_flier.fire'])
-            assert(#lamps==1)
+            assert(#lamps==2)
         """, audio='')
 
     def test_unknown_replica_foreign_controller_and_bad_coordinates_do_nothing(self):
@@ -257,10 +331,10 @@ class ShotVisualTests(unittest.TestCase):
     def test_resident_effect_optional_and_rewind_or_shutdown_releases_components(self):
         self.scene("""
         missing=true;receipt()
-        assert(#trails==0 and #lamps==1 and #voices['vehicle.scout_flier.fire']==1)
-        tick({},-.1);assert(lamps[1].dead)
-        receipt();assert(#lamps==2)
-        service.stop();assert(lamps[2].dead and voices['vehicle.scout_flier.fire'][1].stopped)
+        assert(#trails==0 and #lamps==2 and #voices['vehicle.scout_flier.fire']==1)
+        tick({},-.1);assert(lamps[1].dead and lamps[2].dead)
+        receipt();assert(#lamps==4)
+        service.stop();assert(lamps[4].dead and voices['vehicle.scout_flier.fire'][1].stopped)
         """, audio='')
 
     def test_no_light_on_replicating_pad_or_looped_sound(self):
@@ -268,3 +342,255 @@ class ShotVisualTests(unittest.TestCase):
         pad.bReplicates=true;looping=true
         receipt();assert(#lamps==0 and #trails==0 and not next(voices))
         """)
+
+
+# FIX(vehicle-shot-from-shown-gun) #674: vehicle shots start at the gun as this player shows the vehicle.
+GUN = """
+missing=true
+env.shapes.rotate,env.shapes.rotator_quat=maths.rotate,maths.rotator_quat
+env.rows.roles={scout_flier={pack='TA-VEH',source_scale=1},grav_cycle={pack='TA-VEH',source_scale=1},
+ assault_tank={pack='TA-VEH',source_scale=1}}
+local function place(id,role,at)
+ local v=id==6 and craft or crewVehicle(id,role)
+ v.pos=at
+ return v
+end
+place(6,'scout_flier',{X=100,Y=0,Z=0});place(7,'grav_cycle',{X=100,Y=2000,Z=0});place(8,'assault_tank',{X=100,Y=-2000,Z=0})
+tick()
+for id=6,8 do
+ local v,body=visible[id].pawn,visible[id].hull.body
+ function body:K2_GetComponentLocation() return v:K2_GetActorLocation() end
+ function body:K2_GetComponentRotation() return {Pitch=0,Yaw=-90,Roll=0} end
+end
+mray=modules.mounts(env)
+-- The muzzle as this player shows the vehicle: the mount data on the hull here.
+function shown(id,seat,barrel,aim)
+ local row=visible[id]
+ local _,start,_,b=mray(row.role,seat==1,row.hull.body,barrel-1,1,aim)
+ assert(start and b==barrel)
+ return start
+end
+function L(id,n,seat,barrel,s,v,life,age)
+ return table.concat({'L',id,n,seat,barrel,s.X,s.Y,s.Z,v.X,v.Y,v.Z,life,age},'|')
+end
+function E(id,n,s,e) return table.concat({id,n,s.X,s.Y,s.Z,e.X,e.Y,e.Z},'|') end
+function close(a,b,e) return math.abs(a.X-b.X)<(e or .01) and math.abs(a.Y-b.Y)<(e or .01) and math.abs(a.Z-b.Z)<(e or .01) end
+-- Lights by where they were made: an impact light is made at the end, a flight light at the muzzle.
+local make=pad.AddComponentByClass
+function pad:AddComponentByClass(cls,manual,tr,deferred)
+ local l=make(self,cls,manual,tr,deferred);l.born=tr.Translation;return l
+end
+function lampAt(at,e) local n=0;for _,l in ipairs(lamps) do if l.born and close(l.born,at,e) then n=n+1 end end;return n end
+"""
+
+
+class ShotFromGunTests(unittest.TestCase):
+    def scene(self, body, shot=None, client=None, audio=None):
+        lua = LuaRuntime()
+        lua.globals().hash = TA_VEHICLE_PACK[1]
+        lua.globals().modules = lua.table()
+        sources = {'shot': shot, 'client': client, 'audio': audio}
+        for name in MODULES:
+            source = sources.get(name) or (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+            lua.globals().modules[name] = lua.execute(source)
+        lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
+        lua.execute(FIXTURE + SOUND + SETUP + GUN + body + """
+            service.stop()
+            for _,event in ipairs(events) do
+             assert(not event:find('UNAVAILABLE',1,true),event)
+            end
+        """)
+
+    def test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping(self):
+        """Each role and seat at 300 ms ping, the host's start 30 m ahead of the vehicle as shown: the shot starts
+        at the shown muzzle, is on the host's path once eased, lands at the host's end (past 400 m), and is heard
+        at the muzzle with the seat's event."""
+        self.scene("""
+        ps.CompressedPing=75
+        local aim={driver={yaw=45,pitch=0},gunner={yaw=-90,pitch=0}}
+        local cases={{6,0,1,'vehicle.scout_flier.fire'},{6,0,2,'vehicle.scout_flier.fire'},
+                     {7,0,1,'vehicle.grav_cycle.fire'},{7,0,2,'vehicle.grav_cycle.fire'},
+                     {8,0,1,'vehicle.assault_tank.fire'},{8,1,1,'vehicle.assault_tank.gunner.fire'}}
+        for i,c in ipairs(cases) do
+         local id,seat,barrel,event=c[1],c[2],c[3],c[4]
+         -- The Beowulf's turrets turned by the host's aim record (fresh for a second).
+         service.spawned(pc,'aim|8|4500|0|-9000|0','t3vehicleposev1')
+         local m=shown(id,seat,barrel,id==8 and aim or nil)
+         local s={X=math.floor(m.X)+3000,Y=math.floor(m.Y),Z=math.floor(m.Z)}
+         local v={X=17280,Y=0,Z=0}
+         local first=#lamps
+         local t0=now
+         service.shot(pc,L(id,i,seat,barrel,s,v,10000,50))
+         -- The first drawn frame: the muzzle light and the flight light at the shown muzzle.
+         assert(#lamps==first+2,'lights '..#lamps-first)
+         assert(close(lamps[first+1].at,m) and close(lamps[first+2].at,m),'case '..i..' not at the shown muzzle')
+         local heard=voices[event] or {}
+         local voice=heard[#heard]
+         assert(voice and close(voice.at,m),'case '..i..' heard away from the muzzle')
+         -- Eased onto the host's path: its start plus velocity for the shot's age (50 ms) and half the ping.
+         tick({},1.8)
+         local h=s.X+17280*(.05+.15+(now-t0))
+         assert(math.abs(lamps[first+2].at.X-h)<1 and math.abs(lamps[first+2].at.Y-s.Y)<1,'case '..i..' off the path')
+         -- The host ends it 2.5 s out (43 200 cm); it lands there.
+         local e={X=s.X+43200,Y=s.Y,Z=s.Z}
+         tick({},.3);service.shot(pc,E(id,i,s,e));tick({},.2)
+         assert(lampAt(e)==1,'case '..i..' no impact at the end')
+         tick({},.2)
+        end
+        """, audio=None)
+
+    def test_guard_long_flights_and_out_of_order_ends_are_drawn(self):
+        """Ends in any order, a repeated end once, an expired shot and one taken out for room without an impact."""
+        self.scene("""
+        local m=shown(7,0,1)
+        local s={X=math.floor(m.X),Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        local v={X=17280,Y=0,Z=0}
+        for n=1,4 do service.shot(pc,L(7,n,0,(n-1)%2+1,s,v,1000,0)) end
+        local function at(k) return {X=s.X+math.floor(17280*k),Y=s.Y,Z=s.Z} end
+        local e1,e2,e3,e4=at(.3),at(1),at(.5),at(.4)
+        tick({},.35)
+        service.shot(pc,E(7,3,s,e3));service.shot(pc,E(7,1,s,e1));service.shot(pc,E(7,2,s,e2))
+        service.shot(pc,'X|7|4');service.shot(pc,E(7,4,s,e4))
+        for i=1,10 do tick({},.05) end
+        service.shot(pc,E(7,3,s,e3))
+        for i=1,10 do tick({},.05) end
+        assert(lampAt(e3)==1 and lampAt(e1)==1,'impacts of shots 3 and 1')
+        assert(lampAt(e2)==0,'an expired shot has no impact')
+        assert(lampAt(e4)==0,'a shot taken out for room has no impact')
+        -- A Grav Cycle shot ending 600 m out (beyond the instant ray's reach) is drawn.
+        service.shot(pc,L(7,5,0,1,s,{X=17280,Y=0,Z=0},10000,0))
+        local far=at(3.5)
+        tick({},3.3);service.shot(pc,E(7,5,s,far));tick({},.2)
+        assert(lampAt(far)==1,'the long shot landed')
+        """)
+
+    DRAWN = """
+        -- The Grav Cycle drawn 25 degrees nose down (the look's lean) while its boxes keep the hull's level attitude.
+        local row=visible[7]
+        local body=row.hull.body
+        function body:K2_GetComponentRotation()
+         local r=self.RelativeRotation or {Pitch=0,Yaw=-90,Roll=0}
+         return {Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
+        end
+        body.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+        local drawn={Pitch=0,Yaw=-90,Roll=25}
+        row.actor.RootComponent.RelativeRotation=drawn
+        local level=shown(7,0,1)
+        body.RelativeRotation=drawn
+        local m=shown(7,0,1)
+        body.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+        assert(not close(level,m,1),'the scene proves nothing')
+        local s={X=math.floor(m.X)+3000,Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        service.shot(pc,L(7,1,0,1,s,{X=17280,Y=0,Z=0},10000,50))
+        assert(#lamps==2 and close(lamps[1].at,m),'not from the drawn barrel')
+        assert(body.RelativeRotation.Roll==0,'the boxes kept the drawn attitude')
+    """
+
+    def test_guard_a_shot_starts_at_the_drawn_barrel_and_the_boxes_keep_the_hull(self):
+        """FIX(vehicle-nose-drawn) T3BackEndServer#1204: with the look's lean drawn on the model only, a shot still
+        starts at the barrel as this player sees it; the hull's boxes are put back."""
+        self.scene(self.DRAWN)
+
+    def test_undo_proof_the_drawn_barrel_guard_fails_without_it(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        for old, new in (("  local _,start,_,b=drawn(row,row.role,", "  local _,start,_,b=ray(row.role,"),
+                         ("  body:K2_SetRelativeRotation(was,false,{},true)\n  if not out[1]", "  if not out[1]")):
+            with self.subTest(undo=old):
+                self.assertEqual(source.count(old), 1)
+                with self.assertRaisesRegex(LuaError, 'not from the drawn barrel|kept the drawn attitude'):
+                    self.scene(self.DRAWN, client=source.replace(old, new))
+
+    def test_guard_old_and_new_records_together(self):
+        """An end record with no launch (an older host) starts at the shown barrel nearest its start; bad records do
+        nothing."""
+        self.scene("""
+        local m=shown(8,1,1)
+        local s={X=math.floor(m.X)+40,Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        for _,bad in ipairs({'L|8|1|2|1|0|0|0|0|0|0|0|0','L|8|1|0|9|0|0|0|0|0|0|0|0','L|8|1|0|1|0|0|0|0|0|0|60001|0',
+            'L|8|1|0|1|0|0|0|0|0|0|0','X|8','L|08|1|0|1|0|0|0|0|0|0|0|0'}) do service.shot(pc,bad) end
+        assert(#lamps==0)
+        service.shot(pc,E(8,1,s,{X=s.X+2000,Y=s.Y,Z=s.Z}))
+        assert(#lamps==2 and close(lamps[1].at,m),'not from the shown gunner barrel')
+        assert(#voices['vehicle.assault_tank.gunner.fire']==1)
+        """)
+
+    def test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands(self):
+        """The host sends no end record for a shot that ends in the open: its light is out at its life. A hit record
+        that comes late, within 2 s, still draws the impact; after that the shot is forgotten."""
+        self.scene("""
+        ps.CompressedPing=0
+        local m=shown(7,0,1)
+        local s={X=math.floor(m.X),Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        local v={X=17280,Y=0,Z=0}
+        local hitAt={X=s.X+math.floor(17280*.9),Y=s.Y,Z=s.Z}
+        -- Shot 1: launch record only (life 1 s).
+        local first=#lamps
+        service.shot(pc,L(7,1,0,1,s,v,1000,0))
+        local glow=lamps[first+2]
+        tick({},.9);assert(not glow.dead,'out before its life')
+        tick({},.15);assert(glow.dead,'still lit after its life')
+        -- Shot 2: its hit record comes 0.5 s after its life.
+        service.shot(pc,L(7,2,0,1,s,v,1000,0))
+        tick({},1.5)
+        service.shot(pc,E(7,2,s,hitAt));tick({},.05)
+        assert(lampAt(hitAt)==1,'a late hit drew no impact')
+        -- Shot 3: nothing for more than its life plus 2 s: forgotten, and a record after that draws nothing.
+        service.shot(pc,L(7,3,0,1,s,v,1000,0))
+        tick({},3.2)
+        local before=#lamps
+        service.shot(pc,E(7,3,s,hitAt));tick({},.2)
+        assert(#lamps==before and lampAt(hitAt)==1,'a forgotten shot was drawn')
+        """)
+
+    def test_undo_proof_each_guard_fails_without_its_part(self):
+        from lupa.lua54 import LuaError
+        shot = (RUNTIME / 'vehicle_shot.lua').read_text('utf-8')
+        client = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        audio = (RUNTIME / 'vehicle_audio.lua').read_text('utf-8')
+        undo = [
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'shot',
+             '  shot.from=muzzleOf(shot) or s\n', '  shot.from=s\n'),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'shot',
+             '  return add(path(shot,t),shot.gap,w)\n', '  return add(shot.from,shot.v,math.max(0,t-shot.t0))\n'),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'shot',
+             "  sound('shot',shot.row,shot.from,shot.seat)\n", "  sound('shot',shot.row,shot.s,shot.seat)\n"),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'client',
+             'row.hull.body,barrel-1,1,aims[row.id])', 'row.hull.body,barrel-1,1,nil)'),
+            ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'audio',
+             "  if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then", '  if false then'),
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '   shot.reach=speed*shot.life+3\n', '   shot.reach=REACH\n'),
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '   if s then s.out=true end\n', ''),
+            # The old rule back: an end record older than the newest one seen for its vehicle is dropped.
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '  local s=shots[key]\n',
+             '  local s=shots[key]\n  newest=newest or {}\n'
+             "  if s and kind=='end' and v[2]<(newest[v[1]] or 0) then return end\n"
+             "  if kind=='end' then newest[v[1]]=math.max(newest[v[1]] or 0,v[2]) end\n"),
+            ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
+             '  local expired=len(sub(e,add(shot.s,shot.v,shot.life)))<=2+shot.life\n', '  local expired=false\n'),
+            ('test_guard_old_and_new_records_together', 'shot',
+             '  one.from=best and best.at or start\n', '  one.from=start\n'),
+            # The light left on past the life; forgotten at the life instead of 2 s later; never forgotten.
+            ('test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands', 'shot',
+             '    if s.glow then release(s.glow);s.glow=nil end\n    stopTrail(s)\n', '    s.dark=true\n'),
+            ('test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands', 'shot',
+             '   elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0+2 then\n',
+             '   elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0 then\n'),
+            ('test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands', 'shot',
+             '   elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0+2 then\n    forget(s)\n', ''),
+        ]
+        sources = {'shot': shot, 'client': client, 'audio': audio}
+        for name, part, old, new in undo:
+            with self.subTest(guard=name, undo=old.strip()):
+                self.assertEqual(sources[part].count(old), 1, old)
+                changed = {part: sources[part].replace(old, new)}
+                original = self.scene
+                self.scene = lambda body, **kw: original(body, **changed)
+                try:
+                    with self.assertRaises(LuaError):
+                        getattr(self, name)()
+                finally:
+                    self.scene = original

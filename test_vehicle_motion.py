@@ -56,6 +56,8 @@ end
 -- Solid half spaces {n=outward normal,d=offset}. The hull is a point: boxes are the sweep's own tests.
 planes={}
 local function sweep(_,_,_,delta)
+ -- A test's own boxes (vehicle-ground-tilt-room): boxIn(delta) true puts one inside something.
+ if boxIn and boxIn(delta) then return true,1,{t=0,normal=vec(0,0,1),inside=true} end
  local at=me.at
  local best
  for _,p in ipairs(planes) do
@@ -95,7 +97,7 @@ function build(role,at)
  local ground=me.at.Z
  local env={valid=function(o)return type(o)=='table'end,scope=function()end,signature=function()end,
   report=function(s) if reports then reports[#reports+1]=s end end,
-  host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion,
+  host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion,vehicle_key=vehicleKey,
   directory=directory,vehicle_rules=vehicleRules,
   flight=flight,flightFactory=rules and function(r) return flight.of(r,rules) end}
  -- The height of the ground, and its normal, as the real line gives them: nothing on a face with a normal Z below .65.
@@ -105,7 +107,9 @@ function build(role,at)
   local n=mul(vec(-gx,-gy,1),1/math.sqrt(1+gx*gx+gy*gy))
   if n.Z>=.65 then return groundHeight(x,y),n.Z,n end
  end
- driver=driverFactory(env,world,{lookup=function()return row,root end},floor,sweep,crowd,evict)
+ -- driverView: the exit tests mark the hull a wreck through it (vehicle-exit-first).
+ driverView={lookup=function()return row,root end}
+ driver=driverFactory(env,world,driverView,floor,sweep,crowd,evict)
 end
 apart=0
 function run(seconds,hz,pressed,jitter)
@@ -152,6 +156,42 @@ class VehicleMotionTests(unittest.TestCase):
             vm.execute(f"driver.told(1,(flight.of('{role}',rules) or hover('{role}',nil,1.92).drive).numbers.energy_pool)")
         vm.execute("run(.1,60)")
         return vm
+
+    def test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground(self):
+        """FIX(vehicle-exit-first) T3FrontEndClient#856: the vehicle key hands back the exit on the frame it is pressed,
+        for each vehicle, with the full drive off and on, over ground, over none and as a wreck. FIX(vehicle-key) #859:
+        the player's own key (G by default, here also F); E, Home and BackSpace leave no more."""
+        grounds = {'ground': '', 'none': 'groundHeight=function(x,y) return x*10 end',
+                   'wreck': 'driverView.destroyed=function() return true end'}
+        for role, height, _, _ in ROLES:
+            for rules in (None, "{handling='full'}"):
+                if rules and role == 'assault_tank':
+                    continue  # the Beowulf has no full drive: with it on, it drives as with it off
+                for ground, setup in grounds.items():
+                    for chosen, key, leaves in ((None, 'G', True), ('F', 'F', True), ('F', 'G', False),
+                                                (None, 'E', False), (None, 'Home', False), (None, 'BackSpace', False)):
+                        with self.subTest(role=role, rules=rules, ground=ground, chosen=chosen, key=key):
+                            vm = self.start(role, height, rules=rules,
+                                            before=f"vehicleKey={chosen and repr(chosen) or 'nil'}")
+                            vm.execute(f'{setup};run(1,60,{{W=true}});run(.1,60)')
+                            got = vm.eval(f"(function() keys={{{key}=true}};now=now+1/60\n"
+                                          "local ok,a,b=pcall(driver.tick,pc,now,true)\n"
+                                          "return tostring(ok)..'|'..tostring(a)..'|'..tostring(b==pawn) end)()")
+                            if leaves:
+                                self.assertEqual(got, 'true|exit|true')
+                            else:
+                                self.assertNotIn('exit', got)
+
+    def test_guard_the_vehicle_key_is_a_plain_key_the_drive_doesnt_use(self):
+        """FIX(vehicle-key) #859: a name the drive reads, a mouse axis or button, or no key name at all is G."""
+        vm = LuaRuntime()
+        vm.execute('function FName(n) return n end')
+        key = vm.execute((RUNTIME / 'vehicle_controls.lua').read_text('utf-8')).key
+        for name, got in (('F', 'F'), ('Home', 'Home'), ('F9', 'F9'), ('ThumbMouseButton', 'ThumbMouseButton'),
+                          ('W', 'G'), ('SpaceBar', 'G'), ('LeftShift', 'G'), ('LeftMouseButton', 'G'), ('MouseX', 'G'),
+                          ('Escape', 'G'), ('', 'G'), ('F 9', 'G'), (None, 'G'), (7, 'G'), ('x' * 30, 'G')):
+            with self.subTest(name=name):
+                self.assertEqual(key(name), got)
 
     def test_top_speed_is_the_speed_asked_for_at_every_frame_rate(self):
         for role, height, speed, boost in ROLES:
@@ -262,7 +302,9 @@ class VehicleUphillTests(unittest.TestCase):
             function groundHeight(x) return math.max(0,(x-foot)*t) end
             planes={{{{n=mul(vec(-t,0,1),1/math.sqrt(1+t*t)),d=(45-foot*t)/math.sqrt(1+t*t)}}}}
             for i=1,1500 do if me.at.X>=foot-5 then break end;run(1/50,50,{keys}) end
+            entry,fall=math.sqrt(me.v.X^2+me.v.Y^2+me.v.Z^2),hover('{role}',nil,1.92).fall
             most=0;for i=1,{seconds}*50 do run(1/50,50,{keys});most=math.max(most,me.at.Z-{height}) end''')
+        self.entry, self.fall = vm.eval('entry'), vm.eval('fall')
         return vm.eval(f'(me.at.Z-{height})/100'), vm.eval('most/100'), vm.eval('me.v.Z/100')
 
     def test_the_grav_cycle_climbs_until_its_level_push_no_longer_beats_its_weight(self):
@@ -281,7 +323,11 @@ class VehicleUphillTests(unittest.TestCase):
 
     def test_speed_carried_into_a_face_still_counts(self):
         end, most, _ = self.climb('grav_cycle', 73, start=9000)
-        self.assertGreater(most, 20)
+        # FIX(vehicle-crease-slide) #855: up a face too steep to climb only the speed it carries turns upward, never the
+        # drive, so it goes about 13 m up and comes back down: no higher than its speed where the face begins takes it
+        # (v^2/2g, about 18 m; with the drive turned up the face as well it went 51 m, and stayed).
+        self.assertGreater(most, 10)
+        self.assertLess(most, self.entry ** 2 / (2 * self.fall) / 100)
         self.assertLess(end, most)  # and then it comes back down
         end, most, _ = self.climb('assault_tank', 60, start=9000)
         self.assertGreater(most, 5)

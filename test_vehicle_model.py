@@ -5,6 +5,7 @@ import unittest
 from lupa.lua54 import LuaRuntime
 
 
+FLEET_SOURCE = Path(__file__).resolve().parent / 'runtime-fixes' / 'vehicle_fleet.lua'
 MODEL = Path(__file__).resolve().parent / 'runtime-fixes/vehicle_model.lua'
 FIXTURE = """
 function object(name)
@@ -92,7 +93,9 @@ class VehicleModelTests(unittest.TestCase):
         self.run_lua = lua.execute
 
     def fleet(self):
-        self.run_lua("""
+        self.run_lua(self.FLEET)
+
+    FLEET = """
             env.rows={packs={{id='TA-VEH',sha256='046ff924'..string.rep('e',56)}}}
             actors={}
             function FindAllOf() return actors end
@@ -108,7 +111,121 @@ class VehicleModelTests(unittest.TestCase):
              table.insert(actors,a)
              return a
             end
-        """)
+        """
+
+    # FIX(vehicle-tilt-readback) T3BackEndServer#1204: the Starter's own Grav Cycle mesh, tilted to the hover's most (32)
+    # at every bank, reads back a hair over it (as test_vehicle_tilt_readback.py's scene, in single precision); the
+    # fleet keeps the ride's row, so the Starter goes on driving and confirming its seat.
+    LIMIT = """
+        local function f(x) return (string.unpack('f',string.pack('f',x))) end
+        function readback(r)
+         local h=f(math.pi/360)
+         local sp,cp=f(math.sin(f(r.Pitch*h))),f(math.cos(f(r.Pitch*h)))
+         local sy,cy=f(math.sin(f(r.Yaw*h))),f(math.cos(f(r.Yaw*h)))
+         local sr,cr=f(math.sin(f(r.Roll*h))),f(math.cos(f(r.Roll*h)))
+         local X,Y,Z,W=f(f(cr*sp*sy)-f(sr*cp*cy)),f(f(-cr*sp*cy)-f(sr*cp*sy)),f(f(cr*cp*sy)-f(sr*sp*cy)),f(f(cr*cp*cy)+f(sr*sp*sy))
+         local s=f(f(Z*X)-f(W*Y))
+         local d=f(180/math.pi)
+         return {Pitch=f(f(math.asin(f(2*s)))*d),Yaw=f(f(math.atan(f(2*f(W*Z+X*Y)),f(1-f(2*f(Y*Y+Z*Z)))))*d),
+                 Roll=f(f(math.atan(f(-2*f(W*X+Y*Z)),f(1-f(2*f(X*X+Y*Y)))))*d)}
+        end
+        fleet.refresh()
+        assert(not fleet.pilot(pc,p,3,1,'grav_cycle') and receive())
+        fleet.refresh()
+        c=last.RootComponent
+        function c:K2_SetRelativeRotation(v) self.RelativeRotation=readback(v) end
+        over=0
+        for i=-200,200 do
+         for _,nose in ipairs({32,-32}) do
+          local r={Pitch=i/10,Yaw=-90,Roll=nose}
+          local back=readback(r).Roll
+          if math.abs((back+180)%360-180)>32 then over=over+1 end
+          assert(fleet.lookup(p),'no row before the tilt')
+          fleet.lookup(p).pilotPose(p,r)
+          assert(fleet.lookup(p),'the ride lost its row after a tilt to the limit')
+         end
+        end
+        assert(over>20,'the read-back never went over: '..over)
+    """
+
+    # What is set gets no slack: a pose past the limit is not drawn.
+    PAST = LIMIT + """
+        for _,r in ipairs({{Pitch=0,Yaw=-90,Roll=32.0005},{Pitch=0,Yaw=-90,Roll=-32.0005},{Pitch=32.0005,Yaw=-90,Roll=0}}) do
+         local was=c.RelativeRotation
+         fleet.lookup(p).pilotPose(p,r)
+         assert(c.RelativeRotation==was,'a pose past the limit was drawn')
+        end
+    """
+
+    # FIX(vehicle-row-lost-said) T3BackEndServer#1204: a ride's row that drops out of the fleet says so once, with its
+    # reason (here: the read-back slack taken out, so the tilt at the limit loses the row as on DMW's ride 1).
+    ROW_LOST = '''
+        reports={}
+        env.report=function(s) reports[#reports+1]=s end
+    ''' + LIMIT.split('        over=0')[0] + '''
+        local dropped=false
+        for i=-200,200 do
+         for _,nose in ipairs({32,-32}) do
+          local row=fleet.lookup(p)
+          if row then row.pilotPose(p,{Pitch=i/10,Yaw=-90,Roll=nose}) else dropped=true;fleet.refresh() end
+         end
+        end
+        for _=1,5 do fleet.lookup(p);fleet.refresh();fleet.lookup(p) end
+        assert(dropped,'the scene proves nothing: the row never dropped')
+        local said={}
+        for _,s in ipairs(reports) do if s:find('^VEHICLE_ROW_LOST|') then said[#said+1]=s end end
+        assert(#said==1,'a dropped row was not reported once: '..#said)
+        assert(said[1]:match('^VEHICLE_ROW_LOST|%d+|local|.+'),said[1])
+    '''
+
+    def grav_cycle_scene(self, model=None, fleet=None):
+        lua = LuaRuntime()
+        lua.execute(FIXTURE.replace("role='scout_flier'", "role='grav_cycle'"))
+        source = model or MODEL.read_text(encoding='utf-8')
+        lua.globals().modelFactory = lua.execute(source)
+        lua.globals().model = lua.globals().modelFactory(lua.globals().env)
+        lua.globals().fleetFactory = lua.execute(fleet or FLEET_SOURCE.read_text(encoding='utf-8'))
+        lua.execute(self.FLEET.replace('scout_flier', 'grav_cycle')
+                    .replace("dofile('runtime-fixes/vehicle_model.lua')", 'modelFactory')
+                    .replace("dofile('runtime-fixes/vehicle_fleet.lua')", 'fleetFactory'))
+        return lua
+
+    def no_slack(self):
+        source = MODEL.read_text(encoding='utf-8')
+        self.assertEqual(source.count('local SLACK=.001'), 1)
+        return source.replace('local SLACK=.001', 'local SLACK=0')
+
+    def test_guard_a_ride_row_that_drops_says_why_once(self):
+        self.grav_cycle_scene(self.no_slack()).execute(self.ROW_LOST)
+
+    def test_undo_proof_a_silent_drop_fails_the_row_lost_guard(self):
+        from lupa.lua54 import LuaError
+        source = FLEET_SOURCE.read_text(encoding='utf-8')
+        old = "   env.report('VEHICLE_ROW_LOST|'"
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaisesRegex(LuaError, 'not reported once: 0'):
+            self.grav_cycle_scene(self.no_slack(), source.replace(old, "   _=('VEHICLE_ROW_LOST|'")).execute(self.ROW_LOST)
+        with self.assertRaisesRegex(LuaError, 'not reported once: [2-9]'):
+            self.grav_cycle_scene(self.no_slack(), source.replace('  if not lost[r] then', '  if true then')).execute(self.ROW_LOST)
+
+    def test_guard_a_local_pilot_tilted_to_the_limit_keeps_its_row(self):
+        # FIX(vehicle-tilt-readback) T3BackEndServer#1204
+        self.grav_cycle_scene().execute(self.LIMIT)
+
+    def test_guard_a_local_pilot_pose_past_the_limit_is_not_drawn(self):
+        # FIX(vehicle-tilt-readback) T3BackEndServer#1204
+        self.grav_cycle_scene().execute(self.PAST)
+
+    def test_undo_proof_without_the_readback_slack_the_ride_loses_its_row(self):
+        from lupa.lua54 import LuaError
+        source = MODEL.read_text(encoding='utf-8')
+        for old, new in (('local SLACK=.001', 'local SLACK=0'),
+                         ('Roll=(r.Roll+180)%360-180},SLACK)', 'Roll=(r.Roll+180)%360-180})'),
+                         ('  local limit=32+(slack or 0)', '  local limit=32+SLACK')):
+            with self.subTest(undo=old):
+                self.assertEqual(source.count(old), 1)
+                with self.assertRaisesRegex(LuaError, 'lost its row|past the limit was drawn'):
+                    self.grav_cycle_scene(source.replace(old, new)).execute(self.PAST)
 
     def test_confirmed_pilot_yields_to_late_replica(self):
         self.fleet()

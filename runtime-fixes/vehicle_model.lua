@@ -52,7 +52,8 @@ return function(env)
    and not valid(a.ReplicatedMesh) and not valid(a.ReplicatedMaterial0) and not valid(a.ReplicatedMaterial1)
    and attachment(a.RootComponent)~=nil and (not team or attachment(a.RootComponent)==team)
  end
- local function aligned(r)
+ local SLACK=.001 -- degrees: vehicle-tilt-readback
+ local function aligned(r,slack)
   if spec.role=='scout_flier' then
    -- Validate the actual +Y forward axis. Pitch and bank together change
    -- all three Euler components, including yaw. Allow network quantization.
@@ -64,7 +65,12 @@ return function(env)
    return forward>=math.cos(math.rad(72.1)) and math.abs(side)<.018
       and -ca*sy>=math.cos(math.rad(52.1)) and ct*ca>0
   end
-  local limit=32
+  -- FIX(vehicle-tilt-readback) T3BackEndServer#1204 [MUST STAY ACTIVE]: a tilt is set at 32 degrees at most, but the
+  -- engine hands a changed rotation on as a quaternion and the component's rotation is converted back from it, which
+  -- can come out a few millionths of a degree over for a tilt clamped to exactly 32 (the hover's most). The read-back
+  -- gets SLACK more, far less than a replicated rotation's step (360/65536); what is set never does.
+  -- Depends on: tilt() checking what it sets without slack; oriented() alone passing slack.
+  local limit=32+(slack or 0)
   return math.abs(r.Pitch)<=limit and math.abs(r.Roll)<=limit and math.abs((r.Yaw+270)%360-180)<1
  end
  local function oriented(c)
@@ -74,7 +80,7 @@ return function(env)
   end
   local r=c.RelativeRotation
   -- Replicated rotations can encode -10 degrees as 350.
-  return aligned({Pitch=(r.Pitch+180)%360-180,Yaw=r.Yaw,Roll=(r.Roll+180)%360-180})
+  return aligned({Pitch=(r.Pitch+180)%360-180,Yaw=r.Yaw,Roll=(r.Roll+180)%360-180},SLACK)
  end
  local function ready(a,detached)
   local c=a.SkeletalMeshComponent

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from player_profile import VEHICLE_KEYS
 from ubuntu_join_worker import serve, status, voice_preferences
 
 
@@ -110,7 +111,7 @@ class UbuntuStartupReleaseTests(unittest.TestCase):
 
 class UbuntuJoinWorkerTest(unittest.TestCase):
     def join(self, sync, caps, *, session=None, through_bridge=False, spectator=False,
-             public=False, team=None, flag_marker_percent=None, server_label=None):
+             public=False, team=None, flag_marker_percent=None, server_label=None, vehicle_key=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root/'joins'/'fixture'
@@ -126,6 +127,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
                 request['direct_session'] = session
             if flag_marker_percent is not None:
                 request['flag_marker_percent'] = flag_marker_percent
+            if vehicle_key is not None:
+                request['vehicle_key'] = vehicle_key
             if server_label is not None:
                 request['match_server_label'] = server_label
             watch_id, watch_token = 'fixture-watch-id', 'T' * 32
@@ -194,7 +197,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
             map_sync.assert_called_once_with(lobby, package, workspace)
             direct.DirectGame.assert_called_once_with(lobby, package, game_dir, workspace,
                                                     workspace/'direct-desktop-control', map_sync=sync,
-                                                    flag_marker_percent=flag_marker_percent or 100, weapon_state=directory.parent.parent)
+                                                    flag_marker_percent=flag_marker_percent or 100, weapon_state=directory.parent.parent,
+                                            vehicle_key=vehicle_key if vehicle_key in VEHICLE_KEYS else 'G')
             outcome = json.loads((directory/'status.json').read_bytes())
             if spectator:
                 game.start_spectating.assert_called_once_with(watch_id)
@@ -232,7 +236,14 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
     def test_proton_bridge_passes_cli_paths_and_flag_size_to_the_join_worker(self):
         sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
         self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_percent=75,
-                  server_label='Palo Alto (US West)')
+                  server_label='Palo Alto (US West)', vehicle_key='H')
+
+    def test_worker_passes_the_starters_vehicle_key_and_plays_an_unknown_one_with_g(self):
+        # T3FrontEndClient#859
+        for key in ('ThumbMouseButton', 'W', 7):
+            with self.subTest(key=key):
+                sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
+                self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, vehicle_key=key)
 
     def test_proton_worker_preserves_public_team_or_defaults_to_auto(self):
         for team in ('blue', 'red', 'auto', None):

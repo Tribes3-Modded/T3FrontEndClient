@@ -262,7 +262,7 @@ class GameHandoff:
 
     def _send(self, role, **values):
         from community_transport import CommunityError
-        from player_profile import load_flag_marker_percent
+        from player_profile import load_flag_marker_percent, load_vehicle_key
         with self.lock:
             if self.snapshot()['status'] in ACTIVE:
                 raise CommunityError('A Clan Wars game is already open.')
@@ -287,6 +287,9 @@ class GameHandoff:
                                code=self.lobby.code, token=self.lobby.token, player=self.lobby.player_id,
                                direct_session=self.lobby.direct_session,
                                flag_marker_percent=load_flag_marker_percent(),
+                               # FIX(vehicle-key-setting) T3FrontEndClient#859
+                               # Depends on: ubuntu_join_worker passing it on as --vehicle-key.
+                               vehicle_key=load_vehicle_key(),
                                match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
             write_private(request/'request.json', details)
@@ -744,6 +747,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 if self.cluster_picker is not None:
                     self.cluster_picker.add_local_list_setting(settings)
             self.add_flag_marker_percent_setting(settings)
+            self.add_vehicle_key_setting(settings)
             self.button(settings, 'About this launcher', lambda: show_message(
                 'About this launcher',
                 f'Clan Wars connects to {lobby.authority} for lobbies and matches. '

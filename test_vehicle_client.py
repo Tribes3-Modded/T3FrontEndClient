@@ -336,9 +336,10 @@ end
 
 
 def presses(role, ride, count):
-    """The actions for count presses of fire, each released: the Grav Cycle's driver also lets go (backend #926)."""
+    """The actions for count presses of fire, each released: the Grav Cycle's driver and the Shrike's pilot also let
+    go (backend #926, #927)."""
     fire, stop = f'VEHICLE_ACTION|fire|{ride}', f'VEHICLE_ACTION|stop|{ride}'
-    if role != 'grav_cycle':
+    if role not in ('grav_cycle', 'scout_flier'):
         return [fire] * count
     return [fire, stop] * (count - 1) + [fire]
 
@@ -424,8 +425,11 @@ modules.ground=function(ctx)
  local floor,remove,sweep=ground(ctx)
  local function probe(car,from,to)
   assert(car==visible[13].pawn)
-  local p=car:K2_GetActorLocation()
-  assert(from.X==p.X and from.Y==p.Y and from.Z==p.Z)
+  -- vehicle-camera-ta: the probe starts at the seat's pivot on the hull.
+  local p,pv=car:K2_GetActorLocation(),env.boomFor[visible[13].role].pivot
+  local w=math.rad(car:K2_GetActorRotation().Yaw)
+  p={X=p.X+pv.X*math.cos(w)-pv.Y*math.sin(w),Y=p.Y+pv.X*math.sin(w)+pv.Y*math.cos(w),Z=p.Z+pv.Z}
+  assert(math.abs(from.X-p.X)<1e-6 and math.abs(from.Y-p.Y)<1e-6 and math.abs(from.Z-p.Z)<1e-6)
   local x,y,z=to.X-from.X,to.Y-from.Y,to.Z-from.Z
   heading=math.deg(math.atan(y,x))
   lastHull=car
@@ -443,12 +447,19 @@ end
 """
 
 
+# An undo proof's changed copy of a runtime file, read by start() in its place.
+RUNTIME_SOURCE_OVERRIDE = {}
+
+
 class VehicleClientTests(unittest.TestCase):
     def start(self, setup=''):
         lua = LuaRuntime()
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text(encoding='utf-8'))
+            source = RUNTIME_SOURCE_OVERRIDE.get(f'vehicle_{name}.lua')
+            if source is None:
+                source = (RUNTIME / f'vehicle_{name}.lua').read_text(encoding='utf-8')
+            lua.globals().modules[name] = lua.execute(source)
         lua.execute(FIXTURE)
         lua.execute(setup)
         lua.execute('service=modules.runtime(env)')
@@ -487,29 +498,165 @@ class VehicleClientTests(unittest.TestCase):
         self.assertTrue(self.lua.eval('crowdSeen==myCrowd and evictSeen==myEvict'))
         self.assertFalse([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_HOLD_UNAVAILABLE')])
 
+    DRIVEN_BOXES = """car=vehicle(13,'grav_cycle');other=vehicle(14,'grav_cycle');possess(car);tick()
+        -- Both drawn 25 degrees nose down (a driver's look): the host's model, as replicated here.
+        visible[13].actor.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=-25}
+        visible[14].actor.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=-25}
+        -- Every write to the driven boxes: on a tick where the driver keeps its tilt, a mirrored look would stay.
+        local body,worst=visible[13].hull.body,0
+        local set=body.K2_SetRelativeRotation
+        function body:K2_SetRelativeRotation(r,...) worst=math.max(worst,math.abs(r.Roll));return set(self,r,...) end
+        for i=1,10 do tick({W=true},.04) end
+        assert(worst<1,'the drawn look reached the boxes this player drives: '..worst)
+        assert(visible[14].hull.body.RelativeRotation.Roll==-25,'another hull is not mirrored')"""
+
+    def test_guard_the_station_leaves_the_driven_hulls_boxes_to_its_driver(self):
+        """FIX(vehicle-nose-drawn) T3BackEndServer#1204: the station's refresh mirrors every other hull's drawn attitude
+        onto its query boxes, never the boxes of the ride this player drives."""
+        run = self.start()
+        self.lua.globals().modules.hold = self.lua.execute((RUNTIME / 'vehicle_hold.lua').read_text('utf-8'))
+        run(self.DRIVEN_BOXES)
+
+    def test_undo_proof_mirroring_the_driven_hull_fails_the_guard(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_station.lua').read_text('utf-8')
+        old = '    if not same(r.hull.body,driven) then'
+        self.assertEqual(source.count(old), 1)
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_station.lua')
+        RUNTIME_SOURCE_OVERRIDE['vehicle_station.lua'] = source.replace(old, '    if true then')
+        try:
+            run = self.start()
+            self.lua.globals().modules.hold = self.lua.execute((RUNTIME / 'vehicle_hold.lua').read_text('utf-8'))
+            with self.assertRaisesRegex(LuaError, 'reached the boxes this player drives'):
+                run(self.DRIVEN_BOXES)
+        finally:
+            if saved is None:
+                RUNTIME_SOURCE_OVERRIDE.pop('vehicle_station.lua', None)
+            else:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_station.lua'] = saved
+
     def test_e_enters_parked_craft_then_release_required_for_exit(self):
         for role in ('scout_flier', 'grav_cycle', 'assault_tank'):
             with self.subTest(role=role):
                 run = self.start('p.pos={X=15000,Y=0,Z=0}')
                 run(f"car=crewVehicle(42,'{role}');car.PlayerState=nil;car.Controller=nil")
                 run("""
-                    tick();tick({E=true});assert(actions[1]=='VEHICLE_ACTION|board|42')
+                    tick();tick({G=true});assert(actions[1]=='VEHICLE_ACTION|board|42')
                     car.PlayerState=ps;car.Controller=pc;possess(car)
-                    tick({E=true});tick({E=true});assert(#actions==1)
+                    tick({G=true});tick({G=true});assert(#actions==1)
                     assert(not label.text:find('W/S') and not label.text:find('Home'))
-                    tick();tick({E=true});tick({E=true})
+                    tick();tick({G=true});tick({G=true})
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42','VEHICLE_ACTION|exit|42'])
 
+    def test_guard_the_players_own_key_boards_and_leaves_and_no_other(self):
+        """FIX(vehicle-key) #859: one key gets in and out, the player's own from the Starter (G without one); E, F8,
+        Home and BackSpace do nothing in or near a vehicle."""
+        for chosen, key in (('nil', 'G'), ("'F'", 'F'), ("'W'", 'G')):
+            with self.subTest(chosen=chosen):
+                run = self.start(f'p.pos={{X=15000,Y=0,Z=0}};env.vehicle_key={chosen}')
+                run("car=crewVehicle(42,'grav_cycle');car.PlayerState=nil;car.Controller=nil")
+                run("for _,k in ipairs({'E','F8','Home','BackSpace'}) do tick();tick({[k]=true}) end;assert(#actions==0)")
+                run(f"tick();tick({{{key}=true}});assert(actions[1]=='VEHICLE_ACTION|board|42')")
+                run("car.PlayerState=ps;car.Controller=pc;possess(car)")
+                run("for _,k in ipairs({'E','F8','Home','BackSpace'}) do tick();tick({[k]=true}) end;assert(#actions==1)")
+                run(f"tick();tick({{{key}=true}});tick({{{key}=true}})")
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42', 'VEHICLE_ACTION|exit|42'])
+
+    def test_guard_the_screen_names_the_players_key_to_get_in_and_out(self):
+        """FIX(vehicle-key) #859: next to a vehicle 'Press G to get in', in the seat 'Press G to get out', with the
+        player's own key; never a key that doesn't work."""
+        for chosen, key in self.SCREEN_KEYS:
+            with self.subTest(chosen=chosen):
+                self.screen(chosen, key)
+
+    SCREEN_KEYS = (('nil', 'G'), ("'F'", 'F'), ("'W'", 'G'))
+
+    def screen(self, chosen, key):
+                run = self.start(f'p.pos={{X=15000,Y=0,Z=0}};env.vehicle_key={chosen}')
+                run("car=crewVehicle(42,'grav_cycle');car.PlayerState=nil;car.Controller=nil;tick()")
+                run(f"assert(label.text:find('Press {key} to get in: Grav Cycle',1,true),label.text)")
+                run(f"tick();tick({{{key}=true}});car.PlayerState=ps;car.Controller=pc;possess(car);tick();tick()")
+                run(f"assert(label.text:find('Press {key} to get out',1,true),label.text)")
+                run("assert(not label.text:find('to get in',1,true) and not label.text:find('Press E',1,true))")
+
+    def test_undo_proof_the_screen_must_name_the_key(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        for old, new in (("  local boardHint=car and (getIn..': '..titles[car.role])\n", "  local boardHint=car and titles[car.role]\n"),
+                         ("    status=status..'    •    '..getOut\n", ""),
+                         (" local getIn,getOut=('Press %s to get in'):format(useName),('Press %s to get out'):format(useName)\n",
+                          " local getIn,getOut='Press G to get in','Press G to get out'\n")):
+            self.assertEqual(source.count(old), 1, old)
+            with self.subTest(undo=old.strip()[:40]):
+                saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_client.lua')
+                RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = source.replace(old, new)
+                try:
+                    failed = 0
+                    for chosen, key in self.SCREEN_KEYS:
+                        try:
+                            self.screen(chosen, key)
+                        except LuaError:
+                            failed += 1
+                    self.assertGreater(failed, 0)
+                finally:
+                    if saved is None:
+                        RUNTIME_SOURCE_OVERRIDE.pop('vehicle_client.lua', None)
+                    else:
+                        RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = saved
+
+    # FIX(vehicle-exit-first) T3FrontEndClient#856: drive, shoot, press E, with the simple drive and the full one.
+    LEAVE = "mount(42,'ROLE',false);tick();for i=1,20 do tick({W=true},.05) end;for i=1,10 do tick(held,.05) end;" \
+            "tick({},.2);tick({G=true},.05)"
+
+    def test_guard_e_leaves_the_vehicle_whatever_the_drive(self):
+        for rules in ('nil', "{handling='full'}"):
+            for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
+                with self.subTest(rules=rules, role=role):
+                    run = self.start(WEAPON_FIXTURE + f'env.vehicle_rules={rules}')
+                    run(self.LEAVE.replace('ROLE', role))
+                    self.assertEqual([a for a in self.actions() if 'exit' in a], ['VEHICLE_ACTION|exit|42'])
+                    events = list(self.lua.globals().events.values())
+                    self.assertFalse([e for e in events if e.startswith(('VEHICLE_UNAVAILABLE|', 'VEHICLE_RIDE_END|'))])
+
+    def test_guard_the_driver_hands_back_the_exit_before_its_drive(self):
+        """FIX(vehicle-exit-first): the exit returns before the full drive's energy step, which E gives no thrust."""
+        source = (RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        self.assertLess(source.index("return 'exit',s.pawn"), source.index('local may=command.thrust>0'))
+
+    def test_guard_an_exit_that_cannot_be_sent_says_why(self):
+        """FIX(vehicle-exit-said) #856: the driver's exit for another body is not sent; the line names the reason."""
+        run = self.start(WEAPON_FIXTURE + """
+            local driver=modules.driver
+            modules.driver=function(...)
+             local d=driver(...)
+             local tick=d.tick
+             d.tick=function(pc,now,ok)
+              if other then local o=other;other=nil;return 'exit',o end
+              return tick(pc,now,ok)
+             end
+             return d
+            end
+        """)
+        run("mount(42,'grav_cycle',false);tick();local car2=vehicle(43,'grav_cycle');tick({},.05);other=car2;tick({},.05)")
+        self.assertEqual([a for a in self.actions() if 'exit' in a], [])
+        self.assertIn('VEHICLE_EXIT_NOT_SENT|other_body', list(self.lua.globals().events.values()))
+
     def test_native_first_person_refresh_only_after_acknowledged_infantry_return(self):
-        for mode in ('normal', 'third', 'death', 'external'):
+        # vehicle-exit-view-no-flash: only a view the check finds wrong ('wrong': the camera 60 cm below the eyes, in the
+        # chest) gets the third/first refresh; a view it can't fault gets no switch at all.
+        for mode in ('normal', 'wrong', 'third', 'death', 'external'):
             with self.subTest(mode=mode):
                 run = self.start()
                 run(f"mode='{mode}'")
                 run("""
-                    changes=0;third=mode=='third'
+                    changes=0;third=mode=='third';p.BaseEyeHeight=62
+                    local function lensAt(z) return {GetCameraLocation=function() return {X=p.pos.X,Y=p.pos.Y,Z=p.pos.Z+z} end} end
+                    pc.PlayerCameraManager=lensAt(mode=='wrong' and 2 or 62)
                     function pc:IsThirdPerson()return third end
-                    function pc:ToggleThirdPerson()changes=changes+1;third=not third end
+                    function pc:ToggleThirdPerson()changes=changes+1;third=not third
+                     if not third then pc.PlayerCameraManager=lensAt(62) end
+                    end
                     local car=vehicle(13,'scout_flier');possess(car);tick();tick()
                     pc.Pawn=nil;tick();assert(camera.dead)
                     possess(p);pc.AcknowledgedPawn=car;tick();assert(changes==0)
@@ -517,19 +664,25 @@ class VehicleClientTests(unittest.TestCase):
                     if mode=='death' then ps.r_bDead=true end
                     if mode=='external' then pc.target=object() end
                     for _=1,25 do tick() end
-                    assert(changes==(mode=='normal' and 2 or 0) and third==(mode=='third'))
+                    assert(changes==(mode=='wrong' and 2 or 0) and third==(mode=='third'),'switches: '..changes)
                 """)
 
-    # FIX(vehicle-exit-view-settle) #1107: one cycle, the body settled at once, every check good for 3 s.
-    RESTORED = 'VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=0|body_hidden=1'
+    # FIX(vehicle-exit-view-settle) #1107, FIX(vehicle-exit-view-no-flash) #749: the body settled at once in first
+    # person, every check good for 3 s, no switch.
+    RESTORED = 'VEHICLE_EXIT_VIEW|restored|cycles=0|settle_ticks=3|third=0|camera_cm=0|body_hidden=1|on_foot=1'
 
+    # The eyes where the engine puts them by default (the body's place and its eye height), the camera on them, and the
+    # body as the game shows it on foot in first person, read on foot before the ride (vehicle-exit-view-own-body).
+    # chest: the camera 60 cm below the eyes, as DMW saw it before #1107.
     EXIT_VIEW = """
         changes,third=0,false
         function pc:IsThirdPerson()return third end
         function pc:ToggleThirdPerson()changes=changes+1;if not stuck then third=not third end end
-        eyes={X=0,Y=0,Z=150};lens={X=0,Y=0,Z=150};p.Mesh={bOwnerNoSee=true}
-        function p:GetPawnViewLocation()return eyes end
+        p.BaseEyeHeight=62;eyes={X=p.pos.X,Y=p.pos.Y,Z=p.pos.Z+62};lens=eyes;p.Mesh={bOwnerNoSee=true}
+        chest={X=eyes.X,Y=eyes.Y,Z=eyes.Z-60}
+        function p:GetPawnViewLocation() error('loaded_identity_required') end
         pc.PlayerCameraManager={GetCameraLocation=function()return lens end}
+        possess(p);for _=1,4 do tick() end
         function exits()
          local out={}
          for _,e in ipairs(events) do if e:match('^VEHICLE_EXIT_VIEW|') then out[#out+1]=e end end
@@ -552,7 +705,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(camera.dead and pc.target==car and pc.Pawn==car)
             possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
             for _=1,25 do tick() end
-            assert(changes==2 and third==false)
+            assert(changes==0 and third==false)
         """)
         self.assertEqual(self.exit_view_lines(), [self.RESTORED])
 
@@ -565,7 +718,7 @@ class VehicleClientTests(unittest.TestCase):
             'cursor': ('pc.bShowMouseCursor=true', 'skipped|timeout|cursor'),
             'look': ('pc.ignoreLook=true', 'skipped|timeout|look_ignored'),
             'unacknowledged': ('pc.AcknowledgedPawn=car', 'skipped|timeout|acknowledged'),
-            'toggle': ('stuck=true', 'skipped|toggle_no_effect'),
+            'toggle': ('stuck=true;lens=chest', 'skipped|toggle_no_effect'),
         }
         for mode, (setup, line) in cases.items():
             with self.subTest(mode=mode):
@@ -587,13 +740,13 @@ class VehicleClientTests(unittest.TestCase):
         run("""
             pc.Pawn=nil;tick();assert(camera.dead)
             possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
-            lens={X=0,Y=0,Z=90};p.Mesh.bOwnerNoSee=false
+            lens=chest;p.Mesh.bOwnerNoSee=false
             for _=1,40 do tick() end
             assert(changes==8 and third==false)
         """)
         # FIX(vehicle-exit-view-settle) #1107: it tries four cycles, then says what it saw.
-        self.assertEqual(self.exit_view_lines(),
-                         ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=0|camera_cm=60|body_hidden=0'])
+        self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=0'
+                                                  '|camera_cm=60|body_hidden=0|on_foot=1'])
 
     # FIX(vehicle-exit-view-after-stop) #1107 [MUST STAY ACTIVE]: the vehicles stop as the ride ends (an error, the
     # match, leaving). The exit view still comes back.
@@ -617,11 +770,11 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_guard_exit_view_comes_back_when_the_vehicles_stop_after_the_pawn_changed(self):
         changes, lines = self.stopped_exit(self.STOPS['after_the_pawn_changed'])
-        self.assertEqual((changes, lines), (2, [self.RESTORED]))
+        self.assertEqual((changes, lines), (0, [self.RESTORED]))
 
     def test_guard_exit_view_comes_back_when_the_vehicles_stop_while_still_seated(self):
         changes, lines = self.stopped_exit(self.STOPS['while_still_seated'])
-        self.assertEqual((changes, lines), (2, [self.RESTORED]))
+        self.assertEqual((changes, lines), (0, [self.RESTORED]))
 
     def test_exit_view_after_a_stop_ends_when_the_world_is_gone(self):
         run = self.start()
@@ -731,7 +884,7 @@ class VehicleClientTests(unittest.TestCase):
             with self.subTest(step=step):
                 changes, lines, gun, events = self.stop_with_a_broken_step(step)
                 if step != 'view':
-                    self.assertEqual((changes, lines), (2, [self.RESTORED]))
+                    self.assertEqual((changes, lines), (0, [self.RESTORED]))
                 if step != 'gun':
                     self.assertTrue(gun, 'the gun effect stayed hidden')
                 errors = [e for e in events if e.startswith('VEHICLE_CLOSE_ERROR|')]
@@ -783,9 +936,9 @@ class VehicleClientTests(unittest.TestCase):
 
     # FIX(vehicle-exit-view-settle) #1107: the engine as DMW saw it after a ride on GS01. A switch to first person over a
     # body that hasn't settled (still on the hull, flying, no collision), or a switch back in the same tick, leaves the
-    # body visible to its owner and the camera in the chest.
+    # body visible to its owner and the camera in the chest. exitRide(unsettled, wrong): wrong, the view the possession
+    # left is the chest (the case a cycle repairs).
     SETTLE = EXIT_VIEW + """
-        chest={X=0,Y=0,Z=90}
         function settledNow()
          local m=p.CharacterMovement.MovementMode
          return p.RootComponent.parent==nil and (m==1 or m==3) and p.collision==true
@@ -803,12 +956,19 @@ class VehicleClientTests(unittest.TestCase):
           if sameTick then sameTickSwitch=true end
          end
         end
-        function exitRide(unsettled)
+        function unsettle() p.RootComponent.parent=car;p.CharacterMovement.MovementMode=5;p.collision=false end
+        function exitRide(unsettled,wrong)
          pc.Pawn=nil;tick();possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
-         if unsettled then p.RootComponent.parent=car;p.CharacterMovement.MovementMode=5;p.collision=false end
+         if unsettled then unsettle() end
+         if wrong then lens=chest;p.Mesh.bOwnerNoSee=false end
         end
         function settle() p.RootComponent.parent=nil;p.CharacterMovement.MovementMode=3;p.collision=true end
+        -- Ticks until the cycle has gone to third person (or n ticks).
+        function untilThird(n) for _=1,n or 20 do if third then return end;tick() end end
     """
+
+    # One cycle that put the view right, then every check good for 3 s.
+    CYCLED = RESTORED.replace('cycles=0', 'cycles=1')
 
     def settle_run(self, script):
         run = self.start()
@@ -816,9 +976,26 @@ class VehicleClientTests(unittest.TestCase):
         run(script)
         return self.exit_view_lines()
 
-    def test_guard_exit_view_holds_third_person_until_the_body_settles(self):
+    def test_guard_exit_view_settles_in_first_person_without_a_switch(self):
+        """FIX(vehicle-exit-view-no-flash) #749: the body still on the hull after the ride, the view right: no switch
+        while it settles, none after; the check finds the view right and ends it."""
         lines = self.settle_run("""
             exitRide(true)
+            for _=1,6 do tick() end
+            assert(third==false and changes==0,'switched while the body settles')
+            settle()
+            for _=1,25 do tick() end
+            assert(third==false and changes==0,'switched over a right view')
+        """)
+        self.assertEqual(lines, [self.RESTORED])
+
+    def test_guard_exit_view_holds_third_person_until_the_body_settles(self):
+        # A wrong view gets a cycle; the body leaves its settled state as the cycle goes to third person.
+        lines = self.settle_run("""
+            exitRide(false,true)
+            untilThird()
+            assert(third==true and changes==1,'no cycle for a wrong view')
+            unsettle()
             for _=1,6 do tick() end
             assert(third==true and changes==1,'not held in third person while the body settles')
             p.RootComponent.parent=nil;tick()
@@ -830,58 +1007,63 @@ class VehicleClientTests(unittest.TestCase):
             for _=1,20 do tick() end
             assert(changes==2)
         """)
-        self.assertEqual(lines, [self.RESTORED])
+        self.assertEqual(lines, [self.CYCLED])
 
     def test_guard_exit_view_never_switches_twice_in_one_tick(self):
-        lines = self.settle_run("exitRide();for _=1,25 do tick() end;assert(changes==2 and not sameTickSwitch)")
-        self.assertEqual(lines, [self.RESTORED])
+        lines = self.settle_run("exitRide(false,true);for _=1,25 do tick() end;assert(changes==2 and not sameTickSwitch)")
+        self.assertEqual(lines, [self.CYCLED])
 
     def test_guard_exit_view_starts_again_when_a_check_sees_the_body(self):
+        # vehicle-exit-view-own-body: the body unlike this player's own on foot (hidden from its owner there).
         lines = self.settle_run("""
             exitRide()
             for _=1,10 do tick() end
-            assert(changes==2 and third==false)
+            assert(changes==0 and third==false)
             p.Mesh.bOwnerNoSee=false
             for _=1,30 do tick() end
-            assert(changes==4 and third==false)
+            assert(changes==2 and third==false)
         """)
-        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|restored|cycles=2|settle_ticks=3|third=0|camera_cm=0|body_hidden=1'])
+        self.assertEqual(lines, [self.CYCLED])
 
     def test_exit_view_gives_up_after_four_cycles_and_says_what_it_saw(self):
         lines = self.settle_run("""
-            exitRide()
+            exitRide(false,true)
             function pc:ToggleThirdPerson() changes=changes+1;third=not third;p.Mesh.bOwnerNoSee=false;lens=chest end
             for _=1,60 do tick() end
             assert(changes==8 and third==false)
         """)
-        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=0|camera_cm=60|body_hidden=0'])
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=0|camera_cm=60|body_hidden=0'
+                                 '|on_foot=1'])
 
     def test_guard_exit_view_leaves_a_player_who_chose_third_person(self):
         lines = self.settle_run("""
             exitRide()
             for _=1,10 do tick() end
-            assert(changes==2)
+            assert(changes==0)
             third=true
             for _=1,20 do tick() end
-            assert(changes==2 and third==true,'acted while the game was in third person')
+            assert(changes==0 and third==true,'acted while the game was in third person')
         """)
-        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|player_third|cycles=1|settle_ticks=3|third=1|camera_cm=0|body_hidden=1'])
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|player_third|cycles=0|settle_ticks=3|third=1|camera_cm=0'
+                                 '|body_hidden=1|on_foot=1'])
 
     def test_guard_exit_view_stops_when_the_game_is_in_third_person_before_another_cycle(self):
-        # The check sees the body and starts again; by the next tick the game is in third person on its own.
+        # The check sees the body and starts a cycle; by the next tick the game is in third person on its own.
         lines = self.settle_run("""
             exitRide()
             for _=1,10 do tick() end
-            assert(changes==2)
+            assert(changes==0)
             p.Mesh=setmetatable({},{__index=function(_,k) if k=='bOwnerNoSee' then third=true;return false end end})
             for _=1,20 do tick() end
-            assert(changes==2 and third==true,'acted while the game was in third person')
+            assert(changes==0 and third==true,'acted while the game was in third person')
         """)
-        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|third_person|cycles=1|settle_ticks=0'])
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|skipped|third_person'])
 
     def test_guard_exit_view_gives_first_person_back_after_a_death_in_third_person(self):
         lines = self.settle_run("""
-            exitRide(true)
+            exitRide(false,true)
+            untilThird()
+            unsettle()
             for _=1,6 do tick() end
             assert(third==true and changes==1)
             ps.r_bDead=true
@@ -896,20 +1078,19 @@ class VehicleClientTests(unittest.TestCase):
         self.assertIn('VEHICLE_EXIT_VIEW_OWED|first_person|third=0', list(self.lua.globals().events.values()))
 
     def test_exit_view_goes_back_to_first_person_when_the_body_never_settles(self):
-        lines = self.settle_run("exitRide(true);for _=1,30 do tick() end;assert(third==false and changes==2)")
+        # The body never settles and the view is wrong: the wait in first person ends after SETTLE_S, the check starts a
+        # cycle, and the cycle's own wait ends back in first person.
+        lines = self.settle_run("exitRide(true,true);for _=1,60 do tick() end;assert(third==false and changes==2)")
         self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
                                  '|attached=1|mode=5|collision=0|third=0'])
 
     def test_guard_exit_view_reads_each_probe_on_its_own(self):
         # The GS01 .002 line was restored|check_unavailable: one probe failing hid all of them.
-        lines = self.settle_run("""
-            function p:GetPawnViewLocation() error('no view location') end
-            exitRide();for _=1,25 do tick() end
-        """)
+        lines = self.settle_run("exitRide();p.BaseEyeHeight=nil;for _=1,25 do tick() end")
         self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=?'
-                                            '|body_hidden=1|errors=eyes:'), lines[0])
-        self.assertIn('no view location', lines[0])
+        self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=0|settle_ticks=3|third=0|camera_cm=?'
+                                            '|body_hidden=1|on_foot=1|errors=eyes:'), lines[0])
+        self.assertIn('no eye height', lines[0])
 
     def test_guard_exit_view_replays_the_gs01_ride_end(self):
         """FIX(vehicle-exit-view-settle) #1107: DMW's GS01 .002 Starter log, Katabatic, Grav Cycle. The host ended a
@@ -922,7 +1103,6 @@ class VehicleClientTests(unittest.TestCase):
         run(source)
         run("""
             assert(camera and not camera.dead,'no chase view on the Grav Cycle')
-            function p:GetPawnViewLocation() error('GetPawnViewLocation unavailable') end
             for _=1,3 do tick() end
             -- The host's restore: the infantry body comes back while it still rides the hull.
             exitRide(true)
@@ -933,23 +1113,76 @@ class VehicleClientTests(unittest.TestCase):
             p.CharacterMovement.MovementMode=3;p.collision=true
             for _=1,25 do tick() end
             assert(third==false and p.Mesh.bOwnerNoSee==true and lens==eyes,'not a clean first person')
-            assert(not firstUnsettled and not sameTickSwitch and changes==2)
+            assert(not firstUnsettled and not sameTickSwitch and changes==0)
         """)
-        lines = self.exit_view_lines()
-        self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=?'
-                                            '|body_hidden=1|errors=eyes:'), lines[0])
+        self.assertEqual(self.exit_view_lines(), [self.RESTORED])
         self.assertIn('VEHICLE_RIDE_END|13|seen=pawn_changed', list(self.lua.globals().events.values()))
 
     def test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails(self):
+        """FIX(vehicle-exit-view-own-body) #749: the eyes are the body's place and its eye height; the view location,
+        which no exit on GS01 could read (loaded_identity_required), isn't asked for, so the line has no error."""
         lines = self.settle_run("""
-            function p:GetPawnViewLocation() error('GetPawnViewLocation unavailable') end
-            exitRide();p.pos={X=0,Y=0,Z=88};p.BaseEyeHeight=62
+            local asked=0
+            function p:GetPawnViewLocation() asked=asked+1;error('loaded_identity_required') end
+            exitRide();p.pos={X=0,Y=0,Z=88};eyes={X=0,Y=0,Z=150};lens=eyes
             for _=1,25 do tick() end
+            assert(asked==0,'the view location was asked for')
         """)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=0'
-                                            '|body_hidden=1|eyes=base|errors=eyes:'), lines[0])
+        self.assertEqual(lines, [self.RESTORED])
+
+    # FIX(vehicle-exit-view-own-body) #749: DMW's GS01 .003 Starter log, Katabatic, Grav Cycle, both exits:
+    # VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=0|camera_cm=2|body_hidden=0|eyes=base. The view was
+    # right (DMW: it settled on normal first person), the body's flag false as on foot, the camera 2 cm from the eyes;
+    # the old check took the flag for a fault and switched four times, each a flash.
+    GS01_003 = """
+        for _=1,4 do tick() end
+        exitRide(true)
+        lens={X=eyes.X,Y=eyes.Y,Z=eyes.Z+2}
+        car.dead=true;tick()
+        settle()
+        for _=1,40 do tick() end
+        assert(changes<=1,'switched '..changes..' times over a right view')
+    """
+
+    def test_guard_exit_view_replays_the_gs01_003_exit(self):
+        # On foot, the game shows this player's own body with the flag false.
+        source = self.SETTLE.replace('p.Mesh={bOwnerNoSee=true}', 'p.Mesh={bOwnerNoSee=false}')
+        self.assertNotEqual(source, self.SETTLE)
+        run = self.start()
+        run(source)
+        run(self.GS01_003)
+        lines = self.exit_view_lines()
+        self.assertEqual(self.lua.globals().changes, 0)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|restored|cycles=0|settle_ticks=3|third=0|camera_cm=2|body_hidden=0'
+                                 '|on_foot=0'])
+
+    def test_undo_proof_the_exit_view_guards_fail_without_their_fixes(self):
+        undo = (
+            # The body taken as wrong whenever its owner can see it (before #749's own-body check).
+            ('vehicle_view.lua', "  local body=foot~=nil and type(noSee)=='boolean' and noSee~=foot\n",
+             "  local body=noSee==false\n", 'test_guard_exit_view_replays_the_gs01_003_exit'),
+            # The cycle straight away at the exit (before #749's no-flash).
+            ('vehicle_view.lua', "  s.phase,s.since,s.ticks='first',now,0\n", "  s.phase='third'\n",
+             'test_guard_exit_view_settles_in_first_person_without_a_switch'),
+            # The view location asked for first.
+            ('vehicle_view.lua', "  local eyes=probe(errs,'eyes',function()\n",
+             "  local eyes=probe(errs,'eyes',function() c.p:GetPawnViewLocation()\n",
+             'test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails'),
+            # Nothing read on foot: a body unlike the player's own goes unseen.
+            ('vehicle_client.lua', "  pcall(footFlag,now)\n", "",
+             'test_guard_exit_view_starts_again_when_a_check_sees_the_body'),
+        )
+        for name, old, new, guard in undo:
+            with self.subTest(guard=guard):
+                source = (RUNTIME / name).read_text('utf-8')
+                self.assertEqual(source.count(old), 1, old)
+                RUNTIME_SOURCE_OVERRIDE[name] = source.replace(old, new)
+                try:
+                    result = unittest.TestResult()
+                    VehicleClientTests(guard).run(result)
+                finally:
+                    RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                self.assertTrue(result.failures or result.errors, guard + ' passed without its fix')
 
     # FIX(vehicle-ride-end) T3BackEndServer#1107: the host's end|<vehicle>|<reason>, for the log only.
     ENDS = ['end|13|exit', 'end|13|destroyed', 'end|13|error', 'end|13|left', 'end|13|gone', 'end|13|binding_timeout',
@@ -1042,10 +1275,10 @@ class VehicleClientTests(unittest.TestCase):
 
     PRESSES = {
         # The host never answers: the exit is lost, or refused, and the ride goes on.
-        'once': "for _=1,22 do tick() end;tick({E=true});for _=1,60 do tick() end",
-        'every_half_second': "for _=1,60 do tick({E=true},.25);tick(nil,.25) end",
-        'every_second': "for _=1,30 do tick({E=true},.5);tick(nil,.5) end",
-        'every_three_seconds': "for _=1,10 do tick({E=true},.5);for _=1,5 do tick(nil,.5) end end",
+        'once': "for _=1,22 do tick() end;tick({G=true});for _=1,60 do tick() end",
+        'every_half_second': "for _=1,60 do tick({G=true},.25);tick(nil,.25) end",
+        'every_second': "for _=1,30 do tick({G=true},.5);tick(nil,.5) end",
+        'every_three_seconds': "for _=1,10 do tick({G=true},.5);for _=1,5 do tick(nil,.5) end end",
     }
 
     def test_guard_exit_presses_the_host_never_answers_never_stop_the_confirmations(self):
@@ -1068,19 +1301,54 @@ class VehicleClientTests(unittest.TestCase):
         self.assertAlmostEqual(bound[1], exit + 1, delta=.2 + 1e-6)
         self.assertAlmostEqual(bound[2], bound[1] + 5, delta=.2 + 1e-6)
 
+    # FIX(vehicle-seat-confirm) #856: the seat is confirmed while the player sits in it, whatever the cursor, the
+    # input flags or a moment without the seat's row.
+    # Depends on: timed() and assert_kept_confirmed() above; vehicle() rows in movement mode 5 (flying).
+    BOARD = "car=vehicle(13,'grav_cycle');possess(car);tick();tick()\n"
+    SEATED = {
+        'cursor_shown_throughout': "pc.bShowMouseCursor=true;" + BOARD + "for _=1,330 do tick() end",
+        'move_input_ignored_from_the_start': "pc.ignoreMove=true;" + BOARD + "for _=1,330 do tick() end",
+        'one_movement_mode_flip_while_ok_is_false': BOARD + "for _=1,50 do tick() end;pc.bShowMouseCursor=true;"
+            "car.CharacterMovement.MovementMode=1;tick();car.CharacterMovement.MovementMode=5;for _=1,280 do tick() end",
+        'row_missing_one_scan_in_a_menu': BOARD + "for _=1,50 do tick() end;pc.bShowMouseCursor=true;"
+            "local r=visible[13];visible[13]=nil;tick();visible[13]=r;for _=1,280 do tick() end",
+    }
+
+    def test_guard_the_seat_is_confirmed_while_the_player_sits_in_it(self):
+        for case, ride in self.SEATED.items():
+            with self.subTest(case=case):
+                bound, exits, end = self.timed(ride)
+                self.assertGreater(end, 60)
+                self.assertLess(bound[0], 1)
+                self.assert_kept_confirmed(bound, exits, end, .2)
+                self.assertLessEqual(len(bound), end / 5 + 2, bound)
+
+    def test_guard_a_short_gap_keeps_the_binding_and_a_long_one_ends_it(self):
+        """FIX(vehicle-seat-confirm): up to 1 s without the seat's row is the same binding (no extra confirmation when
+        it is back); longer is a new one, confirmed at once."""
+        gaps = {}
+        for ticks in (4, 6):
+            bound, _, _ = self.timed(self.BOARD + "for _=1,5 do tick() end;local r=visible[13];visible[13]=nil;"
+                                     f"for _=1,{ticks} do tick() end;visible[13]=r;for _=1,20 do tick() end")
+            gaps[ticks] = bound
+        self.assertEqual(len(gaps[4]), 2, gaps)
+        self.assertAlmostEqual(gaps[4][1] - gaps[4][0], 5, delta=.2 + 1e-6)
+        self.assertEqual(len(gaps[6]), 2, gaps)
+        self.assertAlmostEqual(gaps[6][1], .2 + 13 * .2, delta=1e-6)
+
     def test_guard_one_e_press_orders_or_exits_never_both(self):
         """E at the station, while the order runs and as the seat arrives, never asks to leave the seat. The seat is
         confirmed at once; a fresh E in the ride's first second exits and the next confirmation keeps its 5 s."""
         bound, exits, end = self.timed("""
             tick();tick({F5=true});assert(actions[1]=='VEHICLE_ACTION|grav_cycle|0')
-            service.stationReply(pc,'grav_cycle|deploy');tick({E=true});tick();tick({E=true})
+            service.stationReply(pc,'grav_cycle|deploy');tick({G=true});tick();tick({G=true})
             car=crewVehicle(13,'grav_cycle');car.PlayerState,car.Controller=nil,nil
-            service.stationReply(pc,'grav_cycle|ready');tick({E=true});tick();tick({E=true})
+            service.stationReply(pc,'grav_cycle|ready');tick({G=true});tick();tick({G=true})
             assert(#actions==1 and #boundAt==0)
             car.PlayerState,car.Controller=ps,pc;possess(car)
-            tick({E=true});tick({E=true})
+            tick({G=true});tick({G=true})
             assert(#actions==1 and #boundAt==1 and boundAt[1]==now-.2)
-            tick();tick({E=true});assert(#actions==2)
+            tick();tick({G=true});assert(#actions==2)
             for _=1,60 do tick() end
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0', 'VEHICLE_ACTION|exit|13'])
@@ -1095,7 +1363,7 @@ class VehicleClientTests(unittest.TestCase):
         'host_ends_a_ride_with_the_chase_view': "assert(camera and pc.target==camera)\n" + HOST_ENDS,
         'exit_before_the_view_switched': """
             car=vehicle(13,'grav_cycle');possess(car);pc.target=p;tick();tick();assert(not camera)
-            tick({E=true});assert(actions[1]=='VEHICLE_ACTION|exit|13')
+            tick({G=true});assert(actions[1]=='VEHICLE_ACTION|exit|13')
         """ + HOST_ENDS,
         'host_ends_a_ride_with_a_menu_open_throughout': """
             pc.bShowMouseCursor=true;car=vehicle(13,'grav_cycle');possess(car)
@@ -1120,20 +1388,20 @@ class VehicleClientTests(unittest.TestCase):
         return self.lua.globals().changes, self.exit_view_lines()
 
     def test_exit_view_comes_back_when_the_host_ends_a_ride_with_the_chase_view(self):
-        self.assertEqual(self.ride_end_view(self.RIDES['host_ends_a_ride_with_the_chase_view']), (2, [self.RESTORED]))
+        self.assertEqual(self.ride_end_view(self.RIDES['host_ends_a_ride_with_the_chase_view']), (0, [self.RESTORED]))
 
     def test_guard_exit_view_comes_back_after_an_exit_before_the_view_switched(self):
         self.assertEqual(self.ride_end_view(self.RIDES['exit_before_the_view_switched'], chase=False),
-                         (2, [self.RESTORED]))
+                         (0, [self.RESTORED]))
         self.assertIn('VEHICLE_RIDE_END|13|seen=pawn_changed_no_view', list(self.lua.globals().events.values()))
 
     def test_guard_exit_view_comes_back_when_the_host_ends_a_ride_that_never_had_the_view(self):
         self.assertEqual(self.ride_end_view(self.RIDES['host_ends_a_ride_with_a_menu_open_throughout'], chase=False),
-                         (2, [self.RESTORED]))
+                         (0, [self.RESTORED]))
 
     def test_guard_exit_view_comes_back_when_the_host_ends_a_ride_long_after_the_view_was_lost(self):
         self.assertEqual(self.ride_end_view(self.RIDES['host_ends_a_ride_after_the_view_was_lost']),
-                         (2, [self.RESTORED]))
+                         (0, [self.RESTORED]))
 
     def test_guard_exit_view_comes_back_when_the_vehicles_stop_while_seated_without_the_view(self):
         run = self.start()
@@ -1144,7 +1412,7 @@ class VehicleClientTests(unittest.TestCase):
             for _=1,40 do if scheduled or side then tick() end end
             assert(scheduled==nil and side==nil,'the restore never ended')
         """)
-        self.assertEqual((self.lua.globals().changes, self.exit_view_lines()), (2, [self.RESTORED]))
+        self.assertEqual((self.lua.globals().changes, self.exit_view_lines()), (0, [self.RESTORED]))
 
     def test_exit_view_never_follows_a_seat_into_a_later_life(self):
         # Died on the seat: the respawn is a new life, not the end of a ride.
@@ -1180,8 +1448,9 @@ class VehicleClientTests(unittest.TestCase):
                                   ('no_hull', 'release', 'armed', 'sent', 'input_error')])
 
     def test_fire_interval_is_visible_without_queuing_a_second_click(self):
-        # The Grav Cycle's driver holds fire instead (test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger).
-        for role, passenger in (('scout_flier', False), ('assault_tank', False), ('assault_tank', True)):
+        # The Grav Cycle's driver and the Shrike's pilot hold fire instead (test_held_fire_presses_renews_and_releases_the_
+        # grav_cycle_trigger, test_guard_the_shrike_pilot_holds_fire_too).
+        for role, passenger in (('assault_tank', False), ('assault_tank', True)):
             with self.subTest(role=role, passenger=passenger):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
@@ -1201,8 +1470,16 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger(self):
         """FIX(grav-cycle-gun) backend #926: 'fire' on the press and every 0.5 s while held, 'stop' on the release."""
+        self.held_fire('grav_cycle')
+
+    def test_guard_the_shrike_pilot_holds_fire_too(self):
+        """FIX(scout-flier-gun) backend #927: the Shrike's pilot holds fire as the Grav Cycle's driver does
+        (vehicle_mounts.lua holds()), so the host fires its bursts on its own clock."""
+        self.held_fire('scout_flier')
+
+    def held_fire(self, role):
         run = self.start(WEAPON_FIXTURE)
-        run("mount(26,'grav_cycle')")
+        run(f"mount(26,'{role}')")
         run("""
             tick(held);assert(#actions==0)
             tick();assert(#actions==0,'arming sent something')
@@ -1220,7 +1497,7 @@ class VehicleClientTests(unittest.TestCase):
             tick({},.02);assert(label.text:find('Reloading'))
             -- Starting to get out while holding fire lets go too.
             tick(held,.3);assert(#actions==6)
-            tick({LeftMouseButton=true,E=true},.05)
+            tick({LeftMouseButton=true,G=true},.05)
             assert(actions[7]=='VEHICLE_ACTION|stop|26','getting out kept the trigger')
         """)
         fire, stop = 'VEHICLE_ACTION|fire|26', 'VEHICLE_ACTION|stop|26'
@@ -1249,10 +1526,13 @@ class VehicleClientTests(unittest.TestCase):
                     """.replace('EXPECTED', str(expected)))
                     actions = [a for a in self.actions() if a.startswith('VEHICLE_ACTION|fire|')]
                     self.assertEqual(len(actions) > 0, expected == 1)
-                    self.assertEqual(self.lua.globals().guides > 0, expected == 1)
+                    # The Grav Cycle's driver and the Shrike's pilot never get the mark: their guns aim at the screen's
+                    # centre (vehicle-sight, scout-flier-gun).
+                    self.assertEqual(self.lua.globals().guides > 0, expected == 1 and role == 'assault_tank')
 
-    def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
-        for role in ('assault_tank', 'scout_flier'):
+    def test_fire_arms_on_release_and_rate_limits_a_seat_that_does_not_hold(self):
+        # The Beowulf's driver: one request at a time (the Grav Cycle and the Shrike hold fire, above).
+        for role in ('assault_tank',):
             with self.subTest(role=role):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(26,'{role}')")
@@ -1262,7 +1542,7 @@ class VehicleClientTests(unittest.TestCase):
                     tick(held,.6);tick();tick(held,.59);assert(#actions==1)
                     tick(held,.02);assert(#actions==2)
                     tick(held,2);assert(#actions==3)
-                    tick({LeftMouseButton=true,Home=true},1.5)
+                    tick({LeftMouseButton=true,G=true},1.5)
                     tick();tick(held,1.5)
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|26'] * 3 + ['VEHICLE_ACTION|exit|26'])
@@ -1281,7 +1561,7 @@ class VehicleClientTests(unittest.TestCase):
                     function c:GetAttachSocketName() return {ToString=function() return 'Passenger' end} end
                     function c:GetAttachParent() return root end
                     root.AttachChildren[1]=c
-                    tick();tick({E=true})
+                    tick();tick({G=true})
                 """)
                 self.assertEqual('board|42' in str(self.actions()), boards, self.actions())
 
@@ -1295,7 +1575,7 @@ class VehicleClientTests(unittest.TestCase):
                     assert(not label.text:find('LMB fire'))
                     tick();tick({W=true,D=true,LeftMouseButton=true})
                     assert(not visible[4].pawn.input and not pc.rotation)
-                    tick({BackSpace=true,LeftMouseButton=true},2)
+                    tick({G=true,LeftMouseButton=true},2)
                 """)
                 shots = ['VEHICLE_ACTION|fire|4'] if role == 'assault_tank' else []
                 self.assertEqual(self.actions(), shots + ['VEHICLE_ACTION|exit|4'])
@@ -1303,7 +1583,7 @@ class VehicleClientTests(unittest.TestCase):
     def test_fire_needs_fresh_hull_confirmation_and_does_not_follow_replacement(self):
         run = self.start(WEAPON_FIXTURE)
         run("""
-            possess(vehicle(1,'scout_flier'));tick()
+            possess(vehicle(1,'assault_tank'));tick()
             service.health(pc,'2|0|900|900');tick();tick(held)
             assert(#actions==0 and not label.text:find('LMB fire'))
             service.health(pc,'1|0|900|900');tick()
@@ -1455,6 +1735,93 @@ class VehicleClientTests(unittest.TestCase):
                     assert(camera==first and pc.target==pc.Pawn and #actions==0)
                 """)
 
+    def sighted(self, rules=''):
+        geometry = (RUNTIME / 'asset_pack_shapes.lua').read_text(encoding='utf8')
+        return self.start(WEAPON_FIXTURE + "local shape=(function()\n" + geometry + """
+            end)()
+            env.shapes.rotate,env.shapes.rotator_quat,env.shapes.quat_mul=shape.rotate,shape.rotator_quat,shape.quat_mul
+            mx,my=0,0
+            function pc:GetInputAnalogKeyState(key) return key.KeyName=='MouseX' and mx or key.KeyName=='MouseY' and my or 0 end
+        """ + rules)
+
+    def test_guard_the_hosts_aim_is_the_cameras_centre(self):
+        """FIX(vehicle-sight) T3BackEndServer#1205: vehicle_mounts.lua's sight(), by which the host aims the Grav Cycle
+        gun, is where this camera is and the way it looks: level, up, down and beside the hull."""
+        run = self.sighted("env.vehicle_rules={handling='full',grav_cycle_turn_control='view'}")
+        run("""
+            mount(42,'grav_cycle',false)
+            car=pc.Pawn
+            local _,_,s=modules.mounts(env)
+            sight=s
+            looked={}
+            function check()
+             local root,at,y=camera.RootComponent,car:K2_GetActorLocation(),math.rad(car:K2_GetActorRotation().Yaw)
+             local l,r=root.loc,root.rot
+             local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
+             local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
+             local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
+             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch)
+             for _,k in ipairs({'X','Y','Z'}) do
+              assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
+              assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
+             end
+             looked[#looked+1]=('%.0f,%.0f'):format(r.Yaw,r.Pitch)
+            end
+        """)
+        for mx, my in ((0, 0), (0, -30), (0, 40), (25, 0), (-40, 25)):
+            run(f'mx,my={mx},{my};for i=1,8 do tick({{}},.02) end;mx,my=0,0;tick({{}},.02);check()')
+        looked = list(self.lua.globals().looked.values())
+        self.assertEqual(len(set(looked)), 5, looked)  # five different looks, beside and up and down
+
+    def held_seats(self, mounts=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_mounts.lua')
+        if mounts is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_mounts.lua'] = mounts
+        try:
+            run = self.start(WEAPON_FIXTURE)
+            run("""
+                local _,_,_,_,holds=modules.mounts(env)
+                held={}
+                for _,seat in ipairs({{'grav_cycle',false},{'scout_flier',false},{'scout_flier',true},
+                                      {'assault_tank',false},{'assault_tank',true},{'nothing',false}}) do
+                 if holds(seat[1],seat[2]) then held[#held+1]=seat[1]..(seat[2] and '+' or '') end
+                end
+            """)
+            return list(self.lua.globals().held.values())
+        finally:
+            if saved is None:
+                RUNTIME_SOURCE_OVERRIDE.pop('vehicle_mounts.lua', None)
+            else:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_mounts.lua'] = saved
+
+    def test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire(self):
+        """FIX(scout-flier-gun) T3BackEndServer#927: vehicle_mounts.lua holds() names the drivers' seats whose gun
+        fires on the host's clock while held: the Grav Cycle's and the Shrike's, never a passenger's or the Beowulf's."""
+        self.assertEqual(self.held_seats(), ['grav_cycle', 'scout_flier'])
+
+    def test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark(self):
+        source = (RUNTIME / 'vehicle_mounts.lua').read_text('utf-8')
+        old = '{-75,-.1188,10.0463},sight=true,held=true}'
+        self.assertEqual(source.count(old), 1)
+        self.assertEqual(self.held_seats(source.replace(old, '{-75,-.1188,10.0463},sight=true}')), ['grav_cycle'])
+
+    def test_guard_only_a_seat_aiming_elsewhere_gets_the_mark(self):
+        """FIX(vehicle-sight) T3BackEndServer#1205: the Grav Cycle's driver sees only the game's crosshair (its shots go
+        there), and the Shrike's pilot too (scout-flier-gun, #927); the Beowulf's gunner keeps the mark on its bore."""
+        guided = """
+            local factory=modules.hud
+            modules.hud=function(e)
+             local hud,remove,guide=factory(e)
+             return hud,remove,function(row,...) if row then guides=(guides or 0)+1 end;return guide(row,...) end
+            end
+        """
+        for role, passenger, marked in (('grav_cycle', False, False), ('scout_flier', False, False),
+                                        ('assault_tank', True, True)):
+            with self.subTest(role=role):
+                run = self.start(WEAPON_FIXTURE + guided)
+                run(f"mount(42,'{role}',{str(passenger).lower()});guides=0;tick();tick(held,.02);tick({{}},.2)")
+                self.assertEqual((self.lua.globals().guides or 0) > 0, marked)
+
     def test_beowulf_guide_accepts_only_current_host_seat_pose(self):
         run = self.start(WEAPON_FIXTURE + """
             local factory=modules.hud
@@ -1498,16 +1865,19 @@ class VehicleClientTests(unittest.TestCase):
                 """)
 
     def test_camera_clears_walls_and_ceilings_and_returns_to_the_same_view(self):
-        for role, dist, height in (('grav_cycle', 590, 240), ('assault_tank', 1400, 620),
-                                   ('scout_flier', 1150, 345)):
+        for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
             for passenger in (True, False):
                 if passenger and role == 'scout_flier':
                     continue
                 with self.subTest(role=role, passenger=passenger):
                     run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
-                    run(f"rear,height={dist},{height};mount(13,'{role}',{str(passenger).lower()})")
+                    # vehicle-camera-ta: TA's arm and eye height, measured from the seat's pivot.
+                    run(f"local b=env.boomFor['{role}'];rear,height,pv=math.floor(-b.position.X*1e6+.5)/1e6,math.floor(b.position.Z*1e6+.5)/1e6,b.pivot;"
+                        f"mount(13,'{role}',{str(passenger).lower()})")
                     run("""
-                        local lens=camera.RootComponent
+                        local lens={loc=setmetatable({},{__index=function(_,k)
+                         local l=camera.RootComponent.loc;local v=l[k]-(pv[k] or 0)
+                         return math.floor(v*1e6+.5)/1e6 end})}
                         assert(lens.loc.X==-rear and lens.loc.Z==height)
                         local car=visible[13].pawn
                         -- Yaw 90 aims down world Y. View clearance uses the
@@ -1530,6 +1900,55 @@ class VehicleClientTests(unittest.TestCase):
                         service.stop();assert(camera.dead)
                     """)
 
+    # FIX(vehicle-camera-ta) T3FrontEndClient#873: TA's camera per seat, read from TribesGame.u: the pivot on the hull
+    # (ViewSocket plus CameraBaseOffset, TA units, hull frame), EyeHeight and CameraOffset; at 1.92 cm a unit.
+    TA_SEATS = {'grav_cycle': (-9.7601, .6235, 46.6719, 110, 250), 'scout_flier': (-155.6188, 0, 51.0463, 110, 300),
+                'assault_tank': (-148.6044, .6621, 170.4399, 110, 500)}
+
+    def seat_view(self, role, runtime=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_runtime.lua')
+        if runtime is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = runtime
+        try:
+            px, py, pz, eye, dist = self.TA_SEATS[role]
+            run = self.start(WEAPON_FIXTURE)
+            run(f"""
+                mount(13,'{role}',false)
+                local l,r=camera.RootComponent.loc,camera.RootComponent.rot
+                local want={{X=({px}-{dist})*1.92,Y={py}*1.92,Z=({pz}+{eye})*1.92}}
+                for _,k in ipairs({{'X','Y','Z'}}) do
+                 assert(math.abs(l[k]-want[k])<1e-6,'{role} '..k..' '..l[k]..' '..want[k])
+                end
+                assert(r.Pitch==0,'{role} tilted '..r.Pitch)
+                service.stop()
+            """)
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_runtime.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = saved
+
+    def test_guard_each_seats_view_starts_where_tas_camera_is(self):
+        """FIX(vehicle-camera-ta) T3FrontEndClient#873: a ride's camera starts at TA's place on the hull, level."""
+        for role in self.TA_SEATS:
+            with self.subTest(role=role):
+                self.seat_view(role)
+
+    def test_undo_proof_the_seat_view_guard_fails_without_its_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_runtime.lua').read_text('utf8')
+        undo = (
+            ('grav_cycle', "boom(-9.7601,.6235,46.6719,110,-250,false)", "boom(0,0,0,110,-250,false)"),
+            ('assault_tank', "boom(-148.6044,.6621,170.4399,110,-500,false)",
+             "boom(-148.6044,.6621,170.4399,110,-260,false)"),
+            ('scout_flier', "position={X=arm*unit,Y=0,Z=eye*unit},pitch=0}",
+             "position={X=arm*unit,Y=0,Z=eye*unit},pitch=-12}"),
+        )
+        for role, old, new in undo:
+            with self.subTest(undo=new):
+                self.assertEqual(source.count(old), 1, old)
+                with self.assertRaises(LuaError):
+                    self.seat_view(role, source.replace(old, new))
+
     def test_missing_camera_probe_and_reentrant_view_change_leave_controls_available(self):
         for fault in ('missing', 'reentrant'):
             with self.subTest(fault=fault):
@@ -1549,7 +1968,7 @@ class VehicleClientTests(unittest.TestCase):
                     else
                      assert(camera and not camera.dead and pc.target==camera)
                      fault=nil;tick()
-                     assert(camera.RootComponent.loc.X>=-400)
+                     assert(camera.RootComponent.loc.X-env.boomFor.scout_flier.pivot.X>=-400)
                     end
                     service.stop()
                 """)
@@ -2308,16 +2727,16 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start()
         run("""
             local car=crewVehicle(65,'grav_cycle')
-            tick({F8=true});assert(#actions==0)
+            tick({G=true});assert(#actions==0)
             assert(label.text:find('Grav Cycle') and label.text:find('F5  Grav Cycle'))
-            tick();tick({F8=true,F7=true});tick({F8=true})
-            tick();pc.bShowMouseCursor=true;tick({F8=true})
-            pc.bShowMouseCursor=false;tick({F8=true});assert(#actions==0)
-            tick();tick({F8=true});tick({F8=true},5);assert(#actions==1)
+            tick();tick({G=true,F7=true});tick({G=true})
+            tick();pc.bShowMouseCursor=true;tick({G=true})
+            pc.bShowMouseCursor=false;tick({G=true});assert(#actions==0)
+            tick();tick({G=true});tick({G=true},5);assert(#actions==1)
             tick();tick({F6=true});assert(#actions==2)
             p.pos.X=4200;car.pos.X=4200;tick(nil,5)
             assert(label.text:find('Grav Cycle') and not label.text:find('F5'))
-            tick({F8=true})
+            tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|65', 'VEHICLE_ACTION|assault_tank|0',
                                           'VEHICLE_ACTION|board|65'])
@@ -2329,7 +2748,7 @@ class VehicleClientTests(unittest.TestCase):
             phase='GamePhase.WaitingForPlayers'
             tick();assert(label.text:find('Opens when the match starts') and not label.text:find('F5'))
             tick({F5=true});assert(#actions==0 and label.text:find('Vehicle station locked'))
-            tick();tick({F7=true});tick({F8=true});assert(#actions==0)
+            tick();tick({F7=true});tick({G=true});assert(#actions==0)
             phase='GamePhase.WaitingShip';tick(nil,3);tick({F6=true});assert(#actions==0)
             phase='GamePhase.GameplayStartPhase'
             tick(nil,3);assert(label.text:find('F5  Grav Cycle'))
@@ -2419,6 +2838,24 @@ class VehicleClientTests(unittest.TestCase):
         run("tick();assert(p.CharacterMovement.stops==1 and not pc:IsMoveInputIgnored())")
         self.assertTrue([e for e in self.lua.globals().events.values()
                          if e.startswith('VEHICLE_STATION_STOP_FAILED|')])
+
+    def test_guard_the_station_hold_is_handed_back_exactly_once(self):
+        """FIX(vehicle-station-hold-once) #856: the station's hold ends on every path, and another holder's move hold
+        (here one taken while the station holds) is never cleared with it."""
+        for leave in ("p2=object();pc.Pawn=p2;tick()", "ps.r_bDead=true;tick()", "service.stop()",
+                      "now=now-.3;tick()", "for _=1,5 do tick() end", "car=vehicle(13,'grav_cycle');possess(car);tick()",
+                      "env.live=function() return false end;tick()",
+                      "function pc:GetWorld() error('gone') end;tick()"):
+            with self.subTest(leave=leave):
+                run = self.start()
+                run(f"""
+                    tick();assert(pc.moveHolds==1,'held');pc:SetIgnoreMoveInput(true)
+                    {leave}
+                    assert(pc.moveHolds==1,'handed back once: '..pc.moveHolds)
+                    pcall(tick);pcall(tick);pcall(service.stop)
+                    assert(pc.moveHolds==1,'and only once: '..pc.moveHolds)
+                    for k,v in pairs(events) do if v:find('^VEHICLE_UNAVAILABLE|') then events[k]='(expected) '..v end end
+                """)
 
     def test_guard_after_the_pick_the_player_goes_anywhere(self):
         """vehicle-order-anywhere (host FIX) seen in the Starter: the order's line stays with the player off the station."""
@@ -2517,15 +2954,15 @@ class VehicleClientTests(unittest.TestCase):
             local seat=ride(634);car.speed=2500
             pc.AcknowledgedPawn=p;tick();assert(not camera and not label.parent)
             assert(not service.hull(pc,seat))
-            pc.AcknowledgedPawn=seat;tick({Home=true})
+            pc.AcknowledgedPawn=seat;tick({G=true})
             assert(service.hull(pc,seat)==car and not service.hull(pc,p) and not service.hull(nil,seat))
             assert(pc.target==camera and camera.RootComponent.parent==car.RootComponent)
             assert(label.text:find('Passenger') and label.text:find('90 km/h') and not label.text:find('thrust'))
-            tick({Home=true});tick({W=true,D=true,F8=true},.4)
+            tick({G=true});tick({W=true,D=true,G=true},.4)
             assert(not car.input and not pc.rotation and #actions==0)
-            pc.ignoreLook=true;tick({BackSpace=true},5);assert(not label.parent)
-            pc.ignoreLook=false;tick({BackSpace=true});assert(#actions==0)
-            tick();tick({BackSpace=true});tick({BackSpace=true});assert(#actions==1)
+            pc.ignoreLook=true;tick({G=true},5);assert(not label.parent)
+            pc.ignoreLook=false;tick({G=true});assert(#actions==0)
+            tick();tick({G=true});tick({G=true});assert(#actions==1)
             service.stop();assert(camera.dead and pc.target==seat and not label.parent)
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|634'])
@@ -2544,7 +2981,7 @@ class VehicleClientTests(unittest.TestCase):
                     v=crewVehicle(63,'assault_tank')
                     v.parts={{extent={X=465,Y=280,Z=120},z=50,yaw=90}}
                 """)
-                run(f"p.pos={{X=15000+({x}),Y={y},Z={z}}};tick();tick({{F8=true}})")
+                run(f"p.pos={{X=15000+({x}),Y={y},Z={z}}};tick();tick({{G=true}})")
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|63'] if allowed else [])
 
     def test_f8_uses_nearest_valid_surface_without_enabling_remote_or_invalid_boxes(self):
@@ -2557,7 +2994,7 @@ class VehicleClientTests(unittest.TestCase):
             c.parts={{x=-980,extent={X=160,Y=40,Z=50}}}
             local bad=crewVehicle(14,'grav_cycle')
             bad.parts={{owner=object(),extent={X=60,Y=20,Z=10}}}
-            tick();assert(label.text:find('Beowulf'));tick({F8=true})
+            tick();assert(label.text:find('Beowulf'));tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|12'])
 
@@ -2573,7 +3010,7 @@ class VehicleClientTests(unittest.TestCase):
                      tick({W=true,D=true,LeftShift=true},dt)
                      assert(not v.input and not pc.rotation and not checkedDelta)
                     end
-                    tick();tick({Home=true})
+                    tick();tick({G=true})
                     possess(vehicle(92,'scout_flier'));tick();tick({W=true,D=true},.05)
                     assert(pc.Pawn.input and pc.rotation.Yaw>0)
                 """)
@@ -2586,12 +3023,12 @@ class VehicleClientTests(unittest.TestCase):
             local enemy=crewVehicle(2,'grav_cycle');enemy.PlayerState.r_TeamId=1
             local fast=crewVehicle(3,'grav_cycle');fast.speed=401
             crewVehicle(4,'assault_tank');ride(4);possess(p)
-            tick();tick({F8=true});assert(not label and #actions==0)
+            tick();tick({G=true});assert(not label and #actions==0)
             local first=crewVehicle(5,'grav_cycle');first.pos.X=15050
             tick();assert(label.text:find('Grav Cycle'))
-            crewVehicle(6,'assault_tank');tick({F8=true})
+            crewVehicle(6,'assault_tank');tick({G=true})
             assert(#actions==0 and label.text:find('Beowulf'))
-            tick();tick({F8=true})
+            tick();tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|6'])
 
@@ -2615,7 +3052,7 @@ class VehicleClientTests(unittest.TestCase):
                             else assert(car.input and car.input.X>0) end
                             for i=1,40 do tick({},.5) end
                             assert(writes==1 and label.parent and pc.target==camera)
-                            tick({Home=true});assert(actions[1]=='VEHICLE_ACTION|exit|53')
+                            tick({G=true});assert(actions[1]=='VEHICLE_ACTION|exit|53')
                             service.stop();assert(camera.dead)
                         """)
 
@@ -2676,16 +3113,16 @@ class VehicleClientTests(unittest.TestCase):
             local seat=ride(85)
             pc.AcknowledgedPawn=seat
             seat.CharacterMovement.MovementMode=1
-            tick();tick({Home=true,W=true},.2)
+            tick();tick({G=true,W=true},.2)
             assert(not service.hull(pc,seat) and not camera and #actions==0)
             assert(#events==0 or not table.concat(events,' '):find('VEHICLE_BOUND'))
             seat.CharacterMovement.MovementMode=0
-            tick({Home=true});tick()
+            tick({G=true});tick()
             assert(service.hull(pc,seat)==car and pc.target==camera and label.text:find('Passenger'))
             local original=camera
             for i=1,41 do tick({W=true,D=true},.5) end
             assert(camera==original and pc.target==original and not car.input and #actions==0)
-            tick({BackSpace=true})
+            tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|85'])
         self.assertEqual([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_BOUND|')],
@@ -2697,14 +3134,14 @@ class VehicleClientTests(unittest.TestCase):
             local car=crewVehicle(51,'grav_cycle')
             local seat=ride(51);tick();assert(camera and pc.target==camera)
             local first=camera
-            seat.RootComponent.socket='Other';tick({Home=true})
+            seat.RootComponent.socket='Other';tick({G=true})
             assert(first.dead and pc.target==seat and not label.parent)
-            seat.RootComponent.socket='Passenger';tick({Home=true})
+            seat.RootComponent.socket='Passenger';tick({G=true})
             assert(camera==first and pc.target==seat and #actions==0)
             local other=crewVehicle(52,'assault_tank')
-            local second=ride(52);tick({Home=true});assert(#actions==0)
+            local second=ride(52);tick({G=true});assert(#actions==0)
             assert(camera~=first and camera.RootComponent.parent==other.RootComponent)
-            tick();tick({Home=true});tick({Home=true})
+            tick();tick({G=true});tick({G=true})
             local external=object();pc.target=external;tick()
             assert(camera.dead and pc.target==external)
             tick();service.stop();assert(pc.target==external)
@@ -2799,14 +3236,14 @@ class VehicleClientTests(unittest.TestCase):
         run("""
             local other=vehicle(7,'scout_flier')
             local v=vehicle(84,'scout_flier');possess(v)
-            tick({W=true,Home=true});assert(not v.input and #actions==0)
+            tick({W=true,G=true});assert(not v.input and #actions==0)
             assert(pc.target==camera and camera.RootComponent.parent==v.RootComponent)
             assert(service.hull(pc,v)==v and not service.hull(pc,other))
             assert(label.text:find('Shrike') and not label.text:find('climb/dive'))
             tick();tick({W=true,SpaceBar=true,F5=true});assert(v.input.X>0 and v.input.Z>0 and not other.input)
-            pc.ignoreMove=true;tick({Home=true});assert(not label.parent)
-            pc.ignoreMove=false;tick({Home=true});assert(#actions==0)
-            tick();tick({Home=true});tick({Home=true});assert(#actions==1)
+            pc.ignoreMove=true;tick({G=true});assert(not label.parent)
+            pc.ignoreMove=false;tick({G=true});assert(#actions==0)
+            tick();tick({G=true});tick({G=true});assert(#actions==1)
             live=false;tick();service.stop()
             assert(not scheduled and not label.parent and camera.dead and pc.target==v)
             assert(drops==2 and groundReleased==1)
@@ -2817,14 +3254,14 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('env.player=false;ps.bIsSpectator=true')
         run("""
             local v=vehicle(73,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not camera and not label and not v.input and #actions==0)
             env.player=true;ps.bIsSpectator=false;pc.AcknowledgedPawn=p
-            tick();tick({W=true});tick({BackSpace=true})
+            tick();tick({W=true});tick({G=true})
             assert(not camera and (not label or not label.parent) and not v.input and #actions==0)
             pc.AcknowledgedPawn=v
-            tick({BackSpace=true});assert(camera and pc.target==camera and #actions==0)
-            tick();tick({BackSpace=true})
+            tick({G=true});assert(camera and pc.target==camera and #actions==0)
+            tick();tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|73'])
 
@@ -2834,9 +3271,9 @@ class VehicleClientTests(unittest.TestCase):
             local v=vehicle(91,'scout_flier');possess(v);tick()
             service.health(pc,'91|0|1500|1500');tick()
             assert(label.text:find('Hull 1500/1500'))
-            pc.PlayerState=nil;tick({W=true,Home=true})
+            pc.PlayerState=nil;tick({W=true,G=true})
             assert(not label.parent and not service.hull(pc,v) and drops==0)
-            pc.PlayerState=ps;ps.world=object();tick({W=true,Home=true})
+            pc.PlayerState=ps;ps.world=object();tick({W=true,G=true})
             assert(not label.parent and not service.hull(pc,v) and drops==0)
             ps.world=nil;tick()
             assert(service.hull(pc,v)==v and label.parent and not label.text:find('Hull'))
@@ -2858,7 +3295,7 @@ class VehicleClientTests(unittest.TestCase):
             pc.AcknowledgedPawn=p;tick();assert(count()==0)
             pc.AcknowledgedPawn=v;v.CharacterMovement.MovementMode=3;tick();assert(count()==0)
             v.CharacterMovement.MovementMode=5;tick();tick();assert(count()==1)
-            pc.bShowMouseCursor=true;tick({Home=true},5);assert(count()==2 and #actions==0)
+            pc.bShowMouseCursor=true;tick({G=true},5);assert(count()==2 and #actions==0)
             visible[91]=nil;tick(nil,6);assert(count()==2)
             pc.bShowMouseCursor=false;tick(nil,6);assert(count()==2)
         """)
@@ -2867,7 +3304,7 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('env.player=false')
         run("""
             local v=vehicle(55,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not label and not v.input and #actions==0)
             assert(not camera and pc.target==v,'spectator role must block camera before PlayerState flags arrive')
         """)
@@ -2876,7 +3313,7 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('ps.r_bDead=true')
         run("""
             local v=vehicle(61,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not label and not v.input and #actions==0)
             assert(not camera and pc.target==v,'dead player must not acquire a camera')
         """)
@@ -2885,7 +3322,7 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('ps.r_TeamId=1')
         run("""
             local v=vehicle(35,'scout_flier');possess(v)
-            tick();tick({W=true});tick({Home=true})
+            tick();tick({W=true});tick({G=true})
             assert(not camera and not v.input and #actions==0)
             assert(not label,'opposing replica showed driver HUD')
         """)
@@ -3089,7 +3526,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(pc.rotation.Yaw==179)
             wall=false;tick({D=true},.05)
             assert(math.abs(turnDelta.yaw-2.9)<.0001)
-            tick({BackSpace=true})
+            tick({G=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|300'])
 
@@ -3100,7 +3537,7 @@ class VehicleClientTests(unittest.TestCase):
             tick();tick({W=true,SpaceBar=true});assert(tank.input.X>0)
             assert(label.text:find('Beowulf') and not label.text:find('Auto hover'))
             local external=object();pc.target=external;tick();assert(camera.dead)
-            tick({BackSpace=true});tick({BackSpace=true})
+            tick({G=true});tick({G=true})
             service.stop();tick();assert(not scheduled and pc.target==external and not label.parent)
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|301'])

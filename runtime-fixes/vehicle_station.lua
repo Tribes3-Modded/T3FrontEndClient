@@ -107,6 +107,7 @@ return function(env)
   local function refresh(now)
    assert(paired(world),'station world changed')
    local visible=env.fleet.refresh(now)
+   local driven=driver and driver.body and driver.body()
    for id,r in pairs(active) do
     if visible[id]~=r then drop(id) end
    end
@@ -120,8 +121,13 @@ return function(env)
     end
     -- Mirror the host's visual slope on the local query boxes. Do not
     -- change replicated pawn transforms or take control of another player.
-    local rot=r.actor.RootComponent.RelativeRotation
-    r.hull.body:K2_SetRelativeRotation({Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll},false,{},true)
+    -- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: never the boxes this player drives: the drawn
+    -- attitude carries the look's lean, which would put them in the ground; the driver leans them by the hull's own.
+    -- Depends on: vehicle_driver.lua's body() naming the query body of the ride it drives.
+    if not same(r.hull.body,driven) then
+     local rot=r.actor.RootComponent.RelativeRotation
+     r.hull.body:K2_SetRelativeRotation({Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll},false,{},true)
+    end
    end
   end
   local function lookup(p)
@@ -335,6 +341,11 @@ return function(env)
    if not driver then return end
    if early then driver.told(early[1],early[2],early[3]);early=nil end
    return driver.energy()
+  end
+  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight word for this driver's ride, handed to the drive.
+  -- Depends on: vehicle_driver.lua's sight(); vehicle_client.lua checking the ride is this driver's.
+  function view.sight(id,word)
+   if driver and driver.sight then driver.sight(id,word) end
   end
   return view
  end

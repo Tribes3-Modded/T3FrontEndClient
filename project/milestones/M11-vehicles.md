@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-24
+- Updated: 2026-12-25
 - Target: not set
 - Repos: client, backend
 
@@ -30,10 +30,21 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #747 Vehicles: the Shrike crosshair jumps side to side with each shot
 - [ ] #748 Vehicles: the infantry disc effect stays on screen in vehicle view
 - [ ] #749 Vehicles: first-person view is inside the player's chest after exiting (again)
+- [ ] #874 Vehicles: Grav Cycle shots stay stuck in mid-air around the target
+- [ ] #873 Vehicles: the Grav Cycle hides the target when aiming straight ahead
 - [ ] #751 Vehicle station works like TA: menu on touch, free to move, seated by teleport (host + client, backend #991) - tracking, after the view fixes
 - [ ] #813 Vehicles: view and animations after the vehicle is destroyed under its driver (host + client, backend #1107)
 - [ ] #814 Vehicle station and pad: smooth movement while standing on them (host + client)
 - [ ] #820 Minimap: the player's own arrow stays behind while driving a vehicle
+- [ ] #674 Vehicles: draw TA weapon effects from TA-VEH (muzzle flash, projectile, impact, sounds) (host + client)
+- [ ] #855 Vehicles: gullies drive like slopes
+- [ ] #856 Vehicle rides end by themselves after a few seconds
+- [ ] #860 Vehicles: after the vehicle code restarts, take the ride up again or leave it
+- [ ] #862 Vehicles: try again when a request to leave a vehicle gets no answer
+- [ ] #863 Vehicles: Grav Cycle shots go to the crosshair, one reticle in the seat
+- [ ] #864 Vehicles: the Grav Cycle's nose follows the aim (lobby setting)
+- [ ] #859 Vehicles: let the player choose the key for leaving a vehicle (E clashes with throwing the flag)
+- [ ] #852 Vehicles: the drive prediction stops at turrets and other non-player bodies
 
 ## Progress log
 
@@ -124,3 +135,21 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-24: Grav Cycle trigger on the Starter (backend #926): 'fire' on the press and every 0.5 s while held, 'stop' on the release or when the seat can no longer fire; the release follows the press in flight and is never dropped. Source tests and undo proofs only; not checked in game.
 - 2026-12-24: Vehicle guns off (backend #926): the Starter sends no fire and draws no aim guide; fire requests leave at least 0.15 s apart. Source tests and undo proofs only.
 - 2026-12-24: T3BackEndServer#1037 (uncommitted, worktree from fd7c326): the Grav Cycle with the full drive takes faces as steep as its drive climbs as ground, within its hover wheel's reach; an empty hull and the other vehicles keep .65; a lobby value with no usable result keeps .65 and is said once. Unit guards pass. Not verified in game.
+- 2026-12-24: #674 (backend #926): vehicle shots drawn from the gun as shown. vehicle_shot.lua reads the host's new launch (L) and taken-out (X) records and the end record, matched by vehicle and shot in any order, reach from each record's own flight; the muzzle is the mount data's ray() on the hull as shown with the seat's aim (vehicle_client.lua); the shot eases onto the host path before it lands; engine lights by event kind; heard at the muzzle, gunner seat by vehicle.<role>.gunner.fire (vehicle_audio.lua). Registered vehicle-shot-from-shown-gun with undo proofs. Branch pshotc, uncommitted; source tests only, not checked in game; TA's own effects wait for Map Tool #453.
+- 2026-12-24: #674 (backend #926), branch pshotc: a flying vehicle shot with no end record puts out its light at its life (the host now sends none for a shot that ends in the open) and is kept 2 s longer for a late hit record. Guard proven against three undos; no new frame callback or hook (driven by the existing vehicle tick). Source tests only, not checked in game.
+- 2026-12-25: #855 (branch pcreasec, not pushed): vehicles slide along steep creases the way they do on steep slopes. The shared contact law (vehicle_motion.lua's rise(), lift(), steepest()) counts the faces met together as one surface weighted by what each took; a gully the hull climbs drives like a slope of its angle, and on faces too steep to climb the drive adds no lift. The Starter passes its hover's own limit and weight in; vehicle_motion.lua and vehicle_hover.lua stay identical to the host's, pins moved together. Unit guards with undo proofs; source tests only, not checked in game.
+- 2026-12-25: #856 (branch pbindc, local commit, not pushed; backend #1199): the Starter confirms a vehicle seat while the player sits in it, whatever the cursor or input flags, keeps the binding over up to 1 s without the seat's row, sends one request per due confirmation (renewals at most every 5 s), and hands the station's move hold back exactly once. Guards with undo proofs, including a ride over 60 s through the real relay and sender; offline tests only, no match run.
+- 2026-12-25: E left a vehicle only when the full drive was off; with it on, the driver's energy step read the exit's missing thrust and broke off the Starter's vehicles, so no exit or confirmation went out until the host's 15 s ran out (#856, binding_timeout on GS01 2026.12.25.001; #749's missing body). Exit now handled first (vehicle-exit-first); an exit that isn't sent logs why (vehicle-exit-said). Branch pexit, local; client tests pass; not yet seen on GS01.
+- 2026-12-25: #863 with T3BackEndServer#1205 (branch p1205c, local): the shared sight() and the camera table moved to both sides; a seat whose gun aims at the screen's centre (the Grav Cycle's driver) gets no mark of ours, so the game's crosshair is the one reticle. A guard checks sight() against this camera for five looks. Source tests only; not seen on GS01.
+- 2026-12-25: #864 with T3BackEndServer#1204 (branch p1205c, local): the Starter leans the Grav Cycle's nose for the look it sends the host, by the shared vehicle_hover.lua law, when the lobby says so. Source tests only; not seen on GS01.
+- 2026-12-25: #859 (branch p1205c, local): one key gets in and out of a vehicle, G by default as TA's Use key (DeadManWalking, Dec 25), the player's own choice in the Starter's settings (vehicle-key.json); E, F8, Home and BackSpace are no vehicle keys any more. vehicle_controls.lua key() refuses drive keys and non-key names. The Starter can only warn about bindings the player changed: the game's own defaults aren't in Input.ini. Source tests only; not seen on GS01.
+- 2026-12-25: Shared vehicle files from T3BackEndServer#1180 (branch p1180c, uncommitted): the shared vehicle_hold.lua says which characters are players or bots, and the shared ground stops the driver's predicted hull at any other character as the host does. Source tests only; nothing checked in a match.
+- 2026-12-25: T3FrontEndClient #852 (base turrets stop the drive prediction) rebased on #866, with the shared vehicle_hover.lua restart fix (backend #1204 follow-up) and the screen naming the vehicle key (#859): 'Press G to get in' / 'to get out' with the player's key. Guards pass; not seen in a match.
+- 2026-12-25: #864 / backend #1204: the Starter's query boxes take the hull's own attitude and its own mesh the look; the station no longer mirrors the drawn look onto the driven boxes; on the ground a tilt needs room as on the host; a mesh tilted to exactly 32 degrees no longer loses the ride's row (which stopped the drive and the seat confirms). Guards with undo proofs; branch p1204c, local; not yet seen on GS01.
+- 2026-12-25: #1204 (local, p1204/p1204c): a Grav Cycle ride whose row drops out of the Starter's fleet now logs VEHICLE_ROW_LOST with its reason once; a drawn barrel inside cover is refused (muzzle_blocked), guarded. Not seen in game.
+- 2026-12-25: T3BackEndServer#1205 yaw pair, first half (local, branch p1205yc off p852): the Starter answers the host's sight ask with the probe roll for 0.5 s, its stick and boost released, and keeps the host's on or off. Nothing packs the yaw yet. Source tests only; GS01 has not run it.
+- 2026-12-25: T3BackEndServer#1205 yaw pair, packing (local, branch p1205pc): after the host's 'on' the Starter packs the stick, the boost and the look's yaw beside the heading into the roll; an ask starts over. Source tests only; not seen on GS01.
+- 2026-12-25: T3BackEndServer#927: the Shrike pilot holds fire for a burst as the Grav Cycle driver does, and its nose reaches the host with the simple drive too, so its gun aims at the camera's point as TA's does. Branch dev/aoakeley; Starter tests passed; not yet seen on GS01.
+- 2026-12-25: #749: after an exit the body settles in first person with no switch; a cycle only when the check finds the camera over 40 cm from the eyes or the body's owner-see flag unlike the player's own on foot (read before the ride); eyes from the body's place and eye height only. #874: a vehicle shot's trail ends at once with its shot (DeactivateImmediate) and follows the shot when its light was taken for room. Branch dev/aoakeley; Starter tests passed; not yet seen on GS01.
+- 2026-12-25: T3BackEndServer#1138: no HUD_TEAM_RELATION_SET in any match log, so the marker correction never saw a wrong bot answer or never reached the bots. Bounded lines now log each wrong team answer and each skip (viewer gate, roster drop when a body answers another team than its PlayerState, no marker) with the values. Targeted tests pass, not checked in game.
+- 2026-12-25: T3FrontEndClient#873: each seat's chase camera is TA's (pivot on the hull, eye height 110, TA's distance, no tilt, shorter arm looking up), one table for the Starter's view and the host's aim; branch dev/aoakeley with #927; tests passed; not yet seen on GS01.
