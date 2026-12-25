@@ -266,10 +266,10 @@ local asset_pack_runtime=function(env)
    radar:SetActorHiddenInGame(true)
   end)
   -- FIX(station-radar-overlay-off) #780: hiding the actor leaves its overlay component's own flags visible, so turn
-  -- the radar's overlay off too: the game's radar bar never shows on a station, and our station bar never steps
-  -- aside for it (objective-bars-yield-to-game).
+  -- the radar's overlay off too: the game's radar bar (radar icon, radar health) never shows on a station, which
+  -- keeps our bar (objective-bars-game-overlay-roles).
   -- Depends on: the station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent) and
-  -- objective-bars-yield-to-game also counting an overlay whose owner actor is hidden as not shown.
+  -- objective-bars-game-overlay-roles leaving vehicle_station out of the roles the game draws its own bar for.
   pcall(function()
    local parts=radar:K2_GetComponentsByClass(env.load_class('/Script/Engine.PrimitiveComponent')) or {}
    for i=1,#parts do
@@ -385,11 +385,12 @@ local asset_pack_runtime=function(env)
  local MODEL_CLASSES={static='/Script/Engine.StaticMeshComponent',skeletal='/Script/Engine.SkeletalMeshComponent'}
  -- FIX(objective-overlay-kept) #780: the retail objective's own overlay (TopOverlayComponent, the game's icon and
  -- bars) stays when the pack model hides the retail parts, lifted to just above the model's top, so the game's bar
- -- shows by its own rules and ours yields (objective-bars-yield-to-game). Only the overlay is spared; every other
- -- retail part is hidden as before. If the lift fails the overlay is hidden as before and ours draws.
+ -- shows by its own rules; ours is never drawn for these roles (objective-bars-game-overlay-roles). Only the overlay
+ -- is spared; every other retail part is hidden as before. If the lift fails the overlay is hidden as before, and
+ -- that objective has no bar (logged: ASSET_PACK_OBJECTIVE_OVERLAY kept=0 with the reason).
  -- Depends on: the overlay being a PrimitiveComponent of class TopOverlayComponent on the retail generator, turret
  -- or sensor (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds on the drawn model, and
- -- objective-bars-yield-to-game hiding ours while the game's bar is on screen.
+ -- objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor.
  local OVERLAY_LIFT_CM=50
  local overlayReported={}
  -- Lift each kept overlay above the drawn model's top; on failure hide them, as before #780.
