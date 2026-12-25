@@ -8,6 +8,19 @@ from test_vehicle_audio import RETAIL, SOUND
 from test_vehicle_client import FIXTURE, MODULES, RUNTIME
 
 
+# FIX(vehicle-steady-guide) #747: no TA seat aims along two bores since the Shrike's gun aims at the screen's centre
+# (FIX(scout-flier-gun) T3BackEndServer#927); the Shrike without its sight stands in for one, so the mark's midpoint
+# between two bores stays guarded.
+SHRIKE_SIGHT = '{-75,-.1188,10.0463},sight=true,held=true}'
+
+
+def bore_source(name):
+    source = (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+    if name == 'mounts':
+        assert source.count(SHRIKE_SIGHT) == 1
+        source = source.replace(SHRIKE_SIGHT, '{-75,-.1188,10.0463},held=true}')
+    return source
+
 SETUP = """
 env.rows.packs={{id='TA-VEH',sha256=hash}}
 pad,lamps,trails=object(),{},{}
@@ -82,7 +95,7 @@ class ShotVisualTests(unittest.TestCase):
         lua.globals().hash = TA_VEHICLE_PACK[1]
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+            lua.globals().modules[name] = lua.execute(bore_source(name))
         lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
         lua.execute(FIXTURE + """
         env.rows.packs={{id='TA-VEH',sha256=hash}}
@@ -140,10 +153,10 @@ class ShotVisualTests(unittest.TestCase):
         """)
 
     def test_guide_mark_holds_still_when_the_shot_number_changes(self):
-        # FIX(vehicle-steady-guide) #747, interim until backend #927: a weapon with two barrels shows
-        # one mark at the midpoint of their bores, the same before and after every shot. The
-        # one-barrel Beowulf seats keep their own bore. The Grav Cycle's driver gets no mark at all: its gun aims at the
-        # screen's centre (vehicle-sight, T3BackEndServer#1205; test_vehicle_client
+        # FIX(vehicle-steady-guide) #747: a weapon with two barrels shows one mark at the midpoint of their bores, the
+        # same before and after every shot (bore_source()'s sightless Shrike). The one-barrel Beowulf seats keep their
+        # own bore. The Grav Cycle's driver and the Shrike's pilot get no mark at all: their guns aim at the screen's
+        # centre (vehicle-sight, T3BackEndServer#1205 and #927; test_vehicle_client
         # test_guard_only_a_seat_aiming_elsewhere_gets_the_mark).
         for role, passenger, mid in (('scout_flier', False, (75.5 - 75) / 2),
                                      ('assault_tank', False, None), ('assault_tank', True, None)):
@@ -152,7 +165,7 @@ class ShotVisualTests(unittest.TestCase):
                 lua.globals().hash = TA_VEHICLE_PACK[1]
                 lua.globals().modules = lua.table()
                 for name in MODULES:
-                    lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+                    lua.globals().modules[name] = lua.execute(bore_source(name))
                 lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
                 lua.globals().role, lua.globals().passenger = role, passenger
                 lua.globals().mid = mid

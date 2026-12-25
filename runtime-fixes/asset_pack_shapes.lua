@@ -13,7 +13,8 @@
 -- and every client turn the same rows into the same world shapes here, so movement prediction agrees.
 local MAX_SHAPES=64
 local LIMIT=2000000
-local KINDS={box=true,sphere=true,capsule=true,cylinder=true}
+local KINDS={box=true,sphere=true,capsule=true,cylinder=true,convex=true}
+local MAX_CONVEX_VERTICES=256
 local DEGREES=math.pi/180
 
 local function finite(value,limit)
@@ -38,6 +39,32 @@ end
 local function quat_mul(a,b)
  return {X=a.W*b.X+a.X*b.W+a.Y*b.Z-a.Z*b.Y,Y=a.W*b.Y-a.X*b.Z+a.Y*b.W+a.Z*b.X,
          Z=a.W*b.Z+a.X*b.Y-a.Y*b.X+a.Z*b.W,W=a.W*b.W-a.X*b.X-a.Y*b.Y-a.Z*b.Z}
+end
+
+-- FIX(asset-pack-convex-runtime) #1030: whether 4 or more points enclose a volume, so the engine can build their hull:
+-- the same test as asset_pack_contract.hull_solid (farthest from the first point, from that line, from that plane;
+-- the tetrahedron's volume above a millionth of the set's size cubed).
+-- Depends on: asset_pack_contract.hull_solid staying the same test, so host, Starter and the contract agree.
+local function hull_solid(points)
+ if type(points)~='table' or #points<4 or #points>MAX_CONVEX_VERTICES then return false end
+ for _,point in ipairs(points) do if not vector(point) then return false end end
+ local function sub(a,b) return {a[1]-b[1],a[2]-b[2],a[3]-b[3]} end
+ local function cross(a,b) return {a[2]*b[3]-a[3]*b[2],a[3]*b[1]-a[1]*b[3],a[1]*b[2]-a[2]*b[1]} end
+ local function dot(a,b) return a[1]*b[1]+a[2]*b[2]+a[3]*b[3] end
+ local function farthest(score)
+  local best,value=nil,-1
+  for _,point in ipairs(points) do local s=score(point);if s>value then best,value=point,s end end
+  return best
+ end
+ local first=points[1]
+ local far=farthest(function(point) local d=sub(point,first);return dot(d,d) end)
+ local size=math.sqrt(dot(sub(far,first),sub(far,first)))
+ if size<=0 then return false end
+ local axis=sub(far,first)
+ local third=farthest(function(point) local c=cross(axis,sub(point,first));return dot(c,c) end)
+ local normal=cross(axis,sub(third,first))
+ local fourth=farthest(function(point) return math.abs(dot(normal,sub(point,first))) end)
+ return math.abs(dot(normal,sub(fourth,first)))/6>1e-6*size^3
 end
 
 local function rotate(q,v)
@@ -81,9 +108,31 @@ local function world_shapes(role,placement,cm_per_unit)
  local mesh=role.source_scale*size          -- source units in mesh space -> world cm
  local result={}
  for index,shape in ipairs(role.shapes) do
-  if type(shape)~='table' or not KINDS[shape.kind] or not vector(shape.centre) or not vector(shape.rotation,361) then
-   return nil,'shape_'..index
+  if type(shape)~='table' or not KINDS[shape.kind] then return nil,'shape_'..index end
+  -- asset-pack-convex-runtime: a hull's vertices are already in mesh space; the component stands at the placement
+  -- and its points are in the component's own space, in cm, with the pivot applied.
+  if shape.kind=='convex' then
+   if not hull_solid(shape.vertices) then return nil,'shape_'..index end
+   local points,low,high={},{X=math.huge,Y=math.huge,Z=math.huge},{X=-math.huge,Y=-math.huge,Z=-math.huge}
+   for i,v in ipairs(shape.vertices) do
+    local point={X=role.pivot[1]*size+v[1]*mesh,Y=role.pivot[2]*size+v[2]*mesh,Z=role.pivot[3]*size+v[3]*mesh}
+    points[i]=point
+    for _,axis in ipairs({'X','Y','Z'}) do
+     low[axis]=math.min(low[axis],point[axis]);high[axis]=math.max(high[axis],point[axis])
+    end
+   end
+   -- The points' bounding box in the same component space ({centre, extent}): data for code that can only handle
+   -- boxes to decide on (Vehicles, #1030); it is never built as collision here. Not named extent, so no box-only
+   -- caller takes a hull for a box unawares.
+   local bounds={centre={},extent={}}
+   for _,axis in ipairs({'X','Y','Z'}) do
+    bounds.centre[axis]=(low[axis]+high[axis])/2;bounds.extent[axis]=(high[axis]-low[axis])/2
+   end
+   result[#result+1]={kind='convex',points=points,bounds=bounds,rotation=frame.rotation,
+                      location={X=frame.position[1],Y=frame.position[2],Z=frame.position[3]}}
+   goto next_shape
   end
+  if not vector(shape.centre) or not vector(shape.rotation,361) then return nil,'shape_'..index end
   local actor_space={role.pivot[1]*size+shape.centre[1]*mesh,role.pivot[2]*size+shape.centre[2]*mesh,
                      role.pivot[3]*size+shape.centre[3]*mesh}
   local offset=rotate(frame.rotation,actor_space)
@@ -106,6 +155,7 @@ local function world_shapes(role,placement,cm_per_unit)
    end
   end
   result[#result+1]=row
+  ::next_shape::
  end
  if role.players==false then result.players=false end  -- asset-pack-shots-only-role: add_copies reads it
  if role.receiver=='template' then result.receiver='template' end  -- asset-pack-own-receiver: apply reads it
@@ -173,7 +223,8 @@ end
 -- box, or a failure before that point, leaves the actor fully retail and returns nil and the reason; it never
 -- leaves half of each.
 local CLASSES={box='/Script/Engine.BoxComponent',sphere='/Script/Engine.SphereComponent',
-               capsule='/Script/Engine.CapsuleComponent',cylinder='/Script/Engine.StaticMeshComponent'}
+               capsule='/Script/Engine.CapsuleComponent',cylinder='/Script/Engine.StaticMeshComponent',
+               convex='/Script/ProceduralMeshComponent.ProceduralMeshComponent'}
 -- FIX(asset-pack-turret-cylinder) #872: UE5 has no cylinder primitive, so a cylinder is the engine's own cylinder
 -- mesh, scaled to the shape and never drawn: its one simple convex element is the collision.
 -- Depends on: retail TRIBES 3 shipping /Engine/BasicShapes/Cylinder with one convex element, centred, 100 cm across
@@ -250,6 +301,26 @@ local function add_copies(ue,actor,shapes,profiles)
     if component:SetStaticMesh(cylinder)==false then return undo('cylinder_mesh_'..index) end
     scale={X=shape.radius/CYLINDER_HALF_CM,Y=shape.radius/CYLINDER_HALF_CM,Z=shape.half_height/CYLINDER_HALF_CM}
    end
+   if shape.kind=='convex' then
+    -- asset-pack-convex-runtime: collision only, hidden before it has any collision; no mesh section, so nothing is
+    -- drawn. Simple collision answers queries (ComplexAsSimple off), and the hull is cooked now, not a frame later.
+    -- FIX(asset-pack-convex-built) #1030: the hull is read back from the component's body (one convex element); a
+    -- call that throws, a point list that doesn't reach the engine, or a cook that builds nothing undoes every copy,
+    -- so the actor stays fully retail rather than having nothing to block players or shots (review, Dec 25).
+    -- Depends on: ProceduralMeshComponent keeping its body in ProcMeshBodySetup, with AggGeom.ConvexElems one per
+    -- AddCollisionConvexMesh; the native check on #1030 reading the same count.
+    local ok,elements=pcall(function()
+     component:SetVisibility(false,false)
+     component:SetHiddenInGame(true,false)
+     component:SetCastShadow(false)
+     component.bUseComplexAsSimpleCollision=false
+     component.bUseAsyncCooking=false
+     component:ClearCollisionConvexMeshes()
+     component:AddCollisionConvexMesh(shape.points)
+     return component.ProcMeshBodySetup.AggGeom.ConvexElems:GetArrayNum()
+    end)
+    if not ok or elements~=1 then return undo('convex_'..index) end
+   end
    component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D=scale},
                                   false,{},true)
    if shape.kind=='box' then component:SetBoxExtent(shape.extent,true)
@@ -288,6 +359,10 @@ local function explosion_box(ue,actor,shapes)
   local reach
   if shape.kind=='box' then reach=math.sqrt(shape.extent.X^2+shape.extent.Y^2+shape.extent.Z^2)
   elseif shape.kind=='sphere' then reach=shape.radius
+  elseif shape.kind=='convex' then
+   -- The hull's points are around its component's origin, which stands at shape.location.
+   reach=0
+   for _,point in ipairs(shape.points) do reach=math.max(reach,math.sqrt(point.X^2+point.Y^2+point.Z^2)) end
   else reach=math.sqrt(shape.radius^2+shape.half_height^2) end
   for _,axis in ipairs({'X','Y','Z'}) do
    low[axis]=math.min(low[axis],shape.location[axis]-reach)
@@ -655,7 +730,7 @@ local function place_actor(ue,rows,actor)
  return spawned,made
 end
 
-return {world_shapes=world_shapes,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
+return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,
         pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,PLAIN_ROLES=PLAIN_ROLES,

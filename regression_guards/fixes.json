@@ -5324,6 +5324,53 @@
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
     },
     {
+      "id": "vehicle-camera-ta",
+      "summary": "Each seat's chase camera is TA's (UTVehicle.VehicleCalcCamera, TrVehicle.GetCameraFocus in TribesGame.u): it turns around a pivot fixed on the hull (the mesh's ViewSocket plus the seat's CameraBaseOffset), sits EyeHeight 110 up the view's up axis and CameraOffset back along the view (Grav Cycle 250, Shrike 300, Beowulf 500), and looks exactly the view's way. Without bRotateCameraUnderVehicle (Grav Cycle, Beowulf) looking up shortens the arm as TA does. Before, a camera of our own sat further back and higher, tilted down 12 to 16 degrees, so the screen's centre line ran through the hull and the hull hid what the driver aimed at. One table (vehicle_runtime.lua boomFor, boomArm) for the Starter's view and the host's aim.",
+      "issues": [
+        873
+      ],
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "TA-VEH 2026.12.21.001's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
+        "vehicle_view.lua's place(), look(), flight() and clearance() all measuring from boomFor's pivot and boomArm."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_each_seats_view_starts_where_tas_camera_is",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_seat_view_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#873): on a test server, the hull no longer hides the target, and shots still go to the crosshair."
+    },
+    {
+      "id": "scout-flier-gun",
+      "issues": [
+        927
+      ],
+      "summary": "The Shrike's pilot holds fire as the Grav Cycle's driver does ('fire' while held, 'stop' on the release), the seats named by the shared vehicle_mounts.lua holds(), so the host fires TA's Shrike gun on its own clock; the pilot sees only the game's crosshair, as the shots go to the screen's centre (the profile's sight); the simple drive sends the Shrike's nose as the control pitch too, as the camera tilts with it, so the host aims from it. A hover still sends its look's pitch. Before, the Shrike sent one request at a time and the host fired the provisional ray.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer scout-flier-gun: the host's vehicle_weapon.lua firing every role with <role>_gun_* rules on its clock, and vehicle_host.lua reading the control pitch as the nose only for a hull without a hover.",
+        "grav-cycle-gun: the held-fire path (RENEW, GAP, 'stop') this seat now takes.",
+        "vehicle-sight: sighted() leaving the mark off for a seat that aims at the screen's centre; vehicle_view.lua flight() tilting the Shrike's camera by the nose."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_shrike_pilot_holds_fire_too",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark",
+        "test_vehicle_flight.SimpleNoseTests.test_guard_the_simple_drive_sends_the_shrikes_nose",
+        "test_vehicle_flight.SimpleNoseTests.test_undo_proof_the_nose_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#927): on a test server, holding fire in a Shrike fires TA's bursts with either drive, a tap fires three, and the shots land on the crosshair with the nose up and down."
+    },
+    {
       "id": "vehicle-nose-aim",
       "summary": "With the lobby setting vehicle_grav_cycle_nose_follows_aim on (our default; TA's is off), the Grav Cycle's nose leans toward where the driver looks up and down, on the ground and in the air, within the setting's limit (25 degrees) at its rate (90 a second), W and S on top. In the air the two together lean no further than either may alone, and the total never beyond what the hull may lean at all. Only the drawn attitude changes: the drive, the hover and the movement checks read the pawn. One law in the shared vehicle_hover.lua; no setting is off, so an older host or lobby draws as before.",
       "issues": [
@@ -5530,24 +5577,43 @@
       "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
     },
     {
-      "id": "objective-bars-game-overlay-roles",
+      "id": "asset-pack-convex-runtime",
       "issues": [
-        780
+        1030
       ],
-      "summary": "DeadManWalking chose the game's own objective bar (\"we prefer the retail health bar, it's cleaner\", Dec 25). Ours is never drawn for a role whose retail objective carries the game's overlay (generator, base turret, radar sensor): those roles never bind in objective_bars.lua, and the role decides, never the map. It replaces objective-bars-yield-to-game, whose check of whether the game's bar was on screen never worked in the game: it used UserWidget.GetWidgetFromName, plain C++ that UE4SS can't call, so every read failed and both bars showed (GS01, test .003, Dec 25, enemy turret from the Grav Cycle, generator on foot). The vehicle station has no overlay of the game's and keeps ours.",
+      "summary": "As on the host (T3BackEndServer#1030): the Starter builds a pack's convex hull at runtime from its own vertices with retail's ProceduralMeshComponent (AddCollisionConvexMesh), through the byte-pinned shared asset_pack_contract.py and runtime-fixes/asset_pack_shapes.lua; a hull whose points enclose no volume keeps its role retail, with the same test in Python and Lua.",
       "code": [
-        "runtime-fixes/objective_bars.lua"
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
       ],
       "depends_on": [
-        "The retail generator, base turret and radar sensor each carrying the game's overlay (TopOverlayComponent, probe runs 1 and 2, Dec 23), objective-overlay-kept keeping it shown above the pack model, and station-radar-overlay-off keeping the station's radar overlay off."
+        "Retail TRIBES 3 shipping /Script/ProceduralMeshComponent (T3BackEndServer#1030 native check).",
+        "The backend's ConvexTest guarding add_copies in the same shared file."
       ],
       "guards": [
-        "test_objective_bars.GameOverlayRolesTest.test_roles_with_the_games_overlay_never_draw_ours",
-        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours",
-        "test_objective_bars.GameOverlayRolesTest.test_no_read_of_the_games_widget_is_left",
-        "test_objective_bars.GameOverlayRolesTest.test_undo_proof_without_the_role_rule_both_bars_show"
+        "test_asset_packs.ConvexClientTest.test_the_starter_builds_the_hull_from_the_packs_points",
+        "test_asset_packs.ConvexClientTest.test_a_flat_hull_keeps_the_role_retail_and_both_tests_agree"
       ],
-      "in_game": "pending (T3FrontEndClient#780): on DMW_Katabatic_TA, aim at each generator, turret and sensor from the Grav Cycle and on foot, far and close: only the game's own bar; the vehicle station shows ours."
+      "in_game": "Not checked in game: waits for the #1030 native check."
+    },
+    {
+      "id": "asset-pack-convex-built",
+      "issues": [
+        1030
+      ],
+      "summary": "As on the host (T3BackEndServer#1030): the Starter reads the hull back from the component's body after AddCollisionConvexMesh (exactly one convex element); a throw or an empty cook undoes every copy, so the actor stays retail. Shared byte-pinned runtime-fixes/asset_pack_shapes.lua.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The backend's ConvexTest guarding the read-back in the same shared file."
+      ],
+      "guards": [
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "Not checked in game: the #1030 native check reads the same count."
     },
     {
       "id": "team-answer-lines",
@@ -5569,6 +5635,26 @@
         "test_restored_hud.FlagHudTest.test_the_lines_are_capped"
       ],
       "in_game": "pending (T3BackEndServer#1138): a match with bots on GS01, on foot and riding; the client log shows which line explains the neutral look."
+    },
+    {
+      "id": "objective-bars-game-overlay-roles",
+      "issues": [
+        780
+      ],
+      "summary": "DeadManWalking chose the game's own objective bar (\"we prefer the retail health bar, it's cleaner\", Dec 25). Ours is never drawn for a role whose retail objective carries the game's overlay (generator, base turret, radar sensor): those roles never bind in objective_bars.lua, and the role decides, never the map. It replaces objective-bars-yield-to-game, whose check of whether the game's bar was on screen never worked in the game: it used UserWidget.GetWidgetFromName, plain C++ that UE4SS can't call, so every read failed and both bars showed (GS01, test .003, Dec 25, enemy turret from the Grav Cycle, generator on foot). The vehicle station has no overlay of the game's and keeps ours.",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The retail generator, base turret and radar sensor each carrying the game's overlay (TopOverlayComponent, probe runs 1 and 2, Dec 23), objective-overlay-kept keeping it shown above the pack model, and station-radar-overlay-off keeping the station's radar overlay off."
+      ],
+      "guards": [
+        "test_objective_bars.GameOverlayRolesTest.test_roles_with_the_games_overlay_never_draw_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_no_read_of_the_games_widget_is_left",
+        "test_objective_bars.GameOverlayRolesTest.test_undo_proof_without_the_role_rule_both_bars_show"
+      ],
+      "in_game": "pending (T3FrontEndClient#780): on DMW_Katabatic_TA, aim at each generator, turret and sensor from the Grav Cycle and on foot, far and close: only the game's own bar; the vehicle station shows ours."
     }
   ],
   "replaced": [

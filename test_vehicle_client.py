@@ -336,9 +336,10 @@ end
 
 
 def presses(role, ride, count):
-    """The actions for count presses of fire, each released: the Grav Cycle's driver also lets go (backend #926)."""
+    """The actions for count presses of fire, each released: the Grav Cycle's driver and the Shrike's pilot also let
+    go (backend #926, #927)."""
     fire, stop = f'VEHICLE_ACTION|fire|{ride}', f'VEHICLE_ACTION|stop|{ride}'
-    if role != 'grav_cycle':
+    if role not in ('grav_cycle', 'scout_flier'):
         return [fire] * count
     return [fire, stop] * (count - 1) + [fire]
 
@@ -424,8 +425,11 @@ modules.ground=function(ctx)
  local floor,remove,sweep=ground(ctx)
  local function probe(car,from,to)
   assert(car==visible[13].pawn)
-  local p=car:K2_GetActorLocation()
-  assert(from.X==p.X and from.Y==p.Y and from.Z==p.Z)
+  -- vehicle-camera-ta: the probe starts at the seat's pivot on the hull.
+  local p,pv=car:K2_GetActorLocation(),env.boomFor[visible[13].role].pivot
+  local w=math.rad(car:K2_GetActorRotation().Yaw)
+  p={X=p.X+pv.X*math.cos(w)-pv.Y*math.sin(w),Y=p.Y+pv.X*math.sin(w)+pv.Y*math.cos(w),Z=p.Z+pv.Z}
+  assert(math.abs(from.X-p.X)<1e-6 and math.abs(from.Y-p.Y)<1e-6 and math.abs(from.Z-p.Z)<1e-6)
   local x,y,z=to.X-from.X,to.Y-from.Y,to.Z-from.Z
   heading=math.deg(math.atan(y,x))
   lastHull=car
@@ -1444,8 +1448,9 @@ class VehicleClientTests(unittest.TestCase):
                                   ('no_hull', 'release', 'armed', 'sent', 'input_error')])
 
     def test_fire_interval_is_visible_without_queuing_a_second_click(self):
-        # The Grav Cycle's driver holds fire instead (test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger).
-        for role, passenger in (('scout_flier', False), ('assault_tank', False), ('assault_tank', True)):
+        # The Grav Cycle's driver and the Shrike's pilot hold fire instead (test_held_fire_presses_renews_and_releases_the_
+        # grav_cycle_trigger, test_guard_the_shrike_pilot_holds_fire_too).
+        for role, passenger in (('assault_tank', False), ('assault_tank', True)):
             with self.subTest(role=role, passenger=passenger):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
@@ -1465,8 +1470,16 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger(self):
         """FIX(grav-cycle-gun) backend #926: 'fire' on the press and every 0.5 s while held, 'stop' on the release."""
+        self.held_fire('grav_cycle')
+
+    def test_guard_the_shrike_pilot_holds_fire_too(self):
+        """FIX(scout-flier-gun) backend #927: the Shrike's pilot holds fire as the Grav Cycle's driver does
+        (vehicle_mounts.lua holds()), so the host fires its bursts on its own clock."""
+        self.held_fire('scout_flier')
+
+    def held_fire(self, role):
         run = self.start(WEAPON_FIXTURE)
-        run("mount(26,'grav_cycle')")
+        run(f"mount(26,'{role}')")
         run("""
             tick(held);assert(#actions==0)
             tick();assert(#actions==0,'arming sent something')
@@ -1513,11 +1526,13 @@ class VehicleClientTests(unittest.TestCase):
                     """.replace('EXPECTED', str(expected)))
                     actions = [a for a in self.actions() if a.startswith('VEHICLE_ACTION|fire|')]
                     self.assertEqual(len(actions) > 0, expected == 1)
-                    # The Grav Cycle's driver never gets the mark: its gun aims at the screen's centre (vehicle-sight).
-                    self.assertEqual(self.lua.globals().guides > 0, expected == 1 and role != 'grav_cycle')
+                    # The Grav Cycle's driver and the Shrike's pilot never get the mark: their guns aim at the screen's
+                    # centre (vehicle-sight, scout-flier-gun).
+                    self.assertEqual(self.lua.globals().guides > 0, expected == 1 and role == 'assault_tank')
 
-    def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
-        for role in ('assault_tank', 'scout_flier'):
+    def test_fire_arms_on_release_and_rate_limits_a_seat_that_does_not_hold(self):
+        # The Beowulf's driver: one request at a time (the Grav Cycle and the Shrike hold fire, above).
+        for role in ('assault_tank',):
             with self.subTest(role=role):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(26,'{role}')")
@@ -1568,7 +1583,7 @@ class VehicleClientTests(unittest.TestCase):
     def test_fire_needs_fresh_hull_confirmation_and_does_not_follow_replacement(self):
         run = self.start(WEAPON_FIXTURE)
         run("""
-            possess(vehicle(1,'scout_flier'));tick()
+            possess(vehicle(1,'assault_tank'));tick()
             service.health(pc,'2|0|900|900');tick();tick(held)
             assert(#actions==0 and not label.text:find('LMB fire'))
             service.health(pc,'1|0|900|900');tick()
@@ -1745,7 +1760,7 @@ class VehicleClientTests(unittest.TestCase):
              local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
              local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
              local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
-             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch+14)
+             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch)
              for _,k in ipairs({'X','Y','Z'}) do
               assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
               assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
@@ -1758,9 +1773,41 @@ class VehicleClientTests(unittest.TestCase):
         looked = list(self.lua.globals().looked.values())
         self.assertEqual(len(set(looked)), 5, looked)  # five different looks, beside and up and down
 
+    def held_seats(self, mounts=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_mounts.lua')
+        if mounts is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_mounts.lua'] = mounts
+        try:
+            run = self.start(WEAPON_FIXTURE)
+            run("""
+                local _,_,_,_,holds=modules.mounts(env)
+                held={}
+                for _,seat in ipairs({{'grav_cycle',false},{'scout_flier',false},{'scout_flier',true},
+                                      {'assault_tank',false},{'assault_tank',true},{'nothing',false}}) do
+                 if holds(seat[1],seat[2]) then held[#held+1]=seat[1]..(seat[2] and '+' or '') end
+                end
+            """)
+            return list(self.lua.globals().held.values())
+        finally:
+            if saved is None:
+                RUNTIME_SOURCE_OVERRIDE.pop('vehicle_mounts.lua', None)
+            else:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_mounts.lua'] = saved
+
+    def test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire(self):
+        """FIX(scout-flier-gun) T3BackEndServer#927: vehicle_mounts.lua holds() names the drivers' seats whose gun
+        fires on the host's clock while held: the Grav Cycle's and the Shrike's, never a passenger's or the Beowulf's."""
+        self.assertEqual(self.held_seats(), ['grav_cycle', 'scout_flier'])
+
+    def test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark(self):
+        source = (RUNTIME / 'vehicle_mounts.lua').read_text('utf-8')
+        old = '{-75,-.1188,10.0463},sight=true,held=true}'
+        self.assertEqual(source.count(old), 1)
+        self.assertEqual(self.held_seats(source.replace(old, '{-75,-.1188,10.0463},sight=true}')), ['grav_cycle'])
+
     def test_guard_only_a_seat_aiming_elsewhere_gets_the_mark(self):
         """FIX(vehicle-sight) T3BackEndServer#1205: the Grav Cycle's driver sees only the game's crosshair (its shots go
-        there); the Shrike's pilot and the Beowulf's gunner keep the mark on their bore."""
+        there), and the Shrike's pilot too (scout-flier-gun, #927); the Beowulf's gunner keeps the mark on its bore."""
         guided = """
             local factory=modules.hud
             modules.hud=function(e)
@@ -1768,7 +1815,7 @@ class VehicleClientTests(unittest.TestCase):
              return hud,remove,function(row,...) if row then guides=(guides or 0)+1 end;return guide(row,...) end
             end
         """
-        for role, passenger, marked in (('grav_cycle', False, False), ('scout_flier', False, True),
+        for role, passenger, marked in (('grav_cycle', False, False), ('scout_flier', False, False),
                                         ('assault_tank', True, True)):
             with self.subTest(role=role):
                 run = self.start(WEAPON_FIXTURE + guided)
@@ -1818,16 +1865,19 @@ class VehicleClientTests(unittest.TestCase):
                 """)
 
     def test_camera_clears_walls_and_ceilings_and_returns_to_the_same_view(self):
-        for role, dist, height in (('grav_cycle', 590, 240), ('assault_tank', 1400, 620),
-                                   ('scout_flier', 1150, 345)):
+        for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
             for passenger in (True, False):
                 if passenger and role == 'scout_flier':
                     continue
                 with self.subTest(role=role, passenger=passenger):
                     run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
-                    run(f"rear,height={dist},{height};mount(13,'{role}',{str(passenger).lower()})")
+                    # vehicle-camera-ta: TA's arm and eye height, measured from the seat's pivot.
+                    run(f"local b=env.boomFor['{role}'];rear,height,pv=math.floor(-b.position.X*1e6+.5)/1e6,math.floor(b.position.Z*1e6+.5)/1e6,b.pivot;"
+                        f"mount(13,'{role}',{str(passenger).lower()})")
                     run("""
-                        local lens=camera.RootComponent
+                        local lens={loc=setmetatable({},{__index=function(_,k)
+                         local l=camera.RootComponent.loc;local v=l[k]-(pv[k] or 0)
+                         return math.floor(v*1e6+.5)/1e6 end})}
                         assert(lens.loc.X==-rear and lens.loc.Z==height)
                         local car=visible[13].pawn
                         -- Yaw 90 aims down world Y. View clearance uses the
@@ -1850,6 +1900,55 @@ class VehicleClientTests(unittest.TestCase):
                         service.stop();assert(camera.dead)
                     """)
 
+    # FIX(vehicle-camera-ta) T3FrontEndClient#873: TA's camera per seat, read from TribesGame.u: the pivot on the hull
+    # (ViewSocket plus CameraBaseOffset, TA units, hull frame), EyeHeight and CameraOffset; at 1.92 cm a unit.
+    TA_SEATS = {'grav_cycle': (-9.7601, .6235, 46.6719, 110, 250), 'scout_flier': (-155.6188, 0, 51.0463, 110, 300),
+                'assault_tank': (-148.6044, .6621, 170.4399, 110, 500)}
+
+    def seat_view(self, role, runtime=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_runtime.lua')
+        if runtime is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = runtime
+        try:
+            px, py, pz, eye, dist = self.TA_SEATS[role]
+            run = self.start(WEAPON_FIXTURE)
+            run(f"""
+                mount(13,'{role}',false)
+                local l,r=camera.RootComponent.loc,camera.RootComponent.rot
+                local want={{X=({px}-{dist})*1.92,Y={py}*1.92,Z=({pz}+{eye})*1.92}}
+                for _,k in ipairs({{'X','Y','Z'}}) do
+                 assert(math.abs(l[k]-want[k])<1e-6,'{role} '..k..' '..l[k]..' '..want[k])
+                end
+                assert(r.Pitch==0,'{role} tilted '..r.Pitch)
+                service.stop()
+            """)
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_runtime.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = saved
+
+    def test_guard_each_seats_view_starts_where_tas_camera_is(self):
+        """FIX(vehicle-camera-ta) T3FrontEndClient#873: a ride's camera starts at TA's place on the hull, level."""
+        for role in self.TA_SEATS:
+            with self.subTest(role=role):
+                self.seat_view(role)
+
+    def test_undo_proof_the_seat_view_guard_fails_without_its_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_runtime.lua').read_text('utf8')
+        undo = (
+            ('grav_cycle', "boom(-9.7601,.6235,46.6719,110,-250,false)", "boom(0,0,0,110,-250,false)"),
+            ('assault_tank', "boom(-148.6044,.6621,170.4399,110,-500,false)",
+             "boom(-148.6044,.6621,170.4399,110,-260,false)"),
+            ('scout_flier', "position={X=arm*unit,Y=0,Z=eye*unit},pitch=0}",
+             "position={X=arm*unit,Y=0,Z=eye*unit},pitch=-12}"),
+        )
+        for role, old, new in undo:
+            with self.subTest(undo=new):
+                self.assertEqual(source.count(old), 1, old)
+                with self.assertRaises(LuaError):
+                    self.seat_view(role, source.replace(old, new))
+
     def test_missing_camera_probe_and_reentrant_view_change_leave_controls_available(self):
         for fault in ('missing', 'reentrant'):
             with self.subTest(fault=fault):
@@ -1869,7 +1968,7 @@ class VehicleClientTests(unittest.TestCase):
                     else
                      assert(camera and not camera.dead and pc.target==camera)
                      fault=nil;tick()
-                     assert(camera.RootComponent.loc.X>=-400)
+                     assert(camera.RootComponent.loc.X-env.boomFor.scout_flier.pivot.X>=-400)
                     end
                     service.stop()
                 """)
