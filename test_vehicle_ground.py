@@ -813,3 +813,93 @@ class VehicleContactSweepTests(unittest.TestCase):
                     local hit,index,c=sweep(car,car,boxes,vec(100,0,0))
                     assert(hit==true and index==1 and c==nil)
                 """)
+
+
+class VehicleObjectBlocksHullTests(unittest.TestCase):
+    """FIX(vehicle-object-blocks-hull) T3BackEndServer#1180 [MUST STAY ACTIVE]: with the shared armor answer from
+    vehicle_hold.lua, a character that isn't a player's or bot's stops every driving sweep like a wall and is never in
+    the crowd; players and bots still never stop it and are still listed."""
+    HOLD = (Path(__file__).resolve().parent / 'runtime-fixes/vehicle_hold.lua').read_text('utf-8')
+    CHARACTERS = """
+    ctx.crowdBody=load(holdSource)()({valid=ctx.valid}).armored
+    floor,close,sweep,access,cast,probe,crowd=factory(ctx)
+    function character(name)
+     local b=object{CharacterMovement=object()}
+     local c=object{owner=b,channel=2}
+     b.CapsuleComponent,b.RootComponent=c,c
+     if name=='unreadable' then function b:GetClass() error('no class') end
+     else function b:GetClass() return {GetFullName=function() return name end} end end
+     return b,c
+    end
+    function player(armor) return character('BlueprintGeneratedClass /Game/X.BP_TopazCharacter_'..armor..'_C') end
+    ARMORS={'Light','Medium','Heavy'}
+    OBJECTS={'BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C',
+     'BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_ObservationTurret.BP_Topaz_ObservationTurret_C',
+     'BlueprintGeneratedClass /Game/AI/BotPawns/BP_Turret_Deployable.BP_Turret_Deployable_C',
+     'BlueprintGeneratedClass /Game/X.BP_TopazCharacter_C','unreadable'}
+    function moves()
+     local turn=vec(0,0,0);turn.yaw=4
+     local tilt=vec(0,0,.5);tilt.tilt={from=rot(),to=rot(0,10,0)}
+     return {straight=vec(300,0,0),turn=turn,tilt=tilt}
+    end
+    """
+
+    def run_lua(self, body, ground=GROUND):
+        lua = LuaRuntime()
+        lua.globals().factory = lua.execute(ground)
+        lua.globals().holdSource = self.HOLD
+        lua.execute(FIXTURE)
+        lua.execute(self.CHARACTERS + body)
+
+    def test_guard_an_object_stops_every_driving_sweep_and_a_player_never_does(self):
+        self.run_lua("""
+            for _,name in ipairs(OBJECTS) do
+             local _,c=character(name)
+             responses=function() return {c} end
+             for how,move in pairs(moves()) do
+              assert(sweep(car,car,boxes,move)==true,'an object let a '..how..' through: '..name)
+             end
+            end
+            for _,armor in ipairs(ARMORS) do
+             local _,c=player(armor)
+             responses=function() return {c} end
+             for how,move in pairs(moves()) do
+              assert(sweep(car,car,boxes,move)==false,'a '..armor..' body stopped a '..how)
+             end
+             assert(sweep(car,car,boxes,vec(0,0,.5),true)==true,'clearance must still see players')
+            end
+        """)
+
+    def test_guard_the_crowd_lists_players_and_bots_only(self):
+        self.run_lua("""
+            local found,order={},{}
+            local rows={}
+            for i,armor in ipairs(ARMORS) do
+             local b,c=player(armor)
+             local _,o=character(OBJECTS[i])
+             rows[#rows+1]=c;rows[#rows+1]=o
+             order[#order+1]=b
+            end
+            for i=4,#OBJECTS do local _,o=character(OBJECTS[i]);rows[#rows+1]=o end
+            responses=function() return rows end
+            local got=crowd(car,boxes)
+            assert(#got==#order,'listed '..#got)
+            for i,b in ipairs(order) do assert(got[i]==b) end
+        """)
+
+    def test_guard_fails_without_the_armor_answer(self):
+        # Proof: walker() counting every character again lets an object through and lists it.
+        from lupa.lua54 import LuaError
+        old = ' and (not crowdBody or select(2,pcall(crowdBody,owner))==true)'
+        self.assertEqual(GROUND.count(old), 1)
+        broken = GROUND.replace(old, '')
+        for guard in ('test_guard_an_object_stops_every_driving_sweep_and_a_player_never_does',
+                      'test_guard_the_crowd_lists_players_and_bots_only'):
+            original = self.run_lua
+            self.run_lua = lambda body, **kw: original(body, ground=broken)
+            try:
+                with self.subTest(guard=guard):
+                    with self.assertRaises(LuaError):
+                        getattr(self, guard)()
+            finally:
+                self.run_lua = original

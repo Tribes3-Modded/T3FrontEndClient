@@ -46,7 +46,12 @@ return function(env)
  -- BackSpace are no vehicle keys any more.
  -- Depends on: vehicle_controls.lua's key() (the same name the drive leaves with); env.vehicle_key from lua/client.lua.
  local named=type(env.controlsFactory)=='table' and env.controlsFactory.key
- local use={KeyName=FName(named and named(env.vehicle_key) or 'G')}
+ local useName=named and named(env.vehicle_key) or 'G'
+ local use={KeyName=FName(useName)}
+ -- FIX(vehicle-key) T3FrontEndClient#859: the screen names that key next to a vehicle and in the seat, so a player
+ -- finds it: 'Press G to get in' and 'Press G to get out', with the key the player set.
+ -- Depends on: useName above, the same name the board and leave presses read.
+ local getIn,getOut=('Press %s to get in'):format(useName),('Press %s to get out'):format(useName)
  local armed,boardArmed,exitArmed,waiting,hint,due=false,nil,false,0,nil,0
  local taps=false
  pcall(function() taps=pc.WasInputKeyJustPressed~=nil end)
@@ -246,7 +251,7 @@ return function(env)
   local prompt=station and 'Vehicle station\nF5  Grav Cycle     F6  Beowulf     F7  Shrike'
   -- FIX(vehicle-picker-fallback) #258
   -- Depends on: retaining the text prompt and the passenger action when both are in range.
-  local boardHint=car and titles[car.role]
+  local boardHint=car and (getIn..': '..titles[car.role])
   if not station then return boardHint end
   if boardHint then prompt=prompt..'     '..boardHint end
   return prompt,{message=boardHint or 'Vehicle station'}
@@ -860,6 +865,7 @@ return function(env)
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
     local energy=not passenger and view.boost and view.boost()
     if energy then status=status..('    •    Boost %.0f%%'):format(energy*100) end
+    status=status..'    •    '..getOut
     local warning=not weapons and not gunsOff() and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts
                   or refusal or localWarning
     -- FIX(vehicle-fire-feedback) backend #926

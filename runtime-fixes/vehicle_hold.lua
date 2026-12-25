@@ -66,6 +66,23 @@ return function(env)
   if least and unknown then unknown() end
   return least
  end
+ -- FIX(vehicle-object-blocks-hull) #1180 [MUST STAY ACTIVE]: a body is a player's or bot's only when it wears one of
+ -- the classes' armor. Any other character (an object built as one, such as a base turret) is an obstacle, as anything
+ -- that isn't a pawn is to a TA vehicle: it stops the hull like a wall and is never put aside, pushed, run over or
+ -- crushed. A class that can't be read counts as an obstacle. No setting changes the answer, so the host and the
+ -- Starter always agree on it.
+ -- Depends on: CLASSES naming every armor a player or bot wears; vehicle_runtime.lua handing this to every ground as
+ -- crowdBody; vehicle_crowd.lua asking it before it touches a body.
+ local function armored(body)
+  local ok,yes=pcall(function()
+   local armor=body:GetClass():GetFullName():match('%.BP_TopazCharacter_(%a+)_C$')
+   for _,c in ipairs(CLASSES) do
+    if c.armor==armor then return true end
+   end
+   return false
+  end)
+  return ok and yes==true
+ end
  -- A body standing on the hull moves with it (Unreal reports its speed without the base's): it is not run over.
  -- ACharacter::BasedMovement is a reflected property; GetMovementBase() is C++ only.
  local function riding(car,body)
@@ -230,5 +247,5 @@ return function(env)
   return not (crushDamage*part/health[key]*most>=now*margin)
  end
  return {health=health,share=share,unit=unit,loadout=loadout,class=class,riding=riding,sides=sides,within=within,
-         eligible=eligible,holds=holds,guess_margin=GUESS_MARGIN}
+         eligible=eligible,holds=holds,guess_margin=GUESS_MARGIN,armored=armored}
 end
