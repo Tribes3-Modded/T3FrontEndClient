@@ -6484,8 +6484,12 @@ return function(env)
  local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
  local flagClass='BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
  local world=env.world
- local active,reported=true,false
+ local active,logged=true,0
  local pending={}
+ -- The release offset is the carrier's speed times the network delay, in any
+ -- throw direction. Limits follow both; fixed bounds only stop teleports.
+ local MARGIN_CM,SANITY_CM,BASE_AGE,MAX_AGE,MAX_LOGS=400,4000,0.20,1.0,200
+ local EASE_MIN,EASE_MAX,EASE_RATE=0.12,0.6,2500
  local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
  local function bounded_vector(v)
   return type(v.X)=='number' and math.abs(v.X)<1e8
@@ -6504,6 +6508,8 @@ return function(env)
  -- Keep native flight and pickup collision at the server position. Only the
  -- thrower's non-colliding flag art bridges the one-off position correction.
  -- FIX(flag-release-handoff) #533, #536, #563: ease only the thrower's non-colliding flag art.
+ -- Allowed distance = carrier speed x (age + round trip) + 4 m, at most 40 m;
+ -- allowed age = 0.2 s + round trip, at most 1 s; ease time grows with distance.
  -- Depends on: per-world replication hooks, the local controller and the host's first detached position.
  local blends={}
  local function vector(v)return {X=v.X,Y=v.Y,Z=v.Z}end
@@ -6514,6 +6520,47 @@ return function(env)
   -- A native pose change supersedes the offset we own.
   local v,last=mesh.RelativeLocation,row.last
   return math.abs(v.X-last.X)<.001 and math.abs(v.Y-last.Y)<.001 and math.abs(v.Z-last.Z)<.001
+ end
+ local function note(line)
+  if logged>=MAX_LOGS then return end
+  logged=logged+1
+  report(line)
+ end
+ local function fields(release,distance,age,allowed)
+  return string.format('distanceCm=%.1f|ageMs=%.0f|pingMs=%s|speed=%.0f|allowedCm=%.0f',
+   distance,age*1000,release.ping and string.format('%.0f',release.ping*1000) or 'none',release.speed,allowed)
+ end
+ local function skipped(reason,release,distance,age,allowed,seeded)
+  note('FLAG_RELEASE_HANDOFF_SKIPPED|reason='..reason..'|'..fields(release,distance or 0,age or 0,allowed or 0)
+   ..'|seeded='..(seeded and 1 or 0))
+ end
+ -- Round trip in seconds from the local player's replicated ping, or nil.
+ local function round_trip()
+  local ok,ping=pcall(function()
+   local ps=env.controller.PlayerState
+   local exact=ps.ExactPing
+   if type(exact)=='number' and exact>0 and exact<2000 then return exact/1000 end
+   local compressed=ps.CompressedPing
+   if type(compressed)=='number' and compressed>0 then return compressed*4/1000 end
+  end)
+  return ok and ping or nil
+ end
+ -- The carrier's speed at release (cm/s); 0 when unreadable.
+ local function carrier_speed(carrier)
+  local ok,v=pcall(function()return carrier:GetVelocity()end)
+  if not ok or type(v)~='table' and type(v)~='userdata' then return 0 end
+  local okv,speed=pcall(function()
+   if not bounded_vector(v) then return 0 end
+   return math.sqrt(v.X^2+v.Y^2+v.Z^2)
+  end)
+  return okv and speed or 0
+ end
+ local function limits(release,age)
+  local allowed=release.speed*(age+(release.ping or 0))+MARGIN_CM
+  return math.min(allowed,SANITY_CM),math.min(BASE_AGE+(release.ping or 0),MAX_AGE)
+ end
+ local function ease_time(distance)
+  return math.max(EASE_MIN,math.min(EASE_MAX,distance/EASE_RATE))
  end
  local function finish(id)
   local blend=blends[id]
@@ -6536,10 +6583,10 @@ return function(env)
   return StaticFindObject('/Script/Engine.MeshComponent')
  end
  local visualOK,meshClass=pcall(prepare_visuals)
- local function smooth(id,release,delta)
+ local function smooth(id,release,delta,duration)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
-  if type(components)~='table' or #components>12 then return end
+  if type(components)~='table' or #components>12 then return false end
   local blend={}
   blends[id]=blend
   for _,component in ipairs(components) do
@@ -6555,14 +6602,14 @@ return function(env)
     end
    end
   end
-  if #blend==0 then blends[id]=nil;return end
+  if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
   local function frame()
    if blends[id]~=blend then return end
    local ok,keep=pcall(function()
     if not active or not valid(flag) or flag:HasAuthority() or not same(flag:GetWorld(),world)
       or not same(flag.RootComponent,root) or valid(root:GetAttachParent()) or valid(flag:GetOwner()) then return end
-    local t=(statics:GetTimeSeconds(world)-started)/.12
+    local t=(statics:GetTimeSeconds(world)-started)/duration
     if t<0 or t>=1 then return end
     -- Ease the correction in the moving root's local space. Never chase
     -- later packets or interpolate the flag back to a stale world point.
@@ -6580,6 +6627,7 @@ return function(env)
    if not ok or not keep then finish(id) end
   end
   ExecuteInGameThreadAfterFrames(1,frame)
+  return true
  end
  local function before_attach(context)
   local flag=context:get()
@@ -6594,10 +6642,12 @@ return function(env)
   -- The replicated holder and the carrier mesh's owner can be different
   -- objects on the detach frame. Resolve the thrower while still attached.
   local pc=env.controller
+  local carrier=root:GetAttachParent():GetOwner()
   local localThrow=valid(pc) and (same(holder,pc.Pawn) or same(holder,pc.PlayerState)
-   or same(root:GetAttachParent():GetOwner(),pc.Pawn))
+   or same(carrier,pc.Pawn))
   pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),
-   localThrow=localThrow,at=statics:GetTimeSeconds(world)}
+   localThrow=localThrow,at=statics:GetTimeSeconds(world),
+   speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
  end
  local function on_movement(context)
   local flag=context:get()
@@ -6606,13 +6656,15 @@ return function(env)
   local release=pending[id]
   if not release then return end
   local age=statics:GetTimeSeconds(world)-release.at
-  if age<0 or age>0.20 or flag:HasAuthority() or not same(flag:GetWorld(),world)
-     or not same(flag,release.flag) or not same(flag.RootComponent,release.root)
-     or valid(release.root:GetAttachParent()) then pending[id]=nil;return end
+  local _,maxAge=limits(release,0)
+  if age<0 or flag:HasAuthority() or not same(flag:GetWorld(),world)
+     or not same(flag,release.flag) or not same(flag.RootComponent,release.root) then pending[id]=nil;return end
+  if age>maxAge then pending[id]=nil;skipped('too_old',release,nil,age);return end
+  if valid(release.root:GetAttachParent()) then pending[id]=nil;skipped('reattached',release,nil,age);return end
   local owner=flag:GetOwner()
   if valid(owner) then
    -- Owner and attachment notifications can land in separate packets.
-   if owner:GetAddress()~=release.holder then pending[id]=nil end
+   if owner:GetAddress()~=release.holder then pending[id]=nil;skipped('picked_up',release,nil,age) end
    return
   end
   pending[id]=nil
@@ -6622,16 +6674,28 @@ return function(env)
   if not bounded_vector(to) then return end
   local from=flag:K2_GetActorLocation()
   if not bounded_vector(from) then return end
-  local distance=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2
-  if distance<1 or distance>300^2 then return end
+  local distance=math.sqrt((to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2)
+  local allowed=limits(release,age)
+  -- Beyond the sanity bound the flag went home or the carrier respawned.
+  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
+  if distance>allowed then skipped('too_far',release,distance,age,allowed);return end
+  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
   local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
-  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then return end
-  if release.localThrow and visualOK and valid(meshClass) then
-   if not pcall(smooth,id,release,delta) then finish(id) end
+  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
+   skipped('seed_refused',release,distance,age,allowed);return
   end
-  if not reported then
-   reported=true
-   report('FLAG_RELEASE_POSITION_SEEDED|distanceCm='..string.format('%.1f',math.sqrt(distance)))
+  if not release.localThrow then skipped('not_local',release,distance,age,allowed,true);return end
+  local duration=ease_time(distance)
+  local ok,started=false,false
+  if visualOK and valid(meshClass) then
+   ok,started=pcall(smooth,id,release,delta,duration)
+   if not ok then finish(id) end
+  end
+  if ok and started then
+   note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
+    ..string.format('|easeMs=%.0f|mode=blend',duration*1000))
+  else
+   skipped('no_visual',release,distance,age,allowed,true)
   end
  end
  local function guarded(fn)
