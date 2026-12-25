@@ -3785,6 +3785,33 @@
       ]
     },
     {
+      "id": "vehicle-crease-slide",
+      "issues": [
+        855
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: vehicles slide along steep creases the way they do on steep slopes. The faces a hull meets together count as one surface, each weighted by the speed it took (vehicle_motion.lua's rise()). A surface no steeper than the hull's own climb allows (steepest(), from the hover's climb) drives like a slope of that angle: gullies drive like slopes. On faces too steep to climb the drive adds no lift: the slide turns up them only the speed the hull had, its weight counted, and the speed after is never more than before (lift()). The Starter passes its hover's own limit and weight to contact(); vehicle_motion.lua and vehicle_hover.lua are the host's own files.",
+      "code": [
+        "runtime-fixes/vehicle_motion.lua",
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "vehicle_motion.lua's rise(), lift(), along() and steepest(), the same file in the host (shared-contracts.json).",
+        "vehicle_hover.lua's climb (the hull's climb law) and fall."
+      ],
+      "guards": [
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_a_crease_within_the_limit_passes_the_drive",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_a_crease_beyond_the_limit_drops_the_drive",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_a_grazed_sliver_cannot_make_a_steep_crease_ground",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_deflection_only_is_never_faster",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_guard_the_limit_is_the_hulls_own_climb",
+        "test_vehicle_crease_slide.VehicleCreaseSlideTests.test_the_guards_fail_without_each_rule",
+        "test_vehicle_motion.VehicleUphillTests.test_speed_carried_into_a_face_still_counts"
+      ],
+      "in_game": "pending: a Grav Cycle drives up a gully as up a slope of its angle and only slides along a steeper one, with no corrections on honest drives."
+    },
+    {
       "id": "vehicle-attitude",
       "issues": [
         1037

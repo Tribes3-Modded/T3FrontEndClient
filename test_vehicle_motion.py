@@ -262,7 +262,9 @@ class VehicleUphillTests(unittest.TestCase):
             function groundHeight(x) return math.max(0,(x-foot)*t) end
             planes={{{{n=mul(vec(-t,0,1),1/math.sqrt(1+t*t)),d=(45-foot*t)/math.sqrt(1+t*t)}}}}
             for i=1,1500 do if me.at.X>=foot-5 then break end;run(1/50,50,{keys}) end
+            entry,fall=math.sqrt(me.v.X^2+me.v.Y^2+me.v.Z^2),hover('{role}',nil,1.92).fall
             most=0;for i=1,{seconds}*50 do run(1/50,50,{keys});most=math.max(most,me.at.Z-{height}) end''')
+        self.entry, self.fall = vm.eval('entry'), vm.eval('fall')
         return vm.eval(f'(me.at.Z-{height})/100'), vm.eval('most/100'), vm.eval('me.v.Z/100')
 
     def test_the_grav_cycle_climbs_until_its_level_push_no_longer_beats_its_weight(self):
@@ -281,7 +283,11 @@ class VehicleUphillTests(unittest.TestCase):
 
     def test_speed_carried_into_a_face_still_counts(self):
         end, most, _ = self.climb('grav_cycle', 73, start=9000)
-        self.assertGreater(most, 20)
+        # FIX(vehicle-crease-slide) #855: up a face too steep to climb only the speed it carries turns upward, never the
+        # drive, so it goes about 13 m up and comes back down: no higher than its speed where the face begins takes it
+        # (v^2/2g, about 18 m; with the drive turned up the face as well it went 51 m, and stayed).
+        self.assertGreater(most, 10)
+        self.assertLess(most, self.entry ** 2 / (2 * self.fall) / 100)
         self.assertLess(end, most)  # and then it comes back down
         end, most, _ = self.climb('assault_tank', 60, start=9000)
         self.assertGreater(most, 5)
