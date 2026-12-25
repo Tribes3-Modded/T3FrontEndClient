@@ -5299,6 +5299,31 @@
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
     },
     {
+      "id": "scout-flier-gun",
+      "issues": [
+        927
+      ],
+      "summary": "The Shrike's pilot holds fire as the Grav Cycle's driver does ('fire' while held, 'stop' on the release), the seats named by the shared vehicle_mounts.lua holds(), so the host fires TA's Shrike gun on its own clock; the pilot sees only the game's crosshair, as the shots go to the screen's centre (the profile's sight); the simple drive sends the Shrike's nose as the control pitch too, as the camera tilts with it, so the host aims from it. A hover still sends its look's pitch. Before, the Shrike sent one request at a time and the host fired the provisional ray.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer scout-flier-gun: the host's vehicle_weapon.lua firing every role with <role>_gun_* rules on its clock, and vehicle_host.lua reading the control pitch as the nose only for a hull without a hover.",
+        "grav-cycle-gun: the held-fire path (RENEW, GAP, 'stop') this seat now takes.",
+        "vehicle-sight: sighted() leaving the mark off for a seat that aims at the screen's centre; vehicle_view.lua flight() tilting the Shrike's camera by the nose."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_shrike_pilot_holds_fire_too",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark",
+        "test_vehicle_flight.SimpleNoseTests.test_guard_the_simple_drive_sends_the_shrikes_nose",
+        "test_vehicle_flight.SimpleNoseTests.test_undo_proof_the_nose_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#927): on a test server, holding fire in a Shrike fires TA's bursts with either drive, a tap fires three, and the shots land on the crosshair with the nose up and down."
+    },
+    {
       "id": "vehicle-nose-aim",
       "summary": "With the lobby setting vehicle_grav_cycle_nose_follows_aim on (our default; TA's is off), the Grav Cycle's nose leans toward where the driver looks up and down, on the ground and in the air, within the setting's limit (25 degrees) at its rate (90 a second), W and S on top. In the air the two together lean no further than either may alone, and the total never beyond what the hull may lean at all. Only the drawn attitude changes: the drive, the hover and the movement checks read the pawn. One law in the shared vehicle_hover.lua; no setting is off, so an older host or lobby draws as before.",
       "issues": [

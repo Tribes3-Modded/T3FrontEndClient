@@ -336,9 +336,10 @@ end
 
 
 def presses(role, ride, count):
-    """The actions for count presses of fire, each released: the Grav Cycle's driver also lets go (backend #926)."""
+    """The actions for count presses of fire, each released: the Grav Cycle's driver and the Shrike's pilot also let
+    go (backend #926, #927)."""
     fire, stop = f'VEHICLE_ACTION|fire|{ride}', f'VEHICLE_ACTION|stop|{ride}'
-    if role != 'grav_cycle':
+    if role not in ('grav_cycle', 'scout_flier'):
         return [fire] * count
     return [fire, stop] * (count - 1) + [fire]
 
@@ -1352,8 +1353,9 @@ class VehicleClientTests(unittest.TestCase):
                                   ('no_hull', 'release', 'armed', 'sent', 'input_error')])
 
     def test_fire_interval_is_visible_without_queuing_a_second_click(self):
-        # The Grav Cycle's driver holds fire instead (test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger).
-        for role, passenger in (('scout_flier', False), ('assault_tank', False), ('assault_tank', True)):
+        # The Grav Cycle's driver and the Shrike's pilot hold fire instead (test_held_fire_presses_renews_and_releases_the_
+        # grav_cycle_trigger, test_guard_the_shrike_pilot_holds_fire_too).
+        for role, passenger in (('assault_tank', False), ('assault_tank', True)):
             with self.subTest(role=role, passenger=passenger):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
@@ -1373,8 +1375,16 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger(self):
         """FIX(grav-cycle-gun) backend #926: 'fire' on the press and every 0.5 s while held, 'stop' on the release."""
+        self.held_fire('grav_cycle')
+
+    def test_guard_the_shrike_pilot_holds_fire_too(self):
+        """FIX(scout-flier-gun) backend #927: the Shrike's pilot holds fire as the Grav Cycle's driver does
+        (vehicle_mounts.lua holds()), so the host fires its bursts on its own clock."""
+        self.held_fire('scout_flier')
+
+    def held_fire(self, role):
         run = self.start(WEAPON_FIXTURE)
-        run("mount(26,'grav_cycle')")
+        run(f"mount(26,'{role}')")
         run("""
             tick(held);assert(#actions==0)
             tick();assert(#actions==0,'arming sent something')
@@ -1421,11 +1431,13 @@ class VehicleClientTests(unittest.TestCase):
                     """.replace('EXPECTED', str(expected)))
                     actions = [a for a in self.actions() if a.startswith('VEHICLE_ACTION|fire|')]
                     self.assertEqual(len(actions) > 0, expected == 1)
-                    # The Grav Cycle's driver never gets the mark: its gun aims at the screen's centre (vehicle-sight).
-                    self.assertEqual(self.lua.globals().guides > 0, expected == 1 and role != 'grav_cycle')
+                    # The Grav Cycle's driver and the Shrike's pilot never get the mark: their guns aim at the screen's
+                    # centre (vehicle-sight, scout-flier-gun).
+                    self.assertEqual(self.lua.globals().guides > 0, expected == 1 and role == 'assault_tank')
 
-    def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
-        for role in ('assault_tank', 'scout_flier'):
+    def test_fire_arms_on_release_and_rate_limits_a_seat_that_does_not_hold(self):
+        # The Beowulf's driver: one request at a time (the Grav Cycle and the Shrike hold fire, above).
+        for role in ('assault_tank',):
             with self.subTest(role=role):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(26,'{role}')")
@@ -1476,7 +1488,7 @@ class VehicleClientTests(unittest.TestCase):
     def test_fire_needs_fresh_hull_confirmation_and_does_not_follow_replacement(self):
         run = self.start(WEAPON_FIXTURE)
         run("""
-            possess(vehicle(1,'scout_flier'));tick()
+            possess(vehicle(1,'assault_tank'));tick()
             service.health(pc,'2|0|900|900');tick();tick(held)
             assert(#actions==0 and not label.text:find('LMB fire'))
             service.health(pc,'1|0|900|900');tick()
@@ -1666,9 +1678,41 @@ class VehicleClientTests(unittest.TestCase):
         looked = list(self.lua.globals().looked.values())
         self.assertEqual(len(set(looked)), 5, looked)  # five different looks, beside and up and down
 
+    def held_seats(self, mounts=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_mounts.lua')
+        if mounts is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_mounts.lua'] = mounts
+        try:
+            run = self.start(WEAPON_FIXTURE)
+            run("""
+                local _,_,_,_,holds=modules.mounts(env)
+                held={}
+                for _,seat in ipairs({{'grav_cycle',false},{'scout_flier',false},{'scout_flier',true},
+                                      {'assault_tank',false},{'assault_tank',true},{'nothing',false}}) do
+                 if holds(seat[1],seat[2]) then held[#held+1]=seat[1]..(seat[2] and '+' or '') end
+                end
+            """)
+            return list(self.lua.globals().held.values())
+        finally:
+            if saved is None:
+                RUNTIME_SOURCE_OVERRIDE.pop('vehicle_mounts.lua', None)
+            else:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_mounts.lua'] = saved
+
+    def test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire(self):
+        """FIX(scout-flier-gun) T3BackEndServer#927: vehicle_mounts.lua holds() names the drivers' seats whose gun
+        fires on the host's clock while held: the Grav Cycle's and the Shrike's, never a passenger's or the Beowulf's."""
+        self.assertEqual(self.held_seats(), ['grav_cycle', 'scout_flier'])
+
+    def test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark(self):
+        source = (RUNTIME / 'vehicle_mounts.lua').read_text('utf-8')
+        old = '{-75,-.1188,10.0463},sight=true,held=true}'
+        self.assertEqual(source.count(old), 1)
+        self.assertEqual(self.held_seats(source.replace(old, '{-75,-.1188,10.0463},sight=true}')), ['grav_cycle'])
+
     def test_guard_only_a_seat_aiming_elsewhere_gets_the_mark(self):
         """FIX(vehicle-sight) T3BackEndServer#1205: the Grav Cycle's driver sees only the game's crosshair (its shots go
-        there); the Shrike's pilot and the Beowulf's gunner keep the mark on their bore."""
+        there), and the Shrike's pilot too (scout-flier-gun, #927); the Beowulf's gunner keeps the mark on its bore."""
         guided = """
             local factory=modules.hud
             modules.hud=function(e)
@@ -1676,7 +1720,7 @@ class VehicleClientTests(unittest.TestCase):
              return hud,remove,function(row,...) if row then guides=(guides or 0)+1 end;return guide(row,...) end
             end
         """
-        for role, passenger, marked in (('grav_cycle', False, False), ('scout_flier', False, True),
+        for role, passenger, marked in (('grav_cycle', False, False), ('scout_flier', False, False),
                                         ('assault_tank', True, True)):
             with self.subTest(role=role):
                 run = self.start(WEAPON_FIXTURE + guided)

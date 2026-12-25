@@ -27,7 +27,7 @@ return function(env)
  local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
- local loaded,ray,_,_,sighted=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
+ local loaded,ray,_,_,sighted,holds=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
  local weapons=loaded and type(ray)=='function'
  if not weapons then
   ray=nil
@@ -281,6 +281,8 @@ return function(env)
  -- while it is held, 'stop' on the release or whenever the seat can no longer fire. The host fires on its own clock in
  -- between. A new press goes no sooner than GAP after the last 'fire'. Other seats keep one request every 1.4 s. An older
  -- host takes each 'fire' as one shot and turns 'stop' down.
+ -- FIX(scout-flier-gun) backend #927: every seat vehicle_mounts.lua holds() names holds fire this way: the Grav Cycle's
+ -- driver and the Shrike's pilot.
  -- Depends on: the host holding the trigger longer than RENEW (backend vehicle_weapon.lua HOLD, 1 s) and its relay
  -- accepting a 'fire' every 0.1 s and a 'stop' at once after one; vehicle_actions.py passing 'stop' on.
  local RENEW,GAP,holding,pulling,pulled=.5,.15,false,nil,-math.huge
@@ -658,7 +660,7 @@ return function(env)
    return false
   end
   local reason
-  holding=row.role=='grav_cycle' and not passenger
+  holding=holds and holds(row.role,passenger) or false
   if not enabled then reason='controls'
   elseif exiting then reason='leaving'
   elseif passenger and row.role~='assault_tank' then reason='no_weapon'

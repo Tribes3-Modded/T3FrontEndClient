@@ -8,9 +8,11 @@
 local digest='4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9'
 local mounts={
  -- Root / PilotGun01, PilotGun02. Alternate once per accepted shot. sight: the barrels aim at the camera's point
- -- (TrVehicle.GetWeaponAim), so the screen's centre is the reticle (sight() below).
- grav_cycle={{-14.6235,78.9666,56.4219},{13.3765,78.9666,56.4219},sight=true},
- scout_flier={{75.5,-.1188,10.0463},{-75,-.1188,10.0463}},
+ -- (TrVehicle.GetWeaponAim), so the screen's centre is the reticle (sight() below). held: the trigger is held, the
+ -- host firing on its own clock while it is (holds() below). The Shrike's are TA's too (scout-flier-gun, #927):
+ -- TrVehicle_Shrike overrides neither GetWeaponAim nor the held fire.
+ grav_cycle={{-14.6235,78.9666,56.4219},{13.3765,78.9666,56.4219},sight=true,held=true},
+ scout_flier={{75.5,-.1188,10.0463},{-75,-.1188,10.0463},sight=true,held=true},
  -- turretAim / PilotGun and turretTopRotate / GunnerGun are separate weapons.
  -- Barrel forward is local -X on these two, +X on the Root pairs.
  assault_tank={{-.749,96.10216,185.05939},pitch=-2.7},
@@ -120,5 +122,12 @@ return function(env)
   local ahead=shapes.rotate(q,shapes.rotate(shapes.rotator_quat({boom.pitch+pitch,look,0}),{1,0,0}))
   if point(eye) then return eye,{X=ahead[1],Y=ahead[2],Z=ahead[3]} end
  end
- return ray,step,sight,sighted
+ -- FIX(scout-flier-gun) #927: the seats whose fire is held (the profile's held), so the Starter sends 'fire' while it
+ -- is and 'stop' on the release, and every other seat one request at a time.
+ -- Depends on: the host's vehicle_weapon.lua firing each of these seats on its clock (its <role>_gun_ rules).
+ local function holds(role,passenger)
+  local profile=mounts[role]
+  return not passenger and type(profile)=='table' and profile.held==true
+ end
+ return ray,step,sight,sighted,holds
 end
