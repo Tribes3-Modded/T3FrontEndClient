@@ -5270,6 +5270,27 @@
         "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark"
       ],
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
+    },
+    {
+      "id": "vehicle-nose-aim",
+      "summary": "With the lobby setting vehicle_grav_cycle_nose_follows_aim on (our default; TA's is off), the Grav Cycle's nose leans toward where the driver looks up and down, on the ground and in the air, within the setting's limit (25 degrees) at its rate (90 a second), W and S on top. In the air the two together lean no further than either may alone, and the total never beyond what the hull may lean at all. Only the drawn attitude changes: the drive, the hover and the movement checks read the pawn. One law in the shared vehicle_hover.lua; no setting is off, so an older host or lobby draws as before.",
+      "issues": [
+        864
+      ],
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_hover.lua",
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The host's vehicle_pose.lua leaning the nose by the same law from the pitch sent here.",
+        "vehicle_hover.lua's view holding the look within the lobby's limits."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_the_nose_follows_the_look_the_host_gets",
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_off_and_without_the_setting_the_look_leans_nothing"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): the Starter's Grav Cycle leans with the look as the host draws it."
     }
   ]
 }

@@ -168,6 +168,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if s.hover.view and command.armed then
     s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+up)
    end
+   -- FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose leans for the same look the host reads, when the lobby says so.
+   -- Depends on: vehicle_hover.lua's nose; the host's vehicle_pose.lua reading the pitch sent below.
+   command.aim=s.hover.view and s.lookPitch or 0
   end
   -- FIX(vehicle-full-drive) T3BackEndServer#1037
   -- Depends on: vehicle_flight.lua's pool() and signal(); the host's boost message, before which no boost starts.

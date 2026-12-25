@@ -244,6 +244,10 @@ CLIENT_RULES = {
     'vehicle.scout_flier_empty_hover': (), 'vehicle.scout_flier_key_turn': (),
     'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
     'vehicle.grav_cycle_view_down': (), 'vehicle.grav_cycle_view_up': (),
+    # FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose follows the aim; sent in every vehicle match ('always').
+    # Depends on: gameplay_settings.py's three settings; vehicle_hover.lua reading them, with none meaning off.
+    'vehicle.grav_cycle_nose_follows_aim': ('on', 'off'),
+    'vehicle.grav_cycle_nose_aim_limit': (), 'vehicle.grav_cycle_nose_aim_rate': (),
     'vehicle.guns': ('on', 'off'),
 }
 MAX_CLIENT_RULES = 256
