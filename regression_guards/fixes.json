@@ -4902,6 +4902,47 @@
       "in_game": "pending (#856): on a test server, ride each vehicle for over a minute, opening the menu and shooting; the ride never ends by itself and the host log shows no binding_timeout."
     },
     {
+      "id": "vehicle-exit-first",
+      "issues": [
+        856,
+        749
+      ],
+      "must_stay_active": true,
+      "summary": "The driver hands back an exit (E, Home or BackSpace) before anything else of its frame. The exit's command carries only the action; with the full drive on, the energy step read its thrust (the Grav Cycle's and the Shrike's), broke off the Starter's vehicles, and with them the exit and every seat confirmation, so the player sat in the hull without a body until the host's 15 s ran out (binding_timeout). The exit tests missed it: the client's ran every exit with the default, simple drive (no energy pool), and the motion tests that turn the full drive on never pressed an exit key.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "vehicle_controls.lua step() returning {action=...} alone for E, Home and BackSpace.",
+        "vehicle_station.lua handing the exit with the driven pawn to vehicle_client.lua.",
+        "test_vehicle_motion.py's driverView, through which the guard marks the hull a wreck."
+      ],
+      "guards": [
+        "test_vehicle_motion.VehicleMotionTests.test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground",
+        "test_vehicle_client.VehicleClientTests.test_guard_e_leaves_the_vehicle_whatever_the_drive",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_driver_hands_back_the_exit_before_its_drive"
+      ],
+      "in_game": "pending (#856, #749): on a test server with the full drive on, drive a Grav Cycle, shoot, press E: the player is on foot at once with a body, and the host log has no binding_timeout."
+    },
+    {
+      "id": "vehicle-exit-said",
+      "issues": [
+        856
+      ],
+      "summary": "Every exit press is sent, or the Starter's log says why not, with a closed code: VEHICLE_EXIT_NOT_SENT|not_ready, no_seat, other_body or other_ride. It comes after the trigger's release, as the exit line did.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle_driver.lua and the passenger keys handing back the body and ride they left.",
+        "fire() running before it, so a press that gets out while firing lets go first."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_an_exit_that_cannot_be_sent_says_why"
+      ],
+      "in_game": "pending (#856): a match with exits shows VEHICLE_ACTION|exit or VEHICLE_EXIT_NOT_SENT for each press."
+    },
+    {
       "id": "vehicle-seat-renewal-once",
       "issues": [
         856

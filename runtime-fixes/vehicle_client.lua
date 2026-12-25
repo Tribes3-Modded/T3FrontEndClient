@@ -836,11 +836,16 @@ return function(env)
   else
    armed,boardArmed=false,nil
   end
+  -- FIX(vehicle-exit-said) T3FrontEndClient#856: every exit is sent, or says why not: VEHICLE_EXIT_NOT_SENT|<code>
+  -- (not_ready, no_seat, other_body, other_ride), once per press, never with names or numbers.
+  -- Depends on: the driver and the passenger keys handing back the body and ride they left (vehicle_driver.lua tick());
+  -- coming after fire(), so a press that gets out while firing lets go of the trigger first.
+  if action=='exit' then
+   local why=not ok and 'not_ready' or not row and 'no_seat' or not same(pc.Pawn,pawn) and 'other_body'
+             or row.id~=id and 'other_ride' or nil
+   env.report(why and 'VEHICLE_EXIT_NOT_SENT|'..why or 'VEHICLE_ACTION|exit|'..id)
+  end
   if ok and row then
-   local p=pc.Pawn
-   if action=='exit' and same(p,pawn) and row.id==id then
-    env.report('VEHICLE_ACTION|exit|'..id)
-   end
    local v=row.pawn:GetVelocity()
    local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)*.036
    local status=('%s    •    %s    •    %.0f km/h'):format(titles[row.role],passenger and 'Passenger' or 'Driver',speed)

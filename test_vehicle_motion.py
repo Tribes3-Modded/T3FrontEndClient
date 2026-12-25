@@ -105,7 +105,9 @@ function build(role,at)
   local n=mul(vec(-gx,-gy,1),1/math.sqrt(1+gx*gx+gy*gy))
   if n.Z>=.65 then return groundHeight(x,y),n.Z,n end
  end
- driver=driverFactory(env,world,{lookup=function()return row,root end},floor,sweep,crowd,evict)
+ -- driverView: the exit tests mark the hull a wreck through it (vehicle-exit-first).
+ driverView={lookup=function()return row,root end}
+ driver=driverFactory(env,world,driverView,floor,sweep,crowd,evict)
 end
 apart=0
 function run(seconds,hz,pressed,jitter)
@@ -152,6 +154,25 @@ class VehicleMotionTests(unittest.TestCase):
             vm.execute(f"driver.told(1,(flight.of('{role}',rules) or hover('{role}',nil,1.92).drive).numbers.energy_pool)")
         vm.execute("run(.1,60)")
         return vm
+
+    def test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground(self):
+        """FIX(vehicle-exit-first) T3FrontEndClient#856: E, Home and BackSpace hand back the exit on the frame they are
+        pressed, for each vehicle, with the full drive off and on, over ground, over none and as a wreck."""
+        grounds = {'ground': '', 'none': 'groundHeight=function(x,y) return x*10 end',
+                   'wreck': 'driverView.destroyed=function() return true end'}
+        for role, height, _, _ in ROLES:
+            for rules in (None, "{handling='full'}"):
+                if rules and role == 'assault_tank':
+                    continue  # the Beowulf has no full drive: with it on, it drives as with it off
+                for ground, setup in grounds.items():
+                    for key in ('E', 'Home', 'BackSpace'):
+                        with self.subTest(role=role, rules=rules, ground=ground, key=key):
+                            vm = self.start(role, height, rules=rules)
+                            vm.execute(f'{setup};run(1,60,{{W=true}});run(.1,60)')
+                            got = vm.eval(f"(function() keys={{{key}=true}};now=now+1/60\n"
+                                          "local ok,a,b=pcall(driver.tick,pc,now,true)\n"
+                                          "return tostring(ok)..'|'..tostring(a)..'|'..tostring(b==pawn) end)()")
+                            self.assertEqual(got, 'true|exit|true')
 
     def test_top_speed_is_the_speed_asked_for_at_every_frame_rate(self):
         for role, height, speed, boost in ROLES:
