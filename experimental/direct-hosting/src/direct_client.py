@@ -2657,6 +2657,8 @@ class RankedPugPanel:
         if getattr(lobby, 'pug_discord_supported', False):
             self.discord_link = desktop.button(controls, 'Link Discord', self.link_discord, False)
             self.discord_link.pack(side='left')
+            if os.name == 'nt':
+                desktop.button(controls, 'Enable DM launch', self.enable_dm_launch, False).pack(side='left', padx=6)
 
         self.role_row = tk.Frame(panel, bg=BG)
         desktop.label(self.role_row, 'Queue role', 11, color=MUTED).pack(side='left', padx=(0, 8))
@@ -3436,6 +3438,22 @@ class RankedPugPanel:
                 pass
         self.submit('poll', lambda: self.lobby.pug('state', **discord_ready))
 
+    def enable_dm_launch(self):
+        from tkinter import messagebox
+        from starter_shortcut import enable_ranked_links
+
+        if not messagebox.askyesno('Enable DM launch',
+                                   'Open Phoenix Ranked links with this Starter and server on this Windows account?',
+                                   parent=self.ui.root):
+            return
+        try:
+            enable_ranked_links(ROOT, self.ui.release_server_id)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror('DM launch', str(exc), parent=self.ui.root)
+        else:
+            messagebox.showinfo('DM launch', 'Enabled. Re-enable after moving Starter or changing servers.',
+                                parent=self.ui.root)
+
     def link_discord(self):
         from desktop_launcher import ask_text
 
@@ -3589,7 +3607,7 @@ class RankedPugPanel:
                     message += '\n' + room['progress']
             else:
                 self.ballot.pack_forget()
-                label = self.lobby.map_label(room['map']) or room['map']
+                label = 'Match ready' if phase == 'checkin' else self.lobby.map_label(room['map']) or room['map']
                 message = f"{label} · You’re on {room['team'].title()}"
                 if room.get('progress'):
                     message += '\n' + room['progress']
@@ -3610,8 +3628,10 @@ class RankedPugPanel:
             if state.get('notice'):
                 message += '\n' + state['notice']
             if self.discord_linked and not queued:
-                command = '/rolequeue or !add 1' if roles else '!add 1'
-                message += f'\nDiscord linked. Keep this page open and use {command} in Discord.'
+                if state.get('discordPickup'):
+                    message += '\nDiscord linked. Use !add 1 even with Starter closed. Check DMs at 14/14.'
+                else:
+                    message += '\nDiscord linked. Keep this page open and use !add 1 in Discord.'
         if 'launch' in self.pending:
             message += '\nPreparing your game…'
         self.status.set(message)

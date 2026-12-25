@@ -87,6 +87,29 @@ class VehicleHoverTests(unittest.TestCase):
             assert(c.Z<0)
         """)
 
+    def test_guard_one_pair_on_a_steep_face_follows_the_face(self):
+        # FIX(vehicle-one-pair-slope) T3BackEndServer#1037
+        self.vm.execute("""
+            -- A face of 49 degrees under the front pair only; behind it the probe finds nothing (steeper than it takes).
+            local k=math.tan(math.rad(49))
+            local function face(owner,x,y,top,bottom)
+             if x<50 then return end
+             local z=k*x
+             if z<bottom or z>top then return end
+             local l=math.sqrt(1+k*k)
+             return z,1/l,{X=-k/l,Y=0,Z=1/l}
+            end
+            local v=hover('grav_cycle',face,1.92)
+            local tilt,gap,hits
+            for i=1,40 do
+             local _,r,d,n=v.update(pawn,vec(0,0,88),zero,0,idle,i*.025,.025)
+             tilt,gap,hits=-r.Roll,d,n
+            end
+            assert(hits==2,'one pair on the ground: '..hits)
+            -- As with two pairs on it: up the face, held to the steepest slope the hover takes (.60).
+            assert(math.abs(tilt-math.deg(math.atan(.6)))<.05,'the hull follows the face: '..tilt)
+        """)
+
     def test_partial_ledge_support_and_aircraft_exclusion(self):
         self.vm.execute("""
             local function edge(owner,x,y,top,bottom)

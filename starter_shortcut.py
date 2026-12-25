@@ -225,3 +225,49 @@ def create_start_menu_shortcuts(root, *, programs=None, run=subprocess.run):
         return create_all(base, destination, run=run)
     except subprocess.TimeoutExpired as error:
         raise OSError('Windows did not finish creating the Start menu shortcuts. Try again.') from error
+
+
+def ranked_command(root, server=None):
+    """Fixed local command. Never interpolate the browser URL or any browser arguments."""
+    from server_group import SERVER_ID
+
+    root = Path(root).resolve()
+    python = root / 'python' / 'pythonw.exe'
+    script = root / 'starter_shortcut.py'
+    if not all(item.is_file() for item in (python, script, root / ENTRY)):
+        raise ValueError('Enable this from an installed Windows Starter.')
+    if server is not None and not SERVER_ID.fullmatch(server):
+        raise ValueError('Choose a community server first.')
+    return f'"{python}" -B "{script}" --discord-ranked' + (f' {server}' if server else '')
+
+
+def enable_ranked_links(root, server=None):
+    import winreg
+
+    command = ranked_command(root, server)
+    scheme = r'Software\Classes\phoenixranked'
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, scheme) as key:
+        winreg.SetValueEx(key, '', 0, winreg.REG_SZ, 'URL:Phoenix Rising Ranked')
+        winreg.SetValueEx(key, 'URL Protocol', 0, winreg.REG_SZ, '')
+        with winreg.CreateKey(key, r'shell\open\command') as action:
+            winreg.SetValueEx(action, '', 0, winreg.REG_SZ, command)
+
+
+def start_ranked(root, args):
+    import runpy
+    from release_installs import RECONNECT_SERVER_ENV, STARTER_PAGE_ENV
+
+    if len(args) not in (1, 2) or args[0] != '--discord-ranked':
+        raise ValueError('Invalid Ranked shortcut.')
+    server = args[1] if len(args) == 2 else None
+    ranked_command(root, server)
+    if server:
+        os.environ[RECONNECT_SERVER_ENV] = server
+    os.environ[STARTER_PAGE_ENV] = 'ranked'
+    os.chdir(root)
+    runpy.run_path(str(root / ENTRY), run_name='__main__')
+
+
+if __name__ == '__main__':
+    import sys
+    start_ranked(Path(__file__).resolve().parent, sys.argv[1:])
