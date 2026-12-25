@@ -595,6 +595,27 @@
       "in_game": "pending: compare throws and moving carrier deaths for the carrier and an observer on the same test build"
     },
     {
+      "id": "flag-throw-lead",
+      "issues": [],
+      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag by its replicated velocity x round trip (T3BackEndServer#1171, T3BackEndServer#1174), never past where a slowing flag stops, at most 40 m and 10 s. It drops at once on pickup, reattachment or return; picture only, local thrower only.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The flag-release-handoff ease starts the art at the thrower's hands and passes the local round trip (PlayerState ExactPing, else CompressedPing x 4).",
+        "ReplicatedMovement.LinearVelocity carries the server flag's velocity on every movement update; the server path trails the thrower's own by about one round trip.",
+        "The attachment and owner replication report pickups and returns; a jump over 10 m beyond the flag's speed means the flag went home."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagThrowLeadTests.test_lead_keeps_every_throw_on_the_perfect_path",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_lead_drops_at_once_on_pickup_reattach_and_return",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_lead_is_only_for_the_local_thrower",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_lead_is_capped_and_logged_once"
+      ],
+      "in_game": "pending: high- and low-ping throws forward, left, right, back and down at speed on the test server, watched from the thrower's view"
+    },
+    {
       "id": "minimap-flag-handoff",
       "issues": [
         34,
