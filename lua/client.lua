@@ -611,7 +611,9 @@ local asset_pack_runtime=function(env)
      elseif type(item.model.turns)=='table' and turret_aim().bind_turns then
       turret_aim().bind_turns(item.id,item.component,item.owner,item.model.turns,item.role,item.parts)
      elseif item.model.turret then
-      report('ASSET_PACK_TURRET_STATIC|id='..tostring(item.id)..'|role='..item.role..'|reason=missing_aim')
+      -- A turret with turns but a turret_anim.lua without bind_turns says so, apart from one with neither.
+      report('ASSET_PACK_TURRET_STATIC|id='..tostring(item.id)..'|role='..item.role..'|reason='
+             ..(type(item.model.turns)=='table' and 'missing_turns' or 'missing_aim'))
      end
      if item.scenery then sceneryMeshes[item.id]=item.component end
      if type(item.model.loop)=='table' then

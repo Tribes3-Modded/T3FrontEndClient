@@ -289,7 +289,9 @@ return function(env)
   else
    assert(c:SetStaticMesh(mesh)~=false,'part_set_mesh')
   end
-  assert(item.ref[part.parent_socket],'part_socket='..part.parent_socket)
+  -- A bone of the model, or a socket the mesh defines (the Map Tool may export a mount either way).
+  assert(item.ref[part.parent_socket] or item.pose:DoesSocketExist(FName(part.parent_socket)),
+         'part_socket='..part.parent_socket)
   assert(c:K2_AttachToComponent(item.pose,FName(part.parent_socket),2,2,2,false),'part_attach')
   local q,pos=quat(part.rotation),part.location
   if part.child_socket then
@@ -313,9 +315,20 @@ return function(env)
     item.look[index]={angle=turn.rest}
    end
    for _,part in ipairs(chosen_parts(spec,choice)) do
-    local c=mount_part(item,part)
-    -- The part whose turn_speed and fire clips apply: the swappable one (a barrel), else the first mounted.
-    if part.swap_group or not item.part then item.part,item.partComponent=part,c end
+    -- A part that fails to mount is left off and reported; the turret still turns without it.
+    local before=#item.parts
+    local mounted,c=pcall(mount_part,item,part)
+    if mounted then
+     -- The part whose turn_speed and fire clips apply: the swappable one (a barrel), else the first mounted.
+     if part.swap_group or not item.part then item.part,item.partComponent=part,c end
+    else
+     for k=#item.parts,before+1,-1 do
+      local left=table.remove(item.parts,k)
+      pcall(function() if valid(left) then left:K2_DestroyComponent(item.owner) end end)
+     end
+     report(item,'ASSET_PACK_TURRET_PART','|part='..tostring(part.id)..'|reason='
+            ..tostring(c):gsub('[\r\n|]',' '):sub(1,120))
+    end
    end
   end)
   if not ok then drop(item,why);return end
@@ -340,10 +353,16 @@ return function(env)
   end
   item.firedAt=now
   local row=rows[index]
-  local full=row.asset..'.'..assert(row.asset:match('([^/]+)$'),'fire_path')
-  local anim=StaticFindObject(full)
-  if not valid(anim) and env.load_asset then anim=env.load_asset(full) end
-  assert(valid(anim),'fire_asset='..row.asset)
+  local anim=item.fireAnims and item.fireAnims[index]
+  if not valid(anim) then
+   -- Found (or loaded) once per row, then kept for the turret's later shots.
+   local full=row.asset..'.'..assert(row.asset:match('([^/]+)$'),'fire_path')
+   anim=StaticFindObject(full)
+   if not valid(anim) and env.load_asset then anim=env.load_asset(full) end
+   assert(valid(anim),'fire_asset='..row.asset)
+   item.fireAnims=item.fireAnims or {}
+   item.fireAnims[index]=anim
+  end
   c:SetAnimationMode(1,true)
   c:SetAnimation(anim)
   c:SetPlayRate(1)

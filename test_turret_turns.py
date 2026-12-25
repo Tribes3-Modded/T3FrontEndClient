@@ -229,5 +229,117 @@ class TurretTurnsSolveTest(unittest.TestCase):
         self.assertEqual(names, ['A_AA_Fire1', 'A_AA_Fire2', 'A_AA_Fire1', 'A_AA_Fire2', 'A_AA_Fire1'])
 
 
+    def test_each_fire_clip_is_found_once(self):
+        # Review of #661: the clip is looked up (or loaded) once per row, not on every shot.
+        self.lua.execute(r"""
+         finds=0
+         function StaticFindObject(path) finds=finds+1;return {path=path} end
+         component={SetAnimationMode=function()end,SetAnimation=function()end,
+                    SetPlayRate=function()end,SetPosition=function()end,Play=function()end}
+        """)
+        item = self.lua.table_from({'part': self.spec.parts[2], 'partComponent': self.lua.globals().component})
+        for now in (0, 0.35, 0.7, 1.05, 1.4, 1.75):
+            self.module.fire_part(item, now)
+        self.assertEqual(self.lua.globals().finds, 2)
+
+
+# A world for the real bind_turns path: a skeletal source with the turn bones, an owner that adds components, and
+# the pack's barrels loaded through env.load_asset.
+WORLD = r"""
+function FName(s) return s end
+local function name(s) return {ToString=function() return s end} end
+local bones={'Root','DumTurn','DumElevate','Tip'}
+local parents={Root=nil,DumTurn='Root',DumElevate='DumTurn',Tip='DumElevate'}
+local classes={}
+function StaticFindObject(path)
+ classes[path]=classes[path] or {GetFullName=function() return 'Class '..path end,path=path}
+ return classes[path]
+end
+local function component(class)
+ local c={class=class.path,visible=false,destroyed=false,attached=nil}
+ function c:GetOwner() return owner end
+ function c:SetVisibility(v) self.visible=v end
+ function c:SetCollisionEnabled() end
+ function c:K2_AttachToComponent(parent,socket) self.attached=socket;return true end
+ function c:SetSkinnedAssetAndUpdate() end
+ function c:SetStaticMesh() return true end
+ function c:SetMaterial() end
+ function c:CopyPoseFromSkeletalComponent() end
+ function c:DoesSocketExist(s) return s=='Mount0' end
+ function c:GetSocketTransform() return {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0}} end
+ function c:K2_SetRelativeTransform() end
+ function c:K2_DestroyComponent() self.destroyed=true end
+ function c:SetBoneTransformByName() end
+ return c
+end
+added={}
+owner={}
+function owner:GetAddress() return 7 end
+function owner:AddComponentByClass(class) local c=component(class);added[#added+1]=c;return c end
+source={}
+function source:GetSkeletalMeshAsset() return {} end
+function source:GetNumMaterials() return 0 end
+function source:K2_GetComponentRotation() return {Pitch=0,Yaw=0,Roll=0} end
+function source:GetNumBones() return #bones end
+function source:GetBoneName(i) return name(bones[i+1]) end
+function source:GetParentBone(n) return parents[n] and name(parents[n]) or nil end
+function source:GetSocketTransform() return {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0}} end
+function source:SetVisibility() end
+"""
+
+
+class TurretPartMountTest(unittest.TestCase):
+    """Review of #661: a barrel mounts on a socket as well as a bone, and one that fails to mount leaves the turret
+    turning without it."""
+
+    def bind(self, loads):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        shapes = lua.execute(SHAPES.read_text(encoding='utf-8'))
+        lua.execute(WORLD + '\nevents={}')
+        load = lua.eval('function(path) return %s and {path=path} or nil end' % ('true' if loads else 'false'))
+        env = lua.table_from({'valid': lua.eval('function(x) return x~=nil and not x.destroyed end'),
+                              'report': lua.eval('function(line) events[#events+1]=line end'),
+                              'rotator_quat': shapes.rotator_quat, 'quat_mul': shapes.quat_mul,
+                              'rotate': shapes.rotate, 'load_asset': load})
+        module = lua.execute(MODULE.read_text(encoding='utf-8'))(env)
+        spec = lua.execute('return ' + asset_packs.apc.lua_value(
+            asset_packs.turret_turns(copy.deepcopy(T2_TURRET), PACK_ROOT)))
+        g = lua.globals()
+        module.bind_turns('t1', g.source, g.owner, spec, 'base_turret', lua.table_from({'barrel': 'barrel_aa'}))
+        events = [g.events[i] for i in range(1, len(g.events) + 1)]
+        return module, events, [g.added[i] for i in range(1, len(g.added) + 1)]
+
+    def test_a_barrel_mounts_on_a_socket_that_is_not_a_bone(self):
+        module, events, added = self.bind(True)
+        self.assertTrue(module.active())
+        self.assertTrue(any('ASSET_PACK_TURRET_BIND' in e and '|part=barrel_aa' in e for e in events), events)
+        self.assertEqual(added[-1].attached, 'Mount0')
+
+    def test_a_barrel_that_fails_to_mount_leaves_the_turret_turning(self):
+        module, events, added = self.bind(False)
+        self.assertTrue(module.active())
+        self.assertTrue(any('ASSET_PACK_TURRET_PART' in e and 'part_mesh=barrel_aa' in e for e in events), events)
+        self.assertTrue(any('ASSET_PACK_TURRET_BIND' in e and '|part=none' in e for e in events), events)
+        self.assertFalse(any('ASSET_PACK_TURRET_STATIC' in e for e in events), events)
+
+
+class TurretTurnsFallbackTest(unittest.TestCase):
+    def test_turns_without_bind_turns_report_missing_turns(self):
+        # Review of #661: an older turret_anim.lua with no bind_turns says which case left the turret still.
+        client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = client.index('     -- FIX(turret-role-animation)')
+        dispatch = client[start:client.index("     if item.scenery", start)]
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute("""
+            events={}
+            function turret_aim() return {} end
+            local item={role='base_turret',id='t2',model={turret=true,turns={}}}
+            local function report(line) events[#events+1]=line end
+            """ + dispatch)
+        events = lua.globals().events
+        self.assertEqual(len(events), 1)
+        self.assertIn('|role=base_turret|reason=missing_turns', events[1])
+
+
 if __name__ == '__main__':
     unittest.main()

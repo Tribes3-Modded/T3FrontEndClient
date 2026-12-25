@@ -5284,7 +5284,10 @@
         "test_turret_turns.TurretTurnsReadTest.test_a_ta_turret_with_aim_draws_exactly_as_before",
         "test_turret_turns.TurretTurnsSolveTest.test_pitch_stops_at_t2s_upper_limit",
         "test_turret_turns.TurretTurnsSolveTest.test_the_aa_barrel_alternates_fire1_and_fire2",
-        "test_turret_starting_parts.StartingPartsTest.test_the_shared_python_readers_read_the_map_alike_with_parts"
+        "test_turret_starting_parts.StartingPartsTest.test_the_shared_python_readers_read_the_map_alike_with_parts",
+        "test_turret_turns.TurretPartMountTest.test_a_barrel_mounts_on_a_socket_that_is_not_a_bone",
+        "test_turret_turns.TurretPartMountTest.test_a_barrel_that_fails_to_mount_leaves_the_turret_turning",
+        "test_turret_turns.TurretTurnsFallbackTest.test_turns_without_bind_turns_report_missing_turns"
       ],
       "in_game": "pending: needs a T2-BASE rebuilt with the barrel choice and fire order (DeadManWalking's go), and the host aiming at the pack's speed (T3BackEndServer#1187)"
     },
