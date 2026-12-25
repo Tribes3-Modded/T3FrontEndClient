@@ -76,16 +76,23 @@ return function(env,choices,factory)
    localRow=nil
   end
  end
+ -- FIX(vehicle-bind-said) T3BackEndServer#1231: an actor that is no vehicle model, or one that is refused, gives the
+ -- reason second (why() below); the row is returned as before.
+ -- Depends on: refresh() taking only the first value.
  local function inspect(a)
-  if not (valid(a) and a.bReplicates==true and not a:HasAuthority() and same(a:GetWorld(),world)
-      and a:GetClass():GetFullName()=='Class /Script/Engine.SkeletalMeshActor'
-      and valid(a.RootComponent) and same(a.RootComponent,a.SkeletalMeshComponent)) then return end
+  if not (valid(a) and a.bReplicates==true and not a:HasAuthority() and same(a:GetWorld(),world)) then
+   return nil,'not_replica'
+  end
+  if not (a:GetClass():GetFullName()=='Class /Script/Engine.SkeletalMeshActor'
+      and valid(a.RootComponent) and same(a.RootComponent,a.SkeletalMeshComponent)) then return nil,'not_model' end
   local role,t,n=a.RootComponent:GetAttachSocketName():ToString():lower():match(pattern)
   local choice=byRole[role]
-  if not choice or #n>8 then return end
+  if not choice or #n>8 then return nil,'socket' end
   local id,p=tonumber(n),a:GetOwner()
-  if not (valid(p) and p.bReplicates==true and same(a:GetAttachParentActor(),p)
-          and same(a.RootComponent:GetAttachParent(),p.RootComponent)) then return end
+  if not valid(p) then return nil,'no_owner' end
+  if p.bReplicates~=true then return nil,'owner_not_replica' end
+  if not same(a:GetAttachParentActor(),p) then return nil,'not_on_owner' end
+  if not same(a.RootComponent:GetAttachParent(),p.RootComponent) then return nil,'not_on_capsule' end
   local row=records[id]
   if row and same(row.actor,a) and same(row.pawn,p) and row.role==role and row.team==tonumber(t) then
    return row
@@ -94,6 +101,30 @@ return function(env,choices,factory)
   if model.accepts(world,a,p) then
    return {model=model,pawn=p,actor=a,role=role,team=tonumber(t),id=id}
   end
+  return nil,'model_refused'
+ end
+ -- FIX(vehicle-bind-said) T3BackEndServer#1231: why the host's model of a vehicle this player sees only from the host's
+ -- poses didn't bind (GS01 .003 and .004 never bound one, without a line). The replicated SkeletalMeshActors within
+ -- 5 m of the drawn pose are counted, and the nearest one says why it isn't a row: none_near (nothing arrived there),
+ -- the reason inspect() gives, binds (it would bind) or error.
+ -- Depends on: inspect() returning the reason second; the caller passing the drawn pose's place.
+ local function why(pos)
+  scope()
+  local near,best,reason=0,nil,'none_near'
+  for _,a in ipairs(FindAllOf('SkeletalMeshActor') or {}) do
+   if valid(a) and not a:HasAuthority() and a.bReplicates==true and same(a:GetWorld(),world) then
+    local at=a:K2_GetActorLocation()
+    local d=(at.X-pos.X)^2+(at.Y-pos.Y)^2+(at.Z-pos.Z)^2
+    if d<=500^2 then
+     near=near+1
+     if not best or d<best then
+      local ok,row,w=pcall(inspect,a)
+      best,reason=d,(not ok and 'error') or (row and 'binds') or w or 'unknown'
+     end
+    end
+   end
+  end
+  return reason,near
  end
  -- Possession and actor enumeration can land in different frames (#890).
  -- A child is just a candidate. Never infer ownership from proximity or role.
@@ -233,6 +264,6 @@ return function(env,choices,factory)
  local function observer(role,id)
   if byRole[role] then return make(byRole[role],id) end
  end
- return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,observer=observer,
+ return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,observer=observer,why=why,
          close=function() receipt=nil;discard();visible,byPawn={},{} end}
 end

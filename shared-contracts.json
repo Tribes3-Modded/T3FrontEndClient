@@ -30,7 +30,7 @@
     "asset_pack_contract.py": "598a96c93d272b58bdb77b82a95bc6f1208545d49fc12f34260281529c1525dc",
     "runtime-fixes/asset_pack_shapes.lua": "9d66ca52ce016570efeea92adc42e6e1701e97057d2ccc563ee889853ac68e38",
     "testdata/asset_packs/TA-BASE.fixture.json": "3196a4799acec43a566dcc87e97ae7567abebdfae2ecefb38408104f15be44a0",
-    "runtime-fixes/vehicle_fleet.lua": "064859a8a06e2b582fb8639dc61fe9d2c7e9597553788e375e7c8142c1185636",
+    "runtime-fixes/vehicle_fleet.lua": "d110fe7c7882cb53da440f39a89497e10c7a932aa2c4c35e0671069513bae3ba",
     "runtime-fixes/vehicle_flight.lua": "169a107142a007dccb79d2819d7a8dea7c1ce228ebac9798be0a3d51c3109c5b",
     "runtime-fixes/vehicle_ground.lua": "98509015d445169ba235e48c80a7ce653da3f8107fb70b5aad2a191a388ea82b",
     "runtime-fixes/vehicle_hold.lua": "6c9db9bb8d3937ef45ef363465e4dfc526b40fd9204d1d884ad10ef3778f2f22",
