@@ -29,7 +29,7 @@ class FlagReleaseHandoffTests(unittest.TestCase):
             local joined, externalTravel, SPECTATOR_ROLE = true, true, 'player'
             local observe_lift_zones, observe_launchers = noop, noop
             local configure_geometry, configure_community_lighting, configure_stock_clouds = noop, noop, noop
-            local keep_post_materials = noop
+            local keep_view_settings = noop
             local configure_weather, configure_base_lighting, configure_water = noop, noop, noop
             local configure_draft_interior_lighting, configure_force_field_colors = noop, noop
             local apply_saved_sound_settings, update_match_music, configure_shield_wall_preview = noop, noop, noop

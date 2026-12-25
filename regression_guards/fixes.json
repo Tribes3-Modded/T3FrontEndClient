@@ -5873,13 +5873,13 @@
       "issues": [
         "T3BackEndServer#1220"
       ],
-      "summary": "Fog and liquid screens stay on. The client tick keeps r.PostProcessing.DisableMaterials at 0, first thing after the game state check, for players and spectators. In each new world it writes 0 through the console even when the value is already 0, so the setting holds console priority and lower-priority sources are refused. Once a second it reads the value, and any other value is set back to 0 and logged (POST_MATERIALS_RESET, at most 20 lines a run). A failed call is logged and tried again the next second; it never stops the client script. The engine Fog show flag needs no change in the shipping build.",
+      "summary": "Fog and liquid screens stay on. keep_view_settings, first in the client tick after the game state check for players and spectators, keeps r.PostProcessing.DisableMaterials at 0: written through the console in each new world even when it reads 0, so it holds console priority and lower-priority sources are refused; read once a second and any other value set back and logged (POST_MATERIALS_RESET, at most 20 lines per setting a run). A failed call is logged and the setting is written again the next second; it never stops the client script. The engine Fog show flag needs no change in the shipping build.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
         "KismetSystemLibrary ExecuteConsoleCommand and GetConsoleVariableIntValue working in the shipping client, as b570975 used them for render settings.",
-        "client_tick calling keep_post_materials(sys,gs) right after the game state check, before any return for players or spectators.",
+        "client_tick calling keep_view_settings(sys,gs) right after the game state check, before any return for players or spectators.",
         "A console write taking priority over the value's other sources (console is the higher set-by priority)."
       ],
       "guards": [
@@ -5887,6 +5887,30 @@
         "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_a_failed_call_never_stops_the_client",
         "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_each_new_world_is_written_at_console_priority",
         "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_check_runs_first_for_players_and_spectators",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_guards_fail_without_the_fix"
+      ],
+      "must_stay_active": true,
+      "in_game": "Not checked in game yet. The GS01 check is recorded on T3BackEndServer#1220."
+    },
+    {
+      "id": "fog-and-sky-stay-on",
+      "issues": [
+        "T3BackEndServer#1220"
+      ],
+      "summary": "Fog and sky stay on. The same keep_view_settings keeper holds r.Fog at 1 and r.SkyAtmosphere at 1, their UE 5.3 defaults, the same way as post-materials-stay-on: written through the console in each new world, read once a second, set back and logged (FOG_*, SKY_ATMOSPHERE_*). Each setting has its own state, pcall and log bound, so a failure on one never blocks the others. A player who changed nothing sees no change: the write puts back the value already there.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "KismetSystemLibrary ExecuteConsoleCommand and GetConsoleVariableIntValue working in the shipping client, as b570975 used them for render settings.",
+        "client_tick calling keep_view_settings(sys,gs) right after the game state check, before any return for players or spectators.",
+        "UE 5.3's defaults r.Fog=1 and r.SkyAtmosphere=1, which the engine's quality presets (BaseScalability.ini) never change."
+      ],
+      "guards": [
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_fog_and_sky_are_set_back_to_one",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_a_failure_on_one_setting_never_blocks_the_others",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_each_new_world_is_written_at_console_priority",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_each_setting_keeps_the_ue_default",
         "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_guards_fail_without_the_fix"
       ],
       "must_stay_active": true,
