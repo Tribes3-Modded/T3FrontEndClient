@@ -1,6 +1,7 @@
 """The desktop shortcut offer: once per release-built install, Windows .lnk files with the v3 icon (#166).
 
 A base Starter that understands --channel gets two: Stable and Test (#154)."""
+import hidden_windows  # noqa: F401  Keep Starter launch tests off the visible desktop.
 import os
 import stat
 import tempfile
