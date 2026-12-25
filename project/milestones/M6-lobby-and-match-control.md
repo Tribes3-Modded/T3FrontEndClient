@@ -84,6 +84,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #821 Lobby: Outposts and Teleports settings, shown on maps with an outpost (host + client)
 - [ ] #826 Lobby settings a user chose change on their own (host + client)
 - [ ] #829 Lobby settings window: say each thing once
+- [ ] #833 Game closes with "The retail Phoenix home exited with code 3": logs needed
+- [ ] #848 Flag markers are not placed after the first match in a game run
 
 ## Progress log
 
@@ -289,3 +291,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-24: Refs #829. The window with lobby settings that aren't in use names each one again only when something about it changes, and a damaged settings file is kept under another name. Tested on Windows with a stand-in host; not yet checked in game.
 - 2026-12-24: Added the optional ranked launch shortcut and Starter check-in display (#837). Focused tests passed. Installed Windows verification pending.
 - 2026-12-24: Dec 24: T3BackEndServer#1181 point 4 (local commit, dev/aoakeley): the lobby line shows the server's reason for a stopped, ended or failed match, so players read 'The server couldn't start this match...' when a host script does not load; without a reason the line is unchanged, so older servers look the same. Registry lobby-finished-match-error, 3 guards; unit tests only, not checked in game.
+- 2026-12-24: Refs #833 on a local branch from test (not pushed). The retail home now gates each match's per-frame callbacks and begin-play handlers by match, like its timers and hooks, so a finished match's callbacks stop before the next join. Lupa fixture joins, leaves and joins again; the native exit code 3 is not reproduced and its cause is not proven.
+- 2026-12-24: Refs #833, #848 on a local branch from test (not pushed). The flag marker placement hook is kept per match runtime, so a second join registers it again. The shared begin-play hook isolates a failing handler and reports it once. The guards now join, leave and join again with the real marker, flag handoff and shot picture code. Unit tests only; nothing checked in game.
