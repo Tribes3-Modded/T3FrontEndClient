@@ -20,6 +20,15 @@ _LIMIT = 1048576  # same bound as CommunityGame and the game adapter
 # presses 0.1 s together; the host's relay refuses a press less than 0.1 s after the last one it took.
 # Depends on: vehicle_client.lua's GAP (0.15 s); the host relay's FIRE_INTERVAL (0.1 s).
 _FIRE_GAP = .15
+# FIX(vehicle-seat-renewal-once) #856 [MUST STAY ACTIVE]: one request per confirmation. Confirmations of the same seat
+# within one read are one request; a seat the host has confirmed is renewed at most every RENEW_SECONDS, one it has not
+# (a refused or unanswered request) is asked again at most every RETRY_SECONDS. A confirmation that comes too soon is
+# kept and goes out once it is due, even with no new line. The first confirmation of a seat, exits and orders go at once.
+# So no burst of lines can use up the host's seat budget (60 a minute per player) and leave a ride unconfirmed.
+# Depends on: vehicle_client.lua confirming every 5 s (vehicle-seat-confirm); the host's 15 s binding deadline, its
+# 0.25 s seat interval and its per-player seat budget.
+RENEW_SECONDS = 5
+RETRY_SECONDS = 1
 
 
 def valid_id(value):
@@ -115,6 +124,9 @@ class VehicleActions:
         self.lock = threading.Lock()
         self.renewal = None
         self.renewal_accepted = None
+        # vehicle-seat-renewal-once: the last seat confirmation sent (instance, time) and one waiting to be due.
+        self.bound_sent = None
+        self.owed = None
         self.fire_outcomes = set()
         self.partial_deadline = 0
         # A retained stage can have a previous game's events, including a partial line.
@@ -266,18 +278,48 @@ class VehicleActions:
             self.confirmed = 0
         return self.renewal_accepted is not False
 
+    def _too_soon(self, instance, now):
+        # Only a renewal of the seat last sent is spaced; the parser forgets that seat on any change of ride or seat.
+        last = self.bound_sent
+        if last is None or last[0] != instance or instance != self.bound:
+            return False
+        return 0 <= now - last[1] < (RENEW_SECONDS if self.confirmed == instance else RETRY_SECONDS)
+
+    def _space(self, pending):
+        # vehicle-seat-renewal-once: one request per due confirmation; exits, orders and seat changes unchanged.
+        now = time.monotonic()
+        kept = []
+        for item in pending:
+            if kept and kept[-1] == item:
+                continue  # the same seat again in this read
+            if item[0] == 'bound' and self._too_soon(item[1], now):
+                self.owed = item[1]
+                continue
+            kept.append(item)
+        if kept:
+            self.owed = None
+        elif self.owed is not None and (self.owed != self.bound or not self._too_soon(self.owed, now)):
+            kept = [('bound', self.owed)] if self.owed == self.bound else []
+            self.owed = None
+        return kept
+
+    def _sending(self, instance):
+        self.bound_sent = instance, time.monotonic()
+
     def poll(self, active):
         # A slow HTTP request or a suspended launcher must not replay old
         # fire events. The previous read bounds the age of new complete lines.
         deadline = self.last_poll + .5
         self.last_poll = time.monotonic()
         data = self._read()
-        if not data:
+        if not data and (self.owed is None or self._too_soon(self.owed, time.monotonic())):
             return self._finish_renewal()
-        records = (self.partial + data).split(b'\n')
+        records = []
         first_deadline = self.partial_deadline if self.partial else deadline
-        self.partial = records.pop()
-        self.partial_deadline = deadline if records else first_deadline
+        if data:
+            records = (self.partial + data).split(b'\n')
+            self.partial = records.pop()
+            self.partial_deadline = deadline if records else first_deadline
         pending = []
         shot = stop = None
         for index, line in enumerate(records):
@@ -287,9 +329,11 @@ class VehicleActions:
                 self.ready = False
                 self.confirmed = 0
                 shot, stop, self.bound = None, None, 0
+                self.bound_sent = self.owed = None
                 pending.clear()
             elif marker in (b'POST_MATCH_SCOREBOARD_VISIBLE', b'POST_MATCH_RETURN_READY'):
                 self.bound = self.confirmed = 0
+                self.bound_sent = self.owed = None
                 return False
             elif marker == b'REMOTE_PAWN_READY|role=client':
                 self.ready = True
@@ -299,6 +343,7 @@ class VehicleActions:
                     self.ride += 1
                     self.bound = instance
                     shot = stop = None
+                    self.bound_sent = self.owed = None
                 pending.append(('bound', self.bound))
             elif self.ready and (state := _FIRE_STATE.fullmatch(line)):
                 # Only retain the allowlisted state. It never binds a seat or sends input.
@@ -322,7 +367,9 @@ class VehicleActions:
                     else:
                         self.ride += 1
                         shot, stop, self.bound = None, None, 0
+                        self.bound_sent = self.owed = None
                         pending.append((action, instance))
+        pending = self._space(pending)
         # Serialize seat changes. Keep the original trigger deadline even
         # when a new binding has to wait for a prior renewal.
         same_seat = bool(pending) and all(item == ('bound', self.confirmed) for item in pending)
@@ -347,6 +394,7 @@ class VehicleActions:
             if not active():
                 return False
             self.renewal_accepted = False
+            self._sending(self.confirmed)
             self.renewal = threading.Thread(target=self._renew, args=(active, self.confirmed),
                                             name='match-vehicle-renewal', daemon=True)
             try:
@@ -357,6 +405,8 @@ class VehicleActions:
         for action, instance in pending:
             if not active():
                 return False
+            if action == 'bound':
+                self._sending(instance)
             accepted = self.send(action, instance)
             self.confirmed = instance if action == 'bound' and accepted is True else 0
             if accepted is False:
