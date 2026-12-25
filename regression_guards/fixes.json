@@ -4827,6 +4827,24 @@
         "test_vehicle_steering.VehicleKeySteeringTests.test_guard_a_and_d_still_turn_the_hull_itself_when_the_lobby_chose_them"
       ],
       "in_game": "Pending on GameServer01 with Original physics: steer the Grav Cycle with the arrow keys; set the lobby's steering to both and steer with A and D and the mouse together; set it to A and D and drive as before."
+    },
+    {
+      "id": "vehicle-one-pair-slope",
+      "issues": [
+        1037
+      ],
+      "summary": "A hover with only one pair of its ground rays on the ground (the others on a face steeper than the probe takes) takes the slope along its heading from the surface's own normal there, held to the same .60 as two pairs.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "vehicle_ground.lua's floor() handing each hit's normal.",
+        "vehicle_driver.lua tilting the hull to ground.slope; the file is shared with the host and must stay the same in both repositories (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_vehicle_hover.VehicleHoverTests.test_guard_one_pair_on_a_steep_face_follows_the_face"
+      ],
+      "in_game": "pending: with the host's change (T3BackEndServer#1037), drive the Grav Cycle up a rounded face past 50 degrees with Original physics; it follows the face and goes on."
     }
   ]
 }

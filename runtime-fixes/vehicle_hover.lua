@@ -204,7 +204,11 @@ local function support(p,floor,pawn,x,y,z,yaw,time)
  end
  if #heights==0 then return end
  local first,last=heights[1],heights[#heights]
- local uphill=first~=last and clamp((last[2]-first[2])/(last[1]-first[1]),.60) or 0
+ -- FIX(vehicle-one-pair-slope) T3BackEndServer#1037: with one pair of rays on the ground, the slope along the
+ -- heading comes from the surface's own normal there, held to the same .60 as two pairs.
+ -- Depends on: floor() handing each hit's normal; vehicle_pose.lua and vehicle_driver.lua tilting the hull to slope.
+ local uphill=first~=last and clamp((last[2]-first[2])/(last[1]-first[1]),.60)
+             or (nz>0 and clamp(-(nx*c+ny*s)/nz,.60) or 0)
  local right=0
  if #slopes>0 then for _,v in ipairs(slopes) do right=right+v/#slopes end end
  right=clamp(right,.55)
