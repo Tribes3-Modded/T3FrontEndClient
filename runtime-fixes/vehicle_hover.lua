@@ -163,10 +163,14 @@ end
 -- doesn't: its mouse only turns the bike; docs/GAME_PRESETS.md). limit: how far the nose leans for the look, in degrees;
 -- rate: how fast it gets there, in degrees a second. Only the drawn attitude changes: the drive, the hover's rails and
 -- every check of the movement read the pawn, never this lean, and the total stays within what the hull may lean at all
--- (most), with the room for it checked as for any tilt (vehicle_pose.lua, vehicle_driver.lua).
+-- (most).
 -- No setting (an older host or lobby) is off, so both sides draw the same.
 -- Depends on: the setting reaching the host and the Starter in every match ('always', gameplay_settings.py);
 -- command.aim being the view's pitch held within the view's limits on both sides.
+-- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: the look leans only what is drawn (the mesh and the
+-- muzzle), never the hull's collision boxes: update() returns the hull's own attitude, the ground's and W and S's, as a
+-- fifth value. A look can then never put a box inside the ground or a wall, nor change what the hull drives over.
+-- Depends on: vehicle_pose.lua and vehicle_driver.lua leaning the boxes by that fifth value only.
 local aimed={grav_cycle={limit=25,rate=90}}
 local function noseOf(role,rules)
  local base=aimed[role]
@@ -407,7 +411,8 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
   end
   -- Mesh +Y faces forward. Positive roll in mesh space raises the nose when negated.
   return {X=wx or fx*c-fy*s,Y=wy or fx*s+fy*c,Z=up},
-         {Pitch=roll,Yaw=-90,Roll=-shown},gap,ground and ground.hits or 0
+         {Pitch=roll,Yaw=-90,Roll=-shown},gap,ground and ground.hits or 0,
+         {Pitch=roll,Yaw=-90,Roll=-clamp(pitch,most)}
  end
  -- For the contact with a face the hull is driven into: the wanted acceleration as this rule leaves it.
  local function face(command)

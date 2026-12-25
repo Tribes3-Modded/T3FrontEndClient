@@ -5371,6 +5371,90 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_must_name_the_key"
       ],
       "in_game": "pending (T3FrontEndClient#859): G gets in and out of every vehicle and seat; E throws the flag and leaves no vehicle; a key chosen in the Starter works from the next match."
+    },
+    {
+      "id": "vehicle-nose-drawn",
+      "issues": [
+        864
+      ],
+      "must_stay_active": true,
+      "summary": "The look leans only what is drawn (T3BackEndServer#1204): the Starter's query boxes take the hull's own attitude, the fifth value of the shared hover's update(), and its own Grav Cycle mesh (pilotPose) the drawn one. The station's refresh no longer mirrors the drawn attitude onto the boxes of the ride this player drives (driver.body()). Shots and the aiming guide find the barrel with the query body turned to the drawn attitude for the ray only (drawn() in vehicle_client.lua). A look can then never wedge a query box in the ground and stop the drive.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle_hover.lua's update() returning the hull's attitude as its fifth value.",
+        "vehicle_driver.lua's body() naming the query body of the ride it drives.",
+        "row.actor.RootComponent carrying the drawn attitude in the frame the query body uses."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_the_nose_follows_the_look_the_host_gets",
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_undo_proof_with_the_look_on_the_query_boxes_the_guard_fails",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_station_leaves_the_driven_hulls_boxes_to_its_driver",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_mirroring_the_driven_hull_fails_the_guard",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_a_shot_starts_at_the_drawn_barrel_and_the_boxes_keep_the_hull",
+        "test_vehicle_shot.ShotFromGunTests.test_undo_proof_the_drawn_barrel_guard_fails_without_it"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
+    },
+    {
+      "id": "vehicle-tilt-readback",
+      "issues": [
+        864
+      ],
+      "must_stay_active": true,
+      "summary": "The Starter's own Grav Cycle mesh tilted to the hover's most (exactly 32 degrees) can read back a few millionths of a degree over it; the fleet's find() then failed, the ride's row was dropped without a word, and the Starter stopped driving and confirming its seat until the host ended the ride (T3BackEndServer#1204, binding_timeout). The read-back check gets .001 degrees of slack; what is set still gets none.",
+      "code": [
+        "runtime-fixes/vehicle_model.lua"
+      ],
+      "depends_on": [
+        "tilt() and pilotPose() checking what they set with aligned() and no slack; oriented() alone passing SLACK."
+      ],
+      "guards": [
+        "test_vehicle_model.VehicleModelTests.test_guard_a_local_pilot_tilted_to_the_limit_keeps_its_row",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_local_pilot_pose_past_the_limit_is_not_drawn",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_without_the_readback_slack_the_ride_loses_its_row"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
+    },
+    {
+      "id": "vehicle-row-lost-said",
+      "issues": [
+        864
+      ],
+      "summary": "A ride's row that drops out of the Starter's fleet (lookup) is reported once per row as VEHICLE_ROW_LOST with the id, local or replica, and why; before, it dropped silently and the ride ended 15 s later on the host's binding_timeout with nothing in the Starter's log (DMW's ride 1, #1204). T3BackEndServer#1204.",
+      "code": [
+        "runtime-fixes/vehicle_fleet.lua"
+      ],
+      "depends_on": [
+        "env.report reaching the Starter's events log; lost[] keyed weakly by the row."
+      ],
+      "guards": [
+        "test_vehicle_model.VehicleModelTests.test_guard_a_ride_row_that_drops_says_why_once",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_a_silent_drop_fails_the_row_lost_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): a Grav Cycle ride whose row drops out writes VEHICLE_ROW_LOST with its reason to the Starter's events log."
+    },
+    {
+      "id": "vehicle-ground-tilt-room",
+      "issues": [
+        864
+      ],
+      "summary": "As on the host (T3BackEndServer#1037, #1204): on the ground the Starter's query hull takes a new tilt only where none of its boxes ends up inside something; the new attitude alone is tried and put back, and a refused one keeps the old tilt (hover.keep()).",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "vehicle_ground.lua's sweep reporting a start inside as contact.inside."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_on_the_ground_a_tilt_with_a_box_inside_is_not_taken",
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_undo_proof_without_the_ground_room_check_the_boxes_go_inside"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
     }
   ]
 }

@@ -494,6 +494,43 @@ class VehicleClientTests(unittest.TestCase):
         self.assertTrue(self.lua.eval('crowdSeen==myCrowd and evictSeen==myEvict'))
         self.assertFalse([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_HOLD_UNAVAILABLE')])
 
+    DRIVEN_BOXES = """car=vehicle(13,'grav_cycle');other=vehicle(14,'grav_cycle');possess(car);tick()
+        -- Both drawn 25 degrees nose down (a driver's look): the host's model, as replicated here.
+        visible[13].actor.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=-25}
+        visible[14].actor.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=-25}
+        -- Every write to the driven boxes: on a tick where the driver keeps its tilt, a mirrored look would stay.
+        local body,worst=visible[13].hull.body,0
+        local set=body.K2_SetRelativeRotation
+        function body:K2_SetRelativeRotation(r,...) worst=math.max(worst,math.abs(r.Roll));return set(self,r,...) end
+        for i=1,10 do tick({W=true},.04) end
+        assert(worst<1,'the drawn look reached the boxes this player drives: '..worst)
+        assert(visible[14].hull.body.RelativeRotation.Roll==-25,'another hull is not mirrored')"""
+
+    def test_guard_the_station_leaves_the_driven_hulls_boxes_to_its_driver(self):
+        """FIX(vehicle-nose-drawn) T3BackEndServer#1204: the station's refresh mirrors every other hull's drawn attitude
+        onto its query boxes, never the boxes of the ride this player drives."""
+        run = self.start()
+        self.lua.globals().modules.hold = self.lua.execute((RUNTIME / 'vehicle_hold.lua').read_text('utf-8'))
+        run(self.DRIVEN_BOXES)
+
+    def test_undo_proof_mirroring_the_driven_hull_fails_the_guard(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_station.lua').read_text('utf-8')
+        old = '    if not same(r.hull.body,driven) then'
+        self.assertEqual(source.count(old), 1)
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_station.lua')
+        RUNTIME_SOURCE_OVERRIDE['vehicle_station.lua'] = source.replace(old, '    if true then')
+        try:
+            run = self.start()
+            self.lua.globals().modules.hold = self.lua.execute((RUNTIME / 'vehicle_hold.lua').read_text('utf-8'))
+            with self.assertRaisesRegex(LuaError, 'reached the boxes this player drives'):
+                run(self.DRIVEN_BOXES)
+        finally:
+            if saved is None:
+                RUNTIME_SOURCE_OVERRIDE.pop('vehicle_station.lua', None)
+            else:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_station.lua'] = saved
+
     def test_e_enters_parked_craft_then_release_required_for_exit(self):
         for role in ('scout_flier', 'grav_cycle', 'assault_tank'):
             with self.subTest(role=role):
