@@ -342,6 +342,11 @@ return function(env)
    if early then driver.told(early[1],early[2],early[3]);early=nil end
    return driver.energy()
   end
+  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight word for this driver's ride, handed to the drive.
+  -- Depends on: vehicle_driver.lua's sight(); vehicle_client.lua checking the ride is this driver's.
+  function view.sight(id,word)
+   if driver and driver.sight then driver.sight(id,word) end
+  end
   return view
  end
 end

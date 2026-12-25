@@ -51,6 +51,32 @@ function M.read(roll)
  local on=roll==roll and roll>BOOST/2 and roll<BOOST*2
  return on and roll-BOOST or roll,on
 end
+-- FIX(vehicle-sight-probe) T3BackEndServer#1205: how finely the roll of the control rotation reaches the host, asked once per
+-- ride before the look's yaw may ride on it. The host says 'sight|<id>|ask'; the Starter sends PROBE as its roll for
+-- HOLD seconds instead of its stick and boost; the host reads the roll for WINDOW seconds from its ask and decides with
+-- sight(): 'fine' (at least READS reads within FINE of PROBE), 'coarse' (at least READS reads on the one step of a
+-- one-byte roll nearest PROBE, STEP) or 'none'. PROBE lies outside every stick (-1..1) and boost (BOOST/2..BOOST*2)
+-- value and off every byte step, so a probe read is never taken for either (probe()), and 'coarse' is told apart.
+-- Depends on: the host asking only a Starter that confirmed its seat, and an older Starter never answering.
+M.SIGHT={probe=12.37,band=2,hold=.5,window=1.5,fine=.01,reads=3,step=360/256,most=64}
+-- Whether a roll is the probe, read finely or coarsely: never a stick or a boost.
+function M.probe(roll)
+ if type(roll)~='number' or roll~=roll then return false end
+ return math.abs((roll+180)%360-180-M.SIGHT.probe)<=M.SIGHT.band
+end
+function M.sight(reads)
+ local S=M.SIGHT
+ local fine,coarse=0,0
+ local snap=math.floor(S.probe/S.step+.5)*S.step
+ for _,r in ipairs(type(reads)=='table' and reads or {}) do
+  if type(r)=='number' and r==r then
+   r=(r+180)%360-180
+   if math.abs(r-S.probe)<=S.fine then fine=fine+1
+   elseif math.abs(r-snap)<=S.step/64 then coarse=coarse+1 end
+  end
+ end
+ return fine>=S.reads and 'fine' or coarse>=S.reads and 'coarse' or 'none'
+end
 -- The last word on a frame's acceleration: what is above the cap (most) is gone at once, down to `to` if that is less.
 function M.held(a,v,dt,most,to)
  local x,y,z=v.X+a.X*dt,v.Y+a.Y*dt,v.Z+a.Z*dt

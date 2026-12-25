@@ -6,6 +6,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local valid=env.valid
  local session,closed,unheard
  local told={} -- the host's last word on each vehicle's boost energy
+ -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight words for each ride: 'ask' starts the probe (HOLD seconds
+ -- of the probe roll, stick and boost released), 'on' or 'off' is its answer. Nothing here packs the look's yaw yet.
+ -- Depends on: vehicle_flight.lua's SIGHT; vehicle_client.lua handing on only sight|<id>|ask, on or off for its ride.
+ local sights={}
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
@@ -155,8 +159,17 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- Depends on: the controls' degrees().
   local up=s.degrees and select(2,s.degrees(0,dy)) or dy*.145
   up=math.max(-20.3,math.min(20.3,up))
+  -- vehicle-sight-probe: from the first frame after the ask, for HOLD seconds, the probe is sent in place of the stick and
+  -- the boost, and this drive goes as the host reads it: no stick, no boost.
+  local probing=env.flight and env.flight.SIGHT
+  local word=probing and sights[s.id]
+  if word and word.ask then
+   word.from=word.from or now
+   if now>=word.from+probing.hold or now<word.from then word.ask=nil end
+  end
+  if not (word and word.ask) then probing=nil end
   if s.hover then
-   if not command.armed then s.stick=0
+   if not command.armed or probing then s.stick=0
    elseif s.hover.control=='throttle' then s.stick=-command.thrust
    elseif s.hover.control=='mouse' then
     -- As much turn per count as the Shrike's nose gets.
@@ -180,7 +193,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    told[s.id]=nil
    local may=command.thrust>0
    if s.flight then may=s.flight.may(command.thrust) end
-   command.boost,command.limits=s.fuel.step(command.armed and command.key==true,may,now,dt)
+   command.boost,command.limits=s.fuel.step(command.armed and command.key==true and not probing,may,now,dt)
    if s.fuel.unheard and not unheard then unheard=true;env.report('VEHICLE_BOOST|unheard|'..s.id) end
   end
   local pawn=s.pawn
@@ -330,6 +343,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
   s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or s.stick
   s.boosted=s.sent>1
+  if probing then s.sent,s.boosted=probing.probe,false end
   -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
   pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or s.lookPitch or 0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
@@ -347,5 +361,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
  end
  -- vehicle-nose-drawn: the query body this driver leans by the hull's own attitude; vehicle_station.lua leaves it be.
  local function body() return session and session.body end
- return {tick=tick,current=current,told=count,energy=energy,body=body,close=function()closed=true;release() end}
+ local function sight(id,said)
+  if type(id)~='number' or (said~='ask' and said~='on' and said~='off') then return end
+  if said=='ask' then
+   sights={[id]={ask=true}}
+  elseif sights[id] then
+   sights[id].on=said=='on'
+  end
+ end
+ return {tick=tick,current=current,told=count,energy=energy,body=body,sight=sight,
+         sighted=function(id) return sights[id] and sights[id].on end,close=function()closed=true;release() end}
 end
