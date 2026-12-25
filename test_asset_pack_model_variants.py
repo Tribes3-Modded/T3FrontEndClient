@@ -67,10 +67,13 @@ class VariantClientTest(unittest.TestCase):
     def test_every_placement_builds_the_variants_collision(self):
         # FIX(asset-pack-model-variants) guard: each placement_shapes call passes the entry's variant, as network.lua
         # does, so host and Starter block the same shapes.
-        calls = re.findall(r'placement_shapes\([^)]*\)', self.client)
-        self.assertEqual(len(calls), 4)
+        # Since T3BackEndServer#875 the generator, turret and radar share pack_made's one call.
+        calls = [re.sub(r'\s+', '', call) for call in re.findall(r'placement_shapes\((?:[^()]|\([^()]*\))*\)', self.client)]
+        self.assertEqual(len(calls), 2)
         for call in calls:
             self.assertTrue(call.endswith(',entry.variant)'), call)
+        for kind in ('generator', 'turret', 'radar'):
+            self.assertIn("local made=pack_made(row,entry,'%s'," % kind, self.client)
 
     def test_every_model_draws_the_placements_variant(self):
         # FIX(asset-pack-model-variants) guard: every show_model call names the placement's variant.
@@ -81,7 +84,7 @@ class VariantClientTest(unittest.TestCase):
 
     def test_a_missing_variant_keeps_the_retail_look(self):
         # FIX(asset-pack-model-variants) guard: show_model never falls back to the role's model for a variant.
-        start = self.client.index(' local function show_model(row,owner,id,roleName,placement,hide_retail,team,variant)')
+        start = self.client.index(' local function show_model(row,owner,id,roleName,placement,hide_retail,team,parts,variant)')
         block = self.client[start:self.client.index(' local function tick(gs,pc)', start)]
         missing = block[block.index('  if variant~=nil then'):block.index('   local drawn={}')]
         self.assertIn("reason=variant_missing", missing)
