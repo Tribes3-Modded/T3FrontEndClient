@@ -314,6 +314,16 @@ return function(env)
   -- FIX(vehicle-ride-end) T3BackEndServer#1107: the host says why a ride ended (end|<vehicle>|<reason>). For the log
   -- only: nothing here decides health, damage or the view from it. A Starter without this branch ignores the message.
   -- Depends on: the host sending it once per ride end, to that rider only; the closed list of reasons below.
+  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: sight|<vehicle>|ask, on or off, for the ride this player drives only.
+  -- Depends on: the host sending it to the driver only; vehicle_station.lua's view.sight().
+  local seen,word=text:match('^sight|([1-9]%d*)|(%l+)$')
+  if seen then
+   if #seen<=8 and (word=='ask' or word=='on' or word=='off') and boundRow and boundRow.id==tonumber(seen)
+      and admitted() and view.sight and view.driverRow(pc)==boundRow then
+    view.sight(tonumber(seen),word)
+   end
+   return
+  end
   local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
   if ended then
    if #ended<=8 and endReasons[why] then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end

@@ -5320,6 +5320,54 @@
       "in_game": "pending (T3BackEndServer#1204): the Starter's Grav Cycle leans with the look as the host draws it."
     },
     {
+      "id": "vehicle-sight-probe",
+      "summary": "Once per ride, after the Starter confirmed its seat, the host asks the driver of a hover or a flyer how finely the roll of the control rotation arrives (sight|<id>|ask). A new Starter sends a probe roll (12.37 degrees, outside every stick and boost value and off every one-byte step) for 0.5 s, its stick and boost released and its own drive going as the host reads it. The host reads the roll for 1.5 s from the ask and decides: fine (at least 3 reads within 0.01 degrees), coarse (on the nearest one-byte step) or none. It logs VEHICLE_SIGHT|<id>|fine|coarse|none once and answers on (fine only) or off. Every roll stays the stick and the boost as before and the probe is neither, so an old Starter drives on unchanged and an old host never asks. Nothing reads or packs the look's yaw yet: the answer only says whether it may come (#1205's yaw pair).",
+      "issues": [
+        1205
+      ],
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_flight.lua"
+      ],
+      "depends_on": [
+        "The host's vehicle_host.lua sending sight|<id>|ask, on or off to the driver only, once per ride.",
+        "vehicle_flight.lua's SIGHT being the host's too (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_the_ask_gets_the_probe_for_half_a_second_without_stick_or_boost",
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_an_old_host_never_gets_a_probe",
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_only_this_rides_well_formed_word_counts",
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_the_answer_is_kept_per_ride_and_an_ask_starts_over"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): the Starter answers the host's ask in a vehicle match."
+    },
+    {
+      "id": "vehicle-sight-pack",
+      "summary": "After the host's 'on' (the probe read fine), the Starter's roll carries the stick in 0.1 steps, the boost and the look's yaw beside the heading (0.25 degrees up to 20, whole degrees out to 105) in one roll between 20 and 340 degrees, a range no older reader takes for a boost and the probe never reaches. Each stick and boost has its own block of cells with an empty cell at each end, so a read off by half a cell is exact and one off by a cell and a half changes at most the offset, never the stick or the boost. 'fine' asks for a quarter of a cell. The host unpacks only after it said 'on'; any other roll is read as before, so the moves before the Starter heard 'on' drive and aim as today. The gun takes the offset only when it is a number within the firing cone and its allowance, else the shot goes along the heading; it aims the shot and nothing else. The pose takes a packed roll's stick, within -1..1 as any stick. With 'coarse' or 'none' nothing is packed and the shot follows the heading.",
+      "issues": [
+        1205
+      ],
+      "must_stay_active": true,
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_flight.lua"
+      ],
+      "depends_on": [
+        "The host unpacking only after its 'on' and holding the offset to the firing cone (T3BackEndServer vehicle_host.lua, vehicle_weapon.lua).",
+        "vehicle_flight.lua's pack() and unpack() being the host's too (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.SightPackTests.test_guard_after_on_the_roll_carries_stick_boost_and_offset",
+        "test_vehicle_sight_probe.SightPackTests.test_guard_the_offset_is_the_look_beside_the_heading",
+        "test_vehicle_sight_probe.SightPackTests.test_guard_without_on_nothing_is_packed",
+        "test_vehicle_sight_probe.SightPackTests.test_guard_an_ask_after_on_starts_over",
+        "test_vehicle_sight_probe.SightPackTests.test_undo_proof_packing_without_on_fails_the_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): the Starter packs after the host's 'on' in a vehicle match."
+    },
+    {
       "id": "vehicle-key-setting",
       "issues": [
         859
