@@ -122,7 +122,7 @@ return function(env,world,view,probe)
   active.boom={X=bx,Z=bz}
   if not probe then place(active,bx,bz) end
   active.camera.RootComponent:K2_SetRelativeRotation(
-    {Pitch=boom.pitch+pitch,Yaw=0,Roll=bank*.22},false,{},true)
+    {Pitch=boom.pitch+pitch,Yaw=active.look or 0,Roll=bank*.22},false,{},true)
  end
  -- FIX(vehicle-view-pitch) T3BackEndServer#1104: looking up or down swings the camera around the hull the other way,
  -- at its distance, and turns it that way; the hull stays level.
