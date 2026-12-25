@@ -150,7 +150,10 @@ return function(env)
    state.decel=decel>0 and decel or nil
    local az=(v.Z-state.sampleVZ)/dt
    if az<-50 and az>-5000 then state.gravity=az end
-   state.grounded=math.abs(v.Z)<GROUND_VZ and az>-50
+   local grounded=math.abs(v.Z)<GROUND_VZ and az>-50
+   -- A cap read on one arc never outlives it: landing or lifting off clears it.
+   if grounded~=state.grounded then state.cap=nil end
+   state.grounded=grounded
   end
   state.sampleH,state.sampleVZ,state.sampleTime=horizontal,v.Z,now
  end
@@ -174,16 +177,18 @@ return function(env)
   return worldGravity or nil
  end
  -- The latest time up to T at which the arc is still the margin short of a
- -- surface read earlier on this throw (a plane across the travel at the hit).
+ -- surface read earlier on this throw (a plane across the travel at the hit);
+ -- nil once the server flag itself has reached it.
  local function cap_time(cap,at,v,g,T)
-  local function past(t)
+  local function past(t,margin)
    local p=arc_at(at,v,g,t)
    return (p.X-cap.point.X)*cap.dir.X+(p.Y-cap.point.Y)*cap.dir.Y+(p.Z-cap.point.Z)*cap.dir.Z
-    >-TRACE_MARGIN_CM
+    >-(margin or TRACE_MARGIN_CM)
   end
+  if past(0,0) then return nil end
   if not past(T) then return T end
-  local lo,hi=0,T
   if past(0) then return 0 end
+  local lo,hi=0,T
   for _=1,12 do
    local m=(lo+hi)/2
    if past(m) then hi=m else lo=m end
@@ -225,16 +230,17 @@ return function(env)
      traceGood=traceGood+1
      local hitV={X=v.X,Y=v.Y,Z=v.Z+g*clear}
      local hitSpeed=length(hitV)
-     state.cap={point=point,dir=scaled(hitV,1/math.max(hitSpeed,1)),grounded=state.grounded}
+     state.cap={point=point,dir=scaled(hitV,1/math.max(hitSpeed,1))}
      local stop=math.max(0,clear-TRACE_MARGIN_CM/math.max(hitSpeed,1))
      if stop<T then state.capped=state.capped+1;T=stop end
     end
    else
     trace_failed(state,point,detail)
-    -- The cap describes this arc only: once the flag lands it no longer applies.
-    if state.cap and not state.cap.grounded==not state.grounded then
+    if state.cap then
      local stop=cap_time(state.cap,at,v,g,T)
-     if stop<T then state.capped=state.capped+1;T=stop end
+     -- The server flag has reached the surface (it landed or bounced): spent.
+     if not stop then state.cap=nil
+     elseif stop<T then state.capped=state.capped+1;T=stop end
     end
    end
   end
