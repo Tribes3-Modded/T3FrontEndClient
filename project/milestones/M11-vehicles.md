@@ -42,6 +42,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #863 Vehicles: Grav Cycle shots go to the crosshair, one reticle in the seat
 - [ ] #864 Vehicles: the Grav Cycle's nose follows the aim (lobby setting)
 - [ ] #859 Vehicles: let the player choose the key for leaving a vehicle (E clashes with throwing the flag)
+- [ ] #852 Vehicles: the drive prediction stops at turrets and other non-player bodies
 
 ## Progress log
 
@@ -140,3 +141,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-25: #863 with T3BackEndServer#1205 (branch p1205c, local): the shared sight() and the camera table moved to both sides; a seat whose gun aims at the screen's centre (the Grav Cycle's driver) gets no mark of ours, so the game's crosshair is the one reticle. A guard checks sight() against this camera for five looks. Source tests only; not seen on GS01.
 - 2026-12-25: #864 with T3BackEndServer#1204 (branch p1205c, local): the Starter leans the Grav Cycle's nose for the look it sends the host, by the shared vehicle_hover.lua law, when the lobby says so. Source tests only; not seen on GS01.
 - 2026-12-25: #859 (branch p1205c, local): one key gets in and out of a vehicle, G by default as TA's Use key (DeadManWalking, Dec 25), the player's own choice in the Starter's settings (vehicle-key.json); E, F8, Home and BackSpace are no vehicle keys any more. vehicle_controls.lua key() refuses drive keys and non-key names. The Starter can only warn about bindings the player changed: the game's own defaults aren't in Input.ini. Source tests only; not seen on GS01.
+- 2026-12-25: Shared vehicle files from T3BackEndServer#1180 (branch p1180c, uncommitted): the shared vehicle_hold.lua says which characters are players or bots, and the shared ground stops the driver's predicted hull at any other character as the host does. Source tests only; nothing checked in a match.

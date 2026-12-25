@@ -74,7 +74,18 @@ return function(env)
   return best
  end
  env.fleet=module('fleet')(env,choices,module('model'))
- env.spawnFactory,env.groundFactory=module('spawn'),module('ground')
+ env.spawnFactory=module('spawn')
+ -- FIX(vehicle-object-blocks-hull) #1180 [MUST STAY ACTIVE]: every ground, the host's and the Starter's, is told which
+ -- characters are players or bots by the shared vehicle_hold.lua, so both stop a hull at any other character.
+ -- Without that file the ground counts every character, as before.
+ -- Depends on: vehicle_hold.lua's armored(); vehicle_ground.lua's walker() asking env.crowdBody.
+ local ground=module('ground')
+ local holdRead,holdRules=pcall(function() return module('hold')({valid=valid}) end)
+ local armored=holdRead and type(holdRules)=='table' and holdRules.armored or nil
+ function env.groundFactory(ctx,...)
+  if armored and ctx.crowdBody==nil then ctx.crowdBody=armored end
+  return ground(ctx,...)
+ end
  -- FIX(vehicle-full-drive) #1037
  -- Depends on: env.vehicle_rules holding the same values on the host and the Starter; none keeps the simple drive.
  local hover=module('hover')

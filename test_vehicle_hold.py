@@ -105,5 +105,36 @@ class VehicleHoldTests(unittest.TestCase):
         self.assertEqual(into, (0, 0))
 
 
+def check_armored(source=SOURCE):
+    """vehicle-object-blocks-hull: only a body wearing one of the classes' armor is a player's or bot's, with the host's
+    healths and with none."""
+    for health in (HEALTH, '{}'):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(FIXTURE)
+        lua.globals().source = source
+        lua.execute(f"hold=load(source)()({{valid=function(o)return type(o)=='table' end,vehicle_rules={health}}})")
+        for armor in ('Light', 'Medium', 'Heavy'):
+            assert lua.eval(f"hold.armored(body('{armor}'))") is True, armor
+        for name in ('X /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C',
+                     'X /Game/AI/BotPawns/BP_Turret_Deployable.BP_Turret_Deployable_C', 'X /Game/P.BP_TopazCharacter_C'):
+            assert lua.execute("local b=body('Light');local n=...;"
+                               "function b:GetClass() return {GetFullName=function() return n end} end;"
+                               "return hold.armored(b)", name) is False, name
+        assert lua.eval("hold.armored({GetClass=function() error('no class') end})") is False
+
+
+class VehicleObjectBlocksHullTests(unittest.TestCase):
+    """FIX(vehicle-object-blocks-hull) T3BackEndServer#1180 [MUST STAY ACTIVE]: the shared armor answer."""
+
+    def test_guard_only_a_players_armor_makes_a_walking_body(self):
+        check_armored()
+
+    def test_guard_fails_when_any_class_counts(self):
+        old = '    if c.armor==armor then return true end\n'
+        self.assertEqual(SOURCE.count(old), 1)
+        with self.assertRaises(AssertionError):
+            check_armored(SOURCE.replace(old, '    do return true end\n'))
+
+
 if __name__ == '__main__':
     unittest.main()

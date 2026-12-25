@@ -4569,6 +4569,33 @@
       "in_game": "pending: drive a Grav Cycle into a teammate standing against a wall: on the driver's screen the hull stops before them, with no snap back."
     },
     {
+      "id": "vehicle-object-blocks-hull",
+      "issues": [
+        852
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: a driven hull passes through, and its crowd lists, only the bodies the shared vehicle_hold.lua's armored() calls a player's or bot's (one wearing a class's armor). Any other character, such as a base turret, stops the hull's sweep as a wall does, in the Starter's prediction as on the host, as TA's vehicles stop at anything that isn't a pawn (T3BackEndServer#1180). vehicle_runtime.lua hands armored() to every ground as crowdBody. The three files stay byte for byte the host's.",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua",
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_runtime.lua"
+      ],
+      "depends_on": [
+        "vehicle_station.lua making the driver's ground through env.groundFactory, so the armor answer reaches it.",
+        "shared-contracts.json pinning vehicle_hold.lua, vehicle_ground.lua and vehicle_runtime.lua to the host's copies; an older host keeps its own rule and corrects the prediction."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleObjectBlocksHullTests.test_guard_only_a_players_armor_makes_a_walking_body",
+        "test_vehicle_hold.VehicleObjectBlocksHullTests.test_guard_fails_when_any_class_counts",
+        "test_vehicle_ground.VehicleObjectBlocksHullTests.test_guard_an_object_stops_every_driving_sweep_and_a_player_never_does",
+        "test_vehicle_ground.VehicleObjectBlocksHullTests.test_guard_the_crowd_lists_players_and_bots_only",
+        "test_vehicle_ground.VehicleObjectBlocksHullTests.test_guard_fails_without_the_armor_answer",
+        "test_vehicle_runtime_restart.VehicleRuntimeCrowdBody.test_guard_host_and_starter_grounds_get_the_armor_answer",
+        "test_vehicle_runtime_restart.VehicleRuntimeCrowdBody.test_guard_fails_without_handing_it_on"
+      ],
+      "in_game": "pending: drive into a base turret on a test server: on the driver's screen the hull stops at it with no snap back, and players beside it are still driven through."
+    },
+    {
       "id": "vehicle-held-body",
       "issues": [
         775

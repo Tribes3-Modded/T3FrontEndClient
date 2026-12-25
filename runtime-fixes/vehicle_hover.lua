@@ -454,7 +454,15 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
          -- Depends on: the speed check falling with the same (drive.gravity, else 980).
          fall=drive and drive.gravity or FALL,
          -- Goes on from an attitude the hull already has.
-         start=function(rot) pitch,roll,aim=-rot.Roll,rot.Pitch,0 end,
+         -- FIX(vehicle-nose-aim) T3BackEndServer#1204: aimed is the part of that attitude the look added (aimed()
+         -- below, nil: none); it stays the look's, so a restart never turns it into the driver's own lean.
+         -- Depends on: vehicle_pose.lua handing on aimed() with the attitude it restarts from.
+         start=function(rot,aimed)
+          local a=tonumber(aimed)
+          if not (a and a==a and math.abs(a)<math.huge) then a=0 end
+          pitch,roll,aim=-rot.Roll-a,rot.Pitch,a
+         end,
+         aimed=function() return aim end,
          -- The last attitude had no room: the hull stays as it was and stops turning.
          keep=function() pitch,roll,aim,spin=before[1],before[2],before[3],0 end,
          -- The most it ever leans, in degrees: along the steepest ground it follows, plus what the driver adds there.
