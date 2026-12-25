@@ -4928,6 +4928,25 @@
       "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     },
     {
+      "id": "lobby-finished-match-error",
+      "issues": [
+        "T3BackEndServer#1181"
+      ],
+      "summary": "The Starter's lobby line shows the server's reason for a stopped, ended or failed match (for example a host whose script did not load); with no reason it shows the phase alone, as before.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The lobby room's top-level error being player-safe text (T3BackEndServer lobby_controller._sync)."
+      ],
+      "guards": [
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_finished_match_shows_the_servers_reason",
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_without_an_error_the_text_is_unchanged",
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_running_match_keeps_its_progress_line"
+      ],
+      "in_game": "pending: a test-server match whose host script does not load shows the server's message in the Starter lobby."
+    },
+    {
       "id": "vehicle-steep-face",
       "issues": [
         1037

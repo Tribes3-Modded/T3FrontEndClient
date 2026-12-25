@@ -793,6 +793,12 @@ def match_phase_text(room):
         progress = match.get('progress') if isinstance(match, dict) else None
         if isinstance(progress, str) and progress.strip():
             text += ' — ' + progress.strip()
+    # FIX(lobby-finished-match-error) T3BackEndServer#1181: a finished match shows the server's reason, such as
+    # "The server couldn't start this match. ..."; a server that sends none shows the phase as before.
+    # Depends on: the lobby room's top-level 'error' being player-safe text (lobby_controller._sync).
+    error = room.get('error')
+    if room['phase'] in FINISHED_MATCH_PHASES and isinstance(error, str) and error.strip():
+        text += ' — ' + error.strip()
     return text
 
 
