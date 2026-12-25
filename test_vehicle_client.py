@@ -443,12 +443,19 @@ end
 """
 
 
+# An undo proof's changed copy of a runtime file, read by start() in its place.
+RUNTIME_SOURCE_OVERRIDE = {}
+
+
 class VehicleClientTests(unittest.TestCase):
     def start(self, setup=''):
         lua = LuaRuntime()
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text(encoding='utf-8'))
+            source = RUNTIME_SOURCE_OVERRIDE.get(f'vehicle_{name}.lua')
+            if source is None:
+                source = (RUNTIME / f'vehicle_{name}.lua').read_text(encoding='utf-8')
+            lua.globals().modules[name] = lua.execute(source)
         lua.execute(FIXTURE)
         lua.execute(setup)
         lua.execute('service=modules.runtime(env)')
@@ -514,6 +521,48 @@ class VehicleClientTests(unittest.TestCase):
                 run("for _,k in ipairs({'E','F8','Home','BackSpace'}) do tick();tick({[k]=true}) end;assert(#actions==1)")
                 run(f"tick();tick({{{key}=true}});tick({{{key}=true}})")
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42', 'VEHICLE_ACTION|exit|42'])
+
+    def test_guard_the_screen_names_the_players_key_to_get_in_and_out(self):
+        """FIX(vehicle-key) #859: next to a vehicle 'Press G to get in', in the seat 'Press G to get out', with the
+        player's own key; never a key that doesn't work."""
+        for chosen, key in self.SCREEN_KEYS:
+            with self.subTest(chosen=chosen):
+                self.screen(chosen, key)
+
+    SCREEN_KEYS = (('nil', 'G'), ("'F'", 'F'), ("'W'", 'G'))
+
+    def screen(self, chosen, key):
+                run = self.start(f'p.pos={{X=15000,Y=0,Z=0}};env.vehicle_key={chosen}')
+                run("car=crewVehicle(42,'grav_cycle');car.PlayerState=nil;car.Controller=nil;tick()")
+                run(f"assert(label.text:find('Press {key} to get in: Grav Cycle',1,true),label.text)")
+                run(f"tick();tick({{{key}=true}});car.PlayerState=ps;car.Controller=pc;possess(car);tick();tick()")
+                run(f"assert(label.text:find('Press {key} to get out',1,true),label.text)")
+                run("assert(not label.text:find('to get in',1,true) and not label.text:find('Press E',1,true))")
+
+    def test_undo_proof_the_screen_must_name_the_key(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        for old, new in (("  local boardHint=car and (getIn..': '..titles[car.role])\n", "  local boardHint=car and titles[car.role]\n"),
+                         ("    status=status..'    •    '..getOut\n", ""),
+                         (" local getIn,getOut=('Press %s to get in'):format(useName),('Press %s to get out'):format(useName)\n",
+                          " local getIn,getOut='Press G to get in','Press G to get out'\n")):
+            self.assertEqual(source.count(old), 1, old)
+            with self.subTest(undo=old.strip()[:40]):
+                saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_client.lua')
+                RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = source.replace(old, new)
+                try:
+                    failed = 0
+                    for chosen, key in self.SCREEN_KEYS:
+                        try:
+                            self.screen(chosen, key)
+                        except LuaError:
+                            failed += 1
+                    self.assertGreater(failed, 0)
+                finally:
+                    if saved is None:
+                        RUNTIME_SOURCE_OVERRIDE.pop('vehicle_client.lua', None)
+                    else:
+                        RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = saved
 
     # FIX(vehicle-exit-first) T3FrontEndClient#856: drive, shoot, press E, with the simple drive and the full one.
     LEAVE = "mount(42,'ROLE',false);tick();for i=1,20 do tick({W=true},.05) end;for i=1,10 do tick(held,.05) end;" \

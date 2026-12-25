@@ -5353,7 +5353,7 @@
       "issues": [
         859
       ],
-      "summary": "One key gets in and out of a vehicle, the player's own choice in the Starter, G by default as TA's Use key (DefaultInput.ini GBA_Use; TribesGame.int EnterVehicle). E, F8, Home and BackSpace are no vehicle keys any more (E throws the flag for many players). vehicle_controls.lua key() turns a name the drive reads, a mouse axis or button, or no key name into G, so pressing a drive key never also leaves.",
+      "summary": "One key gets in and out of a vehicle, the player's own choice in the Starter, G by default as TA's Use key (DefaultInput.ini GBA_Use; TribesGame.int EnterVehicle). E, F8, Home and BackSpace are no vehicle keys any more (E throws the flag for many players). vehicle_controls.lua key() turns a name the drive reads, a mouse axis or button, or no key name into G, so pressing a drive key never also leaves. The screen names the key: 'Press G to get in: <vehicle>' next to a vehicle, 'Press G to get out' in the seat's status line, with the player's own key.",
       "code": [
         "runtime-fixes/vehicle_controls.lua",
         "runtime-fixes/vehicle_client.lua",
@@ -5366,7 +5366,9 @@
       "guards": [
         "test_vehicle_motion.VehicleMotionTests.test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground",
         "test_vehicle_motion.VehicleMotionTests.test_guard_the_vehicle_key_is_a_plain_key_the_drive_doesnt_use",
-        "test_vehicle_client.VehicleClientTests.test_guard_the_players_own_key_boards_and_leaves_and_no_other"
+        "test_vehicle_client.VehicleClientTests.test_guard_the_players_own_key_boards_and_leaves_and_no_other",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_screen_names_the_players_key_to_get_in_and_out",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_must_name_the_key"
       ],
       "in_game": "pending (T3FrontEndClient#859): G gets in and out of every vehicle and seat; E throws the flag and leaves no vehicle; a key chosen in the Starter works from the next match."
     }
