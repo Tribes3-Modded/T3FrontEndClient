@@ -6796,6 +6796,60 @@ local function bind_post_match_escape(gs)
  if not ok then fail(why) end
 end
 
+local arcTraceFactory=(function()
+-- Sweep a thrown object's ballistic arc with a few line traces and return the
+-- first surface it would cross. Shared by pictures drawn ahead of a server
+-- object (the thrower's flag today); never moves anything and sends nothing.
+-- FIX(flag-throw-lead) T3BackEndServer#1171: the thrower's flag picture never passes the first surface on its arc.
+-- Depends on: KismetSystemLibrary.LineTraceSingleForObjects filling OutHit.ImpactPoint; no readable hit, no answer.
+return function(env)
+ local valid=env.valid
+ local NO_COLOUR={R=0,G=0,B=0,A=0}
+ local SEGMENTS=3
+ local system
+ local function finite(v)
+  return v~=nil and type(v.X)=='number' and math.abs(v.X)<1e8 and type(v.Y)=='number'
+   and math.abs(v.Y)<1e8 and type(v.Z)=='number' and math.abs(v.Z)<1e8
+ end
+ -- The arc point after t seconds: from + velocity x t + gravity x t^2 / 2 (Z only).
+ local function at(from,velocity,gravityZ,t)
+  return {X=from.X+velocity.X*t,Y=from.Y+velocity.Y*t,Z=from.Z+velocity.Z*t+0.5*gravityZ*t*t}
+ end
+ -- Sweep WorldStatic and WorldDynamic along the arc in a few segments. Returns
+ -- the clear time (duration when nothing blocks) and the hit point, or nil
+ -- when a trace fails or its hit cannot be read.
+ local function sweep(context,from,velocity,gravityZ,duration,ignore,segments)
+  local ok,clear,point=pcall(function()
+   if not valid(system) then system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary') end
+   assert(valid(system),'arc_trace_unavailable')
+   assert(finite(from) and finite(velocity) and type(gravityZ)=='number' and duration>=0,'arc_trace_input')
+   local n=segments or SEGMENTS
+   local a=from
+   for i=1,n do
+    local t0,t1=duration*(i-1)/n,duration*i/n
+    local b=at(from,velocity,gravityZ,t1)
+    local hit={}
+    local blocked=system:LineTraceSingleForObjects(context,a,b,{0,1},true,ignore,0,hit,true,
+                                                   NO_COLOUR,NO_COLOUR,0)
+    if blocked==true then
+     local p=hit.ImpactPoint or hit.Location
+     assert(finite(p),'arc_trace_hit_unreadable')
+     local dx,dy,dz=b.X-a.X,b.Y-a.Y,b.Z-a.Z
+     local length2=dx*dx+dy*dy+dz*dz
+     local f=length2>0 and ((p.X-a.X)*dx+(p.Y-a.Y)*dy+(p.Z-a.Z)*dz)/length2 or 0
+     return t0+(t1-t0)*math.max(0,math.min(1,f)),{X=p.X,Y=p.Y,Z=p.Z}
+    end
+    assert(blocked==false,'arc_trace_unconfirmed')
+    a=b
+   end
+   return duration
+  end)
+  if ok then return clear,point end
+ end
+ return {sweep=sweep,at=at}
+end
+end)()
+local arcTrace=arcTraceFactory({valid=valid})
 local flagReleaseFactory=(function()
 -- Initialize a detached flag proxy from its first authoritative movement update.
 return function(env)
@@ -6811,9 +6865,14 @@ return function(env)
  local MARGIN_CM,SANITY_CM,BASE_AGE,MAX_AGE,MAX_LOGS=400,4000,0.20,1.0,200
  local EASE_MIN,EASE_MAX,EASE_RATE=0.12,0.6,2500
  -- The thrower's flag art leads the trailing server flag by its own velocity
- -- times the round trip: the throw goes up and the flag's state comes back down.
+ -- times the full round trip. The flag state on screen is half a round trip
+ -- old, and the thrower's pawn reaches the server half a round trip later, so
+ -- the pawn and the server flag meet at the shown position + v x round trip.
  local LEAD_SHARE,LEAD_MAX_CM,LEAD_MAX_TIME,RETURN_JUMP_CM=1.0,4000,10,1000
+ -- Surface margin, turn fade (over 60 degrees), expiry fade, grounded speed.
+ local TRACE_MARGIN_CM,TURN_FADE,TURN_COS,EXPIRE_FADE,GROUND_VZ=30,0.15,0.5,0.2,50
  local leadOK=true
+ local arc=env.arcTrace
  local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
  local function bounded_vector(v)
   return type(v.X)=='number' and math.abs(v.X)<1e8
@@ -6893,8 +6952,9 @@ return function(env)
   blends[id]=nil
   local lead=blend.lead
   if lead and lead.startCm then
-   note(string.format('FLAG_RELEASE_LEAD|startCm=%.0f|endCm=%.0f|maxCm=%.0f|leadMs=%.0f|ms=%.0f|reason=%s',
-    lead.startCm,lead.endCm,lead.maxCm,lead.time*1000,(lead.when-lead.began)*1000,reason or 'ended'))
+   note(string.format('FLAG_RELEASE_LEAD|startCm=%.0f|endCm=%.0f|maxCm=%.0f|leadMs=%.0f|ms=%.0f|traceCapped=%d|traceFailed=%d|reason=%s',
+    lead.startCm,lead.endCm,lead.maxCm,lead.time*1000,(lead.when-lead.began)*1000,lead.capped,lead.failed,
+    reason or 'ended'))
   end
   for _,row in ipairs(blend) do
    pcall(function()
@@ -6914,21 +6974,53 @@ return function(env)
  end
  local visualOK,meshClass=pcall(prepare_visuals)
  -- FIX(flag-throw-lead) T3BackEndServer#1171, T3BackEndServer#1174: the thrower's flag art flies ahead of
- -- the trailing server flag by velocity x round trip, never past where a slowing flag stops; picture only.
- -- Depends on: the release ease above, the local round trip and the flag's replicated LinearVelocity.
+ -- the trailing server flag along its arc by velocity x round trip, never past where a slowing flag stops
+ -- or the first surface on the arc, and with no visible jump at a bounce or expiry; picture only.
+ -- Depends on: the release ease above, the local round trip, the flag's replicated LinearVelocity and
+ -- arc_trace.lua's LineTraceSingleForObjects sweep (no readable sweep, no lead).
  local function flight_velocity(flag)
   local v=flag.ReplicatedMovement.LinearVelocity
   if v==nil or not bounded_vector(v) then return {X=0,Y=0,Z=0} end
   return vector(v)
  end
- -- Each replicated update measures how fast the server's flag is slowing.
+ -- Each replicated update measures the server flag's horizontal slowing, its
+ -- gravity while airborne and whether it rests on the ground.
  local function sample_lead(state,flag)
-  local now,speed=statics:GetTimeSeconds(world),length(flight_velocity(flag))
+  local now,v=statics:GetTimeSeconds(world),flight_velocity(flag)
+  local horizontal=math.sqrt(v.X^2+v.Y^2)
   if state.sampleTime and now>state.sampleTime then
-   local decel=(state.sampleSpeed-speed)/(now-state.sampleTime)
+   local dt=now-state.sampleTime
+   local decel=(state.sampleH-horizontal)/dt
    state.decel=decel>0 and decel or nil
+   local az=(v.Z-state.sampleVZ)/dt
+   if az<-50 and az>-5000 then state.gravity=az end
+   state.grounded=math.abs(v.Z)<GROUND_VZ and az>-50
   end
-  state.sampleSpeed,state.sampleTime=speed,now
+  state.sampleH,state.sampleVZ,state.sampleTime=horizontal,v.Z,now
+ end
+ local ZERO={X=0,Y=0,Z=0}
+ local function scaled(v,k)return {X=v.X*k,Y=v.Y*k,Z=v.Z*k}end
+ -- Where the server flag will be one round trip on, along its arc and short of
+ -- the first surface; no lead when the sweep cannot be read.
+ local function target_lead(state,flag,at,v,speed)
+  if speed<=0 then return ZERO end
+  local T=state.time
+  -- A slowing flag: lead no further than its stopping distance.
+  if state.decel then T=math.min(T,math.sqrt(v.X^2+v.Y^2)/(2*state.decel)) end
+  T=math.min(T,LEAD_MAX_CM/speed)
+  if T*speed<1 then return ZERO end
+  local g=state.grounded and 0 or (state.gravity or 0)
+  local pc=env.controller
+  local clear=arc and valid(pc) and arc.sweep(pc,at,v,g,T,{flag,pc.Pawn})
+  if not clear then state.failed=state.failed+1;return ZERO end
+  if clear<T then
+   state.capped=state.capped+1
+   local hitSpeed=length({X=v.X,Y=v.Y,Z=v.Z+g*clear})
+   T=math.max(0,clear-TRACE_MARGIN_CM/math.max(hitSpeed,1))
+  end
+  local lead=arc.at(ZERO,v,g,T)
+  local size=length(lead)
+  return size>LEAD_MAX_CM and scaled(lead,LEAD_MAX_CM/size) or lead
  end
  -- The lead for this frame, or nil and why it ended.
  local function update_lead(state,flag,now)
@@ -6944,14 +7036,34 @@ return function(env)
    end
    state.at,state.moved,state.moveSpeed=at,now,speed
   end
-  if now-state.began>LEAD_MAX_TIME then return nil,'expired' end
-  local size=speed*state.time
-  -- A slowing flag: lead no further than its stopping distance.
-  if state.decel then size=math.min(size,speed*speed/(2*state.decel)) end
-  size=math.min(size,LEAD_MAX_CM)
+  local frameTime=math.max(now-state.when,0)
   state.when=now
-  if speed<=0 then return {X=0,Y=0,Z=0},0 end
-  return {X=v.X*size/speed,Y=v.Y*size/speed,Z=v.Z*size/speed},size
+  local target=target_lead(state,flag,at,v,speed)
+  local out,current=target,state.shown or target
+  -- A turn over 60 degrees (a bounce) fades the old lead out and the new one in.
+  local a,b=length(current),length(target)
+  if not state.turn and a>=1 and b>=1
+     and (current.X*target.X+current.Y*target.Y+current.Z*target.Z)/(a*b)<TURN_COS then
+   state.turn={from=current,began=now}
+  end
+  if state.turn then
+   local u=(now-state.turn.began)/TURN_FADE
+   if u<1 then out=scaled(state.turn.from,1-u)
+   elseif u<2 then out=scaled(target,u-1)
+   else state.turn=nil end
+  end
+  -- A lead may shrink at once (a surface) but grows no faster than the flag
+  -- moves, so a new lead (say, a landed flag starting to slide) never pops.
+  if state.shown then
+   local grown,limit=length(out),length(state.shown)+math.max(speed,500)*frameTime
+   if grown>limit then out=scaled(out,limit/grown) end
+  end
+  state.shown=out
+  -- The lifetime cap fades out; only the server's word snaps.
+  local late=now-state.began-LEAD_MAX_TIME
+  if late>=EXPIRE_FADE then return nil,'expired' end
+  if late>0 then out=scaled(out,1-late/EXPIRE_FADE) end
+  return out,length(out),speed<1 and b<1 and not state.turn
  end
  local function smooth(id,release,delta,duration)
   local flag,root=release.flag,release.root
@@ -6977,7 +7089,7 @@ return function(env)
   if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
   local leadTime=leadOK and release.ping and release.ping*LEAD_SHARE or 0
-  if leadTime>0 then blend.lead={time=leadTime,began=started,when=started,maxCm=0,endCm=0} end
+  if leadTime>0 then blend.lead={time=leadTime,began=started,when=started,maxCm=0,endCm=0,capped=0,failed=0} end
   local function frame()
    if blends[id]~=blend then return end
    local ok,stop=pcall(function()
@@ -6989,15 +7101,15 @@ return function(env)
     local now=statics:GetTimeSeconds(world)
     local t=(now-started)/duration
     if t<0 then return 'clock' end
-    local lead,size={X=0,Y=0,Z=0},0
+    local lead,size,resting={X=0,Y=0,Z=0},0,true
     if blend.lead then
      local state=blend.lead
-     lead,size=update_lead(state,flag,now)
+     lead,size,resting=update_lead(state,flag,now)
      if not lead then return size end
      state.startCm=state.startCm or size
      state.maxCm,state.endCm=math.max(state.maxCm,size),size
     end
-    if t>=1 and size<1 then return blend.lead and 'rest' or 'done' end
+    if t>=1 and size<1 and resting then return blend.lead and 'rest' or 'done' end
     -- Ease the correction in the moving root's local space. Never chase
     -- later packets or interpolate the flag back to a stale world point.
     local weight=t>=1 and 0 or 1-t*t*(3-2*t)
@@ -7276,7 +7388,8 @@ local function ensure_flag_release_handoff(gs,pc)
   flagReleaseService=nil
  end
  flagReleaseWorld=world
- local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,scope=scope,signature=signature,report=report,world=world})
+ local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,scope=scope,signature=signature,report=report,world=world,
+  arcTrace=arcTrace})
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
 end

@@ -43,6 +43,7 @@ HOST_FACTORIES = (
     ('spectator_host', 'spectatorHostFactory', 1),
 )
 STARTER_FACTORIES = (
+    ('arc_trace', 'arcTraceFactory', 0),
     ('flag_release_handoff', 'flagReleaseFactory', 0),
     ('heavy_bolt_visual', 'heavyBoltVisualFactory', 0),
     ('projectile_launch_visual', 'projectileLaunchVisualFactory', 0),
