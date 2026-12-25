@@ -1539,6 +1539,326 @@ end)()
 local heavyBoltVisual=heavyBoltVisualFactory({valid=valid,scope=scope,signature=signature,report=report})
 local weaponInput=weaponInputFactory({valid=valid,scope=scope,signature=signature,report=report,observeVisuals=heavyBoltVisual})
 -- END_WEAPON_INPUT_RECOVERY_V1
+local projectileLaunchVisualFactory=(function()
+-- Start a player's shot at the shooter as this game shows them, then ease it onto the real flight path.
+return function(env)
+ local valid,scope,signature,report=env.valid,env.scope,env.signature,env.report
+ local world=env.world
+ local active,shown,skipped=true,0,0
+ local blends,count,pumping={},0,false
+ local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
+ local function vec(v)
+  assert(v~=nil,'projectile_visual_vector_required')
+  local x,y,z=v.X,v.Y,v.Z
+  assert(type(x)=='number' and type(y)=='number' and type(z)=='number'
+   and math.abs(x)<1e8 and math.abs(y)<1e8 and math.abs(z)<1e8,'projectile_visual_vector_bounds')
+  return {X=x,Y=y,Z=z}
+ end
+ local function add(a,b,k)k=k or 1;return {X=a.X+b.X*k,Y=a.Y+b.Y*k,Z=a.Z+b.Z*k}end
+ local function sub(a,b)return {X=a.X-b.X,Y=a.Y-b.Y,Z=a.Z-b.Z}end
+ local function dot(a,b)return a.X*b.X+a.Y*b.Y+a.Z*b.Z end
+ local function len(a)return math.sqrt(dot(a,a))end
+ local function near(a,b)return math.abs(a.X-b.X)<.001 and math.abs(a.Y-b.Y)<.001 and math.abs(a.Z-b.Z)<.001 end
+ local function forward(r)
+  local p,y=math.rad(r.Pitch),math.rad(r.Yaw)
+  return {X=math.cos(p)*math.cos(y),Y=math.cos(p)*math.sin(y),Z=math.sin(p)}
+ end
+ signature('/Script/Engine.GameplayStatics:GetTimeSeconds',{{'WorldContextObject','ObjectProperty',0},{'ReturnValue','DoubleProperty',8}})
+ signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})
+ signature('/Script/Engine.PrimitiveComponent:GetCollisionEnabled',{{'ReturnValue','ByteProperty',0}})
+ signature('/Script/Engine.SceneComponent:K2_GetComponentLocation',{{'ReturnValue','StructProperty',0}})
+ signature('/Script/Engine.SceneComponent:GetAttachParent',{{'ReturnValue','ObjectProperty',0}})
+ for _,method in ipairs({'K2_SetWorldLocation','K2_SetRelativeLocation'}) do
+  signature('/Script/Engine.SceneComponent:'..method,{{'NewLocation','StructProperty',0},
+   {'bSweep','BoolProperty',24},{'SweepHitResult','StructProperty',32},{'bTeleport','BoolProperty',264}})
+ end
+ signature('/Script/Engine.Controller:GetControlRotation',{{'ReturnValue','StructProperty',0}})
+ signature('/Script/Engine.Pawn:GetBaseAimRotation',{{'ReturnValue','StructProperty',0}})
+ signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})
+ local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+ local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+ local projectileClass=StaticFindObject('/Script/Valhalla.ValProjectile')
+ local characterClass=StaticFindObject('/Script/Engine.Character')
+ local primitiveClass=StaticFindObject('/Script/Engine.PrimitiveComponent')
+ assert(valid(statics) and valid(sys) and valid(projectileClass) and valid(characterClass) and valid(primitiveClass),
+  'projectile_visual_native_classes_required')
+ local NO_COLOUR={R=0,G=0,B=0,A=0}
+ -- Other players' shots: up to 8 m from the real path at launch, shrinking to 0 by 0.25 s.
+ local OTHER_GAP,OTHER_BLEND=800,.25
+ -- The socket the weapons' own muzzle effects attach to (Heavy Bolt and Shock Lance effect actions).
+ local MUZZLE=FName('MuzzleSocket')
+ -- The muzzle path uses only declared native calls; any layout that does not match leaves others at the eye.
+ local gunReadable=pcall(signature,'/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+  and pcall(signature,'/Script/Engine.SceneComponent:DoesSocketExist',
+   {{'InSocketName','NameProperty',0},{'ReturnValue','BoolProperty',8}})
+  and pcall(signature,'/Script/Engine.SceneComponent:GetSocketLocation',
+   {{'InSocketName','NameProperty',0},{'ReturnValue','StructProperty',8}})
+ -- Where other players' shots started this match: written after the first 32 and again at map end.
+ local starts,startsLogged={muzzle=0,eye=0,no_mesh=0,no_socket=0,far=0,error=0,undeclared=0},false
+ local function report_starts()
+  report(string.format('PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=%d|eye=%d|reasons=no_mesh:%d,no_socket:%d,far:%d,error:%d,undeclared:%d',
+   starts.muzzle,starts.eye,starts.no_mesh,starts.no_socket,starts.far,starts.error,starts.undeclared))
+ end
+ -- Another player's shot starts at the muzzle of their third-person gun as shown here. Without a readable
+ -- muzzle, or with a pose that is not on the shooter (a mesh not yet posed), it starts at their eye.
+ local function start_point(pawn)
+  local eye=vec(pawn:GetPawnViewLocation())
+  local reason='undeclared'
+  if gunReadable then
+   local ok,point,why=pcall(function()
+    local gun=pawn:GetGunMesh3P()
+    if not valid(gun) or not same(gun:GetOwner(),pawn) then return nil,'no_mesh' end
+    if gun:DoesSocketExist(MUZZLE)~=true then return nil,'no_socket' end
+    local at=vec(gun:GetSocketLocation(MUZZLE))
+    if len(sub(at,eye))>300 then return nil,'far' end
+    return at
+   end)
+   if ok and point then return point,'muzzle' end
+   reason=ok and why or 'error'
+  end
+  return eye,'eye',reason
+ end
+ local function count_start(from,reason)
+  starts[from]=starts[from]+1
+  if reason then starts[reason]=starts[reason]+1 end
+  if not startsLogged and starts.muzzle+starts.eye>=32 then startsLogged=true;report_starts() end
+ end
+ local function now()return statics:GetTimeSeconds(world)end
+
+ -- FIX(projectile-launch-visual) Tribes3-Modded/T3BackEndServer#740 #1174: a shot leaves the shooter as this
+ -- game shows them. Only non-colliding parts below the projectile root move; the root, its collision,
+ -- its flight and its hits stay where the game puts them, and nothing is sent.
+ -- Depends on: the begin-play hook for every projectile, the predicted own shot (the replicated own copy
+ -- stays hidden), the shooter as Instigator, the third-person gun's MuzzleSocket for others' shots (else
+ -- their eye), and native code leaving the moved parts' relative offsets alone.
+ -- Parts are looked up at the shot's start and on its first two frames (the trail can be added a frame
+ -- late), then kept for the rest of the blend.
+ local function parts(row)
+  if row.lookups>=3 then return end
+  row.lookups=row.lookups+1
+  local list=row.p:K2_GetComponentsByClass(primitiveClass)
+  if type(list)~='table' or #list>32 then return end
+  for _,item in ipairs(list) do
+   local c=item.get and item:get() or item
+   if valid(c) and not same(c,row.root) and not row.seen[c:GetAddress()] then
+    row.seen[c:GetAddress()]=true
+    if same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0 then
+     local home=vec(c.RelativeLocation)
+     row.parts[#row.parts+1]={c=c,home=home,last=home}
+    end
+   end
+  end
+ end
+ local function owned(row,part)
+  local c=part.c
+  return valid(c) and same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0
+ end
+ local function place(row,offset)
+  for _,part in ipairs(row.parts) do
+   if owned(row,part) then
+    local c=part.c
+    local rel=vec(c.RelativeLocation)
+    -- A native move of the part is its new home; the offset is added on top of it.
+    if not near(rel,part.last) then part.home=rel;row.native=row.native+1 end
+    c:K2_SetRelativeLocation(part.home,false,{},true)
+    if offset then c:K2_SetWorldLocation(add(vec(c:K2_GetComponentLocation()),offset),false,{},true) end
+    part.last=vec(c.RelativeLocation)
+   end
+  end
+ end
+ local function finish(id,reason)
+  local row=blends[id]
+  if not row then return end
+  blends[id]=nil;count=count-1
+  pcall(place,row,nil)
+  if row.logged then
+   report(string.format('PROJECTILE_LAUNCH_VISUAL_DONE|who=%s|reason=%s|ms=%d|parts=%d|nativeMoved=%d',
+    row.who,reason,math.floor((row.lastT or 0)*1000+.5),#row.parts,row.native))
+  end
+ end
+ local function ping_seconds()
+  local ok,ms=pcall(function()
+   local pc=env.controller();local ps=pc.PlayerState
+   local value=ps.CompressedPing
+   assert(type(value)=='number' and value>=0)
+   return value*4
+  end)
+  return ok and ms/1000 or .25
+ end
+ -- The shooter's own blend time grows with the gap it closes, so no speed or ping makes the ease a jump;
+ -- other players' shots are held to OTHER_BLEND (below).
+ -- It always ends before the first surface on the path, so the shot is on its real path where it lands.
+ local function plan(row,t)
+  local v=vec(row.p:GetVelocity())
+  local speed=len(v)
+  local movement=row.p.ProjectileMovement
+  local launch=valid(movement) and movement.InitialSpeed
+  if type(launch)~='number' or launch<=0 then launch=speed end
+  local a,vs=row.aim,row.vs
+  local along=dot(vs,a)
+  local lateral=add(vs,a,-along)
+  local pa=dot(v,a)
+  local lat2=dot(lateral,lateral)
+  local l=lat2>1 and math.max(0,math.min(1,dot(add(v,a,-pa),lateral)/lat2)) or 0
+  local f=along>1 and math.max(0,math.min(1,(pa-launch)/along)) or 0
+  -- The part of the shooter's velocity this shot did not take over.
+  row.inherited=add({X=lateral.X*l,Y=lateral.Y*l,Z=lateral.Z*l},a,f*math.max(along,0))
+  local missing=len(sub(vs,row.inherited))
+  local wanted=.12+len(row.gap)/4000+missing/50000
+  local capped=false
+  if speed>1 then
+   local from=vec(row.root:K2_GetComponentLocation())
+   local reach=speed*wanted+100
+   local hit={}
+   local ok,blocked=pcall(function()
+    return sys:LineTraceSingleForObjects(row.p,from,add(from,v,reach/speed),{0,1,2},true,{row.pawn,row.p},0,hit,true,
+     NO_COLOUR,NO_COLOUR,0)
+   end)
+   if ok and blocked==true then
+    local time=type(hit.Time)=='number' and hit.Time>=0 and hit.Time<=1 and hit.Time or .5
+    local arrive=t+time*reach/speed
+    if arrive*.8<wanted then wanted=math.max(t,arrive*.8);capped=true end
+   end
+  end
+  -- Another player's shot is a target's warning: it is shown at most OTHER_GAP from its real path at launch
+  -- (plus the shooter's own motion since the shot that it did not take over), about half that at the
+  -- midpoint, and exactly on its real path by OTHER_BLEND. The shooter's own shots keep the full blend.
+  local othersCapped=false
+  if row.who=='other' and wanted>OTHER_BLEND then wanted=OTHER_BLEND;othersCapped=true end
+  row.T=wanted
+  if shown<16 then
+   shown=shown+1;row.logged=true
+   report(string.format('PROJECTILE_LAUNCH_VISUAL|who=%s|from=%s|class=%s|missingCms=%d|gapCm=%d|blendMs=%d|hitCapped=%s|othersCapped=%s|parts=%d',
+    row.who,row.from,row.class,math.floor(missing+.5),math.floor(len(row.gap)+.5),math.floor(wanted*1000+.5),tostring(capped),tostring(othersCapped),#row.parts))
+  end
+ end
+ local function step(id,row)
+  if not valid(row.p) or not same(row.p:GetWorld(),world) or not same(row.p.RootComponent,row.root) then return 'gone' end
+  if row.p.bStopped==true then return 'stopped' end
+  local t=now()-row.t0
+  if t<0 then return 'clock' end
+  parts(row)
+  if not row.T then plan(row,t) end
+  if t>=row.T then return 'blended' end
+  row.lastT=t
+  -- The shooter's own motion that the shot did not inherit, measured on the shooter as shown here.
+  if not row.frozen then
+   local pawn=row.pawn
+   if valid(pawn) and same(pawn:GetWorld(),world) then
+    local s=vec(pawn:K2_GetActorLocation())
+    local jump=len(sub(s,row.sLast))
+    local dt=math.max(t-(row.tLast or 0),1/240)
+    -- Teleport guard only (respawn, map reset): an ordinary step at any speed passes.
+    if jump>2000+3*len(vec(pawn:GetVelocity()))*dt then row.frozen=true
+    else row.drift=add(sub(s,row.s0),row.inherited,-t);row.sLast=s end
+   else row.frozen=true end
+  end
+  row.tLast=t
+  local x=t/row.T
+  local w=1-x*x*(3-2*x)
+  place(row,{X=(row.gap.X+row.drift.X)*w,Y=(row.gap.Y+row.drift.Y)*w,Z=(row.gap.Z+row.drift.Z)*w})
+ end
+ local pump
+ pump=function()
+  pumping=false
+  if not active then return end
+  for id,row in pairs(blends) do
+   local ok,why=pcall(step,id,row)
+   if not ok then
+    finish(id,'error')
+    if skipped<8 then skipped=skipped+1;report('PROJECTILE_LAUNCH_VISUAL_SKIPPED|'..tostring(why):sub(1,200)) end
+   elseif why then finish(id,why) end
+  end
+  if next(blends) and not pumping then pumping=true;ExecuteInGameThreadAfterFrames(1,pump) end
+ end
+ local function begin(p)
+  if not active or count>=64 or not valid(p) or not p:IsA(projectileClass) or not same(p:GetWorld(),world) then return end
+  if p.bHidden==true then return end
+  local pawn=p.Instigator
+  if not valid(pawn) or not pawn:IsA(characterClass) or not same(pawn:GetWorld(),world) then return end
+  local pc=env.controller()
+  local own=valid(pc) and same(pc.Pawn,pawn)
+  -- Our own shot: only the predicted copy is shown. Others' shots: only the replicated copy exists here.
+  if own~=(p:HasAuthority()==true) then return end
+  local root=p.RootComponent
+  if not valid(root) then return end
+  scope()
+  local at=vec(root:K2_GetComponentLocation())
+  local vs=vec(pawn:GetVelocity())
+  local gap={X=0,Y=0,Z=0}
+  local aim,from='own_gun'
+  if own then
+   -- The predicted shot starts at our own camera and the game already draws its trail from the gun.
+   aim=forward(pc:GetControlRotation())
+  else
+   aim=forward(pawn:GetBaseAimRotation())
+   local point,reason
+   point,from,reason=start_point(pawn)
+   count_start(from,reason)
+   gap=sub(point,at)
+   -- A shot that comes into view mid-flight, far from its shooter, is left where it is.
+   local limit=(len(vec(p:GetVelocity()))+len(vs))*(ping_seconds()+.25)+500
+   if len(gap)>limit then return end
+   -- A larger slide inside OTHER_BLEND would look worse than none, so such a shot stays native.
+   if len(gap)>OTHER_GAP then
+    if skipped<8 then
+     skipped=skipped+1
+     report(string.format('PROJECTILE_LAUNCH_VISUAL_SKIPPED|reason=gap_over_limit|gapCm=%d|limitCm=%d',
+      math.floor(len(gap)+.5),OTHER_GAP))
+    end
+    return
+   end
+  end
+  local s0=vec(pawn:K2_GetActorLocation())
+  local class=p:GetClass():GetFullName():match('([%w_]+)$') or 'unknown'
+  local row={p=p,root=root,pawn=pawn,who=own and 'own' or 'other',from=from,class=class,t0=now(),s0=s0,sLast=s0,vs=vs,aim=aim,
+   gap=gap,drift={X=0,Y=0,Z=0},inherited={X=0,Y=0,Z=0},parts={},seen={},native=0,lookups=0}
+  local id=p:GetAddress()
+  if blends[id] then finish(id,'reused') end
+  blends[id]=row;count=count+1
+  parts(row)
+  -- The first frame already shows another player's shot at that player.
+  if not own then place(row,gap) end
+  if not pumping then pumping=true;ExecuteInGameThreadAfterFrames(1,pump) end
+ end
+ local function begin_play(context)
+  if not active then return end
+  local ok,why=pcall(begin,context:get())
+  if not ok then
+   active=false
+   for id in pairs(blends) do finish(id,'unavailable') end
+   report('PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE|'..tostring(why):sub(1,250))
+  end
+ end
+ report('PROJECTILE_LAUNCH_VISUAL_READY|parts=non_colliding|root=unchanged')
+ return {begin_play=begin_play,retire=function()
+  active=false
+  for id in pairs(blends) do finish(id,'retired') end
+  if starts.muzzle+starts.eye>0 then pcall(report_starts) end
+  return true
+ end}
+end
+end)()
+local projectileLaunchService,projectileLaunchWorld,projectileLaunchHooked,projectileLaunchController
+local function ensure_projectile_launch_visual(gs,pc)
+ projectileLaunchController=pc
+ local world=gs:GetWorld()
+ if valid(projectileLaunchWorld) and projectileLaunchWorld:GetAddress()==world:GetAddress() then return end
+ if projectileLaunchService then projectileLaunchService.retire();projectileLaunchService=nil end
+ projectileLaunchWorld=world
+ local ok,service=pcall(projectileLaunchVisualFactory,{valid=valid,scope=scope,signature=signature,report=report,world=world,
+  controller=function() return projectileLaunchController end})
+ if not ok then report('PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE|'..tostring(service):sub(1,250));return end
+ projectileLaunchService=service
+ -- The begin-play hook cannot be removed, so it is added once and follows the current world's service.
+ if not projectileLaunchHooked then
+  projectileLaunchHooked=true
+  RegisterBeginPlayPostHook(function(context)
+   local current=projectileLaunchService
+   if current then current.begin_play(context) end
+  end)
+ end
+end
 
 -- BEGIN_DIRECT_PLAYTEST_PRESENTATION
 local shockLanceVisual
@@ -6476,6 +6796,67 @@ local function bind_post_match_escape(gs)
  if not ok then fail(why) end
 end
 
+local arcTraceFactory=(function()
+-- Sweep a thrown object's ballistic arc with a few line traces and return the
+-- first surface it would cross. Shared by pictures drawn ahead of a server
+-- object (the thrower's flag today); never moves anything and sends nothing.
+-- FIX(flag-throw-lead) T3BackEndServer#1171: the thrower's flag picture never passes the first surface on its arc.
+-- Depends on: KismetSystemLibrary.LineTraceSingleForObjects filling the OutHit table (ImpactPoint, else Location,
+-- either on the table or under its OutHit key); no readable hit, no answer and the reason why.
+return function(env)
+ local valid=env.valid
+ local NO_COLOUR={R=0,G=0,B=0,A=0}
+ local SEGMENTS=3
+ local system
+ local function finite(v)
+  return v~=nil and type(v.X)=='number' and math.abs(v.X)<1e8 and type(v.Y)=='number'
+   and math.abs(v.Y)<1e8 and type(v.Z)=='number' and math.abs(v.Z)<1e8
+ end
+ -- The arc point after t seconds: from + velocity x t + gravity x t^2 / 2 (Z only).
+ local function at(from,velocity,gravityZ,t)
+  return {X=from.X+velocity.X*t,Y=from.Y+velocity.Y*t,Z=from.Z+velocity.Z*t+0.5*gravityZ*t*t}
+ end
+ -- Sweep WorldStatic and WorldDynamic along the arc in a few segments. Returns
+ -- the clear time (duration when nothing blocks) and the hit point, or nil and
+ -- 'unreadable' (a hit came back with no finite point) or 'refused' (the call
+ -- failed or did not return a bool) and the error.
+ local function sweep(context,from,velocity,gravityZ,duration,ignore,segments)
+  local ok,clear,point=pcall(function()
+   if not valid(system) then system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary') end
+   assert(valid(system),'arc_trace_unavailable')
+   assert(finite(from) and finite(velocity) and type(gravityZ)=='number' and duration>=0,'arc_trace_input')
+   local n=segments or SEGMENTS
+   local a=from
+   for i=1,n do
+    local t0,t1=duration*(i-1)/n,duration*i/n
+    local b=at(from,velocity,gravityZ,t1)
+    local hit={}
+    local blocked=system:LineTraceSingleForObjects(context,a,b,{0,1},true,ignore,0,hit,true,
+                                                   NO_COLOUR,NO_COLOUR,0)
+    if blocked==true then
+     -- UE4SS may fill the table itself or put the struct under the parameter's name.
+     local r=hit.OutHit or hit
+     local p=r.ImpactPoint
+     if not finite(p) then p=r.Location end
+     if not finite(p) then return nil,'unreadable' end
+     local dx,dy,dz=b.X-a.X,b.Y-a.Y,b.Z-a.Z
+     local length2=dx*dx+dy*dy+dz*dz
+     local f=length2>0 and ((p.X-a.X)*dx+(p.Y-a.Y)*dy+(p.Z-a.Z)*dz)/length2 or 0
+     return t0+(t1-t0)*math.max(0,math.min(1,f)),{X=p.X,Y=p.Y,Z=p.Z}
+    end
+    assert(blocked==false,'arc_trace_unconfirmed')
+    a=b
+   end
+   return duration
+  end)
+  if not ok then return nil,'refused',tostring(clear) end
+  if clear then return clear,point end
+  return nil,point
+ end
+ return {sweep=sweep,at=at}
+end
+end)()
+local arcTrace=arcTraceFactory({valid=valid})
 local flagReleaseFactory=(function()
 -- Initialize a detached flag proxy from its first authoritative movement update.
 return function(env)
@@ -6484,8 +6865,29 @@ return function(env)
  local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
  local flagClass='BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
  local world=env.world
- local active,reported=true,false
+ local active,logged=true,0
  local pending={}
+ -- The release offset is the carrier's speed times the network delay, in any
+ -- throw direction. Limits follow both; fixed bounds only stop teleports.
+ local MARGIN_CM,SANITY_CM,BASE_AGE,MAX_AGE,MAX_LOGS=400,4000,0.20,1.0,200
+ local EASE_MIN,EASE_MAX,EASE_RATE=0.12,0.6,2500
+ -- The thrower's flag art leads the trailing server flag by its own velocity
+ -- times the full round trip. The flag state on screen is half a round trip
+ -- old, and the thrower's pawn reaches the server half a round trip later, so
+ -- the pawn and the server flag meet at the shown position + v x round trip.
+ local LEAD_SHARE,LEAD_MAX_CM,LEAD_MAX_TIME,RETURN_JUMP_CM=1.0,4000,10,1000
+ -- Surface margin, turn fade (over 60 degrees), expiry fade, grounded speed.
+ local TRACE_MARGIN_CM,TURN_FADE,TURN_COS,EXPIRE_FADE,GROUND_VZ=30,0.15,0.5,0.2,50
+ local leadOK=true
+ local arc=env.arcTrace
+ -- Per match: the first TRACE_TRIES sweeps that hit or fail decide whether the
+ -- hit can be read here at all; if none could, stop sweeping and say so once.
+ local TRACE_TRIES=3
+ local traceTries,traceGood,traceOff=0,0,false
+ local worldGravity
+ local function arc_at(from,v,g,t)
+  return {X=from.X+v.X*t,Y=from.Y+v.Y*t,Z=from.Z+v.Z*t+0.5*g*t*t}
+ end
  local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
  local function bounded_vector(v)
   return type(v.X)=='number' and math.abs(v.X)<1e8
@@ -6504,6 +6906,8 @@ return function(env)
  -- Keep native flight and pickup collision at the server position. Only the
  -- thrower's non-colliding flag art bridges the one-off position correction.
  -- FIX(flag-release-handoff) #533, #536, #563: ease only the thrower's non-colliding flag art.
+ -- Allowed distance = carrier speed x (age + round trip) + 4 m, at most 40 m;
+ -- allowed age = 0.2 s + round trip, at most 1 s; ease time grows with distance.
  -- Depends on: per-world replication hooks, the local controller and the host's first detached position.
  local blends={}
  local function vector(v)return {X=v.X,Y=v.Y,Z=v.Z}end
@@ -6515,10 +6919,58 @@ return function(env)
   local v,last=mesh.RelativeLocation,row.last
   return math.abs(v.X-last.X)<.001 and math.abs(v.Y-last.Y)<.001 and math.abs(v.Z-last.Z)<.001
  end
- local function finish(id)
+ local function note(line)
+  if logged>=MAX_LOGS then return end
+  logged=logged+1
+  report(line)
+ end
+ local function fields(release,distance,age,allowed)
+  return string.format('distanceCm=%.1f|ageMs=%.0f|pingMs=%s|speed=%.0f|allowedCm=%.0f',
+   distance,age*1000,release.ping and string.format('%.0f',release.ping*1000) or 'none',release.speed,allowed)
+ end
+ local function skipped(reason,release,distance,age,allowed,seeded)
+  note('FLAG_RELEASE_HANDOFF_SKIPPED|reason='..reason..'|'..fields(release,distance or 0,age or 0,allowed or 0)
+   ..'|seeded='..(seeded and 1 or 0))
+ end
+ -- Round trip in seconds from the local player's replicated ping, or nil.
+ local function round_trip()
+  local ok,ping=pcall(function()
+   local ps=env.controller.PlayerState
+   local exact=ps.ExactPing
+   if type(exact)=='number' and exact>0 and exact<2000 then return exact/1000 end
+   local compressed=ps.CompressedPing
+   if type(compressed)=='number' and compressed>0 then return compressed*4/1000 end
+  end)
+  return ok and ping or nil
+ end
+ -- The carrier's speed at release (cm/s); 0 when unreadable.
+ local function carrier_speed(carrier)
+  local ok,v=pcall(function()return carrier:GetVelocity()end)
+  if not ok or type(v)~='table' and type(v)~='userdata' then return 0 end
+  local okv,speed=pcall(function()
+   if not bounded_vector(v) then return 0 end
+   return math.sqrt(v.X^2+v.Y^2+v.Z^2)
+  end)
+  return okv and speed or 0
+ end
+ local function limits(release,age)
+  local allowed=release.speed*(age+(release.ping or 0))+MARGIN_CM
+  return math.min(allowed,SANITY_CM),math.min(BASE_AGE+(release.ping or 0),MAX_AGE)
+ end
+ local function ease_time(distance)
+  return math.max(EASE_MIN,math.min(EASE_MAX,distance/EASE_RATE))
+ end
+ local function length(v)return math.sqrt(v.X^2+v.Y^2+v.Z^2)end
+ local function finish(id,reason)
   local blend=blends[id]
   if not blend then return end
   blends[id]=nil
+  local lead=blend.lead
+  if lead and lead.startCm then
+   note(string.format('FLAG_RELEASE_LEAD|startCm=%.0f|endCm=%.0f|maxCm=%.0f|leadMs=%.0f|ms=%.0f|traceCapped=%d|traceFailed=%d|traceUnreadable=%d|traceRefused=%d|traceOff=%d|reason=%s',
+    lead.startCm,lead.endCm,lead.maxCm,lead.time*1000,(lead.when-lead.began)*1000,lead.capped,lead.failed,
+    lead.unreadable,lead.refused,traceOff and 1 or 0,reason or 'ended'))
+  end
   for _,row in ipairs(blend) do
    pcall(function()
     if owned(row) then row.mesh:K2_SetRelativeLocation(row.home,false,{},true) end
@@ -6536,10 +6988,177 @@ return function(env)
   return StaticFindObject('/Script/Engine.MeshComponent')
  end
  local visualOK,meshClass=pcall(prepare_visuals)
- local function smooth(id,release,delta)
+ -- FIX(flag-throw-lead) T3BackEndServer#1171, T3BackEndServer#1174: the thrower's flag art flies ahead of
+ -- the trailing server flag along its arc by velocity x round trip, never past where a slowing flag stops
+ -- or the first surface on the arc, and with no visible jump at a bounce or expiry; picture only.
+ -- Depends on: the release ease above, the local round trip, the flag's replicated LinearVelocity and
+ -- arc_trace.lua's LineTraceSingleForObjects sweep (no readable sweep: the last cap read on this throw,
+ -- else the uncapped lead).
+ local function flight_velocity(flag)
+  local v=flag.ReplicatedMovement.LinearVelocity
+  if v==nil or not bounded_vector(v) then return {X=0,Y=0,Z=0} end
+  return vector(v)
+ end
+ -- Each replicated update measures the server flag's horizontal slowing, its
+ -- gravity while airborne and whether it rests on the ground.
+ local function sample_lead(state,flag)
+  local now,v=statics:GetTimeSeconds(world),flight_velocity(flag)
+  local horizontal=math.sqrt(v.X^2+v.Y^2)
+  if state.sampleTime and now>state.sampleTime then
+   local dt=now-state.sampleTime
+   local decel=(state.sampleH-horizontal)/dt
+   state.decel=decel>0 and decel or nil
+   local az=(v.Z-state.sampleVZ)/dt
+   if az<-50 and az>-5000 then state.gravity=az end
+   local grounded=math.abs(v.Z)<GROUND_VZ and az>-50
+   -- A cap read on one arc never outlives it: landing or lifting off clears it.
+   if grounded~=state.grounded then state.cap=nil end
+   state.grounded=grounded
+  end
+  state.sampleH,state.sampleVZ,state.sampleTime=horizontal,v.Z,now
+ end
+ local ZERO={X=0,Y=0,Z=0}
+ local function scaled(v,k)return {X=v.X*k,Y=v.Y*k,Z=v.Z*k}end
+ -- The world's gravity, read once, until two replicated samples measure the
+ -- flag's own; nil when it cannot be read (then the first frames trace straight).
+ local function world_gravity()
+  if worldGravity==nil then
+   local ok,z=pcall(function()
+    signature('/Script/ValhallaUI.UILibrary:GetWorldSettings',{{'WorldContextObject','ObjectProperty',0},
+     {'ReturnValue','ObjectProperty',8}})
+    local library=StaticFindObject('/Script/ValhallaUI.Default__UILibrary')
+    local settings=valid(library) and library:GetWorldSettings(world)
+    assert(valid(settings),'no_world_settings')
+    if settings.bGlobalGravitySet==true then return settings.GlobalGravityZ end
+    return StaticFindObject('/Script/Engine.Default__PhysicsSettings').DefaultGravityZ
+   end)
+   worldGravity=ok and type(z)=='number' and z<-50 and z>-5000 and z or false
+  end
+  return worldGravity or nil
+ end
+ -- The latest time up to T at which the arc is still the margin short of a
+ -- surface read earlier on this throw (a plane across the travel at the hit);
+ -- nil once the server flag itself has reached it.
+ local function cap_time(cap,at,v,g,T)
+  local function past(t,margin)
+   local p=arc_at(at,v,g,t)
+   return (p.X-cap.point.X)*cap.dir.X+(p.Y-cap.point.Y)*cap.dir.Y+(p.Z-cap.point.Z)*cap.dir.Z
+    >-(margin or TRACE_MARGIN_CM)
+  end
+  if past(0,0) then return nil end
+  if not past(T) then return T end
+  if past(0) then return 0 end
+  local lo,hi=0,T
+  for _=1,12 do
+   local m=(lo+hi)/2
+   if past(m) then hi=m else lo=m end
+  end
+  return lo
+ end
+ local function trace_failed(state,kind,detail)
+  state.failed=state.failed+1
+  if kind=='unreadable' then state.unreadable=state.unreadable+1 else state.refused=state.refused+1 end
+  if traceGood>0 or traceOff then return end
+  traceTries=traceTries+1
+  if traceTries>=TRACE_TRIES then
+   traceOff=true
+   note('FLAG_RELEASE_LEAD_TRACE|unreadable|reason='..(kind=='unreadable' and 'unreadable' or 'refused')
+    ..(detail and '|detail='..tostring(detail):gsub('[\r\n|]',' '):sub(1,160) or ''))
+  end
+ end
+ -- Where the server flag will be one round trip on, along its arc and short of
+ -- the first surface. When this frame's sweep cannot be read, the cap read
+ -- earlier on this throw holds; with none, the lead is uncapped: overshooting a
+ -- landing is a smaller fault than the flag showing metres behind.
+ local function target_lead(state,flag,at,v,speed)
+  if speed<=0 then return ZERO end
+  local T=state.time
+  -- A slowing flag: lead no further than its stopping distance.
+  if state.decel then T=math.min(T,math.sqrt(v.X^2+v.Y^2)/(2*state.decel)) end
+  T=math.min(T,LEAD_MAX_CM/speed)
+  if T*speed<1 then return ZERO end
+  local g=state.grounded and 0 or (state.gravity or world_gravity() or 0)
+  local pc=env.controller
+  -- Trace the margin past the lead too, so the cap takes hold before the
+  -- picture comes within the margin of a surface, not after (no step back).
+  local reach=T+TRACE_MARGIN_CM/math.max(length({X=v.X,Y=v.Y,Z=v.Z+g*T}),1)
+  if arc and not traceOff and valid(pc) then
+   local clear,point,detail=arc.sweep(pc,at,v,g,reach,{flag,pc.Pawn})
+   if clear then
+    state.cap=nil
+    if clear<reach then
+     traceGood=traceGood+1
+     local hitV={X=v.X,Y=v.Y,Z=v.Z+g*clear}
+     local hitSpeed=length(hitV)
+     state.cap={point=point,dir=scaled(hitV,1/math.max(hitSpeed,1))}
+     local stop=math.max(0,clear-TRACE_MARGIN_CM/math.max(hitSpeed,1))
+     if stop<T then state.capped=state.capped+1;T=stop end
+    end
+   else
+    trace_failed(state,point,detail)
+    if state.cap then
+     local stop=cap_time(state.cap,at,v,g,T)
+     -- The server flag has reached the surface (it landed or bounced): spent.
+     if not stop then state.cap=nil
+     elseif stop<T then state.capped=state.capped+1;T=stop end
+    end
+   end
+  end
+  local lead=arc_at(ZERO,v,g,T)
+  local size=length(lead)
+  return size>LEAD_MAX_CM and scaled(lead,LEAD_MAX_CM/size) or lead
+ end
+ -- The lead for this frame, or nil and why it ended.
+ local function update_lead(state,flag,now)
+  local at,v=flag:K2_GetActorLocation(),flight_velocity(flag)
+  if not bounded_vector(at) then return nil,'gone' end
+  local speed=length(v)
+  -- The position changes only when a server update lands, so judge a step by
+  -- the time since the last change, not by the frame time.
+  local moved=state.at and length({X=at.X-state.at.X,Y=at.Y-state.at.Y,Z=at.Z-state.at.Z}) or 0
+  if not state.at or moved>0 then
+   if state.at and moved>math.max(speed,state.moveSpeed)*math.max(now-state.moved,0)+RETURN_JUMP_CM then
+    return nil,'returned'
+   end
+   state.at,state.moved,state.moveSpeed=at,now,speed
+  end
+  local frameTime=math.max(now-state.when,0)
+  state.when=now
+  local target=target_lead(state,flag,at,v,speed)
+  local out,current=target,state.shown or target
+  -- A turn over 60 degrees (a bounce) fades the old lead out and the new one in.
+  local a,b=length(current),length(target)
+  if not state.turn and a>=1 and b>=1
+     and (current.X*target.X+current.Y*target.Y+current.Z*target.Z)/(a*b)<TURN_COS then
+   state.turn={from=current,began=now}
+  end
+  if state.turn then
+   local u=(now-state.turn.began)/TURN_FADE
+   if u<1 then out=scaled(state.turn.from,1-u)
+   elseif u<2 then out=scaled(target,u-1)
+   else state.turn=nil end
+  end
+  -- A lead may shrink at once (a surface) but grows no faster than the flag
+  -- moves plus the whole lead over a turn fade, so a new lead (say, a landed
+  -- flag starting to slide) never pops and is caught up within TURN_FADE.
+  if state.shown then
+   local grown=length(out)
+   local limit=length(state.shown)+(math.max(speed,500)+grown/TURN_FADE)*frameTime
+   if grown>limit then out=scaled(out,limit/grown) end
+  end
+  state.shown=out
+  -- The lifetime cap fades out; only the server's word snaps.
+  local late=now-state.began-LEAD_MAX_TIME
+  if late>=EXPIRE_FADE then return nil,'expired' end
+  if late>0 then out=scaled(out,1-late/EXPIRE_FADE) end
+  return out,length(out),speed<1 and b<1 and not state.turn
+ end
+ local function smooth(id,release,delta,duration)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
-  if type(components)~='table' or #components>12 then return end
+  if type(components)~='table' or #components>12 then return false end
+  -- One thrown flag at a time.
+  for other in pairs(blends) do if other~=id then finish(other,'superseded') end end
   local blend={}
   blends[id]=blend
   for _,component in ipairs(components) do
@@ -6555,31 +7174,59 @@ return function(env)
     end
    end
   end
-  if #blend==0 then blends[id]=nil;return end
+  if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
+  local leadTime=leadOK and release.ping and release.ping*LEAD_SHARE or 0
+  if leadTime>0 then blend.lead={time=leadTime,began=started,when=started,maxCm=0,endCm=0,capped=0,failed=0,unreadable=0,refused=0} end
   local function frame()
    if blends[id]~=blend then return end
-   local ok,keep=pcall(function()
+   local ok,stop=pcall(function()
     if not active or not valid(flag) or flag:HasAuthority() or not same(flag:GetWorld(),world)
-      or not same(flag.RootComponent,root) or valid(root:GetAttachParent()) or valid(flag:GetOwner()) then return end
-    local t=(statics:GetTimeSeconds(world)-started)/.12
-    if t<0 or t>=1 then return end
+      or not same(flag.RootComponent,root) then return 'gone' end
+    -- The server's word ends the lead at once, with no blend.
+    if valid(root:GetAttachParent()) then return 'reattached' end
+    if valid(flag:GetOwner()) then return 'picked_up' end
+    local now=statics:GetTimeSeconds(world)
+    local t=(now-started)/duration
+    if t<0 then return 'clock' end
+    local lead,size,resting={X=0,Y=0,Z=0},0,true
+    if blend.lead then
+     local state=blend.lead
+     lead,size,resting=update_lead(state,flag,now)
+     if not lead then return size end
+     state.startCm=state.startCm or size
+     state.maxCm,state.endCm=math.max(state.maxCm,size),size
+    end
+    if t>=1 and size<1 and resting then return blend.lead and 'rest' or 'done' end
     -- Ease the correction in the moving root's local space. Never chase
     -- later packets or interpolate the flag back to a stale world point.
-    local weight=1-t*t*(3-2*t)
+    local weight=t>=1 and 0 or 1-t*t*(3-2*t)
+    local k=1-weight
     for _,row in ipairs(blend) do
-     if not owned(row) then return end
+     if not owned(row) then return 'native_pose' end
      local a,b=row.start,row.home
      local nextPos={X=b.X+(a.X-b.X)*weight,Y=b.Y+(a.Y-b.Y)*weight,Z=b.Z+(a.Z-b.Z)*weight}
      row.mesh:K2_SetRelativeLocation(nextPos,false,{},true)
-     row.last=nextPos
+     if size*k>0.01 then
+      local w=row.mesh:K2_GetComponentLocation()
+      row.mesh:K2_SetWorldLocation({X=w.X+lead.X*k,Y=w.Y+lead.Y*k,Z=w.Z+lead.Z*k},false,{},true)
+      row.last=vector(row.mesh.RelativeLocation)
+     else
+      row.last=nextPos
+     end
     end
     ExecuteInGameThreadAfterFrames(1,frame)
-    return true
    end)
-   if not ok or not keep then finish(id) end
+   if not ok then
+    finish(id,'error')
+    if leadOK and blend.lead then
+     leadOK=false
+     report('FLAG_RELEASE_LEAD_UNAVAILABLE|'..tostring(stop):sub(1,300))
+    end
+   elseif stop then finish(id,stop) end
   end
   ExecuteInGameThreadAfterFrames(1,frame)
+  return true
  end
  local function before_attach(context)
   local flag=context:get()
@@ -6590,29 +7237,35 @@ return function(env)
   local root,holder=flag.RootComponent,flag.r_HeldBy
   if not valid(root) or not same(root:GetOwner(),flag) or not valid(root:GetAttachParent())
      or not valid(holder) then return end
-  finish(flag:GetAddress())
+  finish(flag:GetAddress(),'new_release')
   -- The replicated holder and the carrier mesh's owner can be different
   -- objects on the detach frame. Resolve the thrower while still attached.
   local pc=env.controller
+  local carrier=root:GetAttachParent():GetOwner()
   local localThrow=valid(pc) and (same(holder,pc.Pawn) or same(holder,pc.PlayerState)
-   or same(root:GetAttachParent():GetOwner(),pc.Pawn))
+   or same(carrier,pc.Pawn))
   pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),
-   localThrow=localThrow,at=statics:GetTimeSeconds(world)}
+   localThrow=localThrow,at=statics:GetTimeSeconds(world),
+   speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
  end
  local function on_movement(context)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  local blend=blends[id]
+  if blend and blend.lead then sample_lead(blend.lead,flag) end
   local release=pending[id]
   if not release then return end
   local age=statics:GetTimeSeconds(world)-release.at
-  if age<0 or age>0.20 or flag:HasAuthority() or not same(flag:GetWorld(),world)
-     or not same(flag,release.flag) or not same(flag.RootComponent,release.root)
-     or valid(release.root:GetAttachParent()) then pending[id]=nil;return end
+  local _,maxAge=limits(release,0)
+  if age<0 or flag:HasAuthority() or not same(flag:GetWorld(),world)
+     or not same(flag,release.flag) or not same(flag.RootComponent,release.root) then pending[id]=nil;return end
+  if age>maxAge then pending[id]=nil;skipped('too_old',release,nil,age);return end
+  if valid(release.root:GetAttachParent()) then pending[id]=nil;skipped('reattached',release,nil,age);return end
   local owner=flag:GetOwner()
   if valid(owner) then
    -- Owner and attachment notifications can land in separate packets.
-   if owner:GetAddress()~=release.holder then pending[id]=nil end
+   if owner:GetAddress()~=release.holder then pending[id]=nil;skipped('picked_up',release,nil,age) end
    return
   end
   pending[id]=nil
@@ -6622,16 +7275,28 @@ return function(env)
   if not bounded_vector(to) then return end
   local from=flag:K2_GetActorLocation()
   if not bounded_vector(from) then return end
-  local distance=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2
-  if distance<1 or distance>300^2 then return end
+  local distance=math.sqrt((to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2)
+  local allowed=limits(release,age)
+  -- Beyond the sanity bound the flag went home or the carrier respawned.
+  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
+  if distance>allowed then skipped('too_far',release,distance,age,allowed);return end
+  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
   local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
-  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then return end
-  if release.localThrow and visualOK and valid(meshClass) then
-   if not pcall(smooth,id,release,delta) then finish(id) end
+  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
+   skipped('seed_refused',release,distance,age,allowed);return
   end
-  if not reported then
-   reported=true
-   report('FLAG_RELEASE_POSITION_SEEDED|distanceCm='..string.format('%.1f',math.sqrt(distance)))
+  if not release.localThrow then skipped('not_local',release,distance,age,allowed,true);return end
+  local duration=ease_time(distance)
+  local ok,started=false,false
+  if visualOK and valid(meshClass) then
+   ok,started=pcall(smooth,id,release,delta,duration)
+   if not ok then finish(id,'error') end
+  end
+  if ok and started then
+   note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
+    ..string.format('|easeMs=%.0f|mode=blend',duration*1000))
+  else
+   skipped('no_visual',release,distance,age,allowed,true)
   end
  end
  local function guarded(fn)
@@ -6647,14 +7312,14 @@ return function(env)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
-  if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id) end
+  if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id,'reattached') end
  end
  local pre,post=RegisterHook(attach,guarded(before_attach),guarded(after_attach))
  local ok,mp,mq=pcall(RegisterHook,move,function()end,guarded(on_movement))
  if not ok then UnregisterHook(attach,pre,post);error(mp) end
  return {retire=function()
   active=false;pending={}
-  for id in pairs(blends) do finish(id) end
+  for id in pairs(blends) do finish(id,'retired') end
   local detach=pcall(UnregisterHook,attach,pre,post)
   local movement=pcall(UnregisterHook,move,mp,mq)
   return detach and movement
@@ -6811,7 +7476,8 @@ local function ensure_flag_release_handoff(gs,pc)
   flagReleaseService=nil
  end
  flagReleaseWorld=world
- local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,scope=scope,signature=signature,report=report,world=world})
+ local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,scope=scope,signature=signature,report=report,world=world,
+  arcTrace=arcTrace})
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
 end
@@ -8080,6 +8746,7 @@ local function client_tick(sys)
         ensure_flag_release_handoff(gs,pc)
         if r then inheritanceSetting(pc,r) end
     end
+    ensure_projectile_launch_visual(gs,pc)
     if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
     if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not r or not valid(plc) then return end

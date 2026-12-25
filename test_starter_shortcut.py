@@ -1,6 +1,7 @@
 """The desktop shortcut offer: once per release-built install, Windows .lnk files with the v3 icon (#166).
 
 A base Starter that understands --channel gets two: Stable and Test (#154)."""
+import hidden_windows  # noqa: F401  Keep Starter launch tests off the visible desktop.
 import os
 import stat
 import tempfile
@@ -177,3 +178,31 @@ class StableAndTestShortcuts(StarterShortcut):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RankedShortcutTests(unittest.TestCase):
+    def test_fixed_command_and_ranked_handoff(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from starter_shortcut import ranked_command, start_ranked, ENTRY
+        from release_installs import STARTER_PAGE_ENV, RECONNECT_SERVER_ENV
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'Starter Test'
+            (root / 'python').mkdir(parents=True)
+            for name in ('python/pythonw.exe', ENTRY, 'starter_shortcut.py'):
+                (root / name).touch()
+            server = 'a' * 64
+            command = ranked_command(root, server)
+            self.assertNotIn('%1', command)
+            self.assertIn('--discord-ranked ' + server, command)
+            with patch.dict(os.environ), patch('os.chdir'), patch('runpy.run_path') as run:
+                with self.assertRaises(ValueError):
+                    start_ranked(root, ['--discord-ranked', 'https://invalid.example'])
+                run.assert_not_called()
+                start_ranked(root, ['--discord-ranked', server])
+                self.assertEqual(os.environ[STARTER_PAGE_ENV], 'ranked')
+                self.assertEqual(os.environ[RECONNECT_SERVER_ENV], server)
+                run.assert_called_once_with(str(root / ENTRY), run_name='__main__')

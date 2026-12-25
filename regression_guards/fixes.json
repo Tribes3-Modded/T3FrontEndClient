@@ -573,21 +573,66 @@
         563,
         584
       ],
-      "summary": "On release, seed the detached network flag once and ease only the thrower's non-colliding mesh over 120 ms.",
+      "summary": "On release, seed the detached network flag once and ease only the thrower's non-colliding mesh from the hands onto the host path. Limits (T3BackEndServer#1171) follow carrier speed and network delay (speed x (age + round trip) + 4 m, at most 40 m; age 0.2 s + round trip, at most 1 s); the ease grows with distance (0.12-0.6 s).",
       "code": [
         "runtime-fixes/flag_release_handoff.lua",
         "lua/client.lua"
       ],
       "depends_on": [
         "The match tick installs attachment and movement hooks once per world with the local controller.",
-        "The previous owner clears within the 200 ms handoff window. The host supplies the flight path, including carrier momentum on death (T3BackEndServer#796).",
+        "The previous owner clears within the handoff window (0.2 s + round trip). The host supplies the flight path, including carrier momentum on death (T3BackEndServer#796).",
+        "The local PlayerState ping (ExactPing, else CompressedPing x 4) and the carrier pawn's GetVelocity are readable at the detach; without a ping the distance limit follows the age alone.",
         "The embedded client factory matches the source module and leaves collision at the authoritative position."
       ],
       "guards": [
         "test_flag_release_handoff.FlagReleaseHandoffTests.test_match_tick_installs_release_hooks_and_updates_radar_across_travel",
-        "test_flag_release_handoff.FlagReleaseHandoffTests.test_release_seeds_only_the_detached_network_flag"
+        "test_flag_release_handoff.FlagReleaseHandoffTests.test_release_seeds_only_the_detached_network_flag",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_throws_blend_in_every_direction_speed_and_delay",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_ease_time_grows_with_distance",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_teleports_pickups_and_returns_are_never_blended",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_log_lines_carry_the_fields"
       ],
       "in_game": "pending: compare throws and moving carrier deaths for the carrier and an observer on the same test build"
+    },
+    {
+      "id": "flag-throw-lead",
+      "issues": [],
+      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag along its arc by its replicated velocity and measured gravity x round trip (T3BackEndServer#1171, T3BackEndServer#1174): never past where a slowing flag stops or the first surface on the arc (a 3-segment line-trace sweep in arc_trace.lua, 30 cm short), at most 40 m and 10 s. The sweep runs the margin past the lead so the cap takes hold before the picture reaches a surface; the picture never steps back along the flag's horizontal travel after the ease (10 cm tolerance). Known limit: until the server's flag touches down nothing says how it will slide, so the picture waits at the landing point and may lag the perfect throw by up to one round trip of slide (9.2 m at 50 m/s and 300 ms); from the frame after touchdown it follows the server's slowing velocity. A lead grows no faster than the flag moves plus the whole lead over the 0.15 s turn fade, a turn over 60 degrees fades it out and in, the 10 s cap fades over 0.2 s; pickup, reattachment or return drop it at once. Picture only, local thrower only. A sweep that fails (refused) or returns a hit with no readable point (unreadable; ImpactPoint or Location, on the table or under OutHit) keeps the cap last read on this arc of this throw (cleared when the flag lands or lifts off, or once the server flag reaches it, as at a bounce), else leaves the lead uncapped as before the trace; if the first 3 sweeps of a match that hit or fail all fail, sweeping stops for the match and FLAG_RELEASE_LEAD_TRACE|unreadable|reason=unreadable or refused is logged once. Until two replicated samples measure the flag's gravity, the world's gravity is used.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "runtime-fixes/arc_trace.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The flag-release-handoff ease starts the art at the thrower's hands and passes the local round trip (PlayerState ExactPing, else CompressedPing x 4).",
+        "ReplicatedMovement.LinearVelocity carries the server flag's velocity on every movement update; gravity and slowing are measured from those updates. The server path trails the thrower's own by about one round trip.",
+        "KismetSystemLibrary.LineTraceSingleForObjects (WorldStatic, WorldDynamic; ignoring the flag and the local pawn) fills the OutHit table after a plain call; otherwise the lead is uncapped (the #842 behaviour).",
+        "UILibrary.GetWorldSettings returns the world settings (bGlobalGravitySet, GlobalGravityZ), else PhysicsSettings.DefaultGravityZ; unreadable means a straight first sweep until gravity is measured.",
+        "The attachment and owner replication report pickups and returns; a position step over the flag's replicated speed x the time since the last position change + 10 m means the flag went home."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagThrowLeadTests.test_lead_keeps_every_throw_on_the_perfect_path",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_picture_never_steps_back_along_the_throw",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_surface_ahead_caps_the_picture",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_floor_under_a_falling_arc_caps_the_picture",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_floor_margin_and_falling_arc",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_failed_or_unreadable_trace_keeps_the_uncapped_lead",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_unreadable_trace_gives_up_once_per_match",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_last_read_cap_holds_while_the_sweep_fails",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_bounce_with_failing_sweeps_keeps_a_lead",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_read_cap_is_not_carried_to_the_next_throw",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_first_sweep_already_curves",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_bounce_has_no_pop",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_expiry_fades_and_the_lead_is_capped",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_lead_drops_at_once_on_pickup_reattach_and_return",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_sparse_server_updates_do_not_end_the_lead",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_lead_is_only_for_the_local_thrower",
+        "test_flag_release_handoff.ArcTraceTests.test_sweep_follows_the_arc_in_three_segments",
+        "test_flag_release_handoff.ArcTraceTests.test_sweep_stops_at_the_first_surface_under_a_falling_arc",
+        "test_flag_release_handoff.ArcTraceTests.test_hit_is_read_in_either_shape",
+        "test_flag_release_handoff.ArcTraceTests.test_failed_or_unreadable_sweep_returns_nothing"
+      ],
+      "in_game": "pending: high- and low-ping throws forward, left, right, back and down at speed on the test server, watched from the thrower's view"
     },
     {
       "id": "minimap-flag-handoff",
@@ -4845,6 +4890,42 @@
         "test_vehicle_hover.VehicleHoverTests.test_guard_one_pair_on_a_steep_face_follows_the_face"
       ],
       "in_game": "pending: with the host's change (T3BackEndServer#1037), drive the Grav Cycle up a rounded face past 50 degrees with Original physics; it follows the face and goes on."
+    },
+    {
+      "id": "projectile-launch-visual",
+      "issues": [
+        740,
+        1174
+      ],
+      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them (another player's shot at their third-person gun's muzzle, else their eye), with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent. Other players' shots are shown up to 8 m from the real path at launch (plus the shooter's own uninherited motion since the shot), about half that at the midpoint and 0 by 0.25 s; a larger gap stays native. Parts are looked up at most three times per shot.",
+      "code": [
+        "runtime-fixes/projectile_launch_visual.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "RegisterBeginPlayPostHook reaching every ValProjectile on the client, with the shooter as Instigator.",
+        "The own shot shown as its predicted copy (the replicated own copy stays hidden), as recorded for the Heavy Bolt.",
+        "ValCharacter:GetGunMesh3P and the gun mesh's MuzzleSocket (the socket the weapons' own muzzle effects use) being posed on the shooter as shown; otherwise the eye is used and logged as from=eye.",
+        "GetGunMesh3P, SceneComponent:DoesSocketExist (InSocketName at 0, bool at 8) and GetSocketLocation (InSocketName at 0, vector at 8) passing signature(); a layout that does not match keeps others at the eye, counted as undeclared in the PROJECTILE_LAUNCH_VISUAL_MUZZLE line (after 32 other players' shots and at map end).",
+        "The mesh and trail being non-colliding direct children of the projectile root, and native code not rewriting their relative offsets after ours each frame (nativeMoved in the DONE line)."
+      ],
+      "guards": [
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_own_shot_leaves_the_gun_in_every_direction_speed_and_ping",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_leaves_the_shooter_they_see",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_blend_ends_before_the_first_surface",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_catches_a_module_without_the_shooter_term",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_client_embeds_the_module_and_installs_it_once_per_world",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_starts_at_their_gun_muzzle",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_falls_back_to_the_eye",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_catches_a_module_that_starts_others_at_the_eye",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_others_shots_stay_near_their_real_path_and_join_it_by_a_quarter_second",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_others_blend_is_capped_but_own_is_not",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_33_m_gap_is_left_native",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_muzzle_path_uses_declared_calls",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_muzzle_summary_after_32_shots_and_at_map_end"
+      ],
+      "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     },
     {
       "id": "vehicle-steep-face",

@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-22
+- Updated: 2026-12-24
 - Target: not set
 - Repos: client, backend
 
@@ -48,3 +48,7 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-21: Refs #551 on dev/t24085. On dd8f0a7 an offline same-team PlayerState replacement stopped the Starter tick and skipped the saved categories. Rebind once ownership settles and keep loadout attempts consumed. Passed 164 targeted tests plus registry and backend peer checks. No live match or send probe. Origin of the reported native defaults remains open.
 - 2026-12-22: T3BackEndServer#811 and T3FrontEndClient#724 (T24085) align shared client prediction with held jet input only inside free lift fields. Lua replay passed. Host recharge unchanged and native cause remains open.
 - 2026-12-22: #551 (dev/t24085) Recover from interrupted profile reads on team changes. Offline Lua guards cover recovery and failed sends. Native default traffic remains under investigation.
+- 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740 #1174: shots (mesh and trail) start at the shooter as shown and ease onto the real path before the first surface; own and other players' shots, display only (runtime-fixes/projectile_launch_visual.lua, dev/aoakeley local commit). Lua fixtures for six directions, 0-50 m/s and 50-300 ms; not seen in a game.
+- 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740: other players' shots start at the shooter's third-person gun muzzle (MuzzleSocket on GetGunMesh3P), else at the eye, logged as from=muzzle/eye. Local commit on top of ce76f4d; Lua fixtures only, not seen in a game.
+- 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740 review: other players' shots join the real path by 0.25 s and stay native over an 8 m gap; parts looked up at most three times per shot; own shots keep the full blend. Local commit; Lua fixtures only.
+- 2026-12-24: T3BackEndServer#1174 (local commit on the shot launch picture): the muzzle path declares SceneComponent DoesSocketExist and GetSocketLocation with signature() like the module's other native calls (a mismatch keeps other players' shots at the eye), and a PROJECTILE_LAUNCH_VISUAL_MUZZLE line counts muzzle and eye starts with reasons after 32 other players' shots and at map end. Offline lupa guards and revert proofs only; the parameter offsets are not confirmed in game.
