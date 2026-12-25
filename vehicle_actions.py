@@ -8,7 +8,7 @@ import threading
 import time
 
 
-_EVENT = re.compile(rb'VEHICLE_ACTION\|(grav_cycle|assault_tank|scout_flier|board|exit|fire)\|(0|[1-9][0-9]{0,7})\r?')
+_EVENT = re.compile(rb'VEHICLE_ACTION\|(grav_cycle|assault_tank|scout_flier|board|exit|fire|stop)\|(0|[1-9][0-9]{0,7})\r?')
 _BOUND = re.compile(rb'VEHICLE_BOUND\|([1-9][0-9]{0,7})\r?')
 # FIX(vehicle-fire-state) backend #926
 # Depends on: vehicle_client.lua reporting local state separately from actual fire commands.
@@ -23,7 +23,7 @@ def valid_id(value):
 
 def valid_action(action, instance):
     return type(instance) is int and (
-        (action in ('board', 'exit', 'bound', 'fire') and 1 <= instance <= 99999999)
+        (action in ('board', 'exit', 'bound', 'fire', 'stop') and 1 <= instance <= 99999999)
         or (action in ('grav_cycle', 'assault_tank', 'scout_flier') and instance == 0))
 
 
@@ -102,6 +102,11 @@ class VehicleActions:
         self.confirmed = 0
         self.last_poll = time.monotonic()
         self.shot = None
+        # FIX(grav-cycle-gun) backend #926: the latest release waiting for the press in flight (one, never a queue).
+        # Depends on: _drain() running after every fire worker (_fire_then_drain).
+        self.release = None
+        self.releasing = False
+        self.lock = threading.Lock()
         self.renewal = None
         self.renewal_accepted = None
         self.fire_outcomes = set()
@@ -176,6 +181,53 @@ class VehicleActions:
             # A lost shot, unavailable focus or closed session cannot interrupt an exit.
             self._outcome('worker_error')
 
+    # FIX(grav-cycle-gun) backend #926: a release of the Grav Cycle's trigger always follows the press it ends. It goes
+    # after the press in flight, never dropped as busy; a newer release replaces one still waiting. It needs no focus and
+    # has no deadline: the host lets go by itself anyway.
+    # Depends on: the Direct sender sending 'stop' on the fire route; only the reader changing the binding and the ride.
+    def _letgo(self, active, instance, ride):
+        try:
+            if self.bound != instance or self.ride != ride:
+                return self._outcome('unbound')
+            if not active():
+                return self._outcome('inactive')
+            accepted = self.send('stop', instance)
+            self._outcome('released' if accepted is True else 'release_unconfirmed')
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError):
+            self._outcome('worker_error')
+
+    def _drain(self):
+        while True:
+            with self.lock:
+                waiting, self.release = self.release, None
+                if waiting is None:
+                    self.releasing = False
+                    return
+            self._letgo(*waiting)
+
+    def _fire_then_drain(self, *args):
+        try:
+            self._fire(*args)
+        finally:
+            self._drain()
+
+    def _release(self, active, instance):
+        if instance != self.bound:
+            return self._outcome('unbound')
+        with self.lock:
+            self.release = (active, instance, self.ride)
+            if self.releasing:
+                return
+            self.releasing = True
+        worker = threading.Thread(target=self._drain, name='match-vehicle-release', daemon=True)
+        try:
+            worker.start()
+            self.shot = worker
+        except (OSError, RuntimeError):
+            with self.lock:
+                self.release, self.releasing = None, False
+            self._outcome('worker_unavailable')
+
     # FIX(vehicle-fire-during-renewal) backend #926
     # Depends on: the Direct sender's separate fire sequence and the host
     # checking the current grant, occupied seat and live pawn on every shot.
@@ -215,14 +267,14 @@ class VehicleActions:
         self.partial = records.pop()
         self.partial_deadline = deadline if records else first_deadline
         pending = []
-        shot = None
+        shot = stop = None
         for index, line in enumerate(records):
             marker = line.removesuffix(b'\r')
             if marker in (b'RECONNECTING_TO_FIXED_SERVER', b'JOIN_REQUESTED', b'RUNTIME_LOADED|client'):
                 self.ride += 1
                 self.ready = False
                 self.confirmed = 0
-                shot, self.bound = None, 0
+                shot, stop, self.bound = None, None, 0
                 pending.clear()
             elif marker in (b'POST_MATCH_SCOREBOARD_VISIBLE', b'POST_MATCH_RETURN_READY'):
                 self.bound = self.confirmed = 0
@@ -234,7 +286,7 @@ class VehicleActions:
                 if instance != self.bound:
                     self.ride += 1
                     self.bound = instance
-                    shot = None
+                    shot = stop = None
                 pending.append(('bound', self.bound))
             elif self.ready and (state := _FIRE_STATE.fullmatch(line)):
                 # Only retain the allowlisted state. It never binds a seat or sends input.
@@ -243,18 +295,21 @@ class VehicleActions:
                 action, instance = event[1].decode('ascii'), int(event[2])
                 if valid_action(action, instance):
                     if not self.ready:
-                        if action == 'fire':
+                        if action in ('fire', 'stop'):
                             self._outcome('not_ready')
                         continue
-                    if action == 'fire':
-                        if instance == self.bound:
-                            shot = instance
+                    if action in ('fire', 'stop'):
+                        if instance != self.bound:
+                            self._outcome('unbound')
+                        elif action == 'fire':
+                            # A press after a release in the same poll: the trigger is held again.
+                            shot, stop = instance, None
                             expires = deadline if index else first_deadline
                         else:
-                            self._outcome('unbound')
+                            stop = instance
                     else:
                         self.ride += 1
-                        shot, self.bound = None, 0
+                        shot, stop, self.bound = None, None, 0
                         pending.append((action, instance))
         # Serialize seat changes. Keep the original trigger deadline even
         # when a new binding has to wait for a prior renewal.
@@ -270,6 +325,8 @@ class VehicleActions:
         if renewing:
             if shot:
                 self._dispatch(active, shot, expires)
+            if stop:
+                self._release(active, stop)
             # A refresh still in flight covers a duplicate heartbeat.
             if self.renewal is not None:
                 return True
@@ -294,6 +351,8 @@ class VehicleActions:
                 return False
         if shot and not renewing:
             self._dispatch(active, shot, expires)
+        if stop and not renewing:
+            self._release(active, stop)
         return True
 
     def _dispatch(self, active, shot, expires):
@@ -302,13 +361,19 @@ class VehicleActions:
             return self._outcome('unbound')
         if self.shot and self.shot.is_alive():
             return self._outcome('busy')
-        self.shot = threading.Thread(target=self._fire, args=(active, shot, expires, self.ride),
+        with self.lock:
+            if self.releasing:
+                return self._outcome('busy')
+            self.releasing = True
+        self.shot = threading.Thread(target=self._fire_then_drain, args=(active, shot, expires, self.ride),
                                      name='match-vehicle-fire', daemon=True)
         try:
             self.shot.start()
         except (OSError, RuntimeError):
             # Keep handling seat actions if the OS cannot start a fire worker.
             self.shot = None
+            with self.lock:
+                self.releasing = False
             self._outcome('worker_unavailable')
 
     def watch(self, stop, active):

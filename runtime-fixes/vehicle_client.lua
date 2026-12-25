@@ -253,11 +253,13 @@ return function(env)
  local lastExit,heldSince
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
- -- FIX(grav-cycle-gun) backend #926: the Grav Cycle's driver holds fire. While fire is held, the request is renewed
- -- every RENEW, and the host fires on its own clock while the latest request is recent. An older host takes each
- -- request as one shot, as before.
- -- Depends on: the host holding the trigger longer than RENEW (vehicle_weapon.lua HOLD) and its relay allowing it.
- local RENEW,holding=.15,false
+ -- FIX(grav-cycle-gun) backend #926: the Grav Cycle's driver holds fire, as in TA: 'fire' on the press and every RENEW
+ -- while it is held, 'stop' on the release or whenever the seat can no longer fire. The host fires on its own clock in
+ -- between. A new press goes no sooner than GAP after the last 'fire'. Other seats keep one request every 1.4 s. An older
+ -- host takes each 'fire' as one shot and turns 'stop' down.
+ -- Depends on: the host holding the trigger longer than RENEW (backend vehicle_weapon.lua HOLD, 1 s) and its relay
+ -- accepting a 'fire' every 0.1 s and a 'stop' at once after one; vehicle_actions.py passing 'stop' on.
+ local RENEW,GAP,holding,pulling,pulled=.5,.15,false,nil,-math.huge
  -- FIX(vehicle-fire-feedback) backend #926
  -- Depends on: the host's private T3VehicleStationV1 receipt and the exact
  -- bound crew member. Never render raw server text or another ride's reason.
@@ -570,9 +572,17 @@ return function(env)
   if pressed(use) or pressed(home) or pressed(back) then return nil,'leaving' end
   return pressed(trigger)
  end
+ -- Lets go of the Grav Cycle's trigger, once, if a 'fire' went since the last release.
+ local function letGo()
+  if pulling then
+   env.report('VEHICLE_ACTION|stop|'..pulling)
+   pulling=nil
+  end
+ end
  local function fire(row,passenger,enabled,seated,now)
-  if now<lastTick then nextFire,armedFire=now,false;return false end
+  if now<lastTick then nextFire,armedFire,pulled=now,false,-math.huge;letGo();return false end
   if not seated then
+   letGo()
    if next(fireStates) then fireStates={} end
    armedFire=false
    return false
@@ -589,6 +599,7 @@ return function(env)
    local success,down,blocked=pcall(focusedFire,row)
    if not success or down==nil then reason=blocked or 'input_error'
    elseif not down then
+    letGo()
     armedFire=true
     fireState('armed')
     return true
@@ -596,8 +607,15 @@ return function(env)
     fireState('release')
     return true,'Release fire to arm'
    else
-    if now>=nextFire then
-     nextFire=now+(holding and RENEW or 1.4)
+    if holding then
+     if pulling and pulling~=row.id then letGo() end
+     if (not pulling and now>=pulled+GAP) or (pulling and now>=nextFire) then
+      nextFire,pulled,pulling,due=now+RENEW,now,row.id,0
+      env.report('VEHICLE_ACTION|fire|'..row.id)
+      fireState('sent')
+     end
+    elseif now>=nextFire then
+     nextFire=now+1.4
      due=0
      env.report('VEHICLE_ACTION|fire|'..row.id)
      fireState('sent')
@@ -606,6 +624,7 @@ return function(env)
    end
   end
   armedFire=false
+  letGo()
   fireState(reason)
   if reason=='no_hull' then return false,'Waiting for hull confirmation' end
   if reason=='input_error' then return false,'Weapon input unavailable' end

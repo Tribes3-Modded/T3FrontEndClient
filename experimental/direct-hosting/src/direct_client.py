@@ -743,7 +743,9 @@ class DirectClient(CommunityClient):
         def send(action, instance):
             if not valid_action(action, instance):
                 return False
-            firing = action == 'fire'
+            # FIX(grav-cycle-gun) backend #926: a release of the Grav Cycle's trigger takes the fire route and sequence.
+            # Depends on: the host's relay accepting 'stop' there (an older one turns it down, which ends nothing).
+            firing = action in ('fire', 'stop')
             started = time.monotonic()
             with self.lock:
                 if (self.proxies.get(key) is not proxy or self.direct_session != bound.direct_session

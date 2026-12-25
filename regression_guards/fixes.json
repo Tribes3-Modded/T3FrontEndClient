@@ -4834,17 +4834,23 @@
         926,
         927
       ],
-      "summary": "The Grav Cycle's driver holds fire: while fire is held the Starter renews the request every 0.15 s, with no countdown, and shows the host's reloading and firing-cone replies. The host fires on its own clock; other seats keep one request every 1.4 s.",
+      "summary": "The Grav Cycle's driver holds fire as in TA: the Starter sends 'fire' on the press and every 0.5 s while it is held, and 'stop' on the release or when the seat can no longer fire (getting out, the ride gone, input lost). A new press goes no sooner than 0.15 s after the last 'fire'. The release takes the fire route and sequence, follows the press in flight and is never dropped as busy; a newer one replaces one waiting; it needs no focus and belongs to its ride. It shows the host's reloading and firing-cone replies. The host fires on its own clock; other seats keep one request every 1.4 s.",
       "code": [
-        "runtime-fixes/vehicle_client.lua"
+        "runtime-fixes/vehicle_client.lua",
+        "vehicle_actions.py",
+        "experimental/direct-hosting/src/direct_client.py"
       ],
       "depends_on": [
-        "The host holding the trigger longer than the renewal (backend vehicle_weapon.lua HOLD 0.3 s) and its relay allowing a request every 0.1 s."
+        "The host holding the trigger longer than the renewal (backend vehicle_weapon.lua HOLD, 1 s) and its relay accepting a 'fire' every 0.1 s and a 'stop' at once after one (backend grav-cycle-gun-trigger).",
+        "vehicle_actions.py's reader advancing the ride on every binding change."
       ],
       "guards": [
-        "test_vehicle_client.VehicleClientTests.test_held_fire_renews_the_grav_cycle_trigger"
+        "test_vehicle_client.VehicleClientTests.test_held_fire_presses_renews_and_releases_the_grav_cycle_trigger",
+        "test_vehicle_actions.VehicleEventsTest.test_guard_a_release_waits_for_the_press_in_flight_and_is_never_dropped",
+        "test_vehicle_actions.VehicleEventsTest.test_guard_a_release_belongs_to_its_ride_and_a_new_press_replaces_it",
+        "test_vehicle_actions.DirectVehicleTest.test_fire_route_never_consumes_a_seat_sequence_or_changes_the_bound_identity"
       ],
-      "in_game": "Pending on GameServer01: hold fire on the Grav Cycle; 12 shots at 0.1 s, then Reloading for 2 s."
+      "in_game": "Pending on GameServer01: hold fire on the Grav Cycle; 12 shots at 0.1 s, then Reloading for 2 s; let go and it stops within about 2 shots."
     }
   ]
 }

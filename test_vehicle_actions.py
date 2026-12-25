@@ -353,6 +353,63 @@ class VehicleEventsTest(unittest.TestCase):
             if relay.shot:
                 relay.shot.join(2)
 
+    # FIX(grav-cycle-gun) backend #926: the Grav Cycle's release follows the press it ends and is never dropped as busy.
+    def test_guard_a_release_waits_for_the_press_in_flight_and_is_never_dropped(self):
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        entered, done = threading.Event(), threading.Event()
+        def send(action, instance):
+            if action == 'fire':
+                entered.set()
+                done.wait(3)
+            return True
+        self.send.side_effect = send
+        relay = VehicleActions(self.run_dir, self.send)
+        try:
+            self.append(READY + b'VEHICLE_BOUND|12\nVEHICLE_ACTION|fire|12\n')
+            relay.poll(lambda: True)
+            self.assertTrue(entered.wait(1))
+            # Two releases and a press while the press is in flight: the press is dropped, one release waits.
+            for line in (b'VEHICLE_ACTION|stop|12\n', b'VEHICLE_ACTION|fire|12\n', b'VEHICLE_ACTION|stop|12\n'):
+                self.append(line)
+                relay.poll(lambda: True)
+            self.assertEqual(self.send.call_args_list, [call('bound', 12), call('fire', 12)])
+        finally:
+            done.set()
+            if relay.shot:
+                relay.shot.join(2)
+        self.assertEqual(self.send.call_args_list, [call('bound', 12), call('fire', 12), call('stop', 12)])
+        # With nothing in flight a release goes at once, without a focus check.
+        with patch('vehicle_actions._fire_focused', return_value=False):
+            self.append(b'VEHICLE_ACTION|stop|12\n')
+            relay.poll(lambda: True)
+            relay.shot.join(2)
+        self.assertEqual(self.send.call_args_list[-1], call('stop', 12))
+
+    def test_guard_a_release_belongs_to_its_ride_and_a_new_press_replaces_it(self):
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|12\nVEHICLE_ACTION|stop|13\nVEHICLE_ACTION|stop|12\nVEHICLE_ACTION|fire|12\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.assertEqual(self.send.call_args_list, [call('bound', 12), call('fire', 12)],
+                         'a release before a press in the same look went, or one for another seat')
+        self.send.reset_mock()
+        self.append(b'VEHICLE_ACTION|fire|12\nVEHICLE_ACTION|stop|12\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.assertEqual(self.send.call_args_list, [call('fire', 12), call('stop', 12)])
+        # A release read with the seat's renewal goes too.
+        self.append(b'VEHICLE_ACTION|stop|12\nVEHICLE_BOUND|12\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.assertTrue(relay._finish_renewal(wait=True))
+        self.assertEqual(self.send.call_args_list.count(call('stop', 12)), 2)
+        # A release left over from a ride that ended is not sent.
+        self.send.reset_mock()
+        relay.release, relay.releasing = (lambda: True, 12, relay.ride - 1), True
+        relay._drain()
+        self.send.assert_not_called()
+
     def test_fire_thread_start_failure_does_not_stop_seat_commands(self):
         relay = VehicleActions(self.run_dir, self.send)
         self.append(READY + b'VEHICLE_BOUND|42\nVEHICLE_ACTION|fire|42\n')
@@ -646,13 +703,16 @@ class DirectVehicleTest(unittest.TestCase):
         self.assertTrue(send('bound', 42))
         self.assertTrue(send('fire', 42))
         self.assertTrue(self.client.vehicle_sender(self.target())('fire', 42))
+        # FIX(grav-cycle-gun) backend #926: a release takes the fire route and its sequence.
+        self.assertTrue(send('stop', 42))
         self.assertTrue(send('exit', 42))
-        packets = [('bound', 1), ('fire', 1), ('fire', 2), ('exit', 2)]
+        packets = [('bound', 1), ('fire', 1), ('fire', 2), ('stop', 3), ('exit', 2)]
         for i, (action, seq) in enumerate(packets):
             request = self.http.request.call_args_list[i]
-            self.assertEqual(request.args, ('POST', '/api/vehicle-fire' if action == 'fire' else '/api/vehicle-action'))
+            firing = action in ('fire', 'stop')
+            self.assertEqual(request.args, ('POST', '/api/vehicle-fire' if firing else '/api/vehicle-action'))
             connection = self.connection.call_args_list[i]
-            self.assertEqual(connection.kwargs['timeout'], .75 if action == 'fire' else 10)
+            self.assertEqual(connection.kwargs['timeout'], .75 if firing else 10)
             self.assertEqual(json.loads(request.kwargs['body']),
                              dict(matchId='a'*32, grant='b'*32, action=action, instance=42, seq=seq))
             self.assertEqual(request.kwargs['headers']['X-Direct-Session'], self.client.direct_session)
@@ -662,7 +722,7 @@ class DirectVehicleTest(unittest.TestCase):
         self.assertTrue(send('bound', 15))
         self.client.begin_game_attempt()
         self.assertFalse(send('fire', 42))
-        self.assertEqual(self.http.request.call_count, 5)
+        self.assertEqual(self.http.request.call_count, 6)
 
     def test_expired_grant_or_exhausted_sequence_cannot_send(self):
         send = self.client.vehicle_sender(self.target())
