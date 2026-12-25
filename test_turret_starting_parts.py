@@ -74,6 +74,9 @@ class StartingPartsTest(unittest.TestCase):
         text = objectives(None).replace('["linked"]="pad_1"', '["linked"]="pad_1",["parts"]={["barrel"]="barrel_aa"}')
         self.assertIn('["parts"]', text)
         self.assertEqual(apc.station_pairs(text), apc.station_pairs(objectives(None)))
+        # Parts on the pack_actors row never choose the barrel: the Starter reads them only from the layout entry.
+        entries, _ = self.starter_entries(text)
+        self.assertIsNone(entries[1].parts)
 
     def test_the_starter_keeps_the_entrys_parts(self):
         entries, actors = self.starter_entries(objectives({'barrel': 'barrel_aa'}))

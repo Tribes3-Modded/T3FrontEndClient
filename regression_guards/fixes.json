@@ -5305,7 +5305,7 @@
         "T3BackEndServer validate_asset_pack checking gameplay.turns and gameplay.parts (#1071)",
         "TA turrets keeping model.aim, so they never take the turns path",
         "the model's reference pose showing each turn at its rest angle",
-        "the turret's layout entry carrying its parts choice (T2 initialBarrel), read through the shared station_pairs reader unchanged; a pack_actors row cannot carry it",
+        "the turret's layout entry carrying its parts choice (T2 initialBarrel); a pack_actors row's parts are read by station_pairs (T3BackEndServer#1189) but never choose the barrel",
         "GameplayCue.Shoot.Fire reaching the client per shot"
       ],
       "guards": [
