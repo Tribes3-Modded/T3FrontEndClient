@@ -605,11 +605,12 @@
       "depends_on": [
         "The flag-release-handoff ease starts the art at the thrower's hands and passes the local round trip (PlayerState ExactPing, else CompressedPing x 4).",
         "ReplicatedMovement.LinearVelocity carries the server flag's velocity on every movement update; the server path trails the thrower's own by about one round trip.",
-        "The attachment and owner replication report pickups and returns; a jump over 10 m beyond the flag's speed means the flag went home."
+        "The attachment and owner replication report pickups and returns; a position step over the flag's replicated speed x the time since the last position change + 10 m means the flag went home."
       ],
       "guards": [
         "test_flag_release_handoff.FlagThrowLeadTests.test_lead_keeps_every_throw_on_the_perfect_path",
         "test_flag_release_handoff.FlagThrowLeadTests.test_lead_drops_at_once_on_pickup_reattach_and_return",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_sparse_server_updates_do_not_end_the_lead",
         "test_flag_release_handoff.FlagThrowLeadTests.test_lead_is_only_for_the_local_thrower",
         "test_flag_release_handoff.FlagThrowLeadTests.test_lead_is_capped_and_logged_once"
       ],

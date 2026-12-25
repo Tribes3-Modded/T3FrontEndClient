@@ -136,16 +136,21 @@ return function(env)
   local at,v=flag:K2_GetActorLocation(),flight_velocity(flag)
   if not bounded_vector(at) then return nil,'gone' end
   local speed=length(v)
-  if state.at then
-   local moved=length({X=at.X-state.at.X,Y=at.Y-state.at.Y,Z=at.Z-state.at.Z})
-   if moved>math.max(speed,state.speed)*math.max(now-state.when,0)+RETURN_JUMP_CM then return nil,'returned' end
+  -- The position changes only when a server update lands, so judge a step by
+  -- the time since the last change, not by the frame time.
+  local moved=state.at and length({X=at.X-state.at.X,Y=at.Y-state.at.Y,Z=at.Z-state.at.Z}) or 0
+  if not state.at or moved>0 then
+   if state.at and moved>math.max(speed,state.moveSpeed)*math.max(now-state.moved,0)+RETURN_JUMP_CM then
+    return nil,'returned'
+   end
+   state.at,state.moved,state.moveSpeed=at,now,speed
   end
   if now-state.began>LEAD_MAX_TIME then return nil,'expired' end
   local size=speed*state.time
   -- A slowing flag: lead no further than its stopping distance.
   if state.decel then size=math.min(size,speed*speed/(2*state.decel)) end
   size=math.min(size,LEAD_MAX_CM)
-  state.at,state.when,state.speed=at,now,speed
+  state.when=now
   if speed<=0 then return {X=0,Y=0,Z=0},0 end
   return {X=v.X*size/speed,Y=v.Y*size/speed,Z=v.Z*size/speed},size
  end

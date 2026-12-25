@@ -562,10 +562,12 @@ return function(pingMs, carrierSpeed, remote)
         movementUpdate(context)
     end
     -- One rendered frame: native replication has applied the server state.
-    function api.step(dt, location, velocity)
+    function api.step(dt, location, velocity, update)
         api.time = api.time + dt
-        api.position, movement.Location, movement.LinearVelocity = location, location, velocity
-        movementUpdate(context)
+        if update then
+            api.position, movement.Location, movement.LinearVelocity = location, location, velocity
+            movementUpdate(context)
+        end
         local callback = frame
         frame = nil
         if callback then callback() end
@@ -586,7 +588,7 @@ THROW_SPEED = 2000.0  # cm/s along the aim, added to the carrier's velocity
 
 
 def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, event=None,
-             fly=1.2, slide=0.25, rest=1.0, dt=1 / 60):
+             fly=1.2, slide=0.25, rest=1.0, dt=1 / 60, update_every=None):
     """Fly one throw. The server path trails the perfect throw by the delay."""
     norm = sum(a * a for a in aim) ** 0.5
     aim = tuple(a / norm for a in aim)
@@ -611,10 +613,14 @@ def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, eve
     location, velocity = path(0.0)
     api.detach(vec(hands), vec(location), vec(velocity))
     offset = sum(v * v for v in vf) ** 0.5 * delay
-    rows, t = [], delay
+    rows, t, next_update = [], delay, delay
     while t < delay + fly + slide + rest:
         t += dt
-        location, velocity = path(t - delay)
+        # Server updates land every frame, or only every update_every seconds.
+        update = update_every is None or t >= next_update - 1e-9
+        if update:
+            location, velocity = path(t - delay)
+            next_update = t + (update_every or 0)
         if event and event[0] <= t - delay:
             if event[1] == 'returned':
                 location, velocity = (5000.0, 5000.0, 0.0), (0.0, 0.0, 0.0)
@@ -623,8 +629,8 @@ def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, eve
                 api.pickup()
             elif event[1] == 'reattach':
                 api.reattach()
-            event = None
-        api.step(dt, vec(location), vec(velocity))
+            event, update = None, True
+        api.step(dt, vec(location), vec(velocity), update)
         shown = api.shown()
         perfect, _ = path(t)
         error = tuple(shown[i] - perfect[i] for i in range(3))
@@ -686,6 +692,19 @@ class FlagThrowLeadTests(unittest.TestCase):
                 self.assertFalse(rows[index]['blending'])
                 reason = {'pickup': 'picked_up', 'reattach': 'reattached', 'returned': 'returned'}[kind]
                 self.assertEqual(log_fields(logs[-1])[1]['reason'], reason)
+
+    def test_sparse_server_updates_do_not_end_the_lead(self):
+        # Positions change only when an update lands: a 70 m/s flag steps 10-21 m.
+        for every in (0.15, 0.2, 0.25, 0.3):
+            for name in ('forward', 'left', 'down'):
+                with self.subTest(every=every, direction=name):
+                    rows, logs, _ = self.fly(50, 0.30, DIRECTIONS[name], update_every=every)
+                    fields = log_fields(logs[-1])[1]
+                    self.assertEqual(fields['reason'], 'rest', logs)
+                    self.assertLess(rows[-1]['trail'], 0.01)
+        # A real return home between sparse updates still ends it at once.
+        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), update_every=0.3, event=(0.8, 'returned'))
+        self.assertEqual(log_fields(logs[-1])[1]['reason'], 'returned')
 
     def test_lead_is_only_for_the_local_thrower(self):
         rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), remote=True)
