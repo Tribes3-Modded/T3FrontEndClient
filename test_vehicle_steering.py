@@ -1,5 +1,8 @@
 """FIX(vehicle-view-steering) T3BackEndServer#1037: the Grav Cycle turns toward where the driver looks."""
+from pathlib import Path
 import unittest
+
+from lupa.lua54 import LuaRuntime
 
 from community_transport import CLIENT_RULES
 import test_vehicle_client as client
@@ -106,7 +109,7 @@ class VehicleSteeringViewTests(unittest.TestCase):
         test.assert_healthy(test.lua)
 
     def test_the_starter_knows_both_words(self):
-        self.assertEqual(set(CLIENT_RULES['vehicle.grav_cycle_turn_control']), {'view', 'keys'})
+        self.assertEqual(set(CLIENT_RULES['vehicle.grav_cycle_turn_control']), {'view', 'keys', 'both'})
 
 
 
@@ -178,6 +181,214 @@ class VehicleViewPitchCameraTests(unittest.TestCase):
     def test_the_starter_knows_both_limits(self):
         self.assertEqual((CLIENT_RULES['vehicle.grav_cycle_view_down'], CLIENT_RULES['vehicle.grav_cycle_view_up']),
                          ((), ()))
+
+
+CONTROLS = Path(__file__).resolve().parent / 'runtime-fixes' / 'vehicle_controls.lua'
+BOTH = "handling='full',grav_cycle_turn_control='both',grav_cycle_turn_key_rate=106"
+VIEW_KEYS = VIEW + ',grav_cycle_turn_key_rate=106'
+
+
+def own_look(across, up):
+    """A driver whose env carries a learnt look of across and up degrees per count."""
+    return ('local make=driverFactory;driverFactory=function(env,...) '
+            f'env.look={{scale=function() return {across},{up} end}};return make(env,...) end')
+
+
+class VehicleOwnMouseDriverTests(unittest.TestCase):
+    """FIX(vehicle-own-mouse) T3BackEndServer#1157: a vehicle's view turns by the player's own look."""
+
+    def test_guard_the_hull_and_the_view_follow_the_players_own_look(self):
+        for across, up in ((.1, -.05), (.02, .03)):
+            with self.subTest(across=across, up=up):
+                vm = motion.VehicleMotionTests().start('grav_cycle', 95, '', f'{{{VIEW}}}', before=own_look(across, up))
+                vm.execute(MOUSE + ';run(.1,60);mx=250;run(1/60,60,{W=true});mx=0;run(1.5,60,{W=true})')
+                self.assertAlmostEqual(vm.eval('yaw'), 250 * across, delta=.3)
+                self.assertLess(vm.eval('apart'), .5, 'the host gets the same move')
+                # Up and down too, invert-Y included: the learnt number carries its sign.
+                vm.execute(MOUSE_Y + ';my=100;run(1/60,60,{W=true});my=0;run(.5,60,{W=true})')
+                self.assertAlmostEqual(vm.eval('pitch'), 100 * up, delta=.001)
+
+    def test_guard_nothing_learnt_keeps_the_fixed_degrees(self):
+        for look in ('nil,nil', "'x',0/0", "error('broken')"):
+            with self.subTest(look=look):
+                before = ('local make=driverFactory;driverFactory=function(env,...) '
+                          f'env.look={{scale=function() return {look} end}};return make(env,...) end')
+                vm = motion.VehicleMotionTests().start('grav_cycle', 95, '', f'{{{VIEW}}}', before=before)
+                vm.execute(MOUSE + ';run(.1,60);mx=250;run(1/60,60,{W=true});mx=0;run(1.5,60,{W=true})')
+                self.assertAlmostEqual(vm.eval('yaw'), 40, delta=.3)
+
+
+class VehicleOwnMouseControlsTests(unittest.TestCase):
+    """FIX(vehicle-own-mouse) T3BackEndServer#1157: the Shrike's nose and the simple flight take the same degrees."""
+
+    def vm(self, scale):
+        vm = LuaRuntime(unpack_returned_tuples=True)
+        vm.globals().controls = vm.execute(CONTROLS.read_text(encoding='utf-8'))
+        vm.execute(f"""function FName(s) return s end
+            pc={{IsInputKeyDown=function() return false end}}
+            read,step,mouse,accelerate,degrees=controls(pc,{{}},{scale})""")
+        return vm
+
+    def test_guard_every_axis_takes_the_learnt_degrees_or_the_fixed_ones(self):
+        for scale, x, y in (('function() return .05,-.04 end', .5, -.8), ('nil', 1.6, 2.9),
+                            ('function() return .05 end', .5, 2.9), ('function() return nil,-.04 end', 1.6, -.8),
+                            ('function() error("no") end', 1.6, 2.9), ('function() return 0,1/0 end', 1.6, 2.9)):
+            with self.subTest(scale=scale):
+                vm = self.vm(scale)
+                got = vm.eval('{degrees(10,20)}')
+                self.assertAlmostEqual(got[1], x, places=9)
+                self.assertAlmostEqual(got[2], y, places=9)
+                # The Shrike's nose gets the same degrees.
+                vm.execute('pilot={heading=0,bank=0,pitch=0,step=function(a,b) moved={a,b} end}'
+                           ';step({},true,.02,0,nil,10,20,pilot)')
+                self.assertAlmostEqual(vm.eval('moved[1]'), x, places=9)
+                self.assertAlmostEqual(vm.eval('moved[2]'), y, places=9)
+                # And the simple flight: the whole turn ends up in the heading.
+                vm = self.vm(scale)
+                vm.execute('h=0;for i=1,200 do h=step({},true,.02,h,nil,i==1 and 10 or 0,0).heading end')
+                self.assertAlmostEqual(vm.eval('h'), x, delta=1e-6)
+
+
+# The game's own look on foot: each frame it turns the control rotation by the mouse times the player's degrees per
+# count; the Starter reads once in its tick and once a frame later.
+LOOKING = """
+afterFrames={}
+function ExecuteInGameThreadAfterFrames(n,fn) assert(n==1);afterFrames[#afterFrames+1]=fn end
+frame=1/60
+function clock:GetWorldDeltaSeconds(w) assert(w==world);return frame end
+view={yaw=0,pitch=0}
+mx,my=0,0
+function pc:GetControlRotation() return {Pitch=view.pitch,Yaw=view.yaw,Roll=0} end
+function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseX' and mx or k.KeyName=='MouseY' and my or 0 end
+function gameFrame(x,y,across,up)
+ mx,my=x,y;view.yaw=view.yaw+x*across;view.pitch=view.pitch+y*up;now=now+frame
+ local waiting=afterFrames;afterFrames={}
+ for _,fn in ipairs(waiting) do fn() end
+end
+function lookAround(times,across,up)
+ for i=1,times do tick({},.016);gameFrame(3+i%4,-(2+i%3),across,up) end
+ mx,my=0,0
+end
+"""
+
+
+def learner(setup=''):
+    """look() over a game whose look turns the view by the mouse times across and up each frame. setup runs first."""
+    vm = LuaRuntime(unpack_returned_tuples=True)
+    vm.globals().controls = vm.execute(CONTROLS.read_text(encoding='utf-8'))
+    vm.execute("""now,yaw,pitch,level,mx,my,body,waiting,frames,kick=0,0,0,0,0,0,1,{},1,0
+        step=1/60
+        function read() return {yaw=yaw,pitch=pitch,dx=mx,dy=my,time=now,delta=step,pawn=body} end
+        function later(fn) waiting[#waiting+1]=fn;return true end""")
+    vm.execute(setup)
+    vm.execute("""L=controls.look(read,later)
+        -- One sample: a reading, the game's frame with this mouse, then the reading one frame later.
+        function sample(x,y,across,up)
+         pitch=level
+         L.sample(function() return true end)
+         mx,my=x,y;yaw=yaw+x*across+kick;pitch=pitch+y*up;now=now+step*frames
+         local w=waiting;waiting={}
+         for _,fn in ipairs(w) do fn() end
+        end""")
+    return vm
+
+
+class VehicleLookLearningTests(unittest.TestCase):
+    """FIX(vehicle-own-mouse) T3BackEndServer#1157: what the game's own look does per count, learnt on foot."""
+
+    def test_guard_it_learns_the_games_own_turn_per_count_with_its_sign(self):
+        for across, up in ((.07 * 2.5, .07 * 2.5), (.02, -.031), (-.5, 1.2)):
+            with self.subTest(across=across, up=up):
+                vm = learner()
+                vm.execute(f'for i=1,4 do sample(3+i,-(2+i),{across},{up}) end')
+                self.assertEqual(vm.eval('{L.scale()}')[1], None, 'not from four frames')
+                # A few frames with something else turning the view (recoil): the median keeps the look.
+                vm.execute(f'for i=1,15 do kick=(i%5==0) and 7 or 0;sample(3+i%4,-(2+i%3),{across},{up}) end;kick=0')
+                got = vm.eval('{L.scale()}')
+                self.assertAlmostEqual(got[1], across, places=9)
+                self.assertAlmostEqual(got[2], up, places=9)
+                # A new sensitivity is taken over as it is looked with.
+                vm.execute(f'for i=1,15 do sample(3+i%4,-(2+i%3),{across * 2},{up * 2}) end')
+                got = vm.eval('{L.scale()}')
+                self.assertAlmostEqual(got[1], across * 2, places=9)
+                self.assertAlmostEqual(got[2], up * 2, places=9)
+
+    def test_guard_frames_that_dont_show_the_look_are_left_out(self):
+        for setup, why in (('frames=2', 'two frames apart'),
+                           ('function read() body=body+1;return {yaw=yaw,pitch=pitch,dx=mx,dy=my,time=now,delta=step,'
+                            'pawn=body} end', 'a new body'),
+                           ('kick=60', 'a jump of the view'), ('level=85', 'up and down near the limit'),
+                           ('function later() return false end', 'no next frame'),
+                           ('function later() error("gone") end', 'the next frame fails'),
+                           ('function read() error("gone") end', 'nothing to read')):
+            with self.subTest(why=why):
+                vm = learner(setup)
+                # The same mouse every frame: what is left in would agree with itself and be taken.
+                vm.execute('for i=1,20 do sample(4,3,.1,.05) end')
+                got = vm.eval('{L.scale()}')
+                if why == 'up and down near the limit':
+                    self.assertAlmostEqual(got[1], .1, places=9, msg='across still counts')
+                    self.assertIsNone(got[2])
+                elif why == 'a jump of the view':
+                    self.assertIsNone(got[1])
+                    self.assertAlmostEqual(got[2], .05, places=9, msg='up and down still counts')
+                else:
+                    self.assertEqual((got[1], got[2]), (None, None))
+        vm = learner()
+        vm.execute('for i=1,20 do sample(0,0,.1,.1) end')
+        self.assertEqual(vm.eval('{L.scale()}')[1], None, 'no mouse, nothing learnt')
+
+
+class VehicleOwnMouseClientTests(unittest.TestCase):
+    def test_guard_the_starter_learns_the_look_on_foot_and_drives_with_it(self):
+        """FIX(vehicle-own-mouse) T3BackEndServer#1157."""
+        test = client.VehicleClientTests('start')
+        run = test.start(client.WEAPON_FIXTURE + client.CAMERA_FIXTURE + f';env.vehicle_rules={{{VIEW}}}' + LOOKING)
+        run("""
+            lookAround(20,.1,-.05)
+            local x,y=env.look.scale()
+            assert(math.abs(x-.1)<1e-9 and math.abs(y+.05)<1e-9,tostring(x)..' '..tostring(y))
+            mount(13,'grav_cycle',false);tick();tick()
+            -- Riding, nothing is learnt.
+            lookAround(20,.3,.3)
+            x,y=env.look.scale()
+            assert(math.abs(x-.1)<1e-9 and math.abs(y+.05)<1e-9,tostring(x)..' '..tostring(y))
+            for i=1,10 do tick({},.2) end
+            local lens=camera.RootComponent
+            local before,level=lens.rot.Yaw,lens.rot.Pitch
+            mx=250;tick({},.016);mx=0
+            local look=lens.rot.Yaw-before
+            assert(look>12 and look<=25,'look '..look)
+            my=100;tick({},.016);my=0
+            assert(math.abs(lens.rot.Pitch-level+5)<.01,'pitch '..(lens.rot.Pitch-level))
+            service.stop()
+        """)
+        test.assert_healthy(test.lua)
+
+
+class VehicleKeySteeringTests(unittest.TestCase):
+    """FIX(vehicle-key-steering) T3BackEndServer#1157: keys turn the view, and the hull follows."""
+
+    def test_guard_arrows_and_with_both_a_and_d_turn_the_view(self):
+        for rules, keys, turned in ((VIEW_KEYS, 'Right', 53), (VIEW_KEYS, 'Left', -53), (VIEW_KEYS, 'D', 0),
+                                    (BOTH, 'D', 53), (BOTH, 'A', -53), (BOTH, 'Right', 53), (BOTH, 'D=true,Right', 53),
+                                    (BOTH, 'D=true,Left', 0),
+                                    (VIEW, 'Right', 0), (BOTH.replace('=106', '=0'), 'D', 0),
+                                    (VIEW_KEYS.replace('=106', '=212'), 'Right', 106)):
+            with self.subTest(rules=rules, keys=keys):
+                vm = VehicleSteeringDriverTests.start(self, rules)
+                vm.execute(f'run(.5,60,{{{keys}=true}});run(1.5,60)')
+                self.assertAlmostEqual(vm.eval('yaw'), turned, delta=.5)
+
+    def test_guard_a_and_d_still_turn_the_hull_itself_when_the_lobby_chose_them(self):
+        for keys, turned in (('D', 53), ('Right', 0)):
+            with self.subTest(keys=keys):
+                vm = VehicleSteeringDriverTests.start(self, KEYS + ',grav_cycle_turn_key_rate=106')
+                vm.execute(f'run(.5,60,{{{keys}=true}});run(1.5,60)')
+                self.assertAlmostEqual(vm.eval('off(0)'), turned, delta=1.5)
+
+    def test_the_starter_knows_the_key_rate(self):
+        self.assertEqual(CLIENT_RULES['vehicle.grav_cycle_turn_key_rate'], ())
 
 
 if __name__ == '__main__':

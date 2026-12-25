@@ -1005,6 +1005,151 @@ class VehicleClientTests(unittest.TestCase):
         run("car.CharacterMovement.MovementMode=1;tick()")
         self.assertIn('VEHICLE_RIDE_END|13|seen=ride_ended', list(self.lua.globals().events.values()))
 
+    # FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: GS01 test .005, a Grav Cycle ride the host ended by
+    # binding_timeout after the player pressed E. These cases time the Starter's confirmations and exits.
+    TIMED = """
+        boundAt,exitAt={},{}
+        local base=env.report
+        env.report=function(m)
+         if m:match('^VEHICLE_BOUND|') then boundAt[#boundAt+1]=now end
+         if m:match('^VEHICLE_ACTION|exit|') then exitAt[#exitAt+1]=now end
+         return base(m)
+        end
+    """
+
+    def timed(self, script, setup=''):
+        run = self.start(self.TIMED + setup)
+        run(script)
+        g = self.lua.globals()
+        return list(g.boundAt.values()), list(g.exitAt.values()), g.now
+
+    def assert_kept_confirmed(self, bound, exits, end, step):
+        # A confirmation at least every 5 s plus the 1 s hold, to the end of the ride: the host's 15 s never runs out.
+        times = bound + [end]
+        self.assertLessEqual(max(b - a for a, b in zip(times, times[1:])), 6 + step + 1e-6, (bound, exits))
+        # Within 1 s after an exit only once the confirmation has waited its full second past due.
+        for previous, b in zip(bound, bound[1:]):
+            if any(b - 1 + 1e-6 < e < b for e in exits):
+                self.assertGreaterEqual(b - previous, 6 - 1e-6, (b, exits))
+
+    PRESSES = {
+        # The host never answers: the exit is lost, or refused, and the ride goes on.
+        'once': "for _=1,22 do tick() end;tick({E=true});for _=1,60 do tick() end",
+        'every_half_second': "for _=1,60 do tick({E=true},.25);tick(nil,.25) end",
+        'every_second': "for _=1,30 do tick({E=true},.5);tick(nil,.5) end",
+        'every_three_seconds': "for _=1,10 do tick({E=true},.5);for _=1,5 do tick(nil,.5) end end",
+    }
+
+    def test_guard_exit_presses_the_host_never_answers_never_stop_the_confirmations(self):
+        for case, presses in self.PRESSES.items():
+            with self.subTest(case=case):
+                bound, exits, end = self.timed("car=vehicle(13,'grav_cycle');possess(car);tick();tick()\n" + presses)
+                # Every press still asks to leave.
+                self.assertEqual(len(exits), {'once': 1, 'every_half_second': 60, 'every_second': 30,
+                                              'every_three_seconds': 10}[case])
+                self.assert_kept_confirmed(bound, exits, end, .5)
+                self.assertTrue(self.lua.eval('pc.target==camera and pc.Pawn==car'))
+
+    def test_guard_an_exit_the_host_never_answers_holds_the_confirmation_one_second(self):
+        bound, exits, end = self.timed("car=vehicle(13,'grav_cycle');possess(car);tick();tick()\n"
+                                       + self.PRESSES['once'])
+        self.assertEqual(len(exits), 1)
+        first, exit = bound[0], exits[0]
+        self.assertAlmostEqual(exit - first, 4.8)
+        # Due at 5 s, held until 1 s after the exit, then every 5 s again.
+        self.assertAlmostEqual(bound[1], exit + 1, delta=.2 + 1e-6)
+        self.assertAlmostEqual(bound[2], bound[1] + 5, delta=.2 + 1e-6)
+
+    def test_guard_one_e_press_orders_or_exits_never_both(self):
+        """E at the station, while the order runs and as the seat arrives, never asks to leave the seat. The seat is
+        confirmed at once; a fresh E in the ride's first second exits and the next confirmation keeps its 5 s."""
+        bound, exits, end = self.timed("""
+            tick();tick({F5=true});assert(actions[1]=='VEHICLE_ACTION|grav_cycle|0')
+            service.stationReply(pc,'grav_cycle|deploy');tick({E=true});tick();tick({E=true})
+            car=crewVehicle(13,'grav_cycle');car.PlayerState,car.Controller=nil,nil
+            service.stationReply(pc,'grav_cycle|ready');tick({E=true});tick();tick({E=true})
+            assert(#actions==1 and #boundAt==0)
+            car.PlayerState,car.Controller=ps,pc;possess(car)
+            tick({E=true});tick({E=true})
+            assert(#actions==1 and #boundAt==1 and boundAt[1]==now-.2)
+            tick();tick({E=true});assert(#actions==2)
+            for _=1,60 do tick() end
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0', 'VEHICLE_ACTION|exit|13'])
+        self.assertAlmostEqual(exits[0] - bound[0], .6)
+        self.assertLessEqual(bound[1] - bound[0], 5.2 + 1e-6)
+        self.assert_kept_confirmed(bound, exits, end, .2)
+
+    # FIX(vehicle-exit-view-any-ride) T3BackEndServer#1107: every way a ride ends gets the exit view, with or without the
+    # chase camera. The host's binding_timeout restore puts the body back and removes the hull model a tick later.
+    HOST_ENDS = "possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p;tick();visible[13]=nil"
+    RIDES = {
+        'host_ends_a_ride_with_the_chase_view': "assert(camera and pc.target==camera)\n" + HOST_ENDS,
+        'exit_before_the_view_switched': """
+            car=vehicle(13,'grav_cycle');possess(car);pc.target=p;tick();tick();assert(not camera)
+            tick({E=true});assert(actions[1]=='VEHICLE_ACTION|exit|13')
+        """ + HOST_ENDS,
+        'host_ends_a_ride_with_a_menu_open_throughout': """
+            pc.bShowMouseCursor=true;car=vehicle(13,'grav_cycle');possess(car)
+            for _=1,75 do tick() end;assert(not camera)
+        """ + HOST_ENDS + ";pc.bShowMouseCursor=false",
+        'host_ends_a_ride_after_the_view_was_lost': """
+            assert(camera and pc.target==camera)
+            car.CharacterMovement.MovementMode=1;tick();car.CharacterMovement.MovementMode=5
+            assert(camera.dead and pc.target==car)
+            for _=1,60 do tick() end
+        """ + HOST_ENDS,
+    }
+
+    def ride_end_view(self, ride, chase=True):
+        run = self.start()
+        source = self.EXIT_VIEW.replace("car=vehicle(13,'scout_flier')", "car=vehicle(13,'grav_cycle')")
+        if not chase:
+            source = source[:source.index('        car=vehicle(13')]
+        run(source)
+        run(ride)
+        run("for _=1,25 do tick() end")
+        return self.lua.globals().changes, self.exit_view_lines()
+
+    def test_exit_view_comes_back_when_the_host_ends_a_ride_with_the_chase_view(self):
+        self.assertEqual(self.ride_end_view(self.RIDES['host_ends_a_ride_with_the_chase_view']), (2, [self.RESTORED]))
+
+    def test_guard_exit_view_comes_back_after_an_exit_before_the_view_switched(self):
+        self.assertEqual(self.ride_end_view(self.RIDES['exit_before_the_view_switched'], chase=False),
+                         (2, [self.RESTORED]))
+        self.assertIn('VEHICLE_RIDE_END|13|seen=pawn_changed_no_view', list(self.lua.globals().events.values()))
+
+    def test_guard_exit_view_comes_back_when_the_host_ends_a_ride_that_never_had_the_view(self):
+        self.assertEqual(self.ride_end_view(self.RIDES['host_ends_a_ride_with_a_menu_open_throughout'], chase=False),
+                         (2, [self.RESTORED]))
+
+    def test_guard_exit_view_comes_back_when_the_host_ends_a_ride_long_after_the_view_was_lost(self):
+        self.assertEqual(self.ride_end_view(self.RIDES['host_ends_a_ride_after_the_view_was_lost']),
+                         (2, [self.RESTORED]))
+
+    def test_guard_exit_view_comes_back_when_the_vehicles_stop_while_seated_without_the_view(self):
+        run = self.start()
+        run(self.EXIT_VIEW[:self.EXIT_VIEW.index('        car=vehicle(13')])
+        run("""
+            pc.bShowMouseCursor=true;car=vehicle(13,'grav_cycle');possess(car);tick();tick();assert(not camera)
+            service.stop();possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p;pc.bShowMouseCursor=false
+            for _=1,40 do if scheduled or side then tick() end end
+            assert(scheduled==nil and side==nil,'the restore never ended')
+        """)
+        self.assertEqual((self.lua.globals().changes, self.exit_view_lines()), (2, [self.RESTORED]))
+
+    def test_exit_view_never_follows_a_seat_into_a_later_life(self):
+        # Died on the seat: the respawn is a new life, not the end of a ride.
+        run = self.start()
+        run(self.EXIT_VIEW[:self.EXIT_VIEW.index('        car=vehicle(13')])
+        run("""
+            car=vehicle(13,'grav_cycle');possess(car);pc.target=p;tick();tick()
+            ps.r_bDead=true;tick();tick();tick();tick();tick();tick()
+            ps.r_bDead=false;possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+            for _=1,25 do tick() end
+        """)
+        self.assertEqual((self.lua.globals().changes, self.exit_view_lines()), (0, []))
+
     def test_mounted_fire_explains_missing_hull_and_input_without_authorizing_shots(self):
         run = self.start(WEAPON_FIXTURE)
         run("""
