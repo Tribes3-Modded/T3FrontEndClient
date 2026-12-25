@@ -3449,7 +3449,7 @@
       "issues": [
         622
       ],
-      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",
+      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record says what took over; straight at production or main another admin approves the record, into test nobody has to (T3BackEndServer#1002).",
       "code": [
         "tools/check_fix_removal.py"
       ],
@@ -3471,6 +3471,10 @@
         "test_check_fix_removal.Workflow.test_ci_runs_it_on_every_pull_request_with_full_history",
         "test_check_fix_removal.WholeCheck.test_an_emptied_guard_fails",
         "test_check_fix_removal.EmptiedGuards.test_a_guard_that_no_longer_checks_fails",
+        "test_check_fix_removal.WholeCheck.test_into_test_a_complete_record_is_enough",
+        "test_check_fix_removal.WholeCheck.test_into_test_the_record_itself_stays_as_strict",
+        "test_check_fix_removal.WholeCheck.test_straight_at_production_a_record_needs_another_admin",
+        "test_check_fix_removal.WholeCheck.test_a_promotion_lists_what_was_replaced",
         "test_check_fix_removal.ApprovalLookup.test_a_refused_or_empty_role_is_reported_and_never_raises"
       ],
       "in_game": "Not gameplay: CI only."
