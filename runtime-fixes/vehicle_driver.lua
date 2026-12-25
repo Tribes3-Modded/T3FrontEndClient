@@ -7,7 +7,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local session,closed,unheard
  local told={} -- the host's last word on each vehicle's boost energy
  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight words for each ride: 'ask' starts the probe (HOLD seconds
- -- of the probe roll, stick and boost released), 'on' or 'off' is its answer. Nothing here packs the look's yaw yet.
+ -- of the probe roll, stick and boost released), 'on' or 'off' is its answer; after 'on' the roll is packed (below).
  -- Depends on: vehicle_flight.lua's SIGHT; vehicle_client.lua handing on only sight|<id>|ask, on or off for its ride.
  local sights={}
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
@@ -341,9 +341,18 @@ return function(env,world,view,floor,sweep,crowd,evict)
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
-  s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or s.stick
+  local on=drive and (command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or false
+  s.sent=drive and drive.signal(s.stick,on) or s.stick
   s.boosted=s.sent>1
-  if probing then s.sent,s.boosted=probing.probe,false end
+  if probing then s.sent,s.boosted=probing.probe,false
+  -- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on' for this ride, the roll
+  -- carries the stick, the boost and the look's yaw beside the heading together (vehicle_flight.lua pack()); the shot
+  -- goes where the camera looks.
+  -- Depends on: the host unpacking only after its 'on'; an ask (a new ride or a reseat) ending the 'on' (sight()).
+  elseif word and word.on and env.flight and env.flight.pack then
+   local packed=env.flight.pack(s.stick,s.boosted,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0)
+   if packed then s.sent=packed end
+  end
   -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
   pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or s.lookPitch or 0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
