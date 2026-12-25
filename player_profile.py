@@ -698,6 +698,89 @@ def save_flag_marker_percent(percent):
     _atomic(path, json.dumps({'sizePercent': percent}).encode('ascii'))
 
 
+# FIX(vehicle-key-setting) T3FrontEndClient#859
+# Depends on: client_entry writing the saved key into lua/client.lua's 'local vehicleKey=nil' line, which the vehicle
+# runtime reads as env.vehicle_key, and the Linux handoff passing the same key as --vehicle-key.
+# The key for getting in and out of a vehicle, saved as an Unreal key name: {"key": "G"}. Keys the vehicle drive uses
+# itself and F5-F7 (they pick a vehicle) cannot be chosen.
+VEHICLE_KEY_FILE = 'vehicle-key.json'
+DEFAULT_VEHICLE_KEY = 'G'
+VEHICLE_DRIVE_KEYS = frozenset(('W', 'A', 'S', 'D', 'SpaceBar', 'LeftControl', 'RightControl', 'LeftShift', 'Left',
+                                'Right', 'LeftMouseButton', 'RightMouseButton', 'Escape', 'Enter'))
+VEHICLE_KEYS = tuple(key for key in (
+    *(chr(code) for code in range(ord('A'), ord('Z') + 1)),
+    'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    *(f'F{number}' for number in range(1, 13) if number not in (5, 6, 7)),
+    'Home', 'End', 'Insert', 'Delete', 'PageUp', 'PageDown', 'BackSpace', 'Tab', 'CapsLock', 'LeftAlt', 'RightAlt',
+    'MiddleMouseButton', 'ThumbMouseButton', 'ThumbMouseButton2') if key not in VEHICLE_DRIVE_KEYS)
+
+
+def vehicle_key_path():
+    return _child(user_profile_root(), VEHICLE_KEY_FILE)
+
+
+def load_vehicle_key():
+    """The local player's vehicle key; a missing, unreadable or unknown file gives the default, G."""
+    try:
+        value = json.loads(_read(vehicle_key_path(), 64))
+    except (OSError, ValueError):
+        return DEFAULT_VEHICLE_KEY
+    key = value.get('key') if isinstance(value, dict) else None
+    return key if key in VEHICLE_KEYS else DEFAULT_VEHICLE_KEY
+
+
+def save_vehicle_key(key):
+    if key not in VEHICLE_KEYS:
+        raise ProfileError('Choose a vehicle key from the list.')
+    profile = user_profile_root()
+    path = _child(profile, VEHICLE_KEY_FILE)
+    profile.mkdir(parents=True, exist_ok=True)
+    _atomic(path, json.dumps({'key': key}).encode('ascii'))
+
+
+def _mapping_action_and_key(value):
+    """(action, key) from one mapping value: '(Ski,LeftShift)' or '(ActionName="Ski",Key=LeftShift,...)'."""
+    value = value.strip()
+    if not (value.startswith('(') and value.endswith(')')):
+        return None
+    parts = [part.strip() for part in value[1:-1].split(',')]
+    named = dict(part.split('=', 1) for part in parts if '=' in part)
+    if named:
+        named = {name.strip().lower(): text.strip().strip('"') for name, text in named.items()}
+        action = named.get('actionname') or named.get('action') or named.get('name')
+        key = named.get('key')
+    elif len(parts) >= 2:
+        action, key = parts[0].strip('"'), parts[1].strip('"')
+    else:
+        return None
+    return (action, key) if action and key else None
+
+
+def vehicle_key_clash(key, profile=None):
+    """The game actions the player's Input.ini binds to ``key``, or [] (also on any read error).
+
+    Only bindings the player changed are visible: the game keeps its own defaults out of Input.ini, so a key the game
+    uses by default is not found here."""
+    try:
+        root = user_profile_root() if profile is None else Path(profile)
+        _, rows = _ini(_read(_child(root, f'profile/{CONFIG_DIRECTORY}/Input.ini'), INI_LIMIT))
+    except (OSError, ValueError):
+        return []
+    actions = []
+    for line, section, name in rows:
+        if name is None:
+            continue
+        bare = name.lstrip('+.')
+        if name.startswith(('-', '!')) or bare.lower() not in ('customactionkeymappings', 'actionmappings'):
+            continue
+        if bare.lower() == 'customactionkeymappings' and (section or '').lower() != RETAIL_INPUT_SECTION.lower():
+            continue
+        found = _mapping_action_and_key(line.split('=', 1)[1])
+        if found and found[1].lower() == str(key).lower() and found[0] not in actions:
+            actions.append(found[0])
+    return actions
+
+
 def load_projectile_settings():
     from community_transport import validated_projectile_settings
     path = _child(user_profile_root(), 'projectile-inheritance.json')

@@ -106,13 +106,19 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         return serve_menu(directory, package, game_dir, workspace, request)
     from direct_client import DirectClient, DirectGame
     from map_sync import MapSync
-    from player_profile import DEFAULT_FLAG_MARKER_PERCENT
+    from player_profile import DEFAULT_FLAG_MARKER_PERCENT, DEFAULT_VEHICLE_KEY, VEHICLE_KEYS
 
     if role not in ('player', 'public', 'spectator', 'ranked'):
         raise ValueError('Invalid Clan Wars handoff role.')
     flag_marker_percent = request.get('flag_marker_percent', DEFAULT_FLAG_MARKER_PERCENT)
     if type(flag_marker_percent) is not int or not 25 <= flag_marker_percent <= 100:
         raise ValueError('Invalid flag marker size in Clan Wars handoff.')
+    # FIX(vehicle-key-setting) T3FrontEndClient#859: the Starter's vehicle key; an older Starter, or a key outside
+    # the list, plays with G.
+    # Depends on: community_game passing it to client_entry as --vehicle-key.
+    vehicle_key = request.get('vehicle_key', DEFAULT_VEHICLE_KEY)
+    if vehicle_key not in VEHICLE_KEYS:
+        vehicle_key = DEFAULT_VEHICLE_KEY
     public = role == 'public'
     team = request.get('team', 'auto') if public else 'auto'
     if team not in ('auto', 'blue', 'red'):
@@ -182,7 +188,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         # StableGame binds the desktop Job receipt to this workspace path.
         game = DirectGame(lobby, package, game_dir, workspace,
                           workspace/'direct-desktop-control', map_sync=sync,
-                          flag_marker_percent=flag_marker_percent, weapon_state=state)
+                          flag_marker_percent=flag_marker_percent, weapon_state=state, vehicle_key=vehicle_key)
         failure = []
         def join():
             try:

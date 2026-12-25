@@ -4913,7 +4913,7 @@
         "runtime-fixes/vehicle_driver.lua"
       ],
       "depends_on": [
-        "vehicle_controls.lua step() returning {action=...} alone for E, Home and BackSpace.",
+        "vehicle_controls.lua step() returning {action=...} alone for the vehicle key (#859).",
         "vehicle_station.lua handing the exit with the driven pawn to vehicle_client.lua.",
         "test_vehicle_motion.py's driverView, through which the guard marks the hull a wreck."
       ],
@@ -5270,6 +5270,78 @@
         "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark"
       ],
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
+    },
+    {
+      "id": "vehicle-nose-aim",
+      "summary": "With the lobby setting vehicle_grav_cycle_nose_follows_aim on (our default; TA's is off), the Grav Cycle's nose leans toward where the driver looks up and down, on the ground and in the air, within the setting's limit (25 degrees) at its rate (90 a second), W and S on top. In the air the two together lean no further than either may alone, and the total never beyond what the hull may lean at all. Only the drawn attitude changes: the drive, the hover and the movement checks read the pawn. One law in the shared vehicle_hover.lua; no setting is off, so an older host or lobby draws as before.",
+      "issues": [
+        864
+      ],
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_hover.lua",
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The host's vehicle_pose.lua leaning the nose by the same law from the pitch sent here.",
+        "vehicle_hover.lua's view holding the look within the lobby's limits."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_the_nose_follows_the_look_the_host_gets",
+        "test_vehicle_steering.VehicleNoseAimDriverTests.test_guard_off_and_without_the_setting_the_look_leans_nothing"
+      ],
+      "in_game": "pending (T3BackEndServer#1204): the Starter's Grav Cycle leans with the look as the host draws it."
+    },
+    {
+      "id": "vehicle-key-setting",
+      "issues": [
+        859
+      ],
+      "summary": "One key gets a player in and out of a vehicle: G unless they choose another in the Starter's settings (Windows and Linux). The choice is kept in the player's own settings folder, so it survives updates, and reaches the vehicle runtime as env.vehicle_key when a match starts. Keys the vehicle drive uses and F5-F7 cannot be chosen; a missing or bad choice plays with G and never stops a join.",
+      "code": [
+        "player_profile.py",
+        "client_entry.py",
+        "lua/client.lua",
+        "community_game.py",
+        "desktop_launcher.py",
+        "ubuntu_starter.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "lua/client.lua keeping its one 'local vehicleKey=nil' line in scope of vehicleEnv, which passes it as vehicle_key.",
+        "The vehicle runtime reading env.vehicle_key for getting in and out (runtime-fixes/vehicle_*.lua).",
+        "The Linux join worker passing the Starter's key to the game script as --vehicle-key."
+      ],
+      "guards": [
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_the_list_offers_g_by_default_and_no_drive_or_vehicle_choice_key",
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_a_saved_key_survives_and_a_missing_or_bad_file_gives_g",
+        "test_vehicle_key_setting.VehicleKeyJoin.test_guard_the_saved_key_reaches_the_vehicle_runtime_at_join",
+        "test_vehicle_key_setting.VehicleKeyJoin.test_guard_spectators_headless_runs_and_a_failed_read_keep_nil",
+        "test_vehicle_key_setting.VehicleKeyHandoff.test_guard_the_linux_handoff_passes_its_key_to_the_game_script"
+      ],
+      "in_game": "pending (T3FrontEndClient#859): board and leave with G, choose another key in the Starter, start the next match and board and leave with it, on Windows and on Linux."
+    },
+    {
+      "id": "vehicle-key",
+      "issues": [
+        859
+      ],
+      "summary": "One key gets in and out of a vehicle, the player's own choice in the Starter, G by default as TA's Use key (DefaultInput.ini GBA_Use; TribesGame.int EnterVehicle). E, F8, Home and BackSpace are no vehicle keys any more (E throws the flag for many players). vehicle_controls.lua key() turns a name the drive reads, a mouse axis or button, or no key name into G, so pressing a drive key never also leaves.",
+      "code": [
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "The Starter's vehicle-key.json reaching env.vehicle_key (vehicle-key-setting, lua/client.lua).",
+        "vehicle_client.lua and the drive taking the same name through key()."
+      ],
+      "guards": [
+        "test_vehicle_motion.VehicleMotionTests.test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground",
+        "test_vehicle_motion.VehicleMotionTests.test_guard_the_vehicle_key_is_a_plain_key_the_drive_doesnt_use",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_players_own_key_boards_and_leaves_and_no_other"
+      ],
+      "in_game": "pending (T3FrontEndClient#859): G gets in and out of every vehicle and seat; E throws the flag and leaves no vehicle; a key chosen in the Starter works from the next match."
     }
   ]
 }

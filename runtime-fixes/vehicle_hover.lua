@@ -159,6 +159,26 @@ local function viewOf(role,rules)
   return math.max(-down,math.min(up,(pitch+180)%360-180))
  end}
 end
+-- FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose follows where the driver looks up and down, as a lobby setting (TA's
+-- doesn't: its mouse only turns the bike; docs/GAME_PRESETS.md). limit: how far the nose leans for the look, in degrees;
+-- rate: how fast it gets there, in degrees a second. Only the drawn attitude changes: the drive, the hover's rails and
+-- every check of the movement read the pawn, never this lean, and the total stays within what the hull may lean at all
+-- (most), with the room for it checked as for any tilt (vehicle_pose.lua, vehicle_driver.lua).
+-- No setting (an older host or lobby) is off, so both sides draw the same.
+-- Depends on: the setting reaching the host and the Starter in every match ('always', gameplay_settings.py);
+-- command.aim being the view's pitch held within the view's limits on both sides.
+local aimed={grav_cycle={limit=25,rate=90}}
+local function noseOf(role,rules)
+ local base=aimed[role]
+ if not base or not rules or rules[role..'_nose_follows_aim']~='on' then return end
+ local function read(name,high)
+  local v=tonumber(rules[role..'_nose_aim_'..name])
+  if v==nil or v~=v then return base[name] end
+  return math.max(0,math.min(high,v))
+ end
+ local n={limit=read('limit',90),rate=read('rate',720)}
+ if n.limit>0 and n.rate>0 then return n end
+end
 local UNIT=1.92 -- cm in a unit
 local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
 local function driveOf(role,rules,flight)
@@ -267,7 +287,9 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
  local pitch,roll,nextScan,ground=0,0,-1,nil
  local spin=0 -- radians per second, nose up
  local hovering=false
- local before={0,0}
+ local before={0,0,0}
+ local nose,aim=noseOf(role,rules),0 -- aim: the nose's lean for the look, degrees nose up
+ local most=math.max(lean.range or 0,32+math.deg(math.asin(clamp(lean.ground or 0,1))))
  -- The most a hull may gain up a face (cm/s2, along it): flat and up are the parts of the face's slope, share how much of
  -- the push goes into the face, speed what the hull has up it, top its speed on the level. Its own top speed up the
  -- face is where push, weight and TA's speed limiter (the square of the speed) balance. nil: this rule has no say.
@@ -279,7 +301,7 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
   return math.max(p.accel*(left-(speed/top)^2),math.min(2*(top*math.sqrt(math.max(0,left))-speed),p.accel*left))
  end
  local function update(pawn,at,v,heading,command,time,dt)
-  before[1],before[2]=pitch,roll
+  before[1],before[2],before[3]=pitch,roll,aim
   if time>=nextScan then
    -- FIX(vehicle-steep-face) T3BackEndServer#1037: only a driven hull: an empty, parked or coasting one has no push to
    -- hold it on a steep face, so it keeps .65 and slides off. Depends on: callers setting command.empty for a hull
@@ -371,9 +393,21 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
    end
   end
   roll=roll+(bank-roll)*alpha
+  -- FIX(vehicle-nose-aim) T3BackEndServer#1204: on top of the lean above, the ground's and W and S's; in the air the
+  -- two together lean no further than either may alone. Not a number: no look.
+  -- Depends on: noseOf() above; dt held to .1 above.
+  local shown=pitch
+  if nose then
+   local want=tonumber(command.aim)
+   want=want and want==want and math.abs(want)<math.huge and clamp(want,nose.limit) or 0
+   aim=aim+clamp(want-aim,nose.rate*dt)
+   shown=pitch+aim
+   if not (gap and gap<p.clearance+240) then shown=clamp(shown,math.max(nose.limit,lean.range or 0)) end
+   shown=clamp(shown,most)
+  end
   -- Mesh +Y faces forward. Positive roll in mesh space raises the nose when negated.
   return {X=wx or fx*c-fy*s,Y=wy or fx*s+fy*c,Z=up},
-         {Pitch=roll,Yaw=-90,Roll=-pitch},gap,ground and ground.hits or 0
+         {Pitch=roll,Yaw=-90,Roll=-shown},gap,ground and ground.hits or 0
  end
  -- For the contact with a face the hull is driven into: the wanted acceleration as this rule leaves it.
  local function face(command)
@@ -420,11 +454,14 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
          -- Depends on: the speed check falling with the same (drive.gravity, else 980).
          fall=drive and drive.gravity or FALL,
          -- Goes on from an attitude the hull already has.
-         start=function(rot) pitch,roll=-rot.Roll,rot.Pitch end,
+         start=function(rot) pitch,roll,aim=-rot.Roll,rot.Pitch,0 end,
          -- The last attitude had no room: the hull stays as it was and stops turning.
-         keep=function() pitch,roll,spin=before[1],before[2],0 end,
+         keep=function() pitch,roll,aim,spin=before[1],before[2],before[3],0 end,
          -- The most it ever leans, in degrees: along the steepest ground it follows, plus what the driver adds there.
-         most=math.max(lean.range or 0,32+math.deg(math.asin(clamp(lean.ground or 0,1)))),
+         most=most,
+         -- FIX(vehicle-nose-aim) T3BackEndServer#1204: {limit,rate} while the nose follows the look; nil: it doesn't.
+         -- Depends on: noseOf() above.
+         nose=nose,
          mouse=lean.mouse,
          -- Whether the hull is in the air for this rule, by the gap update() returns.
          airborne=function(gap) return not gap or gap>=p.clearance+240 end,

@@ -393,3 +393,40 @@ class VehicleKeySteeringTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VehicleNoseAimDriverTests(unittest.TestCase):
+    """FIX(vehicle-nose-aim) T3BackEndServer#1204: with the lobby's setting on, the Starter leans the nose for the
+    look it sends the host, at the setting's rate and within its limit; off, and without the setting, the hull stays
+    as W and S and the ground leave it. Through the Starter's own driver and controls."""
+
+    def lean(self, rules, counts, seconds=.5, frames=1):
+        vm = VehicleSteeringDriverTests.start(self, rules)
+        vm.execute(MOUSE_Y + f';run(.5,60);level=-drivenRow.hull.body.RelativeRotation.Roll'
+                   f';my={counts};run({frames}/60,60);my=0;run({seconds},60)')
+        return vm.eval('-drivenRow.hull.body.RelativeRotation.Roll-level'), vm.eval('pitch')
+
+    def test_guard_the_nose_follows_the_look_the_host_gets(self):
+        for rules, limit, rate in ((VIEW + ",grav_cycle_nose_follows_aim='on'", 25, 90),
+                                   ("grav_cycle_nose_follows_aim='on',grav_cycle_nose_aim_limit=10,"
+                                    "grav_cycle_nose_aim_rate=30", 10, 30)):
+            with self.subTest(rules=rules):
+                nose, pitch = self.lean(rules, 100, 1)
+                self.assertAlmostEqual(pitch, 14.5, delta=.001)
+                self.assertAlmostEqual(nose, min(14.5, limit), delta=.01)
+                nose, pitch = self.lean(rules, 300, 1, 3)  # at most 20.3 degrees a frame
+                self.assertAlmostEqual(nose, limit, delta=.01)
+                nose, _ = self.lean(rules, 100, 1 / 60)
+                self.assertAlmostEqual(nose, rate * 2 / 60, delta=.01, msg='at its rate')
+
+    def test_guard_off_and_without_the_setting_the_look_leans_nothing(self):
+        for rules in (VIEW + ",grav_cycle_nose_follows_aim='off'", VIEW, None):
+            with self.subTest(rules=rules):
+                nose, pitch = self.lean(rules, 100, 1)
+                self.assertAlmostEqual(pitch, 14.5, delta=.001)
+                self.assertAlmostEqual(nose, 0, delta=1e-9)
+
+    def test_the_starter_knows_the_settings(self):
+        self.assertEqual(set(CLIENT_RULES['vehicle.grav_cycle_nose_follows_aim']), {'on', 'off'})
+        self.assertEqual((CLIENT_RULES['vehicle.grav_cycle_nose_aim_limit'],
+                          CLIENT_RULES['vehicle.grav_cycle_nose_aim_rate']), ((), ()))

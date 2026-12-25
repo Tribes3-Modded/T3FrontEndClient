@@ -713,6 +713,9 @@ local asset_pack_runtime=function(env)
      -- means a lobby on its defaults. The vehicle files read them from env.vehicle_rules, as on the host.
      -- Depends on: client_entry writing --client-rules into this line.
      local clientRules=nil
+     -- FIX(vehicle-key-setting) T3FrontEndClient#859: the player's key for getting in and out; client_entry writes the
+     -- Starter's choice here. Depends on: this local staying in scope of vehicleEnv below.
+     local vehicleKey=nil
      -- FIX(vehicle-deleted-replica) T3BackEndServer#1107 [MUST STAY ACTIVE]: UE4SS calls a deleted actor valid until
      -- the engine frees it; the engine's own IsValid tells a hull the host has removed from one still here. Looked up
      -- the first time it is asked; if the engine has none, that is reported once and only UE4SS's word is left.
@@ -737,6 +740,8 @@ local asset_pack_runtime=function(env)
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       vehicle_rules=(clientRules or {}).vehicle,
+      -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
+      vehicle_key=vehicleKey or 'G',
       -- vehicle-station-stop (T3BackEndServer#991): a station stops a player only while its team has power, as on the host.
       powered=team_powered,
       -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's prediction sweep leaves out, for

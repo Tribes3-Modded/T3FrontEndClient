@@ -101,7 +101,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
   -- FIX(vehicle-own-mouse) T3BackEndServer#1157: the mouse moves the view by the player's own look on foot.
   -- Depends on: env.look from vehicle_client.lua; without it the controls keep their fixed degrees per count.
-  local read,step,mouse,accelerate,degrees=env.controlsFactory(pc,env.motion,env.look and env.look.scale)
+  -- FIX(vehicle-key) T3FrontEndClient#859: the player's key leaves. Depends on: env.vehicle_key (lua/client.lua).
+  local read,step,mouse,accelerate,degrees=env.controlsFactory(pc,env.motion,env.look and env.look.scale,env.vehicle_key)
   local hover,flight
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
@@ -144,7 +145,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- FIX(vehicle-exit-first) T3FrontEndClient#856: the exit goes out before anything else the frame does. An exit's
   -- command carries nothing but the action; the full drive's energy step read its thrust and broke off the Starter's
   -- vehicles, so neither the exit nor another seat confirmation went out until the host's 15 s ran out (#749's body).
-  -- Depends on: vehicle_controls.lua's step() returning {action=...} alone for E, Home and BackSpace.
+  -- Depends on: vehicle_controls.lua's step() returning {action=...} alone for the player's vehicle key (#859).
   if command.action then
    release()
    return 'exit',s.pawn
@@ -168,6 +169,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if s.hover.view and command.armed then
     s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+up)
    end
+   -- FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose leans for the same look the host reads, when the lobby says so.
+   -- Depends on: vehicle_hover.lua's nose; the host's vehicle_pose.lua reading the pitch sent below.
+   command.aim=s.hover.view and s.lookPitch or 0
   end
   -- FIX(vehicle-full-drive) T3BackEndServer#1037
   -- Depends on: vehicle_flight.lua's pool() and signal(); the host's boost message, before which no boost starts.
