@@ -28,7 +28,8 @@ function ExecuteInGameThreadWithDelay(ms,fn) timers[#timers+1]=fn;return 1 end
 function loadfile(path)
  local name=path:match('vehicle_([%w_]+)%.lua$')
  return function()
-  return function()
+  return function(...)
+   if name=='hover' and hoverMade then return hoverMade(...) end
    if name=='host' or name=='client' then
     service={tick=function() return false end,close=function() closes=closes+1;return not holding,'held' end}
     return service
@@ -46,6 +47,7 @@ function start(side)
           {id='p',role='vehicle_pad',team=1,source_transform={}}},
   shapes={pack_actors=function() return 2,nil,1 end,source_transform=function() return {} end,
           world_shapes=function() return {{kind='cylinder',location={X=0,Y=0,Z=0},radius=60,half_height=5}} end}}
+ made=env
  return factory(env)
 end
 function step()
@@ -81,6 +83,34 @@ class VehicleRuntimeRestart(unittest.TestCase):
         for side in (False, True):
             with self.subTest(host=side):
                 self.assertIsNone(self.stop(side, False))
+
+
+class VehicleRuntimeSteepestReport(unittest.TestCase):
+    """FIX(vehicle-steep-face) T3BackEndServer#1037: lobby drive numbers that give no usable steepest face keep .65,
+    and that is said once."""
+
+    def run_side(self, side, problems):
+        vm = LuaRuntime()
+        vm.globals().factory = vm.execute(RUNTIME.read_text(encoding='utf-8'))
+        vm.execute(FIXTURE)
+        return vm.execute(f"""
+            local problems={{{problems}}}
+            local n=0
+            hoverMade=function(role) n=n+1;return {{steepest=problems[n] and .65 or .325,steepestProblem=problems[n]}} end
+            start({'true' if side else 'false'})
+            for i=1,3 do assert(made.hoverFactory('grav_cycle',function() end,1.92)) end
+            local said={{}}
+            for _,l in ipairs(events) do if l:find('VEHICLE_STEEPEST_',1,true) then said[#said+1]=l end end
+            return table.concat(said,',')
+        """)
+
+    def test_guard_a_fallback_is_said_once(self):
+        # FIX(vehicle-steep-face) T3BackEndServer#1037
+        for side in (False, True):
+            with self.subTest(host=side):
+                said = self.run_side(side, "'push=inf,gravity=1996.8','push=5812,gravity=0'")
+                self.assertEqual(said, 'VEHICLE_STEEPEST_DEFAULT|grav_cycle|push=inf,gravity=1996.8')
+                self.assertEqual(self.run_side(side, ''), '')
 
 
 if __name__ == '__main__':

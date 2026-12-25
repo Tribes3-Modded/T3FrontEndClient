@@ -6,7 +6,10 @@ local profiles={
  assault_tank={clearance=130,speed=2415,boost=3450,turn=58,accel=1955,
                rails={{-363,345,2},{-21,303,1},{349,150,18}}},
  grav_cycle={clearance=95,speed=3910,boost=5865,turn=106,accel=3795,
-             rails={{-109,18,23},{15,24,25},{96,6,7}}}
+             rails={{-109,18,23},{15,24,25},{96,6,7}},
+             -- vehicle-steep-face: how far below a rail a face steeper than .65 still counts. TA's hover wheel ray:
+             -- WheelRadius 40 plus SuspensionTravel 20 units (TribesGame.u), 115 cm.
+             reach=(40+20)*1.92}
 }
 -- FIX(vehicle-uphill-drive) #1037: what a hull can drive up. The host and the Starter use the same numbers.
 -- TA's own numbers, Parting Gifts 2016 (TribesGame.u, TribesAscend.exe):
@@ -41,6 +44,24 @@ local attitude={
 }
 local FALL=980 -- cm/s2, what this drive falls with
 local function clamp(v,n) return math.max(-n,math.min(n,v)) end
+-- FIX(vehicle-steep-face) T3BackEndServer#1037: the steepest face a driven hover takes as ground. TA tests no slope
+-- (TribesAscend.exe, ASVehicle's wheel loop 0x9d8ec8): its push alone decides, and a level push of p against weight g
+-- holds a hull on a face of normal Z g/sqrt(p^2+g^2), TA's Grav Cycle .325 (71 degrees). Worked out from the drive's
+-- own unboosted numbers (boost raises the limits, not the push), held to .325..65: no lobby value makes a face steeper
+-- than TA's count, and .65 is what every other hover and caller takes. Without the full drive, or with a gravity near
+-- 0 or a push that isn't a number, it is .65, and problem says why (vehicle_runtime.lua reports it once).
+-- Depends on: vehicle_ground.lua's floor() taking minZ; the host's speed check counting a face under STAND only
+-- through steep() (D.climb) and #1062's carries() keeping a hover of its own at .65 (vehicle_host.lua).
+local STAND_PROBE,STEEPEST=.65,.325
+local function steepestOf(drive)
+ if not drive then return STAND_PROBE end
+ local push,g=drive.push,drive.gravity
+ local function number(n) return type(n)=='number' and n==n and math.abs(n)<math.huge end
+ if not number(push) or not number(g) or g<1 then
+  return STAND_PROBE,('push=%s,gravity=%s'):format(tostring(push),tostring(g))
+ end
+ return math.max(STEEPEST,math.min(STAND_PROBE,g/math.sqrt(push^2+g^2)))
+end
 -- FIX(vehicle-full-drive) #1037: the drive with the original game's own forces, for a lobby that sets the vehicle
 -- handling to 'full'. Anything else, or a host without the setting, keeps the drive above ('simple').
 -- The numbers are TA's (Parting Gifts 2016, TribesGame.u), in its units: 1 unit is 1.92 cm. The law is
@@ -182,7 +203,8 @@ local function driveOf(role,rules,flight)
  return D
 end
 
-local function support(p,floor,pawn,x,y,z,yaw,time)
+-- face: the steepest face this look takes (nil: .65). A face steeper than .65 counts only within p.reach below the rail.
+local function support(p,floor,pawn,x,y,z,yaw,time,face)
  local a=math.rad(yaw)
  local c,s=math.cos(a),math.sin(a)
  local hits,heights,slopes={}, {}, {}
@@ -191,7 +213,12 @@ local function support(p,floor,pawn,x,y,z,yaw,time)
   local f,b=r[1],r[2]
   local sum,count,prev=0,0,nil
   for _,side in ipairs({-b,b}) do
-   local h,_,n=floor(pawn,x+c*f-s*side,y+s*f+c*side,z+160,z-900)
+   local h,_,n
+   if face then h,_,n=floor(pawn,x+c*f-s*side,y+s*f+c*side,z+160,z-900,face)
+   else h,_,n=floor(pawn,x+c*f-s*side,y+s*f+c*side,z+160,z-900) end
+   -- FIX(vehicle-steep-face) T3BackEndServer#1037: as TA's wheel, a steep face holds the hull only when it is that close:
+   -- a hull beside a cliff or a base wall flies on. Depends on: floor() handing each hit's normal.
+   if h and n and n.Z<STAND_PROBE and h<z-p.reach then h=nil end
    if h then
     if n then nx,ny,nz=nx+n.X,ny+n.Y,nz+n.Z end
     sum,count=sum+h,count+1
@@ -227,12 +254,16 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
  lean=lean or attitude[role]
  local drive=driveOf(role,rules,flight)
  local steer=steeringOf(role,rules)
+ -- Only a vehicle with a wheel reach of its own sees the steeper faces.
+ local steepest,steepestProblem=STAND_PROBE,nil
+ if profile.reach then steepest,steepestProblem=steepestOf(drive) end
  local scale=cmPerUnit==nil and 1 or cmPerUnit/1.92
  assert(scale>0 and scale<math.huge,'invalid hover scale')
  local p=setmetatable({rails={}},{__index=profile})
  for i,r in ipairs(profile.rails) do
   p.rails[i]={r[1]*scale,r[2]*scale,r[3]*scale}
  end
+ p.reach=profile.reach and profile.reach*scale
  local pitch,roll,nextScan,ground=0,0,-1,nil
  local spin=0 -- radians per second, nose up
  local hovering=false
@@ -250,7 +281,11 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
  local function update(pawn,at,v,heading,command,time,dt)
   before[1],before[2]=pitch,roll
   if time>=nextScan then
-   ground=support(p,floor,pawn,at.X,at.Y,at.Z,heading,time)
+   -- FIX(vehicle-steep-face) T3BackEndServer#1037: only a driven hull: an empty, parked or coasting one has no push to
+   -- hold it on a steep face, so it keeps .65 and slides off. Depends on: callers setting command.empty for a hull
+   -- nobody drives (vehicle_coast.lua, vehicle_pose.lua).
+   ground=support(p,floor,pawn,at.X,at.Y,at.Z,heading,time,
+                  steepest<STAND_PROBE and not command.empty and steepest or nil)
    nextScan=time+1/40
   end
   local a=math.rad(heading)
@@ -284,7 +319,23 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
    hovering=near
    local x,y,z=drive.force(v,c,s,command.thrust,command.limits or 1,near,command.empty)
    up=z-drive.gravity
-   if near then
+   if near and ground.normal.Z<STAND_PROBE then
+    -- FIX(vehicle-steep-face) T3BackEndServer#1037: on a face steeper than .65, which only a driven hull sees, the face
+    -- takes the part of push and weight that goes into it and the hull's speed into it, turned along the face: what is
+    -- left is the drive's own along it (D.climb). That is all the host's steep() explains, so the hover never springs
+    -- the hull out from a steep face or up it: it keeps the height over the face it has. A hull going off the face has
+    -- its whole weight again.
+    -- Depends on: support() handing the face's normal; steep() in vehicle_speed_check.lua (the speed into a face
+    -- times its normal Z, and the shared climb).
+    local n=ground.normal
+    local vn=v.X*n.X+v.Y*n.Y+v.Z*n.Z
+    if vn<=0 and not command.empty then
+     local into=x*n.X+y*n.Y+up*n.Z
+     if into<0 then x,y,up=x-n.X*into,y-n.Y*into,up-n.Z*into end
+     local stop=math.min(5600,-vn/math.max(1/240,math.min(dt or .025,.1)))
+     x,y,up=x+n.X*stop,y+n.Y*stop,up+n.Z*stop
+    end
+   elseif near then
     -- The hover only pushes up: over a crest the hull flies. On a slope the ground takes the part of push and weight
     -- that goes into it, and weight pulls the hull down the slope. An empty one is held, so it comes to rest.
     local n=ground.normal
@@ -377,5 +428,9 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
          -- The hull's fastest turn, in degrees per second, and what steers it by the view (nil: A and D do).
          turn=steer and steer.rate or p.turn,wheel=steer and steer.wheel,maxSpeed=p.boost+1800,clearance=p.clearance,
          -- How far the driver may look down and up (nil: the view stays level).
-         view=viewOf(role,rules)}
+         view=viewOf(role,rules),
+         -- The steepest face a driven hull takes as ground (normal Z), and why it is .65 when a lobby value was unusable.
+         steepest=steepest,steepestProblem=steepestProblem,
+         -- What the last look found under the hull: {z,slope,cross,hits,normal,grade}, or nil.
+         below=function() return ground end}
 end

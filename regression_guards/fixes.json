@@ -4945,6 +4945,32 @@
         "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_running_match_keeps_its_progress_line"
       ],
       "in_game": "pending: a test-server match whose host script does not load shows the server's message in the Starter lobby."
+    },
+    {
+      "id": "vehicle-steep-face",
+      "issues": [
+        1037
+      ],
+      "summary": "A driven Grav Cycle with the full drive takes a face as steep as its own drive climbs as ground: normal Z g/sqrt(push^2+g^2) from the drive's unboosted push and gravity, held to .325 .. .65. A face steeper than .65 counts only within the hover wheel's reach (115 cm) below a rail; the face takes the push, weight and speed that go into it, and never springs the hull out. An empty or coasting hull, the other vehicles and every other caller of floor() keep .65. Lobby drive numbers that give no usable value keep .65 and say so once: VEHICLE_STEEPEST_DEFAULT|role|why. The host decides what it accepts (T3BackEndServer#1037).",
+      "code": [
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_runtime.lua"
+      ],
+      "depends_on": [
+        "vehicle_ground.lua's floor() taking minZ (any value outside 0..1 keeps .65) and handing each hit's normal.",
+        "vehicle_hover.lua's drive (D.push, D.gravity) from the lobby's vehicle rules, the same on host and Starter.",
+        "Callers setting command.empty for a hull nobody drives."
+      ],
+      "guards": [
+        "test_vehicle_ground.VehicleGroundTests.test_guard_the_ground_probe_takes_a_steeper_face_only_when_asked",
+        "test_vehicle_hover.SteepestFaceHoverTests.test_guard_the_steepest_face_follows_the_drive_and_keeps_65_without_one",
+        "test_vehicle_hover.SteepestFaceHoverTests.test_guard_an_empty_hull_on_a_60_degree_face_moves_down",
+        "test_vehicle_hover.SteepestFaceHoverTests.test_guard_a_steep_face_never_springs_a_hull_out",
+        "test_vehicle_hover.SteepestFaceHoverTests.test_guard_a_hull_out_of_reach_of_a_steep_face_gets_no_support",
+        "test_vehicle_runtime_restart.VehicleRuntimeSteepestReport.test_guard_a_fallback_is_said_once"
+      ],
+      "in_game": "pending: on a test server with Original physics, drive the Grav Cycle up faces of 55 to 70 degrees."
     }
   ]
 }
