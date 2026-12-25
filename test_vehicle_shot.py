@@ -406,6 +406,34 @@ class ShotFromGunTests(unittest.TestCase):
         assert(#voices['vehicle.assault_tank.gunner.fire']==1)
         """)
 
+    def test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands(self):
+        """The host sends no end record for a shot that ends in the open: its light is out at its life. A hit record
+        that comes late, within 2 s, still draws the impact; after that the shot is forgotten."""
+        self.scene("""
+        ps.CompressedPing=0
+        local m=shown(7,0,1)
+        local s={X=math.floor(m.X),Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        local v={X=17280,Y=0,Z=0}
+        local hitAt={X=s.X+math.floor(17280*.9),Y=s.Y,Z=s.Z}
+        -- Shot 1: launch record only (life 1 s).
+        local first=#lamps
+        service.shot(pc,L(7,1,0,1,s,v,1000,0))
+        local glow=lamps[first+2]
+        tick({},.9);assert(not glow.dead,'out before its life')
+        tick({},.15);assert(glow.dead,'still lit after its life')
+        -- Shot 2: its hit record comes 0.5 s after its life.
+        service.shot(pc,L(7,2,0,1,s,v,1000,0))
+        tick({},1.5)
+        service.shot(pc,E(7,2,s,hitAt));tick({},.05)
+        assert(lampAt(hitAt)==1,'a late hit drew no impact')
+        -- Shot 3: nothing for more than its life plus 2 s: forgotten, and a record after that draws nothing.
+        service.shot(pc,L(7,3,0,1,s,v,1000,0))
+        tick({},3.2)
+        local before=#lamps
+        service.shot(pc,E(7,3,s,hitAt));tick({},.2)
+        assert(#lamps==before and lampAt(hitAt)==1,'a forgotten shot was drawn')
+        """)
+
     def test_undo_proof_each_guard_fails_without_its_part(self):
         from lupa.lua54 import LuaError
         shot = (RUNTIME / 'vehicle_shot.lua').read_text('utf-8')
@@ -436,6 +464,14 @@ class ShotFromGunTests(unittest.TestCase):
              '  local expired=len(sub(e,add(shot.s,shot.v,shot.life)))<=2+shot.life\n', '  local expired=false\n'),
             ('test_guard_old_and_new_records_together', 'shot',
              '  one.from=best and best.at or start\n', '  one.from=start\n'),
+            # The light left on past the life; forgotten at the life instead of 2 s later; never forgotten.
+            ('test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands', 'shot',
+             '    if s.glow then release(s.glow);s.glow=nil end\n    stopTrail(s)\n', '    s.dark=true\n'),
+            ('test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands', 'shot',
+             '   elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0+2 then\n',
+             '   elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0 then\n'),
+            ('test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands', 'shot',
+             '   elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0+2 then\n    forget(s)\n', ''),
         ]
         sources = {'shot': shot, 'client': client, 'audio': audio}
         for name, part, old, new in undo:

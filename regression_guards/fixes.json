@@ -1559,7 +1559,7 @@
       "issues": [
         674
       ],
-      "summary": "Every vehicle shot (Grav Cycle, Shrike, both Beowulf seats) starts at the muzzle of the vehicle as this player sees it, at any speed and ping, then eases onto the host's path by a smoothstep and is on it before it lands. The host's launch record (T3BackEndServer#926, vehicle-shot-launch-record) names the seat and barrel; the muzzle is the mount data's ray() on the hull as shown, with the seat's aim. Records are matched by vehicle and shot in any order; the reach allowed is the record's own flight. An end record without a launch (an older host) is drawn as an instant ray from the shown barrel nearest its start. Engine point lights by event kind (muzzle, flight, impact), no vehicle names; the shot is heard at the muzzle, the gunner seat by vehicle.<role>.gunner.fire when the map's sound pack binds it.",
+      "summary": "Every vehicle shot (Grav Cycle, Shrike, both Beowulf seats) starts at the muzzle of the vehicle as this player sees it, at any speed and ping, then eases onto the host's path by a smoothstep and is on it before it lands. The host's launch record (T3BackEndServer#926, vehicle-shot-launch-record) names the seat and barrel; the muzzle is the mount data's ray() on the hull as shown, with the seat's aim. Records are matched by vehicle and shot in any order; the reach allowed is the record's own flight. An end record without a launch (an older host) is drawn as an instant ray from the shown barrel nearest its start. A flying shot with no end record by its life ended in the open (the host sends none then): its light goes out at its life, and it is kept 2 s longer for a late hit record. Engine point lights by event kind (muzzle, flight, impact), no vehicle names; the shot is heard at the muzzle, the gunner seat by vehicle.<role>.gunner.fire when the map's sound pack binds it.",
       "code": [
         "runtime-fixes/vehicle_shot.lua",
         "runtime-fixes/vehicle_client.lua",
@@ -1567,13 +1567,14 @@
       ],
       "in_game": "pending (#674): GS01 with the paired host: the Grav Cycle, Shrike and both Beowulf seats seen firing from their guns, by the shooter and by another player, at speed.",
       "depends_on": [
-        "The host's vehicle_weapon.lua sending the L, X and eight-number records (T3BackEndServer vehicle-shot-launch-record).",
+        "The host's vehicle_weapon.lua sending the L, X and eight-number records, none for a shot that expires (T3BackEndServer vehicle-shot-launch-record).",
         "vehicle_mounts ray() returning a barrel's start and its 1-based number (barrel = shot % barrels + 1), seat 1 the Beowulf gunner, and row.hull.body following the vehicle as shown."
       ],
       "guards": [
         "test_vehicle_shot.ShotFromGunTests.test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping",
         "test_vehicle_shot.ShotFromGunTests.test_guard_long_flights_and_out_of_order_ends_are_drawn",
         "test_vehicle_shot.ShotFromGunTests.test_guard_old_and_new_records_together",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_a_launch_only_shot_goes_out_at_its_life_and_a_late_hit_still_lands",
         "test_vehicle_shot.ShotFromGunTests.test_undo_proof_each_guard_fails_without_its_part"
       ]
     },

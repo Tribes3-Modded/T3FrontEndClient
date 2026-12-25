@@ -12,9 +12,11 @@
 --   its start plus its velocity for the shot's age and half the ping. The drawn shot starts exactly at the muzzle and
 --   the gap closes by a smoothstep over a time that grows with the gap, as projectile_launch_visual.lua's own shot does,
 --   and ends before the shot's end. The reach allowed is the record's own flight (speed x life), or the host's instant
---   ray for an instant shot.
+--   ray for an instant shot. A flying shot with no end record by its life ended in the open (the host sends none
+--   then): its light goes out there, and it is kept 2 s longer for a hit record that arrives late.
 --   Lights by event kind (muzzle, flight, impact); none names a vehicle.
--- Depends on: the host's vehicle_weapon.lua sending these records (vehicle-shot-launch-record); vehicle_client.lua
+-- Depends on: the host's vehicle_weapon.lua sending these records (vehicle-shot-launch-record), with no end record for
+-- a shot that expires and at most 4 records per vehicle per host look; vehicle_client.lua
 -- passing a muzzle(row,seat,barrel) built on vehicle_mounts ray() and the aim records; view.replica() rows carrying
 -- role, team, pawn and hull.
 return function(env,view)
@@ -308,6 +310,11 @@ return function(env,view)
     forget(s)
    elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0+2 then
     forget(s)
+   elseif not s.ended and s.life>0 and now-s.t0>=s.life-s.a0 then
+    -- vehicle-shot-from-shown-gun: the host sends no end record for a shot that ends in the open at its life, so
+    -- the light goes out there; the shot is kept a little longer for a hit record that arrives late.
+    if s.glow then release(s.glow);s.glow=nil end
+    stopTrail(s)
    elseif s.glow then
     if not alive(s.glow) then release(s.glow);s.glow=nil
     else
