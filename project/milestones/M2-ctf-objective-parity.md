@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-23
+- Updated: 2026-12-24
 - Target: not set
 - Repos: client, backend
 
@@ -117,3 +117,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-23: #780: our objective bars step aside while the game's own bar for that objective is on screen (component, widget and every parent group visible), checked each aim poll and frame; anything missing or unreadable keeps ours. Registry objective-bars-yield-to-game, 7 guards. Local branch work-780 only, not pushed. Verified: unit tests, registry check; not in game.
 - 2026-12-23: #780 step 2 (work-780, local): pack models keep the game's objective overlay, lifted above the model; step 1 review fixes (14add89). Offline tests only; not checked in game.
 - 2026-12-23: #780 step 2 review fix (work-780, local): the vehicle station's hidden radar overlay is switched off and a hidden owner counts as not shown, so the station keeps our bar; more lift guards. Offline only.
+- 2026-12-24: T3BackEndServer#1171/#1173 (detached, for dev/aoakeley): the flag release handoff limits follow carrier speed and round trip (speed x (age + round trip) + 4 m, 40 m sanity bound; age 0.2 s + round trip, 1 s cap); the thrower's flag art starts at the hands and eases onto the host path over 0.12-0.6 s by distance; every throw logs FLAG_RELEASE_HANDOFF or _SKIPPED (200 per match). Offline lupa guards and revert proofs only; not verified in game.

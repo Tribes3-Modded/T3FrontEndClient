@@ -303,3 +303,198 @@ class FlagReleaseHandoffTests(unittest.TestCase):
             end
         """)
         exercise(lua.execute(module))
+
+
+# Throw fixture for the speed- and delay-based limits (T3BackEndServer#1171).
+# The carrier moves along +X; the host's first detached position trails the
+# thrower's own view by speed x delay, plus a short step along the aim.
+THROW_FIXTURE = """
+local module = ...
+local function object() return {GetAddress = function(self) return self end} end
+local FLAG = 'BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
+return function(case)
+    local world, carrier, flag, parent, root, mesh = object(), object(), object(), object(), object(), object()
+    local time, frame, writes, logs = 0, nil, 0, {}
+    local home = {X = 5, Y = 2, Z = -40}
+    local position = {X = 0, Y = 0, Z = 0}
+    local function plus(a, b, k) return {X = a.X + k*b.X, Y = a.Y + k*b.Y, Z = a.Z + k*b.Z} end
+    local velocity = {X = case.speed, Y = 0, Z = 0}
+    local movement = {Location = case.to}
+    flag.ReplicatedMovement, flag.RootComponent, flag.r_HeldBy = movement, root, carrier
+    flag.GetClass = function() return {GetFullName = function() return FLAG end} end
+    flag.GetWorld = function() return world end
+    flag.HasAuthority = function() return false end
+    flag.GetOwner = function(self) return self.owner end
+    flag.K2_GetActorLocation = function() return position end
+    flag.K2_SetActorLocation = function(_, v) position = v; writes = writes + 1; return true end
+    flag.K2_GetComponentsByClass = function() return {{get = function() return mesh end}} end
+    carrier.GetVelocity = function() return velocity end
+    parent.GetOwner = function() return carrier end
+    root.GetOwner = function() return flag end
+    root.GetAttachParent = function(self) return self.parent end
+    mesh.RelativeLocation = home
+    function mesh:GetOwner() return flag end
+    function mesh:GetAttachParent() return root end
+    function mesh:GetCollisionEnabled() return 0 end
+    function mesh:K2_GetComponentLocation() return plus(position, self.RelativeLocation, 1) end
+    function mesh:K2_SetWorldLocation(v) self.RelativeLocation = plus(v, position, -1) end
+    function mesh:K2_SetRelativeLocation(v) self.RelativeLocation = v end
+    StaticFindObject = function()
+        return {GetTimeSeconds = function() return time end,
+                RebaseZeroOriginOntoLocal = function(_, _, p) return p end}
+    end
+    ExecuteInGameThreadAfterFrames = function(n, fn) assert(n == 1 and not frame); frame = fn end
+    local attachment, movementUpdate
+    RegisterHook = function(path, before, after)
+        if path:find('AttachmentReplication', 1, true) then attachment = before else movementUpdate = after end
+        return 1, 2
+    end
+    UnregisterHook = function() end
+    local ps = object()
+    ps.ExactPing = case.pingMs
+    local controller = {Pawn = case.remote and object() or carrier, PlayerState = ps}
+    local service = module({world = world, controller = controller, valid = function(v) return v ~= nil end,
+        scope = function() end, signature = function() end,
+        report = function(line) logs[#logs + 1] = line end})
+    local context = {get = function() return flag end}
+    for _ = 1, case.repeats or 1 do
+        frame, position, mesh.RelativeLocation = nil, {X = 0, Y = 0, Z = 0}, home
+        root.parent = parent
+        attachment(context)
+        root.parent = nil
+        if case.owner == 'other' then flag.owner = object() end
+        if case.reattach then root.parent = parent end
+        time = time + case.age
+        movementUpdate(context)
+    end
+    local hand = plus({X = 0, Y = 0, Z = 0}, home, 1)
+    local shown = mesh:K2_GetComponentLocation()
+    local result = {writes = writes, logs = logs, frames = 0,
+        firstGap = math.sqrt((shown.X-hand.X)^2 + (shown.Y-hand.Y)^2 + (shown.Z-hand.Z)^2)}
+    local flight = plus(velocity, case.aim, 2000)
+    while frame and result.frames < 200 do
+        local callback = frame
+        frame = nil
+        time = time + 1/60
+        position = plus(position, flight, 1/60)
+        callback()
+        result.frames = result.frames + 1
+        if case.pickupAt == result.frames then flag.owner = object() end
+    end
+    local r = mesh.RelativeLocation
+    result.endGap = math.sqrt((r.X-home.X)^2 + (r.Y-home.Y)^2 + (r.Z-home.Z)^2)
+    result.blending = frame ~= nil
+    service.retire()
+    return result
+end
+"""
+
+DIRECTIONS = {
+    'forward': (1, 0, 0), 'left': (0, 1, 0), 'right': (0, -1, 0),
+    'backward': (-1, 0, 0), 'down': (0.2, 0, -0.98),
+}
+
+
+def log_fields(line):
+    head, *parts = line.split('|')
+    return head, dict(part.split('=', 1) for part in parts)
+
+
+class FlagReleaseLimitsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parent
+        module = (root / 'runtime-fixes/flag_release_handoff.lua').read_text(encoding='utf-8')
+        lua = LuaRuntime()
+        cls.run_case = staticmethod(lua.execute(THROW_FIXTURE, lua.execute(module)))
+        cls.lua = lua
+
+    def throw(self, speed_ms, delay, aim=(1, 0, 0), age=0.02, ping_ms=None, **extra):
+        speed = speed_ms * 100.0
+        to = {'X': -speed * delay + aim[0] * 80, 'Y': aim[1] * 80, 'Z': aim[2] * 80}
+        case = {'speed': speed, 'to': self.lua.table_from(to), 'aim': self.lua.table_from(
+            {'X': aim[0], 'Y': aim[1], 'Z': aim[2]}), 'age': age,
+            'pingMs': delay * 1000 if ping_ms is None else ping_ms}
+        case.update(extra)
+        result = self.run_case(self.lua.table_from(case))
+        logs = [result.logs[i + 1] for i in range(len(result.logs))]
+        distance = sum(v * v for v in to.values()) ** 0.5
+        return result, logs, distance
+
+    def test_throws_blend_in_every_direction_speed_and_delay(self):
+        for name, aim in DIRECTIONS.items():
+            for speed in (15, 30, 50):
+                for delay in (0.05, 0.14, 0.30):
+                    for age in (0.02, delay):
+                        with self.subTest(direction=name, speed=speed, delay=delay, age=age):
+                            result, logs, distance = self.throw(speed, delay, aim, age)
+                            self.assertEqual(result.writes, 1, logs)
+                            self.assertEqual(len(logs), 1, logs)
+                            head, fields = log_fields(logs[0])
+                            self.assertEqual(head, 'FLAG_RELEASE_HANDOFF', logs)
+                            self.assertEqual(fields['mode'], 'blend')
+                            # The picture starts at the thrower's hands and ends on the host's path.
+                            self.assertLess(result.firstGap, 0.01)
+                            self.assertLess(result.endGap, 0.01)
+                            self.assertFalse(result.blending)
+                            ease = min(0.6, max(0.12, distance / 2500))
+                            self.assertAlmostEqual(int(fields['easeMs']), round(ease * 1000), delta=1)
+                            self.assertLessEqual(abs(result.frames - ease * 60), 1.5)
+
+    def test_ease_time_grows_with_distance(self):
+        eases = []
+        for speed in (5, 15, 30, 50):
+            result, logs, _ = self.throw(speed, 0.30, (0, 1, 0))
+            eases.append((int(log_fields(logs[0])[1]['easeMs']), result.frames))
+        self.assertEqual(eases, sorted(eases))
+        self.assertEqual(eases[0][0], 120)
+        self.assertGreater(eases[-1][0], 500)
+        self.assertGreater(eases[-1][1], eases[0][1] * 3)
+
+    def test_teleports_pickups_and_returns_are_never_blended(self):
+        # Over the 40 m sanity bound even with a fast carrier and a slow link.
+        result, logs, _ = self.throw(100, 0.45, (0, 1, 0), age=0.3)
+        self.assertEqual((result.writes, result.frames), (0, 0))
+        self.assertEqual(log_fields(logs[0])[1]['reason'], 'teleport')
+        self.assertEqual(log_fields(logs[0])[1]['allowedCm'], '4000')
+        # Over the speed-and-delay bound, still under the sanity bound.
+        result, logs, _ = self.throw(30, 0.50, (0, 1, 0), ping_ms=50)
+        self.assertEqual((result.writes, result.frames), (0, 0))
+        self.assertEqual(log_fields(logs[0])[1]['reason'], 'too_far')
+        result, logs, _ = self.throw(30, 0.14, (0, 1, 0), owner='other')
+        self.assertEqual((result.writes, result.frames), (0, 0))
+        self.assertEqual(log_fields(logs[0])[1]['reason'], 'picked_up')
+        result, logs, _ = self.throw(30, 0.14, (0, 1, 0), reattach=True)
+        self.assertEqual((result.writes, result.frames), (0, 0))
+        self.assertEqual(log_fields(logs[0])[1]['reason'], 'reattached')
+        result, logs, _ = self.throw(30, 0.14, (0, 1, 0), age=1.2, ping_ms=900)
+        self.assertEqual((result.writes, result.frames), (0, 0))
+        self.assertEqual(log_fields(logs[0])[1]['reason'], 'too_old')
+        # A pickup during the blend puts the art straight back on the flag.
+        result, logs, _ = self.throw(50, 0.30, (0, 1, 0), pickupAt=3)
+        self.assertEqual(result.frames, 4)
+        self.assertLess(result.endGap, 0.01)
+        # Another player's throw is seeded but its art is never eased.
+        result, logs, _ = self.throw(30, 0.14, (0, 1, 0), remote=True)
+        self.assertEqual((result.writes, result.frames), (1, 0))
+        self.assertEqual(log_fields(logs[0])[1]['reason'], 'not_local')
+
+    def test_log_lines_carry_the_fields(self):
+        result, logs, distance = self.throw(30, 0.14, (0, 1, 0), age=0.05)
+        head, fields = log_fields(logs[0])
+        self.assertEqual(head, 'FLAG_RELEASE_HANDOFF')
+        self.assertEqual(set(fields), {'distanceCm', 'ageMs', 'pingMs', 'speed', 'allowedCm', 'easeMs', 'mode'})
+        self.assertAlmostEqual(float(fields['distanceCm']), distance, delta=0.1)
+        self.assertEqual((fields['ageMs'], fields['pingMs'], fields['speed']), ('50', '140', '3000'))
+        self.assertEqual(fields['allowedCm'], str(round(3000 * (0.05 + 0.14) + 400)))
+        result, logs, _ = self.throw(30, 0.14, (0, 1, 0), owner='other')
+        head, fields = log_fields(logs[0])
+        self.assertEqual(head, 'FLAG_RELEASE_HANDOFF_SKIPPED')
+        self.assertEqual(set(fields), {'reason', 'distanceCm', 'ageMs', 'pingMs', 'speed', 'allowedCm', 'seeded'})
+        # Without a readable ping the limit follows the age alone.
+        result, logs, _ = self.throw(30, 0.30, (0, 1, 0), ping_ms=0)
+        fields = log_fields(logs[0])[1]
+        self.assertEqual((fields['pingMs'], fields['reason']), ('none', 'too_far'))
+        # At most 200 lines per match.
+        result, logs, _ = self.throw(30, 0.14, (0, 1, 0), repeats=205)
+        self.assertEqual((len(logs), result.writes), (200, 205))

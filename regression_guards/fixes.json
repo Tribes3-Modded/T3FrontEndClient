@@ -573,19 +573,24 @@
         563,
         584
       ],
-      "summary": "On release, seed the detached network flag once and ease only the thrower's non-colliding mesh over 120 ms.",
+      "summary": "On release, seed the detached network flag once and ease only the thrower's non-colliding mesh from the hands onto the host path. Limits (T3BackEndServer#1171) follow carrier speed and network delay (speed x (age + round trip) + 4 m, at most 40 m; age 0.2 s + round trip, at most 1 s); the ease grows with distance (0.12-0.6 s).",
       "code": [
         "runtime-fixes/flag_release_handoff.lua",
         "lua/client.lua"
       ],
       "depends_on": [
         "The match tick installs attachment and movement hooks once per world with the local controller.",
-        "The previous owner clears within the 200 ms handoff window. The host supplies the flight path, including carrier momentum on death (T3BackEndServer#796).",
+        "The previous owner clears within the handoff window (0.2 s + round trip). The host supplies the flight path, including carrier momentum on death (T3BackEndServer#796).",
+        "The local PlayerState ping (ExactPing, else CompressedPing x 4) and the carrier pawn's GetVelocity are readable at the detach; without a ping the distance limit follows the age alone.",
         "The embedded client factory matches the source module and leaves collision at the authoritative position."
       ],
       "guards": [
         "test_flag_release_handoff.FlagReleaseHandoffTests.test_match_tick_installs_release_hooks_and_updates_radar_across_travel",
-        "test_flag_release_handoff.FlagReleaseHandoffTests.test_release_seeds_only_the_detached_network_flag"
+        "test_flag_release_handoff.FlagReleaseHandoffTests.test_release_seeds_only_the_detached_network_flag",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_throws_blend_in_every_direction_speed_and_delay",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_ease_time_grows_with_distance",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_teleports_pickups_and_returns_are_never_blended",
+        "test_flag_release_handoff.FlagReleaseLimitsTests.test_log_lines_carry_the_fields"
       ],
       "in_game": "pending: compare throws and moving carrier deaths for the carrier and an observer on the same test build"
     },
