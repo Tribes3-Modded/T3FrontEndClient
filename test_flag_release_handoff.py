@@ -429,7 +429,8 @@ class FlagReleaseLimitsTests(unittest.TestCase):
                         with self.subTest(direction=name, speed=speed, delay=delay, age=age):
                             result, logs, distance = self.throw(speed, delay, aim, age)
                             self.assertEqual(result.writes, 1, logs)
-                            self.assertEqual(len(logs), 1, logs)
+                            self.assertEqual(len(logs), 2, logs)
+                            self.assertTrue(logs[1].startswith('FLAG_RELEASE_LEAD|'), logs)
                             head, fields = log_fields(logs[0])
                             self.assertEqual(head, 'FLAG_RELEASE_HANDOFF', logs)
                             self.assertEqual(fields['mode'], 'blend')
@@ -498,3 +499,233 @@ class FlagReleaseLimitsTests(unittest.TestCase):
         # At most 200 lines per match.
         result, logs, _ = self.throw(30, 0.14, (0, 1, 0), repeats=205)
         self.assertEqual((len(logs), result.writes), (200, 205))
+
+
+# Flight fixture for the thrower's lead (T3BackEndServer#1174). Python drives
+# the server path; the fixture exposes the flag art the thrower sees.
+FLIGHT_FIXTURE = """
+local module = ...
+local function object() return {GetAddress = function(self) return self end} end
+local FLAG = 'BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
+return function(pingMs, carrierSpeed, remote)
+    local api = {time = 0, logs = {}, writes = 0}
+    local world, carrier, flag, parent, root, mesh = object(), object(), object(), object(), object(), object()
+    local frame
+    local home = {X = 5, Y = 2, Z = -40}
+    api.position = {X = 0, Y = 0, Z = 0}
+    local movement = {Location = {X = 0, Y = 0, Z = 0}, LinearVelocity = {X = 0, Y = 0, Z = 0}}
+    flag.ReplicatedMovement, flag.RootComponent, flag.r_HeldBy = movement, root, carrier
+    flag.GetClass = function() return {GetFullName = function() return FLAG end} end
+    flag.GetWorld = function() return world end
+    flag.HasAuthority = function() return false end
+    flag.GetOwner = function(self) return self.owner end
+    flag.K2_GetActorLocation = function() return api.position end
+    flag.K2_SetActorLocation = function(_, v) api.position = v; api.writes = api.writes + 1; return true end
+    flag.K2_GetComponentsByClass = function() return {{get = function() return mesh end}} end
+    carrier.GetVelocity = function() return {X = carrierSpeed, Y = 0, Z = 0} end
+    parent.GetOwner = function() return carrier end
+    root.GetOwner = function() return flag end
+    root.GetAttachParent = function(self) return self.parent end
+    mesh.RelativeLocation = home
+    local function plus(a, b, k) return {X = a.X + k*b.X, Y = a.Y + k*b.Y, Z = a.Z + k*b.Z} end
+    function mesh:GetOwner() return flag end
+    function mesh:GetAttachParent() return root end
+    function mesh:GetCollisionEnabled() return 0 end
+    function mesh:K2_GetComponentLocation() return plus(api.position, self.RelativeLocation, 1) end
+    function mesh:K2_SetWorldLocation(v) self.RelativeLocation = plus(v, api.position, -1) end
+    function mesh:K2_SetRelativeLocation(v) self.RelativeLocation = v end
+    StaticFindObject = function()
+        return {GetTimeSeconds = function() return api.time end,
+                RebaseZeroOriginOntoLocal = function(_, _, p) return p end}
+    end
+    ExecuteInGameThreadAfterFrames = function(n, fn) assert(n == 1 and not frame); frame = fn end
+    local attachment, attached, movementUpdate
+    RegisterHook = function(path, before, after)
+        if path:find('AttachmentReplication', 1, true) then attachment, attached = before, after
+        else movementUpdate = after end
+        return 1, 2
+    end
+    UnregisterHook = function() end
+    local ps = object()
+    ps.ExactPing = pingMs
+    local controller = {Pawn = remote and object() or carrier, PlayerState = ps}
+    api.service = module({world = world, controller = controller, valid = function(v) return v ~= nil end,
+        scope = function() end, signature = function() end,
+        report = function(line) api.logs[#api.logs + 1] = line end})
+    local context = {get = function() return flag end}
+    function api.detach(hands, location, velocity)
+        api.position = hands
+        root.parent = parent
+        attachment(context)
+        root.parent = nil
+        movement.Location, movement.LinearVelocity = location, velocity
+        movementUpdate(context)
+    end
+    -- One rendered frame: native replication has applied the server state.
+    function api.step(dt, location, velocity, update)
+        api.time = api.time + dt
+        if update then
+            api.position, movement.Location, movement.LinearVelocity = location, location, velocity
+            movementUpdate(context)
+        end
+        local callback = frame
+        frame = nil
+        if callback then callback() end
+        return frame ~= nil
+    end
+    function api.shown()
+        local w = mesh:K2_GetComponentLocation()
+        return w.X - home.X, w.Y - home.Y, w.Z - home.Z
+    end
+    function api.pickup() flag.owner = object() end
+    function api.reattach() root.parent = parent; attached(context) end
+    function api.blending() return frame ~= nil end
+    return api
+end
+"""
+
+THROW_SPEED = 2000.0  # cm/s along the aim, added to the carrier's velocity
+
+
+def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, event=None,
+             fly=1.2, slide=0.25, rest=1.0, dt=1 / 60, update_every=None):
+    """Fly one throw. The server path trails the perfect throw by the delay."""
+    norm = sum(a * a for a in aim) ** 0.5
+    aim = tuple(a / norm for a in aim)
+    carrier = speed_ms * 100.0
+    vf = tuple((carrier if i == 0 else 0.0) + aim[i] * THROW_SPEED for i in range(3))
+    start = tuple(a * 80 for a in aim)
+
+    def path(tau):
+        if tau <= fly:
+            return tuple(start[i] + vf[i] * tau for i in range(3)), vf
+        u = min(tau - fly, slide)
+        k = u - u * u / (2 * slide)
+        scale = 1 - u / slide
+        return tuple(start[i] + vf[i] * (fly + k) for i in range(3)), tuple(v * scale for v in vf)
+
+    def vec(v):
+        return lua.table_from({'X': v[0], 'Y': v[1], 'Z': v[2]})
+
+    api = factory(delay * 1000 if ping_ms is None else ping_ms, carrier, remote)
+    api.time = delay
+    hands = (carrier * delay, 0.0, 0.0)
+    location, velocity = path(0.0)
+    api.detach(vec(hands), vec(location), vec(velocity))
+    offset = sum(v * v for v in vf) ** 0.5 * delay
+    rows, t, next_update = [], delay, delay
+    while t < delay + fly + slide + rest:
+        t += dt
+        # Server updates land every frame, or only every update_every seconds.
+        update = update_every is None or t >= next_update - 1e-9
+        if update:
+            location, velocity = path(t - delay)
+            next_update = t + (update_every or 0)
+        if event and event[0] <= t - delay:
+            if event[1] == 'returned':
+                location, velocity = (5000.0, 5000.0, 0.0), (0.0, 0.0, 0.0)
+                path = lambda tau: ((5000.0, 5000.0, 0.0), (0.0, 0.0, 0.0))  # noqa: E731
+            elif event[1] == 'pickup':
+                api.pickup()
+            elif event[1] == 'reattach':
+                api.reattach()
+            event, update = None, True
+        api.step(dt, vec(location), vec(velocity), update)
+        shown = api.shown()
+        perfect, _ = path(t)
+        error = tuple(shown[i] - perfect[i] for i in range(3))
+        along = sum(error[i] * aim[i] for i in range(3))
+        side = sum((error[i] - along * aim[i]) ** 2 for i in range(3)) ** 0.5
+        trail = tuple(shown[i] - location[i] for i in range(3))
+        rows.append({'t': t - delay, 'side': side, 'back': max(0.0, -along),
+                     'error': sum(v * v for v in error) ** 0.5,
+                     'trail': sum(v * v for v in trail) ** 0.5, 'blending': api.blending()})
+    logs = [api.logs[i + 1] for i in range(len(api.logs))]
+    return rows, logs, offset
+
+
+class FlagThrowLeadTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parent
+        module = (root / 'runtime-fixes/flag_release_handoff.lua').read_text(encoding='utf-8')
+        cls.lua = LuaRuntime()
+        cls.factory = staticmethod(cls.lua.execute(FLIGHT_FIXTURE, cls.lua.execute(module)))
+
+    def fly(self, *args, **kwargs):
+        return simulate(self.lua, self.factory, *args, **kwargs)
+
+    def test_lead_keeps_every_throw_on_the_perfect_path(self):
+        for name, aim in DIRECTIONS.items():
+            for speed in (15, 30, 50):
+                for delay in (0.05, 0.14, 0.30):
+                    with self.subTest(direction=name, speed=speed, delay=delay):
+                        rows, logs, offset = self.fly(speed, delay, aim)
+                        bound = 100 + 0.1 * offset
+                        # In flight the picture never leaves the perfect throw across the view,
+                        # and is behind it only while the release ease runs.
+                        flight = [r for r in rows if r['t'] + delay <= 1.2]
+                        self.assertLess(max(r['side'] for r in flight), bound)
+                        self.assertLess(max(r['back'] for r in flight if r['t'] > 0.6), bound)
+                        # The perfect flag lands one delay before the server's: the picture
+                        # can run past the landing by at most the lead, never behind it.
+                        landing = [r for r in rows if r['t'] + delay > 1.2]
+                        self.assertLess(max(r['error'] for r in landing), offset + 100)
+                        # From the server's first slowing update the picture never runs past
+                        # the point where the flag comes to rest.
+                        stopped = [r for r in rows if r['t'] > 1.2 + 1.5 / 60]
+                        self.assertLess(max(r['error'] for r in stopped), bound)
+                        # At rest it sits exactly on the server's flag, with nothing left running.
+                        self.assertLess(rows[-1]['trail'], 0.01)
+                        self.assertFalse(rows[-1]['blending'])
+                        head, fields = log_fields(logs[-1])
+                        self.assertEqual((head, fields['reason']), ('FLAG_RELEASE_LEAD', 'rest'))
+                        self.assertLessEqual(float(fields['endCm']), 1)
+
+    def test_lead_drops_at_once_on_pickup_reattach_and_return(self):
+        for kind in ('pickup', 'reattach', 'returned'):
+            with self.subTest(kind=kind):
+                rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), event=(0.8, kind))
+                index = next(i for i, r in enumerate(rows) if r['t'] >= 0.8)
+                self.assertGreater(rows[index - 1]['trail'], 500)
+                self.assertLess(rows[index]['trail'], 0.01)
+                self.assertFalse(rows[index]['blending'])
+                reason = {'pickup': 'picked_up', 'reattach': 'reattached', 'returned': 'returned'}[kind]
+                self.assertEqual(log_fields(logs[-1])[1]['reason'], reason)
+
+    def test_sparse_server_updates_do_not_end_the_lead(self):
+        # Positions change only when an update lands: a 70 m/s flag steps 10-21 m.
+        for every in (0.15, 0.2, 0.25, 0.3):
+            for name in ('forward', 'left', 'down'):
+                with self.subTest(every=every, direction=name):
+                    rows, logs, _ = self.fly(50, 0.30, DIRECTIONS[name], update_every=every)
+                    fields = log_fields(logs[-1])[1]
+                    self.assertEqual(fields['reason'], 'rest', logs)
+                    self.assertLess(rows[-1]['trail'], 0.01)
+        # A real return home between sparse updates still ends it at once.
+        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), update_every=0.3, event=(0.8, 'returned'))
+        self.assertEqual(log_fields(logs[-1])[1]['reason'], 'returned')
+
+    def test_lead_is_only_for_the_local_thrower(self):
+        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), remote=True)
+        self.assertLess(max(r['trail'] for r in rows), 0.01)
+        self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in logs))
+
+    def test_lead_is_capped_and_logged_once(self):
+        # A long round trip is held to 40 m and the flag still settles at rest.
+        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), ping_ms=1900, fly=0.5)
+        leads = [line for line in logs if line.startswith('FLAG_RELEASE_LEAD')]
+        self.assertEqual(len(leads), 1)
+        fields = log_fields(leads[0])[1]
+        self.assertEqual(fields['maxCm'], '4000')
+        self.assertLessEqual(max(r['trail'] for r in rows), 4000.01)
+        self.assertEqual(fields['reason'], 'rest')
+        self.assertEqual(set(fields), {'startCm', 'endCm', 'maxCm', 'leadMs', 'ms', 'reason'})
+        # A flag that never stops is let go after 10 s.
+        rows, logs, _ = self.fly(30, 0.14, (0, 1, 0), fly=12, slide=0.25, rest=0)
+        fields = log_fields(logs[-1])[1]
+        self.assertEqual(fields['reason'], 'expired')
+        self.assertLess(rows[-1]['trail'], 0.01)
+        # No readable ping: no lead.
+        rows, logs, _ = self.fly(15, 0.05, (0, 1, 0), ping_ms=0)
+        self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in logs))

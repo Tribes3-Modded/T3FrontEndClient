@@ -11,6 +11,10 @@ return function(env)
  -- throw direction. Limits follow both; fixed bounds only stop teleports.
  local MARGIN_CM,SANITY_CM,BASE_AGE,MAX_AGE,MAX_LOGS=400,4000,0.20,1.0,200
  local EASE_MIN,EASE_MAX,EASE_RATE=0.12,0.6,2500
+ -- The thrower's flag art leads the trailing server flag by its own velocity
+ -- times the round trip: the throw goes up and the flag's state comes back down.
+ local LEAD_SHARE,LEAD_MAX_CM,LEAD_MAX_TIME,RETURN_JUMP_CM=1.0,4000,10,1000
+ local leadOK=true
  local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
  local function bounded_vector(v)
   return type(v.X)=='number' and math.abs(v.X)<1e8
@@ -83,10 +87,16 @@ return function(env)
  local function ease_time(distance)
   return math.max(EASE_MIN,math.min(EASE_MAX,distance/EASE_RATE))
  end
- local function finish(id)
+ local function length(v)return math.sqrt(v.X^2+v.Y^2+v.Z^2)end
+ local function finish(id,reason)
   local blend=blends[id]
   if not blend then return end
   blends[id]=nil
+  local lead=blend.lead
+  if lead and lead.startCm then
+   note(string.format('FLAG_RELEASE_LEAD|startCm=%.0f|endCm=%.0f|maxCm=%.0f|leadMs=%.0f|ms=%.0f|reason=%s',
+    lead.startCm,lead.endCm,lead.maxCm,lead.time*1000,(lead.when-lead.began)*1000,reason or 'ended'))
+  end
   for _,row in ipairs(blend) do
    pcall(function()
     if owned(row) then row.mesh:K2_SetRelativeLocation(row.home,false,{},true) end
@@ -104,10 +114,52 @@ return function(env)
   return StaticFindObject('/Script/Engine.MeshComponent')
  end
  local visualOK,meshClass=pcall(prepare_visuals)
+ -- FIX(flag-throw-lead) T3BackEndServer#1171, T3BackEndServer#1174: the thrower's flag art flies ahead of
+ -- the trailing server flag by velocity x round trip, never past where a slowing flag stops; picture only.
+ -- Depends on: the release ease above, the local round trip and the flag's replicated LinearVelocity.
+ local function flight_velocity(flag)
+  local v=flag.ReplicatedMovement.LinearVelocity
+  if v==nil or not bounded_vector(v) then return {X=0,Y=0,Z=0} end
+  return vector(v)
+ end
+ -- Each replicated update measures how fast the server's flag is slowing.
+ local function sample_lead(state,flag)
+  local now,speed=statics:GetTimeSeconds(world),length(flight_velocity(flag))
+  if state.sampleTime and now>state.sampleTime then
+   local decel=(state.sampleSpeed-speed)/(now-state.sampleTime)
+   state.decel=decel>0 and decel or nil
+  end
+  state.sampleSpeed,state.sampleTime=speed,now
+ end
+ -- The lead for this frame, or nil and why it ended.
+ local function update_lead(state,flag,now)
+  local at,v=flag:K2_GetActorLocation(),flight_velocity(flag)
+  if not bounded_vector(at) then return nil,'gone' end
+  local speed=length(v)
+  -- The position changes only when a server update lands, so judge a step by
+  -- the time since the last change, not by the frame time.
+  local moved=state.at and length({X=at.X-state.at.X,Y=at.Y-state.at.Y,Z=at.Z-state.at.Z}) or 0
+  if not state.at or moved>0 then
+   if state.at and moved>math.max(speed,state.moveSpeed)*math.max(now-state.moved,0)+RETURN_JUMP_CM then
+    return nil,'returned'
+   end
+   state.at,state.moved,state.moveSpeed=at,now,speed
+  end
+  if now-state.began>LEAD_MAX_TIME then return nil,'expired' end
+  local size=speed*state.time
+  -- A slowing flag: lead no further than its stopping distance.
+  if state.decel then size=math.min(size,speed*speed/(2*state.decel)) end
+  size=math.min(size,LEAD_MAX_CM)
+  state.when=now
+  if speed<=0 then return {X=0,Y=0,Z=0},0 end
+  return {X=v.X*size/speed,Y=v.Y*size/speed,Z=v.Z*size/speed},size
+ end
  local function smooth(id,release,delta,duration)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
   if type(components)~='table' or #components>12 then return false end
+  -- One thrown flag at a time.
+  for other in pairs(blends) do if other~=id then finish(other,'superseded') end end
   local blend={}
   blends[id]=blend
   for _,component in ipairs(components) do
@@ -125,27 +177,54 @@ return function(env)
   end
   if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
+  local leadTime=leadOK and release.ping and release.ping*LEAD_SHARE or 0
+  if leadTime>0 then blend.lead={time=leadTime,began=started,when=started,maxCm=0,endCm=0} end
   local function frame()
    if blends[id]~=blend then return end
-   local ok,keep=pcall(function()
+   local ok,stop=pcall(function()
     if not active or not valid(flag) or flag:HasAuthority() or not same(flag:GetWorld(),world)
-      or not same(flag.RootComponent,root) or valid(root:GetAttachParent()) or valid(flag:GetOwner()) then return end
-    local t=(statics:GetTimeSeconds(world)-started)/duration
-    if t<0 or t>=1 then return end
+      or not same(flag.RootComponent,root) then return 'gone' end
+    -- The server's word ends the lead at once, with no blend.
+    if valid(root:GetAttachParent()) then return 'reattached' end
+    if valid(flag:GetOwner()) then return 'picked_up' end
+    local now=statics:GetTimeSeconds(world)
+    local t=(now-started)/duration
+    if t<0 then return 'clock' end
+    local lead,size={X=0,Y=0,Z=0},0
+    if blend.lead then
+     local state=blend.lead
+     lead,size=update_lead(state,flag,now)
+     if not lead then return size end
+     state.startCm=state.startCm or size
+     state.maxCm,state.endCm=math.max(state.maxCm,size),size
+    end
+    if t>=1 and size<1 then return blend.lead and 'rest' or 'done' end
     -- Ease the correction in the moving root's local space. Never chase
     -- later packets or interpolate the flag back to a stale world point.
-    local weight=1-t*t*(3-2*t)
+    local weight=t>=1 and 0 or 1-t*t*(3-2*t)
+    local k=1-weight
     for _,row in ipairs(blend) do
-     if not owned(row) then return end
+     if not owned(row) then return 'native_pose' end
      local a,b=row.start,row.home
      local nextPos={X=b.X+(a.X-b.X)*weight,Y=b.Y+(a.Y-b.Y)*weight,Z=b.Z+(a.Z-b.Z)*weight}
      row.mesh:K2_SetRelativeLocation(nextPos,false,{},true)
-     row.last=nextPos
+     if size*k>0.01 then
+      local w=row.mesh:K2_GetComponentLocation()
+      row.mesh:K2_SetWorldLocation({X=w.X+lead.X*k,Y=w.Y+lead.Y*k,Z=w.Z+lead.Z*k},false,{},true)
+      row.last=vector(row.mesh.RelativeLocation)
+     else
+      row.last=nextPos
+     end
     end
     ExecuteInGameThreadAfterFrames(1,frame)
-    return true
    end)
-   if not ok or not keep then finish(id) end
+   if not ok then
+    finish(id,'error')
+    if leadOK and blend.lead then
+     leadOK=false
+     report('FLAG_RELEASE_LEAD_UNAVAILABLE|'..tostring(stop):sub(1,300))
+    end
+   elseif stop then finish(id,stop) end
   end
   ExecuteInGameThreadAfterFrames(1,frame)
   return true
@@ -159,7 +238,7 @@ return function(env)
   local root,holder=flag.RootComponent,flag.r_HeldBy
   if not valid(root) or not same(root:GetOwner(),flag) or not valid(root:GetAttachParent())
      or not valid(holder) then return end
-  finish(flag:GetAddress())
+  finish(flag:GetAddress(),'new_release')
   -- The replicated holder and the carrier mesh's owner can be different
   -- objects on the detach frame. Resolve the thrower while still attached.
   local pc=env.controller
@@ -174,6 +253,8 @@ return function(env)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  local blend=blends[id]
+  if blend and blend.lead then sample_lead(blend.lead,flag) end
   local release=pending[id]
   if not release then return end
   local age=statics:GetTimeSeconds(world)-release.at
@@ -210,7 +291,7 @@ return function(env)
   local ok,started=false,false
   if visualOK and valid(meshClass) then
    ok,started=pcall(smooth,id,release,delta,duration)
-   if not ok then finish(id) end
+   if not ok then finish(id,'error') end
   end
   if ok and started then
    note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
@@ -232,14 +313,14 @@ return function(env)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
-  if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id) end
+  if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id,'reattached') end
  end
  local pre,post=RegisterHook(attach,guarded(before_attach),guarded(after_attach))
  local ok,mp,mq=pcall(RegisterHook,move,function()end,guarded(on_movement))
  if not ok then UnregisterHook(attach,pre,post);error(mp) end
  return {retire=function()
   active=false;pending={}
-  for id in pairs(blends) do finish(id) end
+  for id in pairs(blends) do finish(id,'retired') end
   local detach=pcall(UnregisterHook,attach,pre,post)
   local movement=pcall(UnregisterHook,move,mp,mq)
   return detach and movement
