@@ -784,21 +784,26 @@ return log,generators
         self.assertEqual(generator.overlay.at.Z, generator.added[18].transform.Translation.Z + 450)
         self.assertIn('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=1', list(log.values()))
 
-    def test_an_overlay_that_cannot_be_lifted_is_hidden_as_before(self):
+    def test_an_overlay_that_cannot_be_lifted_stays_at_its_retail_spot(self):
+        # DeadManWalking, Dec 25: ours is never drawn on these roles, so a bar in the wrong place beats none.
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds='bad')
-        self.assertFalse(generators[1].overlay.visible)
+        self.assertTrue(generators[1].overlay.visible)
+        self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
         self.assertFalse(generators[1].retail.visible)
         lines = [l for l in log.values() if l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY')]
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=0|reason='), lines)
 
-    def test_bounds_with_no_height_or_no_end_hide_the_overlay(self):
+    def test_bounds_with_no_height_or_no_end_leave_the_overlay_at_its_retail_spot(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
         for bounds in ('flat', 'inf'):
             with self.subTest(bounds=bounds):
-                _, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds=bounds)
-                self.assertFalse(generators[1].overlay.visible)
+                log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds=bounds)
+                self.assertTrue(generators[1].overlay.visible)
+                self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
+                self.assertTrue(any(l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=0|reason=')
+                                    for l in log.values()))
 
     def test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'

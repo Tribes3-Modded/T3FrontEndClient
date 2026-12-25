@@ -8,6 +8,19 @@ from test_vehicle_audio import RETAIL, SOUND
 from test_vehicle_client import FIXTURE, MODULES, RUNTIME
 
 
+# FIX(vehicle-steady-guide) #747: no TA seat aims along two bores since the Shrike's gun aims at the screen's centre
+# (FIX(scout-flier-gun) T3BackEndServer#927); the Shrike without its sight stands in for one, so the mark's midpoint
+# between two bores stays guarded.
+SHRIKE_SIGHT = '{-75,-.1188,10.0463},sight=true,held=true}'
+
+
+def bore_source(name):
+    source = (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+    if name == 'mounts':
+        assert source.count(SHRIKE_SIGHT) == 1
+        source = source.replace(SHRIKE_SIGHT, '{-75,-.1188,10.0463},held=true}')
+    return source
+
 SETUP = """
 env.rows.packs={{id='TA-VEH',sha256=hash}}
 pad,lamps,trails=object(),{},{}
@@ -60,12 +73,15 @@ function receipt(s)service.shot(pc,s or msg)end
 
 
 class ShotVisualTests(unittest.TestCase):
-    def scene(self, body, audio=RETAIL):
+    def scene(self, body, audio=RETAIL, shot=None):
         lua = LuaRuntime()
         lua.globals().hash = TA_VEHICLE_PACK[1]
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+            source = (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+            if name == 'shot' and shot is not None:
+                source = shot
+            lua.globals().modules[name] = lua.execute(source)
         lua.execute(FIXTURE + SOUND + audio + SETUP + body + """
             service.stop()
             for _,event in ipairs(events) do
@@ -79,7 +95,7 @@ class ShotVisualTests(unittest.TestCase):
         lua.globals().hash = TA_VEHICLE_PACK[1]
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+            lua.globals().modules[name] = lua.execute(bore_source(name))
         lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
         lua.execute(FIXTURE + """
         env.rows.packs={{id='TA-VEH',sha256=hash}}
@@ -137,10 +153,10 @@ class ShotVisualTests(unittest.TestCase):
         """)
 
     def test_guide_mark_holds_still_when_the_shot_number_changes(self):
-        # FIX(vehicle-steady-guide) #747, interim until backend #927: a weapon with two barrels shows
-        # one mark at the midpoint of their bores, the same before and after every shot. The
-        # one-barrel Beowulf seats keep their own bore. The Grav Cycle's driver gets no mark at all: its gun aims at the
-        # screen's centre (vehicle-sight, T3BackEndServer#1205; test_vehicle_client
+        # FIX(vehicle-steady-guide) #747: a weapon with two barrels shows one mark at the midpoint of their bores, the
+        # same before and after every shot (bore_source()'s sightless Shrike). The one-barrel Beowulf seats keep their
+        # own bore. The Grav Cycle's driver and the Shrike's pilot get no mark at all: their guns aim at the screen's
+        # centre (vehicle-sight, T3BackEndServer#1205 and #927; test_vehicle_client
         # test_guard_only_a_seat_aiming_elsewhere_gets_the_mark).
         for role, passenger, mid in (('scout_flier', False, (75.5 - 75) / 2),
                                      ('assault_tank', False, None), ('assault_tank', True, None)):
@@ -149,7 +165,7 @@ class ShotVisualTests(unittest.TestCase):
                 lua.globals().hash = TA_VEHICLE_PACK[1]
                 lua.globals().modules = lua.table()
                 for name in MODULES:
-                    lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+                    lua.globals().modules[name] = lua.execute(bore_source(name))
                 lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
                 lua.globals().role, lua.globals().passenger = role, passenger
                 lua.globals().mid = mid
@@ -220,6 +236,60 @@ class ShotVisualTests(unittest.TestCase):
         tick({},.12);assert(lamps[3].dead and trails[1].off)
         receipt();assert(#lamps==3)
         """)
+
+    # FIX(vehicle-shot-trail-ends) #874: the shot of test_observer_hears_one_resident_shot_and_tracks_flight_then_hit
+    # lands at X 2100 about .095 s after it is drawn.
+    def trail_ends(self, shot=None):
+        self.scene("""
+        receipt();receipt()
+        trails[1].DeactivateImmediate=function(self) self.gone=true end
+        tick({},.045);tick({},.05)
+        assert(trails[1].gone,'the trail stayed after its shot ended')
+        """, shot=shot)
+
+    def trail_hidden(self, shot=None):
+        # Where DeactivateImmediate can't be called: hidden, then deactivated.
+        self.scene("""
+        receipt();receipt()
+        trails[1].SetVisibility=function(self,on,children) self.hidden=on==false and children==true end
+        tick({},.045);tick({},.05)
+        assert(trails[1].hidden and trails[1].off,'the trail stayed in view after its shot ended')
+        """, shot=shot)
+
+    def trail_follows(self, shot=None):
+        # The flight light taken (room for another): the trail still flies with the shot to its end.
+        self.scene("""
+        receipt();receipt()
+        lamps[2].dead=true
+        tick({},.045)
+        assert(math.abs(trails[1].at.X-1100)<.01,'the trail stopped with its light')
+        """, shot=shot)
+
+    def test_guard_a_shots_trail_goes_when_the_shot_ends(self):
+        self.trail_ends()
+        self.trail_hidden()
+
+    def test_guard_a_shots_trail_flies_on_without_its_light(self):
+        self.trail_follows()
+
+    def test_undo_proof_the_trail_guards_fail_without_their_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_shot.lua').read_text('utf-8')
+        undo = (
+            ((("  if pcall(function() c:DeactivateImmediate() end) then return end\n", ""),), self.trail_ends),
+            ((("  pcall(function() c:SetVisibility(false,true) end)\n", ""),), self.trail_hidden),
+            ((("   elseif s.glow or s.trail then\n", "   elseif s.glow then\n"),
+              ("    if here(s.trail) then s.trail:K2_SetWorldLocation", "    if s.glow and here(s.trail) then s.trail:K2_SetWorldLocation")),
+             self.trail_follows),
+        )
+        for changes, guard in undo:
+            with self.subTest(guard=guard.__name__):
+                broken = source
+                for old, new in changes:
+                    self.assertEqual(broken.count(old), 1, old)
+                    broken = broken.replace(old, new)
+                with self.assertRaises(LuaError):
+                    guard(broken)
 
     def test_mounted_fire_attaches_once_at_world_muzzle_for_resident_and_pack(self):
         for audio, event in ((RETAIL, 'AUD_WEP_Light_Spinfusor_Fire'), ('', 'vehicle.scout_flier.fire')):

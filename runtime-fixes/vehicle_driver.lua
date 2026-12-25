@@ -354,7 +354,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if packed then s.sent=packed end
   end
   -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
-  pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or s.lookPitch or 0,Yaw=s.yaw,Roll=s.sent})
+  -- FIX(scout-flier-gun) backend #927: with the simple drive too, as the camera tilts with it (vehicle_view.lua
+  -- flight()): the host aims a flyer's gun at that camera's point. A hover sends its look's pitch, as before.
+  -- Depends on: the host's vehicle_host.lua reading it as d.nosePitch only for a hull without a hover, and the simple
+  -- drive reading no pitch (vehicle_pose.lua reads it only with the original's flight).
+  local nose=not s.hover and type(command.pitch)=='number' and command.pitch or nil
+  pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or nose or s.lookPitch or 0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
   return nil,nil,command.boost
  end

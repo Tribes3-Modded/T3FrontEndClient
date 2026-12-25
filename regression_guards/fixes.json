@@ -1604,6 +1604,25 @@
       ]
     },
     {
+      "id": "vehicle-shot-trail-ends",
+      "issues": [
+        874
+      ],
+      "summary": "A vehicle shot's trail goes the moment the shot ends (NiagaraComponent.DeactivateImmediate; hidden, then deactivated, where that can't be called), as a retail projectile's does with its actor, and it follows the shot also when the shot's light was taken for room. Deactivate() alone left the bolt already drawn where the shot ended, so shots seemed to hang in the air around what they hit (GS01 .003).",
+      "code": [
+        "runtime-fixes/vehicle_shot.lua"
+      ],
+      "depends_on": [
+        "NiagaraComponent.DeactivateImmediate, or SetVisibility and Deactivate; the trail spawned by vehicle_shot.lua alone (auto-destroy, no pooling)."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotVisualTests.test_guard_a_shots_trail_goes_when_the_shot_ends",
+        "test_vehicle_shot.ShotVisualTests.test_guard_a_shots_trail_flies_on_without_its_light",
+        "test_vehicle_shot.ShotVisualTests.test_undo_proof_the_trail_guards_fail_without_their_fix"
+      ],
+      "in_game": "pending (#874): on a test server, Grav Cycle shots leave no bolt hanging where they end, hit or miss."
+    },
+    {
       "id": "vehicle-exit-view",
       "issues": [
         258,
@@ -2989,17 +3008,17 @@
         780,
         947
       ],
-      "summary": "The vehicle station's hidden retail radar also has its own overlay switched off, so the game's radar bar never shows on a station and our station bar never steps aside for an overlay that is not drawn.",
+      "summary": "The vehicle station's hidden retail radar also has its own overlay switched off, so the game's radar bar (radar icon, radar health) never shows on a station; the station keeps our bar (objective-bars-game-overlay-roles).",
       "code": [
         "lua/client.lua",
         "runtime-fixes/objective_bars.lua"
       ],
       "depends_on": [
-        "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-yield-to-game counting an overlay whose owner actor is hidden (bHidden) as not shown."
+        "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-game-overlay-roles leaving vehicle_station out of the roles the game draws its own bar for."
       ],
       "guards": [
         "test_station_radar_client.StationRadarPassTest.test_a_station_radar_is_hidden_and_never_a_radar",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
+        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours"
       ],
       "in_game": "not checked in game"
     },
@@ -3008,58 +3027,20 @@
       "issues": [
         780
       ],
-      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show and ours yields.",
+      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show; ours is never drawn for these roles (objective-bars-game-overlay-roles); if the lift fails the overlay stays visible at the retail objective's own spot (DeadManWalking, Dec 25: a bar in the wrong place beats none).",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-yield-to-game hiding our bar while the game's is on screen."
+        "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor."
       ],
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_static_model",
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_skeletal_model",
-        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_is_hidden_as_before",
+        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_stays_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_no_model_leaves_the_overlay_untouched",
-        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_hide_the_overlay",
+        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_leave_the_overlay_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was"
-      ],
-      "in_game": "not checked in game"
-    },
-    {
-      "id": "objective-bars-yield-to-game",
-      "issues": [
-        780,
-        692
-      ],
-      "summary": "T24085 saw the game's own objective bars and ours on the same objective. Each retail objective's TopOverlayComponent holds the game's widget (BP_OverlayWidget_Generator_C, _Turret_C, _Radar_C; probe run 2, local Katabatic, Dec 23). Ours now stays hidden while the game's bar for that objective is really on screen: the component visible and not hidden in game, its widget visible, and its HealthWidget (or FocusedGroup) visible with every parent up to the widget's root. It is checked on every aim poll and every frame ours is drawn, so the two never show together. Anything missing or unreadable counts as not on screen, so ours draws (logged once) and no objective is left without a bar; the vehicle station's radar overlay is off (#947), so ours stays there.",
-      "code": [
-        "runtime-fixes/objective_bars.lua"
-      ],
-      "depends_on": [
-        "The retail objective's TopOverlayComponent holding the game's widget in OverlayWidget or as the WidgetComponent's user widget, that widget naming its bar group FocusedGroup (or its HealthWidget) for UserWidget.GetWidgetFromName, UWidget.GetParent reaching the root of the widget tree, and the component's location projecting where the widget is drawn."
-      ],
-      "guards": [
-        "test_objective_bars.YieldToGameTest.test_the_game_bar_on_screen_hides_ours_on_the_next_frame_and_back",
-        "test_objective_bars.YieldToGameTest.test_never_both_and_never_neither_over_a_scripted_run",
-        "test_objective_bars.YieldToGameTest.test_bars_flagged_visible_under_a_hidden_group_are_not_on_screen",
-        "test_objective_bars.YieldToGameTest.test_any_part_of_the_bar_group_on_screen_hides_ours",
-        "test_objective_bars.YieldToGameTest.test_a_hidden_component_or_widget_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_a_see_through_group_is_not_on_screen",
-        "test_objective_bars.YieldToGameTest.test_a_game_widget_off_the_screen_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_the_widget_of_a_plain_widget_component_counts",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_without_a_widget_or_node_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_that_appears_or_is_replaced_later_is_found_within_one_aim_poll",
-        "test_objective_bars.YieldToGameTest.test_the_overlay_class_itself_is_used_when_the_game_has_it",
-        "test_objective_bars.YieldToGameTest.test_the_remote_params_are_unwrapped",
-        "test_objective_bars.YieldToGameTest.test_a_read_error_leaves_ours_drawing_and_logs_once",
-        "test_objective_bars.YieldToGameTest.test_a_failing_search_is_logged",
-        "test_objective_bars.YieldToGameTest.test_an_unreadable_viewport_size_counts_as_on_screen",
-        "test_objective_bars.YieldToGameTest.test_another_component_class_is_not_the_game_overlay",
-        "test_objective_bars.YieldToGameTest.test_an_unreadable_opacity_leaves_visibility_to_decide",
-        "test_objective_bars.YieldToGameTest.test_one_components_read_error_does_not_hide_the_next",
-        "test_objective_bars.YieldToGameTest.test_an_objective_destroyed_while_aimed_drops_ours_at_once",
-        "test_objective_bars.YieldToGameTest.test_on_screen_needs_every_parent_visible",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
       ],
       "in_game": "not checked in game"
     },
@@ -3469,7 +3450,7 @@
       "issues": [
         622
       ],
-      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",
+      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record says what took over; straight at production or main another admin approves the record, into test nobody has to (T3BackEndServer#1002).",
       "code": [
         "tools/check_fix_removal.py"
       ],
@@ -3491,6 +3472,10 @@
         "test_check_fix_removal.Workflow.test_ci_runs_it_on_every_pull_request_with_full_history",
         "test_check_fix_removal.WholeCheck.test_an_emptied_guard_fails",
         "test_check_fix_removal.EmptiedGuards.test_a_guard_that_no_longer_checks_fails",
+        "test_check_fix_removal.WholeCheck.test_into_test_a_complete_record_is_enough",
+        "test_check_fix_removal.WholeCheck.test_into_test_the_record_itself_stays_as_strict",
+        "test_check_fix_removal.WholeCheck.test_straight_at_production_a_record_needs_another_admin",
+        "test_check_fix_removal.WholeCheck.test_a_promotion_lists_what_was_replaced",
         "test_check_fix_removal.ApprovalLookup.test_a_refused_or_empty_role_is_reported_and_never_raises"
       ],
       "in_game": "Not gameplay: CI only."
@@ -4359,6 +4344,46 @@
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails",
         "test_vehicle_client.VehicleClientTests.test_starter_logs_the_ride_end_and_the_wreck"
       ]
+    },
+    {
+      "id": "vehicle-exit-view-no-flash",
+      "issues": [
+        749
+      ],
+      "summary": "After a ride the body settles in first person with no third/first switch; the check then runs at once, and only a view it finds wrong (the camera away from the eyes, or the body unlike the player's own on foot) gets a cycle. Each switch was a flash on screen: GS01 .003 showed four cycles over a view that was right.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle-exit-view-own-body for what counts as wrong; vehicle-exit-view-settle's cycle still repairing a wrong view."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_settles_in_first_person_without_a_switch",
+        "test_vehicle_client.VehicleClientTests.test_native_first_person_refresh_only_after_acknowledged_infantry_return",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_exit_view_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (#749): on a test server, getting out of a vehicle goes to first person with no flash."
+    },
+    {
+      "id": "vehicle-exit-view-own-body",
+      "issues": [
+        749
+      ],
+      "summary": "The exit view's check compares the body's Mesh.bOwnerNoSee with the value the game gives this player's own body on foot in first person, read by vehicle_station.lua before the ride, instead of taking false for a fault; with no value read yet only the camera counts. The eyes are the body's place plus its eye height; Pawn:GetPawnViewLocation, which every GS01 exit failed with loaded_identity_required, is no longer called.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The view module's busy() (view.busy, set by vehicle_view.lua) keeping the on-foot read away from our own switches; env.infantry; TopPlayerController.IsThirdPerson; the body keeping its own flag while ridden."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_replays_the_gs01_003_exit",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_starts_again_when_a_check_sees_the_body",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_exit_view_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (#749): GS01 .003's VEHICLE_EXIT_VIEW line shows on_foot and no eyes error; a view put right after a real fault (the body lost after an exit) still repairs."
     },
     {
       "id": "vehicle-runtime-restart",
@@ -5300,6 +5325,53 @@
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
     },
     {
+      "id": "vehicle-camera-ta",
+      "summary": "Each seat's chase camera is TA's (UTVehicle.VehicleCalcCamera, TrVehicle.GetCameraFocus in TribesGame.u): it turns around a pivot fixed on the hull (the mesh's ViewSocket plus the seat's CameraBaseOffset), sits EyeHeight 110 up the view's up axis and CameraOffset back along the view (Grav Cycle 250, Shrike 300, Beowulf 500), and looks exactly the view's way. Without bRotateCameraUnderVehicle (Grav Cycle, Beowulf) looking up shortens the arm as TA does. Before, a camera of our own sat further back and higher, tilted down 12 to 16 degrees, so the screen's centre line ran through the hull and the hull hid what the driver aimed at. One table (vehicle_runtime.lua boomFor, boomArm) for the Starter's view and the host's aim.",
+      "issues": [
+        873
+      ],
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "TA-VEH 2026.12.21.001's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
+        "vehicle_view.lua's place(), look(), flight() and clearance() all measuring from boomFor's pivot and boomArm."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_each_seats_view_starts_where_tas_camera_is",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_seat_view_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#873): on a test server, the hull no longer hides the target, and shots still go to the crosshair."
+    },
+    {
+      "id": "scout-flier-gun",
+      "issues": [
+        927
+      ],
+      "summary": "The Shrike's pilot holds fire as the Grav Cycle's driver does ('fire' while held, 'stop' on the release), the seats named by the shared vehicle_mounts.lua holds(), so the host fires TA's Shrike gun on its own clock; the pilot sees only the game's crosshair, as the shots go to the screen's centre (the profile's sight); the simple drive sends the Shrike's nose as the control pitch too, as the camera tilts with it, so the host aims from it. A hover still sends its look's pitch. Before, the Shrike sent one request at a time and the host fired the provisional ray.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer scout-flier-gun: the host's vehicle_weapon.lua firing every role with <role>_gun_* rules on its clock, and vehicle_host.lua reading the control pitch as the nose only for a hull without a hover.",
+        "grav-cycle-gun: the held-fire path (RENEW, GAP, 'stop') this seat now takes.",
+        "vehicle-sight: sighted() leaving the mark off for a seat that aims at the screen's centre; vehicle_view.lua flight() tilting the Shrike's camera by the nose."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_shrike_pilot_holds_fire_too",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark",
+        "test_vehicle_flight.SimpleNoseTests.test_guard_the_simple_drive_sends_the_shrikes_nose",
+        "test_vehicle_flight.SimpleNoseTests.test_undo_proof_the_nose_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#927): on a test server, holding fire in a Shrike fires TA's bursts with either drive, a tap fires three, and the shots land on the crosshair with the nose up and down."
+    },
+    {
       "id": "vehicle-nose-aim",
       "summary": "With the lobby setting vehicle_grav_cycle_nose_follows_aim on (our default; TA's is off), the Grav Cycle's nose leans toward where the driver looks up and down, on the ground and in the air, within the setting's limit (25 degrees) at its rate (90 a second), W and S on top. In the air the two together lean no further than either may alone, and the total never beyond what the hull may lean at all. Only the drawn attitude changes: the drive, the hover and the movement checks read the pawn. One law in the shared vehicle_hover.lua; no setting is off, so an older host or lobby draws as before.",
       "issues": [
@@ -5545,6 +5617,47 @@
       "in_game": "Not checked in game: the #1030 native check reads the same count."
     },
     {
+      "id": "team-answer-lines",
+      "issues": [
+        1138
+      ],
+      "summary": "T3BackEndServer#1138: enemy bots kept the neutral look for DeadManWalking (test .003, .005) and no match ever logged HUD_TEAM_RELATION_SET, so the marker correction either never reached the bots or never found their answer wrong. The Starter now logs each wrong team answer (HUD_TEAM_WRONG: what the widget had, what a rebind gave, what is expected) and each skip (HUD_TEAM_GATE for the viewer check, HUD_TEAM_SKIP for a roster player dropped because the body answers another team than its PlayerState, or one no marker reaches), with bot or player, teams and the viewer's pawn kind; once per distinct line, at most 96 a match.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "report writing the client event log; APlayerState.bIsABot replicating to the client; the marker correction (driver-neutral-markers) and the roster (player_snapshot) staying the paths the lines sit in."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_each_wrong_answer_is_logged_once_with_its_values",
+        "test_restored_hud.FlagHudTest.test_a_bot_whose_body_answers_another_team_is_logged",
+        "test_restored_hud.FlagHudTest.test_a_player_no_marker_reaches_is_logged_with_why",
+        "test_restored_hud.FlagHudTest.test_a_viewer_gate_is_logged",
+        "test_restored_hud.FlagHudTest.test_the_lines_are_capped"
+      ],
+      "in_game": "pending (T3BackEndServer#1138): a match with bots on GS01, on foot and riding; the client log shows which line explains the neutral look."
+    },
+    {
+      "id": "objective-bars-game-overlay-roles",
+      "issues": [
+        780
+      ],
+      "summary": "DeadManWalking chose the game's own objective bar (\"we prefer the retail health bar, it's cleaner\", Dec 25). Ours is never drawn for a role whose retail objective carries the game's overlay (generator, base turret, radar sensor): those roles never bind in objective_bars.lua, and the role decides, never the map. It replaces objective-bars-yield-to-game, whose check of whether the game's bar was on screen never worked in the game: it used UserWidget.GetWidgetFromName, plain C++ that UE4SS can't call, so every read failed and both bars showed (GS01, test .003, Dec 25, enemy turret from the Grav Cycle, generator on foot). The vehicle station has no overlay of the game's and keeps ours.",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The retail generator, base turret and radar sensor each carrying the game's overlay (TopOverlayComponent, probe runs 1 and 2, Dec 23), objective-overlay-kept keeping it shown above the pack model, and station-radar-overlay-off keeping the station's radar overlay off."
+      ],
+      "guards": [
+        "test_objective_bars.GameOverlayRolesTest.test_roles_with_the_games_overlay_never_draw_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_no_read_of_the_games_widget_is_left",
+        "test_objective_bars.GameOverlayRolesTest.test_undo_proof_without_the_role_rule_both_bars_show"
+      ],
+      "in_game": "pending (T3FrontEndClient#780): on DMW_Katabatic_TA, aim at each generator, turret and sensor from the Grav Cycle and on foot, far and close: only the game's own bar; the vehicle station shows ours."
+    },
+    {
       "id": "asset-pack-host-retail",
       "issues": [
         875
@@ -5582,6 +5695,16 @@
         "test_asset_packs.ClientLuaTest.test_the_host_fell_back_so_this_starter_draws_no_pack_at_the_moved_actor"
       ],
       "in_game": "Not checked in game."
+    }
+  ],
+  "replaced": [
+    {
+      "fix": "objective-bars-yield-to-game",
+      "by": [
+        "objective-bars-game-overlay-roles"
+      ],
+      "issue": "T3FrontEndClient#780",
+      "reason": "DeadManWalking chose the game's own objective bar (Dec 25). Ours is no longer drawn for the generator, base turret and sensor, so there is nothing left to step aside: the on-screen check of the game's bar is removed. It never worked in the game: UserWidget.GetWidgetFromName is not callable from UE4SS, so every read failed and both bars showed on GS01 (test .003)."
     }
   ]
 }

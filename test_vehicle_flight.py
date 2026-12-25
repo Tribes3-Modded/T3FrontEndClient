@@ -105,5 +105,35 @@ class VehicleFlightDriverTests(unittest.TestCase):
         self.assertIsNone(vm.eval('driver.energy()'))
 
 
+
+class SimpleNoseTests(unittest.TestCase):
+    """FIX(scout-flier-gun) T3BackEndServer#927: with the simple drive the Shrike's nose goes to the host as the control
+    pitch too (the host aims the gun at the camera that tilts with it); a hover still sends its look's pitch."""
+    OLD = 'Pitch=s.pilot and s.pilot.pitch or nose or s.lookPitch or 0'
+
+    def nose(self, role, height, source=None):
+        vm = motion.VehicleMotionTests().start(role, height)
+        if source is not None:
+            vm.globals()['driverFactory'] = vm.execute(source)
+            vm.execute(f"build('{role}',{{X=0,Y=0,Z={height}}});run(.1,60)")
+        vm.execute("function pc:GetInputAnalogKeyState(key) return key.KeyName=='MouseY' and mouse.Y or 0 end")
+        vm.globals().run(.5, 60, vm.eval(FLY))
+        vm.execute('mouse=vec(0,40,0)')
+        vm.globals().run(1, 60, vm.eval(FLY))
+        return vm.eval('pitch')
+
+    def test_guard_the_simple_drive_sends_the_shrikes_nose(self):
+        self.assertGreater(abs(self.nose('scout_flier', 500000)), 5)
+        source = (motion.RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        before = source.replace(self.OLD, 'Pitch=s.pilot and s.pilot.pitch or s.lookPitch or 0')
+        self.assertEqual(self.nose('grav_cycle', 95), self.nose('grav_cycle', 95, before), 'a hover sent a nose')
+
+    def test_undo_proof_the_nose_guard_fails_without_the_fix(self):
+        source = (motion.RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        self.assertEqual(source.count(self.OLD), 1)
+        undone = source.replace(self.OLD, 'Pitch=s.pilot and s.pilot.pitch or s.lookPitch or 0')
+        self.assertLessEqual(abs(self.nose('scout_flier', 500000, undone)), 5)
+
+
 if __name__ == '__main__':
     unittest.main()

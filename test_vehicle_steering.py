@@ -90,22 +90,30 @@ class VehicleSteeringViewTests(unittest.TestCase):
             function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseX' and (mx or 0) or 0 end
             mount(13,'grav_cycle',false);tick();tick()
             local lens,car=camera.RootComponent,visible[13].pawn
-            assert(lens.loc.X==-590 and lens.loc.Y==0 and lens.loc.Z==240)
+            -- vehicle-camera-ta: measured from the seat's pivot; TA's distance R and eye height H.
+            local b=env.boomFor.grav_cycle
+            local pv,R,H=b.pivot,-b.position.X,b.position.Z
+            local function rel() local l=lens.loc return l.X-pv.X,l.Y-pv.Y,l.Z-pv.Z end
+            local x,y,z=rel()
+            assert(math.abs(x+R)<1e-6 and math.abs(y)<1e-6 and math.abs(z-H)<1e-6)
             local before=lens.rot.Yaw
             mx=250;tick({},.016);mx=0
             local look=lens.rot.Yaw-before
             assert(look>20 and look<=40,'look '..look)
-            -- Behind the hull as seen along the view, at the same distance and height.
-            assert(math.abs(math.deg(math.atan(-lens.loc.Y,-lens.loc.X))-look)<.01,lens.loc.Y)
-            assert(math.abs(math.sqrt(lens.loc.X^2+lens.loc.Y^2)-590)<.01 and lens.loc.Z==240)
+            -- Behind the pivot as seen along the view, at the same distance and height.
+            x,y,z=rel()
+            assert(math.abs(math.deg(math.atan(-y,-x))-look)<.01,y)
+            assert(math.abs(math.sqrt(x^2+y^2)-R)<.01 and math.abs(z-H)<1e-6)
             -- The way to the camera is checked there, not behind the hull.
-            wallAt=300;tick({},.016)
+            wallAt=R*.6;tick({},.016)
             look=lens.rot.Yaw-before
-            assert(math.sqrt(lens.loc.X^2+lens.loc.Y^2)<=300)
+            x,y,z=rel()
+            assert(math.sqrt(x^2+y^2)<=R*.6+1e-6)
             -- The probe goes to where the camera stood before this tick's turn.
             tick({},.016);assert(math.abs((heading-look-180-car:K2_GetActorRotation().Yaw+180)%360-180)<1,heading..' '..look)
             look=lens.rot.Yaw-before
-            assert(math.abs(math.deg(math.atan(-lens.loc.Y,-lens.loc.X))-look)<.01)
+            x,y,z=rel()
+            assert(math.abs(math.deg(math.atan(-y,-x))-look)<.01)
             service.stop()
         """)
         test.assert_healthy(test.lua)
@@ -163,19 +171,29 @@ class VehicleViewPitchCameraTests(unittest.TestCase):
                     function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseY' and (my or 0) or 0 end
                     mount(13,'grav_cycle',false);tick();tick()
                     local lens=camera.RootComponent
-                    local level,reach=lens.rot.Pitch,math.sqrt(590^2+240^2)
-                    assert(lens.loc.X==-590 and lens.loc.Z==240)
+                    -- vehicle-camera-ta: measured from the seat's pivot; TA's distance R and eye height H.
+                    local b=env.boomFor.grav_cycle
+                    local pv,R,H=b.pivot,-b.position.X,b.position.Z
+                    local function rel() local l=lens.loc return l.X-pv.X,l.Y-pv.Y,l.Z-pv.Z end
+                    local level=lens.rot.Pitch
+                    local x,y,z=rel()
+                    assert(level==0 and math.abs(x+R)<1e-6 and math.abs(z-H)<1e-6)
                     my=100;tick({{}},.016);my=0
                     local up=math.min(14.5,{up})
                     assert(math.abs(lens.rot.Pitch-level-up)<.01,lens.rot.Pitch)
-                    -- Looking up it swings down behind the hull, at the same distance.
+                    -- Looking up it swings down behind the pivot; the Grav Cycle (no bRotateCameraUnderVehicle)
+                    -- shortens the arm below the pivot as TA does, then adds the eye height up the view.
                     local a=math.rad(up)
-                    assert(math.abs(lens.loc.X-(-590*math.cos(a)-240*math.sin(a)))<.01 and math.abs(lens.loc.Y)<.01)
-                    assert(math.abs(lens.loc.Z-(-590*math.sin(a)+240*math.cos(a)))<.01)
-                    assert(math.abs(math.sqrt(lens.loc.X^2+lens.loc.Z^2)-reach)<.01)
+                    local dx,dz=-R*math.cos(a),-R*math.sin(a)
+                    if dz<0 then local k=(R-math.abs(dz))/(R+math.abs(dz));dx,dz=dx*k,dz*k end
+                    x,y,z=rel()
+                    assert(math.abs(x-(dx-H*math.sin(a)))<.01 and math.abs(y)<.01,x)
+                    assert(math.abs(z-(dz+H*math.cos(a)))<.01,z)
+                    if up>0 then assert(math.sqrt(x^2+z^2)<math.sqrt(R^2+H^2),'looking up it comes in') end
                     my=-1000;for i=1,30 do tick({{}},.016) end;my=0
                     assert(math.abs(lens.rot.Pitch-level+{down})<.01,lens.rot.Pitch)
-                    assert(lens.loc.Z>240,'looking down it rises behind')
+                    x,y,z=rel()
+                    assert(z>H,'looking down it rises behind')
                     service.stop()
                 """)
                 test.assert_healthy(test.lua)

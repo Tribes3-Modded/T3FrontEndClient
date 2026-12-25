@@ -85,7 +85,8 @@ return function(env,world,view,probe)
   -- The displayed mesh has its own basis and banking. Follow the pilot's yaw instead.
   local root=camera.RootComponent
   assert(root:K2_AttachToComponent(active.root,FName('None'),2,2,2,false),'chase_camera_attach')
-  root:K2_SetRelativeLocation(boom.position,false,{},true)
+  local pv=boom.pivot or {X=0,Y=0,Z=0}
+  root:K2_SetRelativeLocation({X=pv.X+boom.position.X,Y=pv.Y,Z=pv.Z+boom.position.Z},false,{},true)
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
   camera.CameraComponent:SetFieldOfView(84)
   assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and current(pc,p)==r,'occupant_changed')
@@ -103,24 +104,25 @@ return function(env,world,view,probe)
       and same(s.car,r.pawn) and same(s.root,r.pawn.RootComponent)
       and same(s.camera.RootComponent:GetAttachParent(),s.root)
  end
- function view.flight(pc,r,pitch,bank)
-  if r.role~='scout_flier' or not view.chaseActive(pc,r) then return end
-  local boom=env.boomFor[r.role]
-  local x,z=boom.position.X,boom.position.Z
-  local angle=math.rad(pitch)
-  active.boom={X=x*math.cos(angle)-z*math.sin(angle),Z=x*math.sin(angle)+z*math.cos(angle)}
-  if not probe then
-   active.camera.RootComponent:K2_SetRelativeLocation({X=active.boom.X,Y=0,Z=active.boom.Z},false,{},true)
-  end
-  active.camera.RootComponent:K2_SetRelativeRotation(
-    {Pitch=boom.pitch+pitch,Yaw=0,Roll=bank*.22},false,{},true)
- end
  -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera goes around the hull to look this many degrees beside its
  -- heading. It keeps its distance and height.
  -- Depends on: clearance() probing that way; a new ride's camera starting straight behind the hull.
+ -- FIX(vehicle-camera-ta) T3FrontEndClient#873: around the seat's pivot (boomFor's pivot), fixed on the hull, as TA's
+ -- camera goes; look() and flight() take the arm from env.boomArm, clearance() probes from the pivot.
+ -- Depends on: env.boomFor's pivot and env.boomArm (vehicle_runtime.lua).
  local function place(s,x,z)
   local a=math.rad(s.look or 0)
-  s.camera.RootComponent:K2_SetRelativeLocation({X=x*math.cos(a),Y=x*math.sin(a),Z=z},false,{},true)
+  local pv=env.boomFor[s.role].pivot or {X=0,Y=0,Z=0}
+  s.camera.RootComponent:K2_SetRelativeLocation({X=pv.X+x*math.cos(a),Y=pv.Y+x*math.sin(a),Z=pv.Z+z},false,{},true)
+ end
+ function view.flight(pc,r,pitch,bank)
+  if r.role~='scout_flier' or not view.chaseActive(pc,r) then return end
+  local boom=env.boomFor[r.role]
+  local bx,bz=env.boomArm(boom,pitch)
+  active.boom={X=bx,Z=bz}
+  if not probe then place(active,bx,bz) end
+  active.camera.RootComponent:K2_SetRelativeRotation(
+    {Pitch=boom.pitch+pitch,Yaw=active.look or 0,Roll=bank*.22},false,{},true)
  end
  -- FIX(vehicle-view-pitch) T3BackEndServer#1104: looking up or down swings the camera around the hull the other way,
  -- at its distance, and turns it that way; the hull stays level.
@@ -132,8 +134,8 @@ return function(env,world,view,probe)
   s.look,s.lookPitch=degrees,pitch
   local was=s.boom
   if pitch~=0 then
-   local x,z,a=boom.position.X,boom.position.Z,math.rad(pitch)
-   s.boom={X=x*math.cos(a)-z*math.sin(a),Z=x*math.sin(a)+z*math.cos(a)}
+   local bx,bz=env.boomArm(boom,pitch)
+   s.boom={X=bx,Z=bz}
   else
    s.boom=nil
   end
@@ -147,7 +149,11 @@ return function(env,world,view,probe)
  local function clearance(s,now)
   local boom=s.boom or env.boomFor[s.role].position
   local at=s.car:K2_GetActorLocation()
-  local yaw=math.rad(s.car:K2_GetActorRotation().Yaw+(s.look or 0))
+  local hull=math.rad(s.car:K2_GetActorRotation().Yaw)
+  local yaw=hull+math.rad(s.look or 0)
+  -- vehicle-camera-ta: probe from the seat's pivot on the hull.
+  local pv=env.boomFor[s.role].pivot or {X=0,Y=0,Z=0}
+  at={X=at.X+pv.X*math.cos(hull)-pv.Y*math.sin(hull),Y=at.Y+pv.X*math.sin(hull)+pv.Y*math.cos(hull),Z=at.Z+pv.Z}
   local function cast(x,z)
    local t=probe(s.car,at,{X=at.X+math.cos(yaw)*x,Y=at.Y+math.sin(yaw)*x,Z=at.Z+z})
    assert(type(t)=='number' and t>=0 and t<=1,'bad view clearance')
@@ -205,12 +211,17 @@ return function(env,world,view,probe)
   env.report('VEHICLE_EXIT_VIEW|'..outcome)
  end
  -- FIX(vehicle-exit-view-settle) #1107: after a ride ends the body is still attached, flying or without collision for a
- -- moment. A third/first switch in that moment left the camera in the chest. The restore now goes to real third person,
+ -- moment. A third/first switch in that moment left the camera in the chest. A cycle goes to real third person,
  -- waits until the body has settled (ours, detached, walking or falling, collision on) for SETTLE_TICKS ticks in a row,
- -- then goes back to first person and checks every CHECK_EVERY s for CHECK_S s. A check that sees the body visible to
- -- its owner or the camera away from the eyes starts the cycle again, up to CYCLES times. It never acts while the game
- -- is in third person on its own, nor once the pawn has changed, died, lost its initialization or another view (death
- -- or spectator camera) has the screen. Every probe is read on its own; one line gives the values and probe errors.
+ -- then goes back to first person and checks every CHECK_EVERY s for CHECK_S s. A check that sees the body unlike the
+ -- player's own on foot or the camera away from the eyes starts the cycle again, up to CYCLES times. It never acts while
+ -- the game is in third person on its own, nor once the pawn has changed, died, lost its initialization or another view
+ -- (death or spectator camera) has the screen. Every probe is read on its own; one line gives the values and probe errors.
+ -- FIX(vehicle-exit-view-no-flash) #749: the body first settles in first person with no switch; the check then runs, and
+ -- only a view it finds wrong gets a cycle. Each switch was a flash on screen (GS01 .003: four cycles over a view that
+ -- was right, camera 2 cm from the eyes).
+ -- Depends on: checkEyes() comparing the body with foot (vehicle-exit-view-own-body); a cycle still repairing a wrong
+ -- view as before.
  -- Depends on: possessed() rejecting dead and spectating players; Pawn.CharacterMovement.MovementMode (1 walking,
  -- 3 falling); RootComponent:GetAttachParent(); GetActorEnableCollision(); TopPlayerController.IsThirdPerson/Toggle.
  local SETTLE_TICKS,SETTLE_S,CHECK_EVERY,CHECK_S,CYCLES,CAMERA_CM,OWED_S=3,3,.25,3,4,40,30
@@ -286,6 +297,16 @@ return function(env,world,view,probe)
    if not body then return stop('changed') end
    env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
    env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
+   if s.phase=='first' then
+    -- vehicle-exit-view-no-flash: settle in first person, no switch; then the check, at once.
+    if pc:IsThirdPerson()~=false then return stop('third_person') end
+    local ok=bodyState(body)
+    s.ticks=ok and s.ticks+1 or 0
+    if s.ticks<SETTLE_TICKS and now>=s.since and now-s.since<=SETTLE_S then return end
+    returning=nil
+    checking={s=s,pc=pc,p=body,at=now,next=now}
+    return
+   end
    if s.phase=='third' then
     -- vehicle-exit-view-settle: never act while the game is in third person on its own.
     if pc:IsThirdPerson()~=false then return stop('third_person') end
@@ -336,8 +357,8 @@ return function(env,world,view,probe)
   env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
   env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
   if pc:IsThirdPerson()~=false then returning=nil;return note(s,'skipped|third_person') end
-  -- vehicle-exit-view-settle: real third person first; restoreEyes() goes on from here each tick.
-  s.phase='third'
+  -- vehicle-exit-view-no-flash: the body settles in first person; a cycle only if the check finds the view wrong.
+  s.phase,s.since,s.ticks='first',now,0
   return restoreEyes(pc,p,now)
  end
  local function checkEyes(pc,now)
@@ -355,30 +376,33 @@ return function(env,world,view,probe)
    env.signature('/Script/Engine.PlayerCameraManager:GetCameraLocation',{{'ReturnValue','StructProperty',0}})
    return pc.PlayerCameraManager:GetCameraLocation()
   end)
+  -- vehicle-exit-view-settle: the eyes as the engine places them by default, the body's place plus its eye height.
+  -- FIX(vehicle-exit-view-own-body) #749: only these; Pawn:GetPawnViewLocation can't be called from here (every GS01
+  -- .002 and .003 exit failed it with loaded_identity_required).
+  -- Depends on: Pawn.BaseEyeHeight and K2_GetActorLocation being readable on the body.
+  -- BaseEyeHeight only: a crouched exit reads a few cm off, well inside CAMERA_CM.
   local eyes=probe(errs,'eyes',function()
-   env.signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})
-   return c.p:GetPawnViewLocation()
+   local at,h=c.p:K2_GetActorLocation(),c.p.BaseEyeHeight
+   assert(type(h)=='number','no eye height')
+   return {X=at.X,Y=at.Y,Z=at.Z+h}
   end)
-  -- vehicle-exit-view-settle: when the view location can't be read (GS01 .002), the eyes as the engine places them by
-  -- default, the body's place plus its eye height, so the camera distance still shows.
-  local eyesFrom
-  if not eyes then
-   eyes=probe(errs,'base_eye',function()
-    local at,h=c.p:K2_GetActorLocation(),c.p.BaseEyeHeight
-    assert(type(h)=='number','no eye height')
-    return {X=at.X,Y=at.Y,Z=at.Z+h}
-   end)
-   eyesFrom=eyes and 'base'
-  end
   local cm=lens and eyes and probe(errs,'distance',function()
    return math.floor(math.sqrt((lens.X-eyes.X)^2+(lens.Y-eyes.Y)^2+(lens.Z-eyes.Z)^2)+.5)
   end)
   local noSee=probe(errs,'body',function()return c.p.Mesh.bOwnerNoSee end)
+  -- FIX(vehicle-exit-view-own-body) #749: the body's flag in this player's own first person on foot, read before the
+  -- ride (vehicle_client.lua view.onFoot()); nil until seen.
+  -- Depends on: view.onFoot() reading it only on foot, in first person, while busy() says nothing of ours is at work.
+  local foot=view.onFoot and view.onFoot()
+  if type(foot)~='boolean' then foot=nil end
   c.values='third='..bit(third)..'|camera_cm='..tostring(cm or '?')..'|body_hidden='..bit(noSee)
-    ..(eyesFrom and '|eyes='..eyesFrom or '')
+    ..'|on_foot='..bit(foot)
   c.errs=errs
   if third==true then return stop('stopped|player_third',c.values,errs) end
-  if noSee==false or (type(cm)=='number' and cm>CAMERA_CM) then
+  -- vehicle-exit-view-own-body: the body is wrong only when it differs from this player's own on foot; unknown, only
+  -- the camera counts.
+  local body=foot~=nil and type(noSee)=='boolean' and noSee~=foot
+  if body or (type(cm)=='number' and cm>CAMERA_CM) then
    if (s.cycle or 0)>=CYCLES then return stop('unrestored',c.values,errs) end
    checking=nil
    s.phase,s.ticks='third',0
@@ -566,5 +590,8 @@ return function(env,world,view,probe)
   closed,resume=true,nil
   finish()
  end
- return {tick=tick,close=close}
+ -- vehicle-exit-view-own-body: a chase view, a restore, its check or an owed switch of ours is at work.
+ local function busy() return (active or returning or checking or owed)~=nil end
+ view.busy=busy
+ return {tick=tick,close=close,busy=busy}
 end

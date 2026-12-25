@@ -27,7 +27,7 @@ return function(env)
  local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
- local loaded,ray,_,_,sighted=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
+ local loaded,ray,_,_,sighted,holds=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
  local weapons=loaded and type(ray)=='function'
  if not weapons then
   ray=nil
@@ -281,6 +281,8 @@ return function(env)
  -- while it is held, 'stop' on the release or whenever the seat can no longer fire. The host fires on its own clock in
  -- between. A new press goes no sooner than GAP after the last 'fire'. Other seats keep one request every 1.4 s. An older
  -- host takes each 'fire' as one shot and turns 'stop' down.
+ -- FIX(scout-flier-gun) backend #927: every seat vehicle_mounts.lua holds() names holds fire this way: the Grav Cycle's
+ -- driver and the Shrike's pilot.
  -- Depends on: the host holding the trigger longer than RENEW (backend vehicle_weapon.lua HOLD, 1 s) and its relay
  -- accepting a 'fire' every 0.1 s and a 'stop' at once after one; vehicle_actions.py passing 'stop' on.
  local RENEW,GAP,holding,pulling,pulled=.5,.15,false,nil,-math.huge
@@ -658,7 +660,7 @@ return function(env)
    return false
   end
   local reason
-  holding=row.role=='grav_cycle' and not passenger
+  holding=holds and holds(row.role,passenger) or false
   if not enabled then reason='controls'
   elseif exiting then reason='leaving'
   elseif passenger and row.role~='assault_tank' then reason='no_weapon'
@@ -782,6 +784,28 @@ return function(env)
    end
   end
  end
+ -- FIX(vehicle-exit-view-own-body) T3FrontEndClient#749: twice a second, on foot in first person, the flag the game
+ -- gives this player's own body (Mesh.bOwnerNoSee), for the exit view's check (vehicle_view.lua checkEyes()). Never
+ -- while the view module is at work, nor in a vehicle: the value is the game's own, not one after our switches.
+ -- Depends on: vehicle_view.lua's view.busy(); env.infantry; TopPlayerController.IsThirdPerson.
+ -- A player hosting a listen server has no value here (a remote player controller only): only the camera distance
+ -- decides their exit. A read that never succeeds writes no line of its own; the exit line then ends on_foot=?.
+ local foot,footAt
+ local function footFlag(now)
+  if footAt and now>=footAt and now<footAt+.5 then return end
+  footAt=now
+  if view.busy and view.busy() then return end
+  if not (valid(pc) and same(pc:GetWorld(),world) and pc:IsLocalPlayerController() and not pc:HasAuthority()) then return end
+  local p=pc.Pawn
+  if not (valid(p) and env.infantry(p) and p.bInitialized and same(p.Controller,pc) and same(pc:GetViewTarget(),p)) then
+   return
+  end
+  env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+  if pc:IsThirdPerson()~=false then return end
+  local v=p.Mesh.bOwnerNoSee
+  if type(v)=='boolean' then foot=v end
+ end
+ function view.onFoot() return foot end
  local function tick(now)
   if now<lastTick then serial={};padOrders={};aims={} end
   for id,a in pairs(aims) do if wrecked[id] or now>=a.expires then aims[id]=nil end end
@@ -797,6 +821,7 @@ return function(env)
   -- vehicle-station-stop: the hold ends on time, on a new body, a time reset or when the player is no longer admitted.
   if held and (now>=held.untilTime or now<lastTick or not owner or not same(pc.Pawn,held.pawn)) then release() end
   local ok=owner and not pc.bShowMouseCursor and (held~=nil or not pc:IsMoveInputIgnored()) and not pc:IsLookInputIgnored()
+  pcall(footFlag,now)
   local action,pawn,id,boost=view.tick(pc,now,ok)
   if next(poses) then observers(now) end
   if next(pending) or next(effects) then deployment(now) end

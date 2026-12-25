@@ -266,10 +266,10 @@ local asset_pack_runtime=function(env)
    radar:SetActorHiddenInGame(true)
   end)
   -- FIX(station-radar-overlay-off) #780: hiding the actor leaves its overlay component's own flags visible, so turn
-  -- the radar's overlay off too: the game's radar bar never shows on a station, and our station bar never steps
-  -- aside for it (objective-bars-yield-to-game).
+  -- the radar's overlay off too: the game's radar bar (radar icon, radar health) never shows on a station, which
+  -- keeps our bar (objective-bars-game-overlay-roles).
   -- Depends on: the station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent) and
-  -- objective-bars-yield-to-game also counting an overlay whose owner actor is hidden as not shown.
+  -- objective-bars-game-overlay-roles leaving vehicle_station out of the roles the game draws its own bar for.
   pcall(function()
    local parts=radar:K2_GetComponentsByClass(env.load_class('/Script/Engine.PrimitiveComponent')) or {}
    for i=1,#parts do
@@ -417,14 +417,16 @@ local asset_pack_runtime=function(env)
  local MODEL_CLASSES={static='/Script/Engine.StaticMeshComponent',skeletal='/Script/Engine.SkeletalMeshComponent'}
  -- FIX(objective-overlay-kept) #780: the retail objective's own overlay (TopOverlayComponent, the game's icon and
  -- bars) stays when the pack model hides the retail parts, lifted to just above the model's top, so the game's bar
- -- shows by its own rules and ours yields (objective-bars-yield-to-game). Only the overlay is spared; every other
- -- retail part is hidden as before. If the lift fails the overlay is hidden as before and ours draws.
+ -- shows by its own rules; ours is never drawn for these roles (objective-bars-game-overlay-roles). Only the overlay
+ -- is spared; every other retail part is hidden as before. If the lift fails the overlay stays visible where the
+ -- retail objective put it (DeadManWalking, Dec 25: a bar in the wrong place beats none); logged as
+ -- ASSET_PACK_OBJECTIVE_OVERLAY kept=0 with the reason.
  -- Depends on: the overlay being a PrimitiveComponent of class TopOverlayComponent on the retail generator, turret
  -- or sensor (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds on the drawn model, and
- -- objective-bars-yield-to-game hiding ours while the game's bar is on screen.
+ -- objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor.
  local OVERLAY_LIFT_CM=50
  local overlayReported={}
- -- Lift each kept overlay above the drawn model's top; on failure hide them, as before #780.
+ -- Lift each kept overlay above the drawn model's top; on failure leave them visible where they are.
  local function keep_overlays(retail,model,roleName)
   local overlays={}
   for i=1,#retail do
@@ -444,9 +446,6 @@ local asset_pack_runtime=function(env)
     part:K2_SetWorldLocation({X=at.X,Y=at.Y,Z=o.Z+e.Z+OVERLAY_LIFT_CM},false,{},true)
    end
   end)
-  if not ok then
-   for _,part in ipairs(overlays) do pcall(function() part:SetVisibility(false,false) end) end
-  end
   local key=roleName..(ok and '|kept' or '|failed')  -- each role's first success and first failure
   if not overlayReported[key] then
    overlayReported[key]=true
@@ -2843,6 +2842,22 @@ local ctfFlagHud=(function()
     local playerSnapshots={}
     local overlayWidgets,overlayBindings={},{}
     local relationSet=false  -- driver-neutral-markers: HUD_TEAM_RELATION_SET is reported once per session
+    -- FIX(team-answer-lines) T3BackEndServer#1138: every wrong team answer and every player the marker correction
+    -- skips is logged with its values, once per distinct line, at most TEAM_LINES_MAX lines a match. DeadManWalking's
+    -- matches logged no HUD_TEAM_RELATION_SET at all, so the correction either never saw a bot or never found it wrong.
+    -- Depends on: report writing the client event log; APlayerState.bIsABot replicating to the client.
+    local TEAM_LINES_MAX=96
+    local teamLines,teamLineCount={},0
+    local function team_line(text)
+        if teamLines[text] or teamLineCount>=TEAM_LINES_MAX then return end
+        teamLines[text]=true
+        teamLineCount=teamLineCount+1
+        report(text)
+    end
+    local function is_bot(state)
+        local ok,bot=pcall(function() return state.bIsABot end)
+        return ok and bot==true and 1 or 0
+    end
     local overlayClass='WidgetBlueprintGeneratedClass '..directory..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C'
     local characterClass,characterConfig
     local scanDelay=0
@@ -2983,6 +2998,7 @@ local ctfFlagHud=(function()
             drops=nil
             controllerIdentity,worldIdentity=pc,world
             previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
+            teamLines,teamLineCount={},0
             characterClass,characterConfig=nil,nil
             retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
         end
@@ -3031,10 +3047,17 @@ local ctfFlagHud=(function()
             if team~=1 and team~=2 then return end
             local pawn=state.PawnPrivate
             if not valid(pawn) then return end
+            local pawnTeam,kind=pawn_team(pawn)
             if not same_object(pawn.PlayerState,state) or not same_object(pawn:GetWorld(),world)
-                or pawn_team(pawn)~=team then settled=false;return end
+                or pawnTeam~=team then
+                settled=false
+                team_line('HUD_TEAM_SKIP|reason='..(pawnTeam~=team and 'pawn_team' or 'pawn_state')..'|bot='..is_bot(state)
+                          ..'|team='..team..'|pawn_team='..tostring(pawnTeam)..'|kind='..tostring(kind)
+                          ..'|viewer='..tostring(viewer))
+                return
+            end
             local key=state:GetAddress()
-            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn}
+            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn,bot=is_bot(state)}
             count=count+1
         end)
         return {members=members,count=count,viewer=viewer,settled=settled}
@@ -3087,7 +3110,8 @@ local ctfFlagHud=(function()
     -- team, pawn or state changes (lost in the Nov 25 rollback, archived dd2becf and 7950208).
     -- Depends on: the replicated PlayerState team and PawnPrivate; the native overlay widget keeping
     -- CachedTeamRelation; reconcile_score_bar running each tick.
-    local function refresh_chevron(icon,row,viewer,bindings,config)
+    local function refresh_chevron(icon,row,roster,bindings,config)
+        local viewer=roster.viewer
         local key=icon:GetAddress()
         if bindings[key] then return end
         local old=overlayBindings[key]
@@ -3110,6 +3134,11 @@ local ctfFlagHud=(function()
         end
         local answer=icon.CachedTeamRelation
         local stuck=wrong and answer==relation
+        -- team-answer-lines: each wrong answer, with what the widget had, what a rebind gave and what is set.
+        if (wrong and old) or answer~=expected then
+            team_line('HUD_TEAM_WRONG|bot='..row.bot..'|team='..row.team..'|viewer='..tostring(viewer)..'|kind='
+                      ..tostring(roster.kind)..'|had='..tostring(relation)..'|rebound='..tostring(answer)..'|expected='..expected)
+        end
         if (answer==0 or answer==1 or answer==2) and answer~=expected then
             icon.CachedTeamRelation=expected
             if not relationSet then
@@ -3123,17 +3152,26 @@ local ctfFlagHud=(function()
     local function refresh_overlays(roster,pc)
         characterClass=characterClass or StaticFindObject('/Script/Topaz.TopOverlayWidget_Character')
         if not valid(characterClass) then characterClass=nil;return end
-        local bindings={}
+        local bindings,skipped,reached={},{},{}
         local selfKey=pc.PlayerState:GetAddress()
         for key,row in pairs(roster.members) do
             if key~=selfKey then
                 local component=row.actor.TopOverlayComponent
+                local skip
                 if valid(component) and same_object(component:GetOwner(),row.actor) then
                     local icon,config=component.OverlayWidget,component.OverlayConfig
                     if valid(config) and valid(icon) and icon:IsA(characterClass) then
-                        refresh_chevron(icon,row,roster.viewer,bindings,config)
+                        refresh_chevron(icon,row,roster,bindings,config)
+                    elseif not valid(icon) then skip='no_widget'
+                    elseif not valid(config) then skip='no_config'
+                    else
+                        local ok,name=pcall(function() return icon:GetClass():GetFName():ToString() end)
+                        skip='widget_class_'..(ok and tostring(name) or '?')
                     end
+                else
+                    skip=valid(component) and 'component_owner' or 'no_component'
                 end
+                skipped[key]=skip
             end
         end
         -- Some HUD layouts reattach a screen-space widget by PlayerState.
@@ -3147,13 +3185,22 @@ local ctfFlagHud=(function()
                         local state=icon:GetOwningPlayerState()
                         local key=valid(state) and state:GetAddress() or nil
                         local row=roster.members[key]
+                        if row and key~=selfKey then reached[key]=true end
                         if row and key~=selfKey and not bindings[icon:GetAddress()] then
                             characterConfig=characterConfig or StaticFindObject('/Game/Topaz/Common/Overlays/Config/OverlayConfig_Character.OverlayConfig_Character')
-                            if valid(characterConfig) then refresh_chevron(icon,row,roster.viewer,bindings,characterConfig)
+                            if valid(characterConfig) then refresh_chevron(icon,row,roster,bindings,characterConfig)
                             else characterConfig=nil end
                         end
                     end
                 end
+            end
+        end
+        -- team-answer-lines: a player neither marker path reached, with why the overhead one skipped it.
+        for key,skip in pairs(skipped) do
+            local row=roster.members[key]
+            if not reached[key] then
+                team_line('HUD_TEAM_SKIP|reason='..skip..'|bot='..row.bot..'|team='..row.team..'|viewer='
+                          ..tostring(roster.viewer)..'|kind='..tostring(roster.kind))
             end
         end
         overlayBindings=bindings
@@ -3162,9 +3209,17 @@ local ctfFlagHud=(function()
     function runtime.players(pc,world,gs,viewer)
         if #mapWidgets==0 and #overlayWidgets==0 then return end
         local state,pawn=pc.PlayerState,pc.Pawn
-        if not valid(state) or not valid(pawn) or not same_object(pawn,state.PawnPrivate)
-            or not same_object(pawn.PlayerState,state) or pawn_team(pawn)~=viewer then return end
+        if not valid(state) or not valid(pawn) then return end
+        local pawnTeam,kind=pawn_team(pawn)
+        local gate=not same_object(pawn,state.PawnPrivate) and 'pawn_private'
+            or not same_object(pawn.PlayerState,state) and 'pawn_state' or pawnTeam~=viewer and 'pawn_team'
+        if gate then
+            team_line('HUD_TEAM_GATE|reason='..gate..'|viewer='..tostring(viewer)..'|pawn_team='..tostring(pawnTeam)
+                      ..'|kind='..tostring(kind))
+            return
+        end
         local roster=player_snapshot(gs,world,viewer)
+        roster.kind=kind
         for _,widget in ipairs(mapWidgets) do
             if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
                 reconcile_score_bar('minimap_players',function() refresh_players(widget,roster) end)

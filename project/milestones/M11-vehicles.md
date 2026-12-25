@@ -30,6 +30,8 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #747 Vehicles: the Shrike crosshair jumps side to side with each shot
 - [ ] #748 Vehicles: the infantry disc effect stays on screen in vehicle view
 - [ ] #749 Vehicles: first-person view is inside the player's chest after exiting (again)
+- [ ] #874 Vehicles: Grav Cycle shots stay stuck in mid-air around the target
+- [ ] #873 Vehicles: the Grav Cycle hides the target when aiming straight ahead
 - [ ] #751 Vehicle station works like TA: menu on touch, free to move, seated by teleport (host + client, backend #991) - tracking, after the view fixes
 - [ ] #813 Vehicles: view and animations after the vehicle is destroyed under its driver (host + client, backend #1107)
 - [ ] #814 Vehicle station and pad: smooth movement while standing on them (host + client)
@@ -147,3 +149,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-25: #1204 (local, p1204/p1204c): a Grav Cycle ride whose row drops out of the Starter's fleet now logs VEHICLE_ROW_LOST with its reason once; a drawn barrel inside cover is refused (muzzle_blocked), guarded. Not seen in game.
 - 2026-12-25: T3BackEndServer#1205 yaw pair, first half (local, branch p1205yc off p852): the Starter answers the host's sight ask with the probe roll for 0.5 s, its stick and boost released, and keeps the host's on or off. Nothing packs the yaw yet. Source tests only; GS01 has not run it.
 - 2026-12-25: T3BackEndServer#1205 yaw pair, packing (local, branch p1205pc): after the host's 'on' the Starter packs the stick, the boost and the look's yaw beside the heading into the roll; an ask starts over. Source tests only; not seen on GS01.
+- 2026-12-25: T3BackEndServer#927: the Shrike pilot holds fire for a burst as the Grav Cycle driver does, and its nose reaches the host with the simple drive too, so its gun aims at the camera's point as TA's does. Branch dev/aoakeley; Starter tests passed; not yet seen on GS01.
+- 2026-12-25: #749: after an exit the body settles in first person with no switch; a cycle only when the check finds the camera over 40 cm from the eyes or the body's owner-see flag unlike the player's own on foot (read before the ride); eyes from the body's place and eye height only. #874: a vehicle shot's trail ends at once with its shot (DeactivateImmediate) and follows the shot when its light was taken for room. Branch dev/aoakeley; Starter tests passed; not yet seen on GS01.
+- 2026-12-25: T3BackEndServer#1138: no HUD_TEAM_RELATION_SET in any match log, so the marker correction never saw a wrong bot answer or never reached the bots. Bounded lines now log each wrong team answer and each skip (viewer gate, roster drop when a body answers another team than its PlayerState, no marker) with the values. Targeted tests pass, not checked in game.
+- 2026-12-25: T3FrontEndClient#873: each seat's chase camera is TA's (pivot on the hull, eye height 110, TA's distance, no tilt, shorter arm looking up), one table for the Starter's view and the host's aim; branch dev/aoakeley with #927; tests passed; not yet seen on GS01.

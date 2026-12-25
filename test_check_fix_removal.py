@@ -1,5 +1,7 @@
 """Guards for tools/check_fix_removal.py (fix-removal-ci, T3BackEndServer#1002)."""
+from contextlib import redirect_stderr, redirect_stdout
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -246,6 +248,51 @@ class WholeCheck(unittest.TestCase):
         self.commit(BASE, {'c.lua': 'x\n'})
         self.git('merge', '-q', '-s', 'ours', '-m', 'merge', 'test')
         self.assertEqual(self.run_check(), 1)
+
+    def check_pull_request(self, head, base, *reviews, repo='o/r'):
+        """(exit code, what it printed) for a pull request between these branches, with these reviews."""
+        sha = subprocess.run(['git', '-C', str(self.root), 'rev-parse', 'HEAD'], check=True, capture_output=True,
+                             text=True).stdout.strip()
+        roles = {'author': 'admin', 'boss': 'admin', 'dev': 'write'}
+
+        def api(path):
+            if path.endswith('/permission'):
+                return {'role_name': roles[path.split('/')[-2]]}
+            if '/reviews' in path:
+                return [{'user': {'login': name}, 'state': 'APPROVED', 'commit_id': sha} for name in reviews]
+            return {'user': {'login': 'author'}, 'base': {'ref': base},
+                    'head': {'ref': head, 'repo': {'full_name': repo}}}
+        out = io.StringIO()
+        with mock.patch.object(removal, 'ROOT', self.root), mock.patch.object(removal, 'api', api), \
+                redirect_stdout(out), redirect_stderr(out):
+            return removal.main(['--base', 'test', '--pr', '1', '--repo', 'o/r']), out.getvalue()
+
+    def test_into_test_a_complete_record_is_enough(self):
+        self.commit({'fixes': [BASE['fixes'][1], fix('better')], 'replaced': [RECORD]}, {})
+        self.assertEqual(self.check_pull_request('dev/x', 'test')[0], 0)
+        self.assertEqual(self.check_pull_request('dev/x', 'test', repo='fork/r')[0], 0)
+
+    def test_into_test_the_record_itself_stays_as_strict(self):
+        marked = {'fixes': [BASE['fixes'][0], fix('better')], 'replaced': [{**RECORD, 'fix': 'hole'}]}
+        unexplained = {'fixes': [BASE['fixes'][1], fix('better')], 'replaced': [{**RECORD, 'reason': 'moved'}]}
+        for registry in ({'fixes': [BASE['fixes'][1]]}, marked, unexplained):
+            self.commit(registry, {})
+            self.assertEqual(self.check_pull_request('dev/x', 'test', 'boss')[0], 1)
+
+    def test_straight_at_production_a_record_needs_another_admin(self):
+        self.commit({'fixes': [BASE['fixes'][1], fix('better')], 'replaced': [RECORD]}, {})
+        for base in ('production', 'main'):
+            for reviews in ((), ('author',), ('dev',)):
+                self.assertEqual(self.check_pull_request('dev/x', base, *reviews)[0], 1, (base, reviews))
+            self.assertEqual(self.check_pull_request('dev/x', base, 'boss')[0], 0)
+        self.assertEqual(self.check_pull_request('test', 'production', repo='fork/r')[0], 1)
+
+    def test_a_promotion_lists_what_was_replaced(self):
+        self.commit({'fixes': [BASE['fixes'][1], fix('better')], 'replaced': [RECORD]}, {})
+        code, printed = self.check_pull_request('test', 'production')
+        self.assertEqual(code, 0)
+        self.assertIn('"plain" by better, T3BackEndServer#1', printed)
+        self.assertIn(RECORD['reason'], printed)
 
     def test_a_replacement_needs_the_review(self):
         self.commit({'fixes': [BASE['fixes'][1], fix('better')], 'replaced': [RECORD]}, {})
