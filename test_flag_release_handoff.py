@@ -502,14 +502,16 @@ class FlagReleaseLimitsTests(unittest.TestCase):
         self.assertEqual((len(logs), result.writes), (200, 205))
 
 
-# Flight fixture for the thrower's lead (T3BackEndServer#1174). Python drives
-# the server path; the fixture exposes the flag art the thrower sees.
+# Flight fixture for the thrower's lead (T3BackEndServer#1171, #1174). Python
+# drives the server path; the fixture exposes the flag art the thrower sees and
+# answers line traces against planes.
 FLIGHT_FIXTURE = """
-local module = ...
+local module, arcModule = ...
 local function object() return {GetAddress = function(self) return self end} end
 local FLAG = 'BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
-return function(pingMs, carrierSpeed, remote)
-    local api = {time = 0, logs = {}, writes = 0}
+return function(pingMs, carrierSpeed, remote, planes, traceMode)
+    local api = {time = 0, logs = {}, writes = 0, traces = 0, segments = {}, traceMode = traceMode,
+                 worldGravity = -980}
     local world, carrier, flag, parent, root, mesh = object(), object(), object(), object(), object(), object()
     local frame
     local home = {X = 5, Y = 2, Z = -40}
@@ -535,9 +537,48 @@ return function(pingMs, carrierSpeed, remote)
     function mesh:K2_GetComponentLocation() return plus(api.position, self.RelativeLocation, 1) end
     function mesh:K2_SetWorldLocation(v) self.RelativeLocation = plus(v, api.position, -1) end
     function mesh:K2_SetRelativeLocation(v) self.RelativeLocation = v end
-    StaticFindObject = function()
-        return {GetTimeSeconds = function() return api.time end,
-                RebaseZeroOriginOntoLocal = function(_, _, p) return p end}
+    local ps = object()
+    ps.ExactPing = pingMs
+    local controller = {Pawn = remote and object() or carrier, PlayerState = ps}
+    -- Each plane {X, Y, Z, d} blocks a segment that crosses from n.p > d to n.p <= d.
+    local system = {
+        GetTimeSeconds = function() return api.time end,
+        RebaseZeroOriginOntoLocal = function(_, _, p) return p end,
+        LineTraceSingleForObjects = function(_, context, a, b, objects, complex, ignore, draw, hit, selfIgnore)
+            api.traces = api.traces + 1
+            api.segments[#api.segments + 1] = {a = a, b = b}
+            assert(context == controller and #objects == 2 and complex and selfIgnore and draw == 0)
+            assert(ignore[1] == flag and ignore[2] == controller.Pawn)
+            local traceMode = api.traceMode
+            if traceMode == 'error' then error('trace refused') end
+            local best
+            for _, p in ipairs(planes or {}) do
+                local da = p.X*a.X + p.Y*a.Y + p.Z*a.Z - p.d
+                local db = p.X*b.X + p.Y*b.Y + p.Z*b.Z - p.d
+                if da > 0 and db <= 0 then
+                    local f = da / (da - db)
+                    if not best or f < best then best = f end
+                end
+            end
+            if not best then return false end
+            local point = plus(a, plus(b, a, -1), best)
+            if traceMode == 'nested' then hit.OutHit = {ImpactPoint = point}
+            elseif traceMode == 'location' then hit.Location = point
+            elseif traceMode ~= 'unreadable' then hit.ImpactPoint = point end
+            return true
+        end,
+    }
+    -- World settings report the world's gravity (unset: the physics default).
+    local settings = {bGlobalGravitySet = false}
+    local library = {GetWorldSettings = function(_, context)
+        assert(context == world)
+        if not api.worldGravity then error('settings unreadable') end
+        return settings
+    end}
+    StaticFindObject = function(path)
+        if path:find('UILibrary', 1, true) then return library end
+        if path:find('PhysicsSettings', 1, true) then return {DefaultGravityZ = api.worldGravity} end
+        return system
     end
     ExecuteInGameThreadAfterFrames = function(n, fn) assert(n == 1 and not frame); frame = fn end
     local attachment, attached, movementUpdate
@@ -547,12 +588,11 @@ return function(pingMs, carrierSpeed, remote)
         return 1, 2
     end
     UnregisterHook = function() end
-    local ps = object()
-    ps.ExactPing = pingMs
-    local controller = {Pawn = remote and object() or carrier, PlayerState = ps}
-    api.service = module({world = world, controller = controller, valid = function(v) return v ~= nil end,
+    local valid = function(v) return v ~= nil end
+    api.service = module({world = world, controller = controller, valid = valid,
         scope = function() end, signature = function() end,
-        report = function(line) api.logs[#api.logs + 1] = line end})
+        report = function(line) api.logs[#api.logs + 1] = line end,
+        arcTrace = arcModule and arcModule({valid = valid})})
     local context = {get = function() return flag end}
     function api.detach(hands, location, velocity)
         api.position = hands
@@ -562,7 +602,7 @@ return function(pingMs, carrierSpeed, remote)
         movement.Location, movement.LinearVelocity = location, velocity
         movementUpdate(context)
     end
-    -- One rendered frame: native replication has applied the server state.
+    -- One rendered frame; on an update native replication has applied the server state.
     function api.step(dt, location, velocity, update)
         api.time = api.time + dt
         if update then
@@ -586,10 +626,57 @@ end
 """
 
 THROW_SPEED = 2000.0  # cm/s along the aim, added to the carrier's velocity
+GRAVITY = 980.0       # cm/s^2
+FLOOR = -200.0        # the floor under the hands, cm
+SLIDE = 0.25          # seconds a landed flag slides to rest
+
+
+def ballistic(p0, v0, tau, floor):
+    """Flight under gravity, then a straight slide to rest on the floor."""
+    land = float('inf')
+    if floor is not None:
+        vz, h = v0[2], p0[2] - floor
+        land = (vz + (vz * vz + 2 * GRAVITY * h) ** 0.5) / GRAVITY
+    if tau <= land:
+        p = (p0[0] + v0[0] * tau, p0[1] + v0[1] * tau, p0[2] + v0[2] * tau - 0.5 * GRAVITY * tau * tau)
+        return p, (v0[0], v0[1], v0[2] - GRAVITY * tau), land
+    u = min(tau - land, SLIDE)
+    k = u - u * u / (2 * SLIDE)
+    scale = 1 - u / SLIDE
+    return ((p0[0] + v0[0] * (land + k), p0[1] + v0[1] * (land + k), floor),
+            (v0[0] * scale, v0[1] * scale, 0.0), land)
+
+
+BACKWARD_TOLERANCE = 10  # cm: a sparse-update stop estimate may settle back this much
+
+
+def throw_horizontal(speed_ms, aim):
+    """Horizontal speed of the perfect throw, cm/s."""
+    norm = sum(a * a for a in aim) ** 0.5
+    vx = speed_ms * 100.0 + aim[0] / norm * THROW_SPEED
+    vy = aim[1] / norm * THROW_SPEED
+    return (vx * vx + vy * vy) ** 0.5
+
+
+def largest_backward_step(rows, after):
+    """Largest one-frame move of the picture against the server flag's horizontal travel."""
+    worst = 0.0
+    for before, row in zip(rows, rows[1:]):
+        if row['t'] <= after:
+            continue
+        travel = (row['server'][0] - before['server'][0], row['server'][1] - before['server'][1])
+        size = (travel[0] ** 2 + travel[1] ** 2) ** 0.5
+        if size < 1e-6:
+            continue
+        step = ((row['shown'][0] - before['shown'][0]) * travel[0]
+                + (row['shown'][1] - before['shown'][1]) * travel[1]) / size
+        worst = max(worst, -step)
+    return worst
 
 
 def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, event=None,
-             fly=1.2, slide=0.25, rest=1.0, dt=1 / 60, update_every=None):
+             dt=1 / 60, update_every=None, floor=FLOOR, wall_at=None, bounce_at=None,
+             trace_mode=None, duration=None, fail_at=None, world_gravity=True, api=None, retire=True):
     """Fly one throw. The server path trails the perfect throw by the delay."""
     norm = sum(a * a for a in aim) ** 0.5
     aim = tuple(a / norm for a in aim)
@@ -597,35 +684,53 @@ def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, eve
     vf = tuple((carrier if i == 0 else 0.0) + aim[i] * THROW_SPEED for i in range(3))
     start = tuple(a * 80 for a in aim)
 
-    def path(tau):
-        if tau <= fly:
-            return tuple(start[i] + vf[i] * tau for i in range(3)), vf
-        u = min(tau - fly, slide)
-        k = u - u * u / (2 * slide)
-        scale = 1 - u / slide
-        return tuple(start[i] + vf[i] * (fly + k) for i in range(3)), tuple(v * scale for v in vf)
+    def flight(tau):
+        if bounce_at is None or tau <= bounce_at:
+            return ballistic(start, vf, tau, floor)[:2]
+        p, v, _ = ballistic(start, vf, bounce_at, floor)
+        return ballistic(p, (-v[0], -v[1], v[2]), tau - bounce_at, floor)[:2]
+
+    planes = []
+    if floor is not None:
+        planes.append({'X': 0, 'Y': 0, 'Z': 1, 'd': floor})
+    horizontal = (vf[0] ** 2 + vf[1] ** 2) ** 0.5
+    if wall_at is not None:
+        # A wall across the flight where the perfect throw is wall_at seconds out.
+        n = (-vf[0] / horizontal, -vf[1] / horizontal)
+        p, _ = flight(wall_at)
+        planes.append({'X': n[0], 'Y': n[1], 'Z': 0, 'd': n[0] * p[0] + n[1] * p[1]})
+    if api is None:
+        api = factory(delay * 1000 if ping_ms is None else ping_ms, carrier, remote,
+                      lua.table_from([lua.table_from(p) for p in planes]), None)
+    api.traceMode = None if fail_at else trace_mode
+    if world_gravity is not True:
+        api.worldGravity = world_gravity or False
 
     def vec(v):
         return lua.table_from({'X': v[0], 'Y': v[1], 'Z': v[2]})
 
-    api = factory(delay * 1000 if ping_ms is None else ping_ms, carrier, remote)
     api.time = delay
     hands = (carrier * delay, 0.0, 0.0)
-    location, velocity = path(0.0)
+    location, velocity = flight(0.0)
     api.detach(vec(hands), vec(location), vec(velocity))
     offset = sum(v * v for v in vf) ** 0.5 * delay
+    land = ballistic(start, vf, 0.0, floor)[2]
+    if duration is None:
+        duration = min(land + SLIDE + 1.0 + (bounce_at or 0), 12.0)
+    path = flight
     rows, t, next_update = [], delay, delay
-    while t < delay + fly + slide + rest:
+    while t < delay + duration:
         t += dt
-        # Server updates land every frame, or only every update_every seconds.
         update = update_every is None or t >= next_update - 1e-9
         if update:
             location, velocity = path(t - delay)
             next_update = t + (update_every or 0)
+        if fail_at is not None and fail_at <= t - delay:
+            api.traceMode = trace_mode
         if event and event[0] <= t - delay:
             if event[1] == 'returned':
-                location, velocity = (5000.0, 5000.0, 0.0), (0.0, 0.0, 0.0)
-                path = lambda tau: ((5000.0, 5000.0, 0.0), (0.0, 0.0, 0.0))  # noqa: E731
+                location, velocity = (5000.0, 5000.0, floor or 0.0), (0.0, 0.0, 0.0)
+                path = lambda tau: ((5000.0, 5000.0, floor or 0.0), (0.0, 0.0, 0.0))  # noqa: E731
             elif event[1] == 'pickup':
                 api.pickup()
             elif event[1] == 'reattach':
@@ -637,12 +742,98 @@ def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, eve
         error = tuple(shown[i] - perfect[i] for i in range(3))
         along = sum(error[i] * aim[i] for i in range(3))
         side = sum((error[i] - along * aim[i]) ** 2 for i in range(3)) ** 0.5
-        trail = tuple(shown[i] - location[i] for i in range(3))
-        rows.append({'t': t - delay, 'side': side, 'back': max(0.0, -along),
-                     'error': sum(v * v for v in error) ** 0.5,
-                     'trail': sum(v * v for v in trail) ** 0.5, 'blending': api.blending()})
+        ahead = (error[0] * vf[0] + error[1] * vf[1]) / horizontal if horizontal else 0.0
+        rows.append({'t': t - delay, 'side': side, 'back': max(0.0, -along), 'ahead': ahead,
+                     'error': sum(v * v for v in error) ** 0.5, 'shown': shown, 'server': location,
+                     'lead': tuple(shown[i] - location[i] for i in range(3)),
+                     'trail': sum((shown[i] - location[i]) ** 2 for i in range(3)) ** 0.5,
+                     'blending': api.blending(), 'landed': t >= land,
+                     'speed': sum(v * v for v in velocity) ** 0.5, 'traces': api.traces})
+    if retire:
+        api.service.retire()
     logs = [api.logs[i + 1] for i in range(len(api.logs))]
-    return rows, logs, offset
+    return rows, logs, offset, planes, api
+
+
+def largest_step(rows, start, end):
+    """The largest one-frame change of the lead (the picture against the server flag) in a
+    window, and the largest lead in it."""
+    change, size = 0.0, 0.0
+    for before, after in zip(rows, rows[1:]):
+        if start <= after['t'] <= end:
+            change = max(change, sum((after['lead'][i] - before['lead'][i]) ** 2 for i in range(3)) ** 0.5)
+            size = max(size, sum(v * v for v in after['lead']) ** 0.5)
+    return change, size
+
+
+class ArcTraceTests(unittest.TestCase):
+    """The shared arc sweep (runtime-fixes/arc_trace.lua)."""
+
+    def sweep(self, blocked_below=None, mode=None):
+        lua = LuaRuntime()
+        arc = lua.execute((Path(__file__).resolve().parent / 'runtime-fixes/arc_trace.lua').read_text(encoding='utf-8'))
+        segments = []
+
+        def trace(_self, context, a, b, objects, complex_, ignore, draw, hit, self_ignore, c1, c2, t):
+            segments.append(((a['X'], a['Z']), (b['X'], b['Z'])))
+            if mode == 'error':
+                raise RuntimeError('trace refused')
+            if blocked_below is None or b['Z'] > blocked_below:
+                return None if mode == 'unconfirmed' else False
+            if mode != 'unreadable':
+                f = (a['Z'] - blocked_below) / (a['Z'] - b['Z'])
+                point = lua.table_from({'X': a['X'] + (b['X'] - a['X']) * f, 'Y': 0, 'Z': blocked_below})
+                if mode == 'nested':
+                    hit['OutHit'] = lua.table_from({'ImpactPoint': point})
+                elif mode == 'location':
+                    hit['Location'] = point
+                else:
+                    hit['ImpactPoint'] = point
+            return True
+        system = lua.table_from({'LineTraceSingleForObjects': trace})
+        lua.globals().StaticFindObject = lambda path: system
+        helper = arc(lua.table_from({'valid': lambda v: v is not None}))
+        result = helper.sweep('ctx', lua.table_from({'X': 0, 'Y': 0, 'Z': 0}),
+                              lua.table_from({'X': 1000, 'Y': 0, 'Z': 0}), -1000, 1.2,
+                              lua.table_from(['flag']))
+        result = result if isinstance(result, tuple) else (result,)
+        clear, point = (tuple(result) + (None, None))[:2]
+        return clear, point, segments
+
+    def test_sweep_follows_the_arc_in_three_segments(self):
+        clear, point, segments = self.sweep()
+        self.assertEqual(clear, 1.2)
+        self.assertEqual(len(segments), 3)
+        # Each segment ends on the falling arc: z = -500 t^2.
+        for (_, (x, z)), t in zip(segments, (0.4, 0.8, 1.2)):
+            self.assertAlmostEqual(x, 1000 * t)
+            self.assertAlmostEqual(z, -500 * t * t)
+
+    def test_sweep_stops_at_the_first_surface_under_a_falling_arc(self):
+        clear, point, segments = self.sweep(blocked_below=-200)
+        # z = -200 at t = 0.632 s, in the second segment; the third is never traced.
+        self.assertEqual(len(segments), 2)
+        self.assertEqual(point['Z'], -200)
+        # The chord of a falling arc meets the floor first: the stop is never late.
+        self.assertTrue(0.55 < clear <= 0.633, clear)
+
+    def test_hit_is_read_in_either_shape(self):
+        # UE4SS may fill the OutHit table itself or nest the struct under its name;
+        # ImpactPoint first, else Location.
+        for mode in (None, 'nested', 'location'):
+            with self.subTest(mode=mode):
+                clear, point, _ = self.sweep(blocked_below=-200, mode=mode)
+                self.assertTrue(0.55 < clear <= 0.633, clear)
+                self.assertEqual(point['Z'], -200)
+
+    def test_failed_or_unreadable_sweep_returns_nothing(self):
+        # nil and why: 'unreadable' = the call said blocked but no finite point came back;
+        # 'refused' = the call failed or returned something other than a bool.
+        for mode, kind in (('error', 'refused'), ('unreadable', 'unreadable'), ('unconfirmed', 'refused')):
+            with self.subTest(mode=mode):
+                clear, why, _ = self.sweep(blocked_below=-200 if mode == 'unreadable' else None, mode=mode)
+                self.assertIsNone(clear)
+                self.assertEqual(why, kind)
 
 
 class FlagThrowLeadTests(unittest.TestCase):
@@ -650,11 +841,12 @@ class FlagThrowLeadTests(unittest.TestCase):
     def setUpClass(cls):
         root = Path(__file__).resolve().parent
         module = (root / 'runtime-fixes/flag_release_handoff.lua').read_text(encoding='utf-8')
+        arc = (root / 'runtime-fixes/arc_trace.lua').read_text(encoding='utf-8')
         cls.lua = LuaRuntime()
-        cls.factory = staticmethod(cls.lua.execute(FLIGHT_FIXTURE, cls.lua.execute(module)))
+        cls.factory = staticmethod(cls.lua.execute(FLIGHT_FIXTURE, cls.lua.execute(module), cls.lua.execute(arc)))
 
     def fly(self, *args, **kwargs):
-        return simulate(self.lua, self.factory, *args, **kwargs)
+        return simulate(self.lua, self.factory, *args, **kwargs)[:3]
 
     def test_lead_keeps_every_throw_on_the_perfect_path(self):
         for name, aim in DIRECTIONS.items():
@@ -663,30 +855,237 @@ class FlagThrowLeadTests(unittest.TestCase):
                     with self.subTest(direction=name, speed=speed, delay=delay):
                         rows, logs, offset = self.fly(speed, delay, aim)
                         bound = 100 + 0.1 * offset
-                        # In flight the picture never leaves the perfect throw across the view,
+                        # In flight the picture stays on the perfect throw across the view,
                         # and is behind it only while the release ease runs.
-                        flight = [r for r in rows if r['t'] + delay <= 1.2]
-                        self.assertLess(max(r['side'] for r in flight), bound)
-                        self.assertLess(max(r['back'] for r in flight if r['t'] > 0.6), bound)
-                        # The perfect flag lands one delay before the server's: the picture
-                        # can run past the landing by at most the lead, never behind it.
-                        landing = [r for r in rows if r['t'] + delay > 1.2]
-                        self.assertLess(max(r['error'] for r in landing), offset + 100)
-                        # From the server's first slowing update the picture never runs past
-                        # the point where the flag comes to rest.
-                        stopped = [r for r in rows if r['t'] > 1.2 + 1.5 / 60]
-                        self.assertLess(max(r['error'] for r in stopped), bound)
+                        flight = [r for r in rows if not r['landed']]
+                        self.assertLess(max([r['side'] for r in flight] or [0]), bound)
+                        self.assertLess(max([r['back'] for r in flight if r['t'] > 0.6] or [0]), bound)
+                        # After the ease it never runs past the landing (during the ease the hands
+                        # can be past it: the flag stays in them until the server's detach), and it
+                        # never goes through the floor.
+                        self.assertLess(max([r['ahead'] for r in rows if r['landed'] and r['t'] > 0.6] or [0]),
+                                        bound)
+                        self.assertGreater(min(r['shown'][2] for r in rows), FLOOR - 0.01)
+                        # Known limit: until the server's flag touches down, nothing says how it
+                        # will slide, so the picture waits at the landing point while the perfect
+                        # throw slides on. That lag is allowed up to one round trip of slide at the
+                        # touchdown speed; from the frame after the server's flag is on the floor
+                        # it is back within the bound.
+                        slide = throw_horizontal(speed, aim) * delay
+                        landed = [r for r in rows if r['landed'] and r['t'] > 0.6]
+                        self.assertLess(max([-r['ahead'] for r in landed] or [0]), bound + slide)
+                        down = next(r['t'] for r in rows if r['server'][2] <= FLOOR + 0.5)
+                        self.assertLess(max([-r['ahead'] for r in landed if r['t'] > down + 0.02] or [0]),
+                                        bound)
                         # At rest it sits exactly on the server's flag, with nothing left running.
                         self.assertLess(rows[-1]['trail'], 0.01)
                         self.assertFalse(rows[-1]['blending'])
                         head, fields = log_fields(logs[-1])
                         self.assertEqual((head, fields['reason']), ('FLAG_RELEASE_LEAD', 'rest'))
-                        self.assertLessEqual(float(fields['endCm']), 1)
+                        self.assertEqual(fields['traceFailed'], '0')
+                        # No visible jump after the ease, landing included: one frame never moves the
+                        # picture against the server flag by more than the flag's own frame step
+                        # plus a small share of the lead.
+                        largest = max(sum(v * v for v in r['lead']) ** 0.5 for r in rows)
+                        for before, after in zip(rows, rows[1:]):
+                            if after['t'] > 0.61:
+                                change = sum((after['lead'][i] - before['lead'][i]) ** 2 for i in range(3)) ** 0.5
+                                self.assertLess(change, 0.15 * largest + after['speed'] / 60 + 50)
+
+    def test_picture_never_steps_back_along_the_throw(self):
+        # After the release ease, the picture never moves backward along the server flag's
+        # horizontal direction of travel from one frame to the next: in flight, at a floor or
+        # wall, at a bounce, while sliding and with sparse updates. (During the ease the
+        # thrower's hands can be past the landing point; a return, pickup or reattach snaps by
+        # the server's word; the 10 s expiry fades back on purpose.)
+        cases = (('plain', {}), ('sparse', {'update_every': 0.2}), ('bounce', {'bounce_at': 0.5}),
+                 ('wall', {'floor': None, 'wall_at': 1.0, 'duration': 1.4}))
+        for name, aim in DIRECTIONS.items():
+            for speed in (15, 30, 50):
+                for delay in (0.05, 0.14, 0.30):
+                    for case, kwargs in cases:
+                        with self.subTest(direction=name, speed=speed, delay=delay, case=case):
+                            rows = self.fly(speed, delay, aim, **kwargs)[0]
+                            self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
+
+    def test_surface_ahead_caps_the_picture(self):
+        for name, aim in DIRECTIONS.items():
+            for speed in (15, 30, 50):
+                for delay in (0.05, 0.14, 0.30):
+                    with self.subTest(direction=name, speed=speed, delay=delay):
+                        rows, logs, _, planes, _ = simulate(self.lua, self.factory, speed, delay, aim,
+                                                         floor=None, wall_at=1.0, duration=1.4)
+                        wall = planes[-1]
+
+                        def side(p):
+                            return wall['X'] * p[0] + wall['Y'] * p[1] - wall['d']
+                        # After the release ease, while the server flag is short of the wall, the
+                        # picture is too. (During the ease the thrower's hands, carried with the
+                        # flag, are blended in; they are not traced.)
+                        before = [r for r in rows if side(r['server']) > 0 and r['t'] > 0.6]
+                        self.assertTrue(before)
+                        self.assertGreater(min(side(r['shown']) for r in before), -0.01)
+                        self.assertGreater(int(log_fields(logs[-1])[1]['traceCapped']), 0)
+
+    def test_floor_under_a_falling_arc_caps_the_picture(self):
+        for speed in (15, 30, 50):
+            rows, logs, offset = self.fly(speed, 0.30, DIRECTIONS['down'])
+            self.assertGreater(min(r['shown'][2] for r in rows), FLOOR - 0.01)
+            self.assertLess(max(r['ahead'] for r in rows if r['landed'] and r['t'] > 0.6), 100 + 0.1 * offset)
+            self.assertGreater(int(log_fields(logs[-1])[1]['traceCapped']), 0)
+
+    def test_floor_margin_and_falling_arc(self):
+        for name in ('forward', 'left', 'down'):
+            with self.subTest(direction=name):
+                # The picture stops short of the floor while the server flag is still in the air.
+                rows, logs, _ = self.fly(30, 0.30, DIRECTIONS[name])
+                airborne = [r for r in rows if r['t'] > 0.61 and r['server'][2] > FLOOR + 1]
+                for r in airborne:
+                    self.assertGreater(r['shown'][2], min(r['server'][2], FLOOR + 1) - 0.01)
+                # On a long fall the picture follows the arc, gravity included, not a straight line.
+                # The flag's own measured gravity replaces the world's (here half as strong).
+                for world in (True, -490):
+                    rows, logs, _ = self.fly(30, 0.30, DIRECTIONS[name], floor=-30000, duration=2.5,
+                                             world_gravity=world)
+                    self.assertLess(max(r['error'] for r in rows if 0.7 < r['t'] < 2.0), 5)
+
+    def test_failed_or_unreadable_trace_keeps_the_uncapped_lead(self):
+        # A sweep that fails or whose hit cannot be read leaves the lead uncapped, as
+        # before the trace (#842): overshooting a landing is a smaller fault than the
+        # flag showing metres behind. The slip stays at #842's: on the throw in flight,
+        # past the landing by at most one round trip of travel.
+        for mode, kind in (('error', 'refused'), ('unreadable', 'unreadable')):
+            for name in ('forward', 'left', 'down'):
+                for speed, delay in ((15, 0.05), (50, 0.30)):
+                    with self.subTest(mode=mode, direction=name, speed=speed, delay=delay):
+                        aim = DIRECTIONS[name]
+                        rows, logs, offset = self.fly(speed, delay, aim, trace_mode=mode)
+                        bound = 100 + 0.1 * offset
+                        flight = [r for r in rows if not r['landed'] and r['t'] > 0.6]
+                        self.assertLess(max([r['side'] for r in flight] or [0]), bound)
+                        self.assertLess(max([r['back'] for r in flight] or [0]), bound)
+                        landed = [r for r in rows if r['landed'] and r['t'] > 0.6]
+                        self.assertLess(max([r['ahead'] for r in landed] or [0]),
+                                        bound + throw_horizontal(speed, aim) * delay)
+                        # The lead is still there: the picture is ahead of the server flag.
+                        if name != 'down':
+                            self.assertGreater(max(r['trail'] for r in rows if r['t'] > 0.61),
+                                               0.5 * throw_horizontal(speed, aim) * delay)
+                        head, fields = log_fields(logs[-1])
+                        self.assertEqual((head, fields['reason']), ('FLAG_RELEASE_LEAD', 'rest'))
+                        self.assertGreater(int(fields['traceFailed']), 0)
+                        self.assertEqual(int(fields['trace' + kind.capitalize()]), int(fields['traceFailed']))
+
+    def test_unreadable_trace_gives_up_once_per_match(self):
+        for mode, kind in (('error', 'refused'), ('unreadable', 'unreadable')):
+            with self.subTest(mode=mode):
+                rows, logs, _, _, api = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS['forward'],
+                                                 trace_mode=mode, retire=False)
+                rows2, logs, _, _, _ = simulate(self.lua, self.factory, 30, 0.14, DIRECTIONS['left'],
+                                                trace_mode=mode, api=api)
+                lines = [line for line in logs if line.startswith('FLAG_RELEASE_LEAD_TRACE|')]
+                self.assertEqual(len(lines), 1, logs)
+                self.assertTrue(lines[0].startswith('FLAG_RELEASE_LEAD_TRACE|unreadable|reason=' + kind), lines)
+                self.assertEqual('|detail=' in lines[0], mode == 'error')
+                # After the third failed sweep nothing more is traced this match.
+                self.assertEqual(rows2[-1]['traces'], rows[-1]['traces'])
+                if mode == 'error':
+                    self.assertEqual(rows[-1]['traces'], 3)
+                self.assertEqual(log_fields(logs[-1])[1]['traceOff'], '1')
+        # A match that has read a hit keeps sweeping through later failures.
+        _, logs, _, _, api = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS['forward'],
+                                      trace_mode='error', fail_at=0.45)
+        self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD_TRACE') for line in logs))
+        self.assertEqual(log_fields(logs[-1])[1]['traceOff'], '0')
+
+    def test_last_read_cap_holds_while_the_sweep_fails(self):
+        # Hits are read until 0.45 s, then every sweep fails: the cap read last on this
+        # throw still keeps the picture short of the floor until the server flag lands.
+        for mode in ('error', 'unreadable'):
+            for name in ('forward', 'left', 'backward'):
+                with self.subTest(mode=mode, direction=name):
+                    rows, logs, offset = self.fly(50, 0.30, DIRECTIONS[name], trace_mode=mode, fail_at=0.45)
+                    bound = 100 + 0.1 * offset
+                    held = [r for r in rows if r['t'] > 0.46 and r['server'][2] > FLOOR + 0.5]
+                    self.assertTrue(held)
+                    self.assertGreater(min(r['shown'][2] for r in held), FLOOR - 0.01)
+                    self.assertLess(max([r['ahead'] for r in held if r['landed']] or [0]), bound)
+                    self.assertGreater(int(log_fields(logs[-1])[1]['traceFailed']), 0)
+        # The cap describes the arc it was read on: once the server flag lands (sweeps
+        # failing from just before), the slide leads uncapped again.
+        for name in ('forward', 'left'):
+            with self.subTest(after='landing', direction=name):
+                rows, _, offset = self.fly(50, 0.30, DIRECTIONS[name], trace_mode='error', fail_at=0.55)
+                down = next(r['t'] for r in rows if r['server'][2] <= FLOOR + 0.5)
+                self.assertGreater(down, 0.56)
+                late = [r for r in rows if r['landed'] and r['t'] > down + 0.02]
+                self.assertLess(max([-r['ahead'] for r in late] or [0]), 100 + 0.1 * offset)
+        # A later clear read drops the cap: past a wall the flag flew through, failing
+        # sweeps leave the uncapped lead, not the old wall.
+        rows, _, _, planes, _ = simulate(self.lua, self.factory, 30, 0.14, DIRECTIONS['forward'], floor=None,
+                                         wall_at=1.0, duration=1.6, trace_mode='error', fail_at=1.3)
+        self.assertGreater(min(r['trail'] for r in rows if r['t'] > 1.35), 0.9 * throw_horizontal(30, (1, 0, 0)) * 0.14)
+
+    def test_read_cap_is_not_carried_to_the_next_throw(self):
+        # Throw 1 reads its floor; throw 2 (same match, same line, no floor) cannot read
+        # anything. Its picture is the uncapped lead, exactly as in a match of its own.
+        _, _, _, _, api = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS['forward'], retire=False)
+        second = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS['forward'], floor=None,
+                          trace_mode='error', api=api, duration=1.0)[0]
+        alone = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS['forward'], floor=None,
+                         trace_mode='error', duration=1.0)[0]
+        self.assertGreater(max(r['trail'] for r in alone), 1000)
+        for a, b in zip(second, alone):
+            self.assertAlmostEqual(a['trail'], b['trail'], places=3)
+
+    def test_first_sweep_already_curves(self):
+        # Before two replicated samples measure the flag's gravity, the world's is used.
+        def sag(world_gravity):
+            api = simulate(self.lua, self.factory, 30, 0.30, DIRECTIONS['forward'], floor=None,
+                           world_gravity=world_gravity, duration=0.05)[4]
+            first = [api.segments[i] for i in (1, 2, 3)]
+            a, b = first[0]['a'], first[2]['b']
+            mid = first[0]['b']
+            f = (mid['X'] - a['X']) / (b['X'] - a['X'])
+            return mid['Z'] - (a['Z'] + (b['Z'] - a['Z']) * f)
+        self.assertGreater(sag(True), 5)
+        self.assertAlmostEqual(sag(False), 0, places=6)
+
+    def test_bounce_has_no_pop(self):
+        # An unseen obstacle turns the flag 180 degrees in one update.
+        for name in ('forward', 'left'):
+            for speed in (15, 50):
+                with self.subTest(direction=name, speed=speed):
+                    rows, logs, _ = self.fly(speed, 0.30, DIRECTIONS[name], floor=None, bounce_at=0.8,
+                                             duration=1.6)
+                    change, size = largest_step(rows, 0.7, 1.5)
+                    self.assertGreater(size, 100)
+                    self.assertLess(change, 0.15 * size + 50)
+
+    def test_expiry_fades_and_the_lead_is_capped(self):
+        # A long round trip is held to 40 m; a flag that never lands is let go after
+        # 10 s with a fade, not a snap.
+        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), ping_ms=1900, floor=None, duration=10.6)
+        leads = [line for line in logs if line.startswith('FLAG_RELEASE_LEAD')]
+        self.assertEqual(len(leads), 1)
+        fields = log_fields(leads[0])[1]
+        self.assertEqual(set(fields), {'startCm', 'endCm', 'maxCm', 'leadMs', 'ms', 'traceCapped',
+                                       'traceFailed', 'traceUnreadable', 'traceRefused', 'traceOff',
+                                       'reason'})
+        self.assertEqual((fields['maxCm'], fields['reason']), ('4000', 'expired'))
+        self.assertLessEqual(max(r['trail'] for r in rows), 4000.01)
+        change, size = largest_step(rows, 9.5, 10.6)
+        self.assertEqual(round(size), 4000)
+        self.assertLess(change, 0.15 * size + 50)
+        self.assertLess(rows[-1]['trail'], 0.01)
+        # No readable ping: no lead.
+        rows, logs, _ = self.fly(15, 0.05, (0, 1, 0), ping_ms=0)
+        self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in logs))
 
     def test_lead_drops_at_once_on_pickup_reattach_and_return(self):
         for kind in ('pickup', 'reattach', 'returned'):
             with self.subTest(kind=kind):
-                rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), event=(0.8, kind))
+                rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), event=(0.8, kind), floor=None, duration=1.5)
                 index = next(i for i, r in enumerate(rows) if r['t'] >= 0.8)
                 self.assertGreater(rows[index - 1]['trail'], 500)
                 self.assertLess(rows[index]['trail'], 0.01)
@@ -704,29 +1103,11 @@ class FlagThrowLeadTests(unittest.TestCase):
                     self.assertEqual(fields['reason'], 'rest', logs)
                     self.assertLess(rows[-1]['trail'], 0.01)
         # A real return home between sparse updates still ends it at once.
-        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), update_every=0.3, event=(0.8, 'returned'))
+        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), update_every=0.3, event=(0.8, 'returned'),
+                                 floor=None, duration=1.5)
         self.assertEqual(log_fields(logs[-1])[1]['reason'], 'returned')
 
     def test_lead_is_only_for_the_local_thrower(self):
         rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), remote=True)
         self.assertLess(max(r['trail'] for r in rows), 0.01)
-        self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in logs))
-
-    def test_lead_is_capped_and_logged_once(self):
-        # A long round trip is held to 40 m and the flag still settles at rest.
-        rows, logs, _ = self.fly(50, 0.30, (0, 1, 0), ping_ms=1900, fly=0.5)
-        leads = [line for line in logs if line.startswith('FLAG_RELEASE_LEAD')]
-        self.assertEqual(len(leads), 1)
-        fields = log_fields(leads[0])[1]
-        self.assertEqual(fields['maxCm'], '4000')
-        self.assertLessEqual(max(r['trail'] for r in rows), 4000.01)
-        self.assertEqual(fields['reason'], 'rest')
-        self.assertEqual(set(fields), {'startCm', 'endCm', 'maxCm', 'leadMs', 'ms', 'reason'})
-        # A flag that never stops is let go after 10 s.
-        rows, logs, _ = self.fly(30, 0.14, (0, 1, 0), fly=12, slide=0.25, rest=0)
-        fields = log_fields(logs[-1])[1]
-        self.assertEqual(fields['reason'], 'expired')
-        self.assertLess(rows[-1]['trail'], 0.01)
-        # No readable ping: no lead.
-        rows, logs, _ = self.fly(15, 0.05, (0, 1, 0), ping_ms=0)
         self.assertFalse(any(line.startswith('FLAG_RELEASE_LEAD') for line in logs))
