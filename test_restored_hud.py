@@ -233,8 +233,9 @@ class FlagHudTest(unittest.TestCase):
         self.assertTrue(result)
         return result
 
-    def neutral_markers_while_riding(self, answer, mutate=None):
-        """The viewer drives a team-less hull; the native widget is stubbed to answer `answer` for every player."""
+    def neutral_markers_while_riding(self, answer, mutate=None, setup=''):
+        """The viewer drives a team-less hull; the native widget is stubbed to answer `answer` for every player.
+        `setup` runs just before the ticks."""
         return self.run_lua(r"""
 local localState=object('viewer',world)
 pc.PlayerState=localState
@@ -273,10 +274,11 @@ overlay.Players=panel();overlay.Players:add(foeIcon);overlay.Players:add(mateIco
 f.overlays={overlay}
 local gs={PlayerArray={ForEach=function(_,visit)
     for i,s in ipairs({localState,foe,mate})do visit(i,{get=function()return s end})end end}}
+SETUP
 for _=1,4 do hud.prepare(pc,world);hud.players(pc,world,gs,1) end
 return {foe=foeIcon.CachedTeamRelation,mate=mateIcon.CachedTeamRelation,foeWrites=foeIcon.writes,
   mateWrites=mateIcon.writes,reports=table.concat(f.reports,';')}
-""".replace('ANSWER', str(answer)), mutate)
+""".replace('ANSWER', str(answer)).replace('SETUP', setup), mutate)
 
     def test_a_riders_markers_are_never_neutral_for_players_with_a_team(self):
         # FIX(driver-neutral-markers) guard (#1138): the game's widget answers Neutral while the viewer is the
@@ -285,7 +287,7 @@ return {foe=foeIcon.CachedTeamRelation,mate=mateIcon.CachedTeamRelation,foeWrite
         self.assertEqual((result['foe'], result['mate']), (2, 1))
         # Each marker is bound once; the set relation then holds and nothing is rebound every tick.
         self.assertEqual((result['foeWrites'], result['mateWrites']), (1, 1))
-        self.assertEqual(result['reports'], 'HUD_TEAM_RELATION_SET|from=0|to=2')
+        self.assertIn('HUD_TEAM_RELATION_SET|from=0|to=2', result['reports'].split(';'))
 
     def test_proof_without_the_fix_a_rider_sees_everyone_neutral(self):
         # The guard above fails without FIX(driver-neutral-markers): the old reconcile ignored Neutral.
@@ -303,6 +305,39 @@ return {foe=foeIcon.CachedTeamRelation,mate=mateIcon.CachedTeamRelation,foeWrite
         result = self.neutral_markers_while_riding('(pawn.team==1 and 1 or 2)')
         self.assertEqual((result['foe'], result['mate']), (2, 1))
         self.assertEqual(result['reports'], '')
+
+    def test_each_wrong_answer_is_logged_once_with_its_values(self):
+        # team-answer-lines (#1138): DMW's matches logged no HUD_TEAM_RELATION_SET, so nothing said what
+        # the game answered. Each wrong answer is now one line with the values, once per distinct line.
+        lines = self.neutral_markers_while_riding(0)['reports'].split(';')
+        self.assertIn('HUD_TEAM_WRONG|bot=0|team=2|viewer=1|kind=hull|had=0|rebound=0|expected=2', lines)
+        self.assertIn('HUD_TEAM_WRONG|bot=0|team=1|viewer=1|kind=hull|had=0|rebound=0|expected=1', lines)
+        self.assertEqual(len(lines), len(set(lines)))  # four ticks, each line once
+
+    def test_a_bot_whose_body_answers_another_team_is_logged(self):
+        # The roster drops a player whose body answers another team than its PlayerState; a bot dropped there gets
+        # no marker correction, so the line says so with both teams.
+        result = self.neutral_markers_while_riding(0, setup='foe.bIsABot=true;foe.PawnPrivate.team=255')
+        lines = result['reports'].split(';')
+        self.assertIn('HUD_TEAM_SKIP|reason=pawn_team|bot=1|team=2|pawn_team=255|kind=body|viewer=1', lines)
+        self.assertFalse(any(l.startswith('HUD_TEAM_WRONG|bot=1') for l in lines))
+
+    def test_a_player_no_marker_reaches_is_logged_with_why(self):
+        # A roster player with no overhead overlay and no screen-space marker: the line names the overhead reason.
+        result = self.neutral_markers_while_riding(0, setup='overlay.Players=panel()')
+        lines = result['reports'].split(';')
+        self.assertIn('HUD_TEAM_SKIP|reason=no_component|bot=0|team=2|viewer=1|kind=hull', lines)
+
+    def test_a_viewer_gate_is_logged(self):
+        # The correction runs only for a viewer whose pawn is its own; when that fails the line says which check.
+        result = self.neutral_markers_while_riding(0, setup='localState.PawnPrivate=foe.PawnPrivate')
+        self.assertIn('HUD_TEAM_GATE|reason=pawn_private|viewer=1|pawn_team=1|kind=hull', result['reports'].split(';'))
+
+    def test_the_lines_are_capped(self):
+        source = SOURCE.read_text(encoding='utf-8')
+        self.assertIn('local TEAM_LINES_MAX=96', source)
+        self.assertIn('if teamLines[text] or teamLineCount>=TEAM_LINES_MAX then return end', source)
+        self.assertIn('teamLines,teamLineCount={},0', source.split('previousFlag,playerSnapshots,overlayWidgets', 1)[1][:200])
 
     def test_the_neutral_rule_covers_only_team_players(self):
         # FIX(driver-neutral-markers) guard: the correction lives in refresh_chevron, which only roster rows reach,
