@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-24
+- Updated: 2026-12-25
 - Target: not set
 - Repos: client, backend
 
@@ -51,6 +51,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
 - [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
 - [ ] #822 Asset packs: draw a vehicle pad with no station as dressing (TA Whiteout) (host + client, backend #1125)
+- [ ] #872 Asset packs: the Starter builds convex collision (paired with backend #1030)
 
 ## Progress log
 
@@ -186,3 +187,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-24: Dec 24: a Starter-only spawn failure of a plain pack actor now draws its model on a bare actor without collision, so the player sees what the host blocks (T3BackEndServer#1117); targeted tests pass, nothing native checked.
 - 2026-12-24: Dec 24: as on the host, pack_placements counts the map's whole actor list, so a map whose only pack objects are skipped plays on (T3BackEndServer#1117).
 - 2026-12-24: Dec 24: a vehicle pad with no station, marked dressing (TA Whiteout), is placed and drawn as it stands and never joins the vehicle pads; same shared check as the host, #822 (backend #1125), branch dev/aoakeley; targeted tests pass, nothing native checked.
+- 2026-12-25: #872 (backend #1030): the Starter builds convex hulls at runtime through the shared asset_pack_contract.py and asset_pack_shapes.lua copies (ProceduralMeshComponent); fix asset-pack-convex-runtime with guards. Local branch reference/1030-convex; native check pending.

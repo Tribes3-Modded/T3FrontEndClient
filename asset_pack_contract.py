@@ -78,7 +78,13 @@ def team_keys(role):
 TURRET_ROLES = frozenset({'base_turret', 'sentry_turret'})
 SHAPE_KINDS = ('box', 'capsule', 'cylinder', 'sphere', 'convex')
 # Shapes host and client can build at runtime today. A role with any other shape stays retail.
-RUNTIME_SHAPE_KINDS = frozenset({'box', 'capsule', 'sphere'})
+# FIX(asset-pack-convex-runtime) #1030: a convex hull is built at runtime from the pack's own vertices, on host and
+# Starter alike, by retail's ProceduralMeshComponent (AddCollisionConvexMesh): the engine takes the hull of the same
+# points with the same code on both sides. T2's Collision-N hulls are those points. Never approximated with boxes.
+# Depends on: asset_pack_shapes.lua building `convex` rows with that component (collision only, never drawn); retail
+# TRIBES 3 shipping /Script/ProceduralMeshComponent (the module and AddCollisionConvexMesh are in the exe, Dec 25;
+# the native check on #1030 confirms it at runtime); _shape refusing a flat or oversized point set.
+RUNTIME_SHAPE_KINDS = frozenset({'box', 'capsule', 'sphere', 'convex'})
 # FIX(asset-pack-cylinder-carried) #859 #866
 # Depends on: RUNTIME_SHAPE_KINDS leaving cylinder out (built only for CYLINDER_ROLES), and NO_RETAIL_ROLES naming
 # only roles retail TRIBES 3 has no actor for (vehicle_station, vehicle_pad).
@@ -361,12 +367,44 @@ def identity(document):
     return ident, version
 
 
+def hull_solid(points):
+    """Whether 4 to MAX_CONVEX_VERTICES points enclose a volume (not a line or a plane), so the engine builds a hull.
+
+    The same test as asset_pack_shapes.lua's hull_solid: the farthest point from the first, then from that line, then
+    from that plane; the tetrahedron they make must have a volume above a millionth of the set's size cubed."""
+    if (not isinstance(points, list) or not 4 <= len(points) <= MAX_CONVEX_VERTICES
+            or not all(vector(point) for point in points)):
+        return False
+    def sub(a, b):
+        return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    def cross(a, b):
+        return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    def dot(a, b):
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    first = points[0]
+    far = max(points, key=lambda point: dot(sub(point, first), sub(point, first)))
+    size = math.sqrt(dot(sub(far, first), sub(far, first)))
+    if size <= 0:
+        return False
+    axis = sub(far, first)
+    third = max(points, key=lambda point: dot(cross(axis, sub(point, first)), cross(axis, sub(point, first))))
+    normal = cross(axis, sub(third, first))
+    fourth = max(points, key=lambda point: abs(dot(normal, sub(point, first))))
+    return abs(dot(normal, sub(fourth, first))) / 6 > 1e-6 * size ** 3
+
+
 def _shape(shape, role=None, cylinder=False):
     """One runtime shape in source units, mesh space; None when it cannot be built at runtime.
 
-    A cylinder is built for the roles in CYLINDER_ROLES, or when the caller asks for one (a touch area)."""
+    A cylinder is built for the roles in CYLINDER_ROLES, or when the caller asks for one (a touch area). A convex
+    hull is its vertices only: they are already in mesh space, with no centre or rotation of their own."""
     if not isinstance(shape, dict):
         return None
+    if shape.get('kind') == 'convex':
+        points = shape.get('vertices')
+        if not hull_solid(points):
+            return None
+        return {'kind': 'convex', 'vertices': [list(point) for point in points]}
     if shape.get('kind') not in RUNTIME_SHAPE_KINDS and not (shape.get('kind') == 'cylinder'
                                                              and (cylinder or role in CYLINDER_ROLES)):
         return None

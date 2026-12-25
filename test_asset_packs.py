@@ -1178,6 +1178,45 @@ class PlainActorClientTest(unittest.TestCase):
         self.assertIn('row.asset_pack_actors=layout.pack_actors', entry)
 
 
+class ConvexClientTest(unittest.TestCase):
+    """FIX(asset-pack-convex-runtime) #1030: the Starter builds a pack's hull from its own points, as the host does."""
+
+    def setUp(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.api = self.lua.execute(SHAPES.read_text(encoding='utf-8'))
+
+    def rows(self, points):
+        document = json.loads(FIXTURE.read_bytes())
+        document['roles']['generator']['gameplay']['collision'][0] = {'kind': 'convex', 'vertices': points,
+                                                                     'source': 'x'}
+        return apc.runtime_rows([('TA-BASE', document['version'], 'a' * 64, document)], 50)
+
+    def test_the_starter_builds_the_hull_from_the_packs_points(self):
+        corners = [[x, y, z] for x in (-10, 10) for y in (-5, 5) for z in (0, 30)]
+        rows = self.rows(corners)
+        role = rows['roles']['generator']
+        placement = {'position_cm': [100, 0, 0], 'rotation_xyzw': [0, 0, 0, 1]}
+        shapes, why = self.api.world_shapes(self.lua.execute('return ' + apc.lua_value(role)),
+                                            self.lua.execute('return ' + apc.lua_value(placement)), rows['cm_per_unit'])
+        self.assertIsNone(why)
+        hull = shapes[1]
+        self.assertEqual((hull.kind, hull.location.X, len(list(hull.points.values()))), ('convex', 100, 8))
+        cm, mesh = rows['cm_per_unit'], role['source_scale'] * rows['cm_per_unit']
+        for point, corner in zip(hull.points.values(), corners):
+            for axis, index in (('X', 0), ('Y', 1), ('Z', 2)):
+                self.assertAlmostEqual(getattr(point, axis), role['pivot'][index] * cm + corner[index] * mesh, places=6)
+        # The components themselves come from the byte-pinned shared copy, guarded in the backend (ConvexTest).
+
+    def test_a_flat_hull_keeps_the_role_retail_and_both_tests_agree(self):
+        flat = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]
+        self.assertIn('generator', self.rows(flat)['retail'])
+        tetra = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        for points in (tetra, flat, tetra[:3], [[1, 2, 3]] * 4, tetra + [[5, 5, 5]] * 253):
+            with self.subTest(points=points[:4]):
+                lua_points = self.lua.execute('return ' + apc.lua_value(points))
+                self.assertEqual(bool(self.api.hull_solid(lua_points)), apc.hull_solid(points))
+
+
 class SharedCopyTest(unittest.TestCase):
     def test_runtime_copies_and_pins(self):
         raw = SHAPES.read_bytes()

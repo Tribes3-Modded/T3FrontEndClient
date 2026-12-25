@@ -5503,6 +5503,27 @@
         "test_vehicle_steering.VehicleNoseAimDriverTests.test_undo_proof_without_the_ground_room_check_the_boxes_go_inside"
       ],
       "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
+    },
+    {
+      "id": "asset-pack-convex-runtime",
+      "issues": [
+        1030
+      ],
+      "summary": "As on the host (T3BackEndServer#1030): the Starter builds a pack's convex hull at runtime from its own vertices with retail's ProceduralMeshComponent (AddCollisionConvexMesh), through the byte-pinned shared asset_pack_contract.py and runtime-fixes/asset_pack_shapes.lua; a hull whose points enclose no volume keeps its role retail, with the same test in Python and Lua.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "Retail TRIBES 3 shipping /Script/ProceduralMeshComponent (T3BackEndServer#1030 native check).",
+        "The backend's ConvexTest guarding add_copies in the same shared file."
+      ],
+      "guards": [
+        "test_asset_packs.ConvexClientTest.test_the_starter_builds_the_hull_from_the_packs_points",
+        "test_asset_packs.ConvexClientTest.test_a_flat_hull_keeps_the_role_retail_and_both_tests_agree"
+      ],
+      "in_game": "Not checked in game: waits for the #1030 native check."
     }
   ]
 }
