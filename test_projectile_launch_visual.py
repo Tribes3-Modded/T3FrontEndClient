@@ -20,6 +20,7 @@ local function len(a) return math.sqrt(a.X*a.X+a.Y*a.Y+a.Z*a.Z) end
 local classes = {}
 local function class(name) classes[name]=classes[name] or object({name=name}); return classes[name] end
 local time, queued, reports = 0, nil, {}
+function FName(name) return 'FName:'..name end
 function ExecuteInGameThreadAfterFrames(n, fn) assert(n==1 and not queued, 'one pump per frame'); queued=fn end
 function StaticFindObject(path)
   if path:find('GameplayStatics') then return object({GetTimeSeconds=function() return time end}) end
@@ -38,6 +39,18 @@ function S.new(opts)
   pawn.GetVelocity=function(self) return self.vel end
   pawn.GetPawnViewLocation=function(self) return add(self.loc,{X=0,Y=0,Z=60}) end
   pawn.GetBaseAimRotation=function(self) return self.aim end
+  if opts.muzzle then
+    -- The third-person gun: its muzzle socket follows the shooter as shown here.
+    local gun = object({owner=opts.gunOwner and object() or pawn})
+    gun.GetOwner=function(self) return self.owner end
+    gun.DoesSocketExist=function(_,name) return name==FName('MuzzleSocket') and not opts.noSocket end
+    gun.GetSocketLocation=function(_,name)
+      assert(name==FName('MuzzleSocket'))
+      if opts.unposed then return {X=-90000,Y=0,Z=0} end -- a mesh never posed: the world origin
+      return add(pawn.loc, opts.muzzle)
+    end
+    pawn.GetGunMesh3P=function() return gun end
+  end
   local pc = object({PlayerState={CompressedPing=math.floor(opts.ping*1000/4)}})
   pc.GetControlRotation=function() return opts.aimRot end
   if opts.own then pc.Pawn=pawn else pc.Pawn=object() end
@@ -110,6 +123,7 @@ DIRECTIONS = {
 SPEEDS = (0, 1500, 3000, 5000)       # cm/s: 0, 15, 30 and 50 m/s
 PINGS = (0.05, 0.14, 0.30)           # seconds
 LAUNCH = 13500                       # Light Spinfusor launch speed (Dec 15 measurement)
+MUZZLE = (40, -25, 45)               # a third-person muzzle ahead, right of and below the eye (60 cm up)
 
 
 def lua_world(module_text=None):
@@ -129,7 +143,7 @@ def norm(v):
 
 
 def run_shot(module_text=None, *, own, direction, speed, ping, forward_pct=1.0, lateral_pct=0.0,
-             wall=None, dt=1 / 60, frames=40, teleport_at=None, gravity=0):
+             wall=None, dt=1 / 60, frames=40, teleport_at=None, gravity=0, muzzle=None, gun=None):
     """Fire straight ahead (+X) while the shooter moves along `direction`.
 
     Returns per-frame samples: time since the shot, the visual and trail positions,
@@ -155,9 +169,12 @@ def run_shot(module_text=None, *, own, direction, speed, ping, forward_pct=1.0, 
         hit['Time'] = (wall - sx) / (ex - sx)
         return True
     sys.LineTraceSingleForObjects = trace
-    s = S.new(lua.table_from({
-        'own': own, 'shooter': shooter, 'shooterVel': vec(lua, *vs),
-        'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': ping}))
+    options = {'own': own, 'shooter': shooter, 'shooterVel': vec(lua, *vs),
+               'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': ping}
+    if muzzle is not None:
+        options['muzzle'] = vec(lua, *muzzle)
+        options.update(gun or {})
+    s = S.new(lua.table_from(options))
     if own:
         start = vec(lua, 0, 0, 60)  # the predicted shot starts at our own camera
     else:
@@ -166,7 +183,7 @@ def run_shot(module_text=None, *, own, direction, speed, ping, forward_pct=1.0, 
         lag = ping / 2
         start = vec(lua, v[0] / 30 + vs[0] * lag, v[1] / 30 + vs[1] * lag, 60 + v[2] / 30 + vs[2] * lag)
     p = S.shot(s, start, vec(lua, *v), lua.table_from({'authority': own, 'launch': LAUNCH}))
-    eye0 = (0, 0, 60)
+    eye0 = (0, 0, 60) if muzzle is None or own or gun else muzzle
     samples = []
     first = S.visual(p)
     samples.append({'t': 0.0, 'visual': dict(first), 'real': dict(start), 'gun': eye0, 'trail': None,
@@ -350,6 +367,37 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith('PROJECTILE_LAUNCH_VISUAL_READY|'))
         self.assertTrue(any(l.startswith('PROJECTILE_LAUNCH_VISUAL|who=own|') and 'missingCms=3000' in l for l in lines))
         self.assertTrue(any(l.startswith('PROJECTILE_LAUNCH_VISUAL_DONE|who=own|reason=stopped') for l in lines))
+
+    def test_other_players_shot_starts_at_their_gun_muzzle(self):
+        for direction in DIRECTIONS:
+            for speed in SPEEDS:
+                for ping in PINGS:
+                    with self.subTest(direction=direction, speed=speed, ping=ping):
+                        samples, reports, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping,
+                                                       muzzle=MUZZLE)
+                        self.assertLess(dist(samples[0]['visual'], MUZZLE), 1.0)
+                        self.check_launch(samples, speed, own=False,
+                                          gap0=dist(samples[0]['visual'], samples[0]['real']))
+                        self.assertTrue(any('|who=other|from=muzzle|' in line for line in reports))
+
+    def test_other_players_shot_falls_back_to_the_eye(self):
+        for why, gun in (('no socket', {'noSocket': True}), ('pose not on the shooter', {'unposed': True}),
+                         ('gun of another actor', {'gunOwner': True})):
+            with self.subTest(why=why):
+                samples, reports, _ = run_shot(own=False, direction='left', speed=3000, ping=0.14,
+                                               muzzle=MUZZLE, gun=gun)
+                self.assertLess(dist(samples[0]['visual'], (0, 0, 60)), 1.0, why)
+                self.assertTrue(any('|who=other|from=eye|' in line for line in reports), why)
+        samples, reports, _ = run_shot(own=False, direction='left', speed=3000, ping=0.14)
+        self.assertTrue(any('|who=other|from=eye|' in line for line in reports), 'no third-person gun')
+
+    def test_guard_catches_a_module_that_starts_others_at_the_eye(self):
+        # CAUGHT: the eye-only start (ce76f4d) puts another player's shot about half a metre off their gun.
+        eye_only = MODULE.read_text(encoding='utf-8').replace('point,from=start_point(pawn)',
+                                                              "point,from=vec(pawn:GetPawnViewLocation()),'eye'")
+        self.assertNotEqual(eye_only, MODULE.read_text(encoding='utf-8'))
+        samples, _, _ = run_shot(eye_only, own=False, direction='right', speed=3000, ping=0.14, muzzle=MUZZLE)
+        self.assertGreater(dist(samples[0]['visual'], MUZZLE), 40)
 
     def test_guard_catches_a_module_without_the_shooter_term(self):
         # CAUGHT: the module with the shooter's motion removed reproduces the Dec 15 drift

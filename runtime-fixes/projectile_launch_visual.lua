@@ -41,13 +41,33 @@ return function(env)
  assert(valid(statics) and valid(sys) and valid(projectileClass) and valid(characterClass) and valid(primitiveClass),
   'projectile_visual_native_classes_required')
  local NO_COLOUR={R=0,G=0,B=0,A=0}
+ -- The socket the weapons' own muzzle effects attach to (Heavy Bolt and Shock Lance effect actions).
+ local MUZZLE=FName('MuzzleSocket')
+ local gunReadable=pcall(signature,'/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+ -- Another player's shot starts at the muzzle of their third-person gun as shown here. Without a readable
+ -- muzzle, or with a pose that is not on the shooter (a mesh not yet posed), it starts at their eye.
+ local function start_point(pawn)
+  local eye=vec(pawn:GetPawnViewLocation())
+  if gunReadable then
+   local ok,point=pcall(function()
+    local gun=pawn:GetGunMesh3P()
+    if not valid(gun) or not same(gun:GetOwner(),pawn) or gun:DoesSocketExist(MUZZLE)~=true then return end
+    local at=vec(gun:GetSocketLocation(MUZZLE))
+    if len(sub(at,eye))>300 then return end
+    return at
+   end)
+   if ok and point then return point,'muzzle' end
+  end
+  return eye,'eye'
+ end
  local function now()return statics:GetTimeSeconds(world)end
 
  -- FIX(projectile-launch-visual) Tribes3-Modded/T3BackEndServer#740 #1174: a shot leaves the shooter as this
  -- game shows them. Only non-colliding parts below the projectile root move; the root, its collision,
  -- its flight and its hits stay where the game puts them, and nothing is sent.
  -- Depends on: the begin-play hook for every projectile, the predicted own shot (the replicated own copy
- -- stays hidden), the shooter as Instigator, and native code leaving the moved parts' relative offsets alone.
+ -- stays hidden), the shooter as Instigator, the third-person gun's MuzzleSocket for others' shots (else
+ -- their eye), and native code leaving the moved parts' relative offsets alone.
  local function parts(row)
   local list=row.p:K2_GetComponentsByClass(primitiveClass)
   if type(list)~='table' or #list>32 then return end
@@ -135,8 +155,8 @@ return function(env)
   row.T=wanted
   if shown<16 then
    shown=shown+1;row.logged=true
-   report(string.format('PROJECTILE_LAUNCH_VISUAL|who=%s|class=%s|missingCms=%d|gapCm=%d|blendMs=%d|hitCapped=%s|parts=%d',
-    row.who,row.class,math.floor(missing+.5),math.floor(len(row.gap)+.5),math.floor(wanted*1000+.5),tostring(capped),#row.parts))
+   report(string.format('PROJECTILE_LAUNCH_VISUAL|who=%s|from=%s|class=%s|missingCms=%d|gapCm=%d|blendMs=%d|hitCapped=%s|parts=%d',
+    row.who,row.from,row.class,math.floor(missing+.5),math.floor(len(row.gap)+.5),math.floor(wanted*1000+.5),tostring(capped),#row.parts))
   end
  end
  local function step(id,row)
@@ -193,20 +213,22 @@ return function(env)
   local at=vec(root:K2_GetComponentLocation())
   local vs=vec(pawn:GetVelocity())
   local gap={X=0,Y=0,Z=0}
-  local aim
+  local aim,from='own_gun'
   if own then
    -- The predicted shot starts at our own camera and the game already draws its trail from the gun.
    aim=forward(pc:GetControlRotation())
   else
    aim=forward(pawn:GetBaseAimRotation())
-   gap=sub(vec(pawn:GetPawnViewLocation()),at)
+   local point
+   point,from=start_point(pawn)
+   gap=sub(point,at)
    -- A shot that comes into view mid-flight, far from its shooter, is left where it is.
    local limit=(len(vec(p:GetVelocity()))+len(vs))*(ping_seconds()+.25)+500
    if len(gap)>limit then return end
   end
   local s0=vec(pawn:K2_GetActorLocation())
   local class=p:GetClass():GetFullName():match('([%w_]+)$') or 'unknown'
-  local row={p=p,root=root,pawn=pawn,who=own and 'own' or 'other',class=class,t0=now(),s0=s0,sLast=s0,vs=vs,aim=aim,
+  local row={p=p,root=root,pawn=pawn,who=own and 'own' or 'other',from=from,class=class,t0=now(),s0=s0,sLast=s0,vs=vs,aim=aim,
    gap=gap,drift={X=0,Y=0,Z=0},inherited={X=0,Y=0,Z=0},parts={},seen={},native=0}
   local id=p:GetAddress()
   if blends[id] then finish(id,'reused') end

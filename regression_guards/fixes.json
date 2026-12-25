@@ -4852,7 +4852,7 @@
         740,
         1174
       ],
-      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them, with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent.",
+      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them (another player's shot at their third-person gun's muzzle, else their eye), with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent.",
       "code": [
         "runtime-fixes/projectile_launch_visual.lua",
         "lua/client.lua"
@@ -4860,6 +4860,7 @@
       "depends_on": [
         "RegisterBeginPlayPostHook reaching every ValProjectile on the client, with the shooter as Instigator.",
         "The own shot shown as its predicted copy (the replicated own copy stays hidden), as recorded for the Heavy Bolt.",
+        "ValCharacter:GetGunMesh3P and the gun mesh's MuzzleSocket (the socket the weapons' own muzzle effects use) being posed on the shooter as shown; otherwise the eye is used and logged as from=eye.",
         "The mesh and trail being non-colliding direct children of the projectile root, and native code not rewriting their relative offsets after ours each frame (nativeMoved in the DONE line)."
       ],
       "guards": [
@@ -4867,9 +4868,12 @@
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_leaves_the_shooter_they_see",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_blend_ends_before_the_first_surface",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_catches_a_module_without_the_shooter_term",
-        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_client_embeds_the_module_and_installs_it_once_per_world"
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_client_embeds_the_module_and_installs_it_once_per_world",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_starts_at_their_gun_muzzle",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_falls_back_to_the_eye",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_catches_a_module_that_starts_others_at_the_eye"
       ],
-      "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0)."
+      "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     }
   ]
 }
