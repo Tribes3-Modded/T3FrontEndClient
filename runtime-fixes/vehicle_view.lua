@@ -85,7 +85,8 @@ return function(env,world,view,probe)
   -- The displayed mesh has its own basis and banking. Follow the pilot's yaw instead.
   local root=camera.RootComponent
   assert(root:K2_AttachToComponent(active.root,FName('None'),2,2,2,false),'chase_camera_attach')
-  root:K2_SetRelativeLocation(boom.position,false,{},true)
+  local pv=boom.pivot or {X=0,Y=0,Z=0}
+  root:K2_SetRelativeLocation({X=pv.X+boom.position.X,Y=pv.Y,Z=pv.Z+boom.position.Z},false,{},true)
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
   camera.CameraComponent:SetFieldOfView(84)
   assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and current(pc,p)==r,'occupant_changed')
@@ -103,24 +104,25 @@ return function(env,world,view,probe)
       and same(s.car,r.pawn) and same(s.root,r.pawn.RootComponent)
       and same(s.camera.RootComponent:GetAttachParent(),s.root)
  end
- function view.flight(pc,r,pitch,bank)
-  if r.role~='scout_flier' or not view.chaseActive(pc,r) then return end
-  local boom=env.boomFor[r.role]
-  local x,z=boom.position.X,boom.position.Z
-  local angle=math.rad(pitch)
-  active.boom={X=x*math.cos(angle)-z*math.sin(angle),Z=x*math.sin(angle)+z*math.cos(angle)}
-  if not probe then
-   active.camera.RootComponent:K2_SetRelativeLocation({X=active.boom.X,Y=0,Z=active.boom.Z},false,{},true)
-  end
-  active.camera.RootComponent:K2_SetRelativeRotation(
-    {Pitch=boom.pitch+pitch,Yaw=0,Roll=bank*.22},false,{},true)
- end
  -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera goes around the hull to look this many degrees beside its
  -- heading. It keeps its distance and height.
  -- Depends on: clearance() probing that way; a new ride's camera starting straight behind the hull.
+ -- FIX(vehicle-camera-ta) T3FrontEndClient#873: around the seat's pivot (boomFor's pivot), fixed on the hull, as TA's
+ -- camera goes; look() and flight() take the arm from env.boomArm, clearance() probes from the pivot.
+ -- Depends on: env.boomFor's pivot and env.boomArm (vehicle_runtime.lua).
  local function place(s,x,z)
   local a=math.rad(s.look or 0)
-  s.camera.RootComponent:K2_SetRelativeLocation({X=x*math.cos(a),Y=x*math.sin(a),Z=z},false,{},true)
+  local pv=env.boomFor[s.role].pivot or {X=0,Y=0,Z=0}
+  s.camera.RootComponent:K2_SetRelativeLocation({X=pv.X+x*math.cos(a),Y=pv.Y+x*math.sin(a),Z=pv.Z+z},false,{},true)
+ end
+ function view.flight(pc,r,pitch,bank)
+  if r.role~='scout_flier' or not view.chaseActive(pc,r) then return end
+  local boom=env.boomFor[r.role]
+  local bx,bz=env.boomArm(boom,pitch)
+  active.boom={X=bx,Z=bz}
+  if not probe then place(active,bx,bz) end
+  active.camera.RootComponent:K2_SetRelativeRotation(
+    {Pitch=boom.pitch+pitch,Yaw=0,Roll=bank*.22},false,{},true)
  end
  -- FIX(vehicle-view-pitch) T3BackEndServer#1104: looking up or down swings the camera around the hull the other way,
  -- at its distance, and turns it that way; the hull stays level.
@@ -132,8 +134,8 @@ return function(env,world,view,probe)
   s.look,s.lookPitch=degrees,pitch
   local was=s.boom
   if pitch~=0 then
-   local x,z,a=boom.position.X,boom.position.Z,math.rad(pitch)
-   s.boom={X=x*math.cos(a)-z*math.sin(a),Z=x*math.sin(a)+z*math.cos(a)}
+   local bx,bz=env.boomArm(boom,pitch)
+   s.boom={X=bx,Z=bz}
   else
    s.boom=nil
   end
@@ -147,7 +149,11 @@ return function(env,world,view,probe)
  local function clearance(s,now)
   local boom=s.boom or env.boomFor[s.role].position
   local at=s.car:K2_GetActorLocation()
-  local yaw=math.rad(s.car:K2_GetActorRotation().Yaw+(s.look or 0))
+  local hull=math.rad(s.car:K2_GetActorRotation().Yaw)
+  local yaw=hull+math.rad(s.look or 0)
+  -- vehicle-camera-ta: probe from the seat's pivot on the hull.
+  local pv=env.boomFor[s.role].pivot or {X=0,Y=0,Z=0}
+  at={X=at.X+pv.X*math.cos(hull)-pv.Y*math.sin(hull),Y=at.Y+pv.X*math.sin(hull)+pv.Y*math.cos(hull),Z=at.Z+pv.Z}
   local function cast(x,z)
    local t=probe(s.car,at,{X=at.X+math.cos(yaw)*x,Y=at.Y+math.sin(yaw)*x,Z=at.Z+z})
    assert(type(t)=='number' and t>=0 and t<=1,'bad view clearance')
@@ -374,6 +380,7 @@ return function(env,world,view,probe)
   -- FIX(vehicle-exit-view-own-body) #749: only these; Pawn:GetPawnViewLocation can't be called from here (every GS01
   -- .002 and .003 exit failed it with loaded_identity_required).
   -- Depends on: Pawn.BaseEyeHeight and K2_GetActorLocation being readable on the body.
+  -- BaseEyeHeight only: a crouched exit reads a few cm off, well inside CAMERA_CM.
   local eyes=probe(errs,'eyes',function()
    local at,h=c.p:K2_GetActorLocation(),c.p.BaseEyeHeight
    assert(type(h)=='number','no eye height')

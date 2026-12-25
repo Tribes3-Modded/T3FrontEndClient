@@ -788,6 +788,8 @@ return function(env)
  -- gives this player's own body (Mesh.bOwnerNoSee), for the exit view's check (vehicle_view.lua checkEyes()). Never
  -- while the view module is at work, nor in a vehicle: the value is the game's own, not one after our switches.
  -- Depends on: vehicle_view.lua's view.busy(); env.infantry; TopPlayerController.IsThirdPerson.
+ -- A player hosting a listen server has no value here (a remote player controller only): only the camera distance
+ -- decides their exit. A read that never succeeds writes no line of its own; the exit line then ends on_foot=?.
  local foot,footAt
  local function footFlag(now)
   if footAt and now>=footAt and now<footAt+.5 then return end

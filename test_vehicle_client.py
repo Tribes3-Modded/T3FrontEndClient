@@ -425,8 +425,11 @@ modules.ground=function(ctx)
  local floor,remove,sweep=ground(ctx)
  local function probe(car,from,to)
   assert(car==visible[13].pawn)
-  local p=car:K2_GetActorLocation()
-  assert(from.X==p.X and from.Y==p.Y and from.Z==p.Z)
+  -- vehicle-camera-ta: the probe starts at the seat's pivot on the hull.
+  local p,pv=car:K2_GetActorLocation(),env.boomFor[visible[13].role].pivot
+  local w=math.rad(car:K2_GetActorRotation().Yaw)
+  p={X=p.X+pv.X*math.cos(w)-pv.Y*math.sin(w),Y=p.Y+pv.X*math.sin(w)+pv.Y*math.cos(w),Z=p.Z+pv.Z}
+  assert(math.abs(from.X-p.X)<1e-6 and math.abs(from.Y-p.Y)<1e-6 and math.abs(from.Z-p.Z)<1e-6)
   local x,y,z=to.X-from.X,to.Y-from.Y,to.Z-from.Z
   heading=math.deg(math.atan(y,x))
   lastHull=car
@@ -1757,7 +1760,7 @@ class VehicleClientTests(unittest.TestCase):
              local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
              local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
              local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
-             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch+14)
+             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch)
              for _,k in ipairs({'X','Y','Z'}) do
               assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
               assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
@@ -1862,16 +1865,19 @@ class VehicleClientTests(unittest.TestCase):
                 """)
 
     def test_camera_clears_walls_and_ceilings_and_returns_to_the_same_view(self):
-        for role, dist, height in (('grav_cycle', 590, 240), ('assault_tank', 1400, 620),
-                                   ('scout_flier', 1150, 345)):
+        for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
             for passenger in (True, False):
                 if passenger and role == 'scout_flier':
                     continue
                 with self.subTest(role=role, passenger=passenger):
                     run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
-                    run(f"rear,height={dist},{height};mount(13,'{role}',{str(passenger).lower()})")
+                    # vehicle-camera-ta: TA's arm and eye height, measured from the seat's pivot.
+                    run(f"local b=env.boomFor['{role}'];rear,height,pv=math.floor(-b.position.X*1e6+.5)/1e6,math.floor(b.position.Z*1e6+.5)/1e6,b.pivot;"
+                        f"mount(13,'{role}',{str(passenger).lower()})")
                     run("""
-                        local lens=camera.RootComponent
+                        local lens={loc=setmetatable({},{__index=function(_,k)
+                         local l=camera.RootComponent.loc;local v=l[k]-(pv[k] or 0)
+                         return math.floor(v*1e6+.5)/1e6 end})}
                         assert(lens.loc.X==-rear and lens.loc.Z==height)
                         local car=visible[13].pawn
                         -- Yaw 90 aims down world Y. View clearance uses the
@@ -1894,6 +1900,55 @@ class VehicleClientTests(unittest.TestCase):
                         service.stop();assert(camera.dead)
                     """)
 
+    # FIX(vehicle-camera-ta) T3FrontEndClient#873: TA's camera per seat, read from TribesGame.u: the pivot on the hull
+    # (ViewSocket plus CameraBaseOffset, TA units, hull frame), EyeHeight and CameraOffset; at 1.92 cm a unit.
+    TA_SEATS = {'grav_cycle': (-9.7601, .6235, 46.6719, 110, 250), 'scout_flier': (-155.6188, 0, 51.0463, 110, 300),
+                'assault_tank': (-148.6044, .6621, 170.4399, 110, 500)}
+
+    def seat_view(self, role, runtime=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_runtime.lua')
+        if runtime is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = runtime
+        try:
+            px, py, pz, eye, dist = self.TA_SEATS[role]
+            run = self.start(WEAPON_FIXTURE)
+            run(f"""
+                mount(13,'{role}',false)
+                local l,r=camera.RootComponent.loc,camera.RootComponent.rot
+                local want={{X=({px}-{dist})*1.92,Y={py}*1.92,Z=({pz}+{eye})*1.92}}
+                for _,k in ipairs({{'X','Y','Z'}}) do
+                 assert(math.abs(l[k]-want[k])<1e-6,'{role} '..k..' '..l[k]..' '..want[k])
+                end
+                assert(r.Pitch==0,'{role} tilted '..r.Pitch)
+                service.stop()
+            """)
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_runtime.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = saved
+
+    def test_guard_each_seats_view_starts_where_tas_camera_is(self):
+        """FIX(vehicle-camera-ta) T3FrontEndClient#873: a ride's camera starts at TA's place on the hull, level."""
+        for role in self.TA_SEATS:
+            with self.subTest(role=role):
+                self.seat_view(role)
+
+    def test_undo_proof_the_seat_view_guard_fails_without_its_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_runtime.lua').read_text('utf8')
+        undo = (
+            ('grav_cycle', "boom(-9.7601,.6235,46.6719,110,-250,false)", "boom(0,0,0,110,-250,false)"),
+            ('assault_tank', "boom(-148.6044,.6621,170.4399,110,-500,false)",
+             "boom(-148.6044,.6621,170.4399,110,-260,false)"),
+            ('scout_flier', "position={X=arm*unit,Y=0,Z=eye*unit},pitch=0}",
+             "position={X=arm*unit,Y=0,Z=eye*unit},pitch=-12}"),
+        )
+        for role, old, new in undo:
+            with self.subTest(undo=new):
+                self.assertEqual(source.count(old), 1, old)
+                with self.assertRaises(LuaError):
+                    self.seat_view(role, source.replace(old, new))
+
     def test_missing_camera_probe_and_reentrant_view_change_leave_controls_available(self):
         for fault in ('missing', 'reentrant'):
             with self.subTest(fault=fault):
@@ -1913,7 +1968,7 @@ class VehicleClientTests(unittest.TestCase):
                     else
                      assert(camera and not camera.dead and pc.target==camera)
                      fault=nil;tick()
-                     assert(camera.RootComponent.loc.X>=-400)
+                     assert(camera.RootComponent.loc.X-env.boomFor.scout_flier.pivot.X>=-400)
                     end
                     service.stop()
                 """)

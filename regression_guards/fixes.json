@@ -5358,6 +5358,28 @@
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
     },
     {
+      "id": "vehicle-camera-ta",
+      "summary": "Each seat's chase camera is TA's (UTVehicle.VehicleCalcCamera, TrVehicle.GetCameraFocus in TribesGame.u): it turns around a pivot fixed on the hull (the mesh's ViewSocket plus the seat's CameraBaseOffset), sits EyeHeight 110 up the view's up axis and CameraOffset back along the view (Grav Cycle 250, Shrike 300, Beowulf 500), and looks exactly the view's way. Without bRotateCameraUnderVehicle (Grav Cycle, Beowulf) looking up shortens the arm as TA does. Before, a camera of our own sat further back and higher, tilted down 12 to 16 degrees, so the screen's centre line ran through the hull and the hull hid what the driver aimed at. One table (vehicle_runtime.lua boomFor, boomArm) for the Starter's view and the host's aim.",
+      "issues": [
+        873
+      ],
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "TA-VEH 2026.12.21.001's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
+        "vehicle_view.lua's place(), look(), flight() and clearance() all measuring from boomFor's pivot and boomArm."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_each_seats_view_starts_where_tas_camera_is",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_seat_view_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#873): on a test server, the hull no longer hides the target, and shots still go to the crosshair."
+    },
+    {
       "id": "scout-flier-gun",
       "issues": [
         927

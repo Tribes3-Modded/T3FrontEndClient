@@ -98,12 +98,16 @@ return function(env)
  end
  -- FIX(vehicle-sight) T3BackEndServer#1205: where a seat's chase camera is and the way it looks, worked out the same
  -- on the host and in the Starter: the camera sits boomFor's place behind and above the hull, swung around it by the
- -- driver's look (yaw beside the hull, pitch up or down), and looks the look's way plus its own tilt. sight() returns
- -- the camera's place and a unit vector along the screen's centre, or nil for a seat whose gun doesn't aim that way.
+ -- driver's look (yaw beside the hull, pitch up or down) around the seat's pivot, and looks the look's way.
+ -- sight() returns the camera's place and a unit vector along the screen's centre, or nil for a seat whose gun doesn't
+ -- aim that way.
  -- A wall that pulls the Starter's camera in moves it toward the hull, not its direction: a few metres beside a point
  -- the gun's range away.
- -- Depends on: env.boomFor (vehicle_runtime.lua) and vehicle_view.lua's look() and place() using it this way; the
- -- camera attached to the hull's root.
+ -- Depends on: env.boomFor and env.boomArm (vehicle_runtime.lua) and vehicle_view.lua's look() and place() using them
+ -- this way; the camera attached to the hull's root.
+ -- FIX(vehicle-camera-ta) T3FrontEndClient#873: the camera is TA's: around the seat's pivot on the hull, the arm from
+ -- env.boomArm (eye height, distance, shorter looking up where TA shortens it), and no tilt.
+ -- Depends on: env.boomFor's pivot and env.boomArm (vehicle_runtime.lua).
  local function sighted(role,passenger)
   local profile=mounts[role]
   return not passenger and type(profile)=='table' and profile.sight==true
@@ -116,9 +120,9 @@ return function(env)
   if not point(pos) or not finite(pitch0) or not finite(angle.Yaw) or not finite(roll) then return end
   local q=shapes.rotator_quat({pitch0,angle.Yaw,roll})
   local p,l=math.rad(pitch),math.rad(look)
-  local x,z=boom.position.X,boom.position.Z
-  local bx,bz=x*math.cos(p)-z*math.sin(p),x*math.sin(p)+z*math.cos(p)
-  local eye=add(pos,shapes.rotate(q,{bx*math.cos(l),bx*math.sin(l),bz}),1)
+  local bx,bz=env.boomArm(boom,pitch)
+  local pv=boom.pivot or {X=0,Y=0,Z=0}
+  local eye=add(pos,shapes.rotate(q,{pv.X+bx*math.cos(l),pv.Y+bx*math.sin(l),pv.Z+bz}),1)
   local ahead=shapes.rotate(q,shapes.rotate(shapes.rotator_quat({boom.pitch+pitch,look,0}),{1,0,0}))
   if point(eye) then return eye,{X=ahead[1],Y=ahead[2],Z=ahead[3]} end
  end
