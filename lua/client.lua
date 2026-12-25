@@ -7945,6 +7945,39 @@ local function configure_shield_wall_preview()
  end)
  if not ok then report('SHIELD_WALL_PREVIEW_ERROR|'..tostring(why)) end
 end
+-- FIX(post-materials-stay-on) T3BackEndServer#1220 [MUST STAY ACTIVE]: fog and liquid screens stay on.
+-- r.PostProcessing.DisableMaterials is kept at 0. In each new world it is written as 0 through the console even when it
+-- is 0 already, so it holds console priority and lower-priority sources (ini, scalability) are refused from then on; it
+-- is read once a second on the client tick and any other value is set back to 0 and logged. A failed call is logged and
+-- tried again next second; it never stops the client script. The engine Fog show flag needs nothing here: our
+-- shipping build refuses it.
+-- Depends on: KismetSystemLibrary ExecuteConsoleCommand and GetConsoleVariableIntValue working in the shipping client
+-- (b570975 set and read back render settings the same way); client_tick running for players and spectators.
+local keep_post_materials=(function()
+    local NAME='r.PostProcessing.DisableMaterials'
+    local LIMIT=20 -- log lines per client run
+    local world,lines,failing=nil,0,false
+    local function note(text)
+        if lines<LIMIT then lines=lines+1;report(text) end
+    end
+    return function(sys,gs)
+        local ok,why=pcall(function()
+            local value=sys:GetConsoleVariableIntValue(NAME)
+            local current=gs:GetWorld()
+            local fresh=not same_object(current,world)
+            if fresh then world=current end
+            if value~=0 or fresh then
+                sys:ExecuteConsoleCommand(gs,NAME..' 0',nil)
+                local after=sys:GetConsoleVariableIntValue(NAME)
+                if value~=0 then note('POST_MATERIALS_RESET|was='..tostring(value)..'|now='..tostring(after))
+                else note('POST_MATERIALS_ON|now='..tostring(after)) end
+            end
+        end)
+        if ok then failing=false;return end
+        world=nil -- the next second writes again, as in a new world
+        if not failing then failing=true;note('POST_MATERIALS_ERROR|'..tostring(why):sub(1,200)) end
+    end
+end)()
 local configure_community_lighting=(function()
     -- Preserve the tuned properties when a newer cook supplies its own values.
     local profiles={
@@ -8823,6 +8856,7 @@ local function client_tick(sys)
         return
     end
     local gs=state();if not gs or gs:HasAuthority() then return suspend_match_services() end
+    keep_post_materials(sys,gs) -- fog and liquid screens stay on (#1220); first, for players and spectators
     configure_geometry(gs)
     configure_community_lighting(gs)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
