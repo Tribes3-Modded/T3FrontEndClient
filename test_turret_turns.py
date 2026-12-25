@@ -33,8 +33,10 @@ T2_TURRET = {
                 'mesh': PACK_ROOT + '/Turret/SK_T2_BaseTurret_AA', 'mesh_kind': 'skeletal',
                 'animation': {'sequences': [{'name': 'Fire1', 'asset': PACK_ROOT + '/Turret/A_AA_Fire1', 'length': 0.2},
                                             {'name': 'Fire2', 'asset': PACK_ROOT + '/Turret/A_AA_Fire2', 'length': 0.2}],
-                              'triggers': [{'event': 'fire', 'play': 'Fire2', 'order': 2, 'restart_after': 0.7},
-                                           {'event': 'fire', 'play': 'Fire1', 'order': 1, 'restart_after': 0.7}]}},
+                              'triggers': [{'event': 'fire', 'play': 'Fire2', 'order': 2,
+                                            'restart_after': {'seconds': 0.7, 'source': 'test'}},
+                                           {'event': 'fire', 'play': 'Fire1', 'order': 1,
+                                            'restart_after': {'seconds': 0.7, 'source': 'test'}}]}},
         },
     },
     'gameplay': {
@@ -87,11 +89,25 @@ class TurretTurnsReadTest(unittest.TestCase):
             entry['gameplay']['turns'][1].update(min=low, max=high)
             self.assertIsNone(self.turns(entry), (low, high))
 
-    def test_a_mix_of_ordered_and_plain_fire_rows_plays_nothing(self):
+    def test_an_order_gap_or_a_lone_ordered_row_plays_nothing(self):
+        for change in ({'order': 3}, {'order': 1}):
+            entry = copy.deepcopy(T2_TURRET)
+            entry['model']['parts']['barrel_aa']['animation']['triggers'][0].update(change)
+            self.assertNotIn('fire', self.turns(entry)['parts'][1], change)
+
+    def test_restart_after_only_on_ordered_rows_as_seconds_and_source(self):
         entry = copy.deepcopy(T2_TURRET)
-        del entry['model']['parts']['barrel_aa']['animation']['triggers'][0]['order']
-        aa = self.turns(entry)['parts'][1]
-        self.assertNotIn('fire', aa)
+        entry['model']['parts']['barrel_aa']['animation']['triggers'][0]['restart_after'] = 0.7
+        self.assertNotIn('fire', self.turns(entry)['parts'][1])
+        entry = copy.deepcopy(T2_TURRET)
+        entry['model']['parts']['barrel_plasma']['animation']['triggers'][0]['restart_after'] = {'seconds': 1}
+        self.assertNotIn('fire', self.turns(entry)['parts'][0])
+
+    def test_a_plain_row_beside_ordered_rows_leaves_the_ordered_turns(self):
+        entry = copy.deepcopy(T2_TURRET)
+        animation = entry['model']['parts']['barrel_aa']['animation']
+        animation['triggers'].append({'event': 'fire', 'play': 'Fire1'})
+        self.assertEqual([row['order'] for row in self.turns(entry)['parts'][1]['fire']], [1, 2])
 
     def test_a_part_speed_for_an_unknown_turn_drops_that_part(self):
         entry = copy.deepcopy(T2_TURRET)

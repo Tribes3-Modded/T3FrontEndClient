@@ -552,17 +552,23 @@ def _fire_rows(look, root):
                     return []
                 out['order'] = row['order']
             if 'restart_after' in row:
-                if not _number(row['restart_after'], 0, 60) or row['restart_after'] <= 0:
+                # {seconds, source}, only on an ordered row (T3BackEndServer#1188).
+                after = row['restart_after']
+                if ('order' not in out or not isinstance(after, dict) or not _number(after.get('seconds'), 0, 60)
+                        or after['seconds'] <= 0):
                     return []
-                out['restart_after'] = float(row['restart_after'])
+                out['restart_after'] = float(after['seconds'])
             rows.append(out)
     except (TypeError, KeyError, AttributeError):
         return []
-    ordered = [row for row in rows if 'order' in row]
-    if ordered and (len(ordered) != len(rows) or sorted(row['order'] for row in rows) != list(range(1, len(rows) + 1))):
-        return []  # Ordered rows take turns 1..n; a mix, a gap or a repeat plays nothing rather than both at once.
+    ordered = sorted((row for row in rows if 'order' in row), key=lambda row: row['order'])
     if ordered:
-        rows.sort(key=lambda row: row['order'])
+        # Ordered rows are numbered 1..n (n at least 2), each once, all with the same restart_after or none. Rows
+        # without an order still play on every shot; a part shows one clip at a time, so the ordered turn wins.
+        if ([row['order'] for row in ordered] != list(range(1, len(ordered) + 1)) or len(ordered) < 2
+                or len({row.get('restart_after') for row in ordered}) != 1):
+            return []
+        return ordered
     return rows[:MAX_FIRE_ROWS]
 
 
