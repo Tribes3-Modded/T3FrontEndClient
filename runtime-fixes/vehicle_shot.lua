@@ -1,112 +1,345 @@
--- Cosmetic host receipts. One pulse per accepted shot, across both crew
--- members. Only a local, nonreplicating pad owns the temporary components.
+-- Vehicle shots as the host announces them (T3VehicleShotV1), drawn from the gun as this player shows the vehicle.
+-- Cosmetic only: the host decides every shot, hit and damage. Only a local, nonreplicating pad owns the temporary
+-- lights.
+-- FIX(vehicle-shot-from-shown-gun) #674 (backend #926): every vehicle shot starts at the muzzle of the vehicle as this
+-- player sees it, at any speed and ping, and then eases onto the host's path, on it before the shot lands.
+--   Records: 'L|vehicle|shot|seat|barrel|start|velocity cm/s|life ms|age ms' as a shot leaves (life 0: an instant ray,
+--   its end in the next record); the eight-number end record 'vehicle|shot|start|end'; 'X|vehicle|shot' for a shot
+--   the host took out of the air for room. Records are matched by vehicle and shot, in any order; one already drawn
+--   is not drawn again. An end record without its launch (an older host) is drawn as an instant ray from the barrel
+--   nearest its start.
+--   The muzzle is the seat's barrel on the hull as shown (the mount data, as the aiming guide); the host's point now is
+--   its start plus its velocity for the shot's age and half the ping. The drawn shot starts exactly at the muzzle and
+--   the gap closes by a smoothstep over a time that grows with the gap, as projectile_launch_visual.lua's own shot does,
+--   and ends before the shot's end. The reach allowed is the record's own flight (speed x life), or the host's instant
+--   ray for an instant shot. A flying shot with no end record by its life ended in the open (the host sends none
+--   then): its light goes out there, and it is kept 2 s longer for a hit record that arrives late.
+--   Lights by event kind (muzzle, flight, impact); none names a vehicle.
+-- Depends on: the host's vehicle_weapon.lua sending these records (vehicle-shot-launch-record), with no end record for
+-- a shot that expires and at most 4 records per vehicle per host look; vehicle_client.lua
+-- passing a muzzle(row,seat,barrel) built on vehicle_mounts ray() and the aim records; view.replica() rows carrying
+-- role, team, pawn and hull.
 return function(env,view)
  local valid,world=env.valid,env.world
- local active,seen,owners={},{},{}
  local colors={{R=.12,G=.72,B=1,A=1},{R=1,G=.24,B=.05,A=1}}
- local last,frame,closed=0,0,false
+ -- Engine point lights, one look per event kind, until the pack names its own effects (Tribes3MapTool#453).
+ local LOOK={muzzle={intensity=580,radius=565,seconds=.06},
+             flight={intensity=425,floor=185,radius=565},
+             impact={intensity=580,radius=565,seconds=.1}}
+ -- The host's instant ray reaches 40000 cm (vehicle_weapon.lua fire()); a record starting more than 100 m from the
+ -- vehicle as shown is not drawn; at most LIGHTS lights and SHOTS shots at once (the oldest flight makes room);
+ -- a drawn shot is remembered KEEP seconds (the longest shot life the lobby allows is 60 s).
+ local REACH,NEAR,LIGHTS,SHOTS,KEEP=40002,10000,32,256,65
+ local lights,shots,done,owners={},{},{},{}
+ local shotCount,last,frame,purge,closed=0,0,0,0,false
  for _,row in ipairs(env.actors or {}) do
   if row.role=='vehicle_pad' and env.pads then owners[row.team]=env.pads[row.id] end
  end
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(o) return valid(o) and same(o:GetWorld(),world) end
  local function localOwner(o) return here(o) and o.bReplicates==false end
- local function stop(i)
-  local s=table.remove(active,i)
-  if not s then return end
+ local function add(a,b,k) k=k or 1;return {X=a.X+b.X*k,Y=a.Y+b.Y*k,Z=a.Z+b.Z*k} end
+ local function sub(a,b) return {X=a.X-b.X,Y=a.Y-b.Y,Z=a.Z-b.Z} end
+ local function len(a) return math.sqrt(a.X^2+a.Y^2+a.Z^2) end
+
+ -- Lights ----------------------------------------------------------------------------------------------------------
+ local function release(entry)
+  if not entry then return end
+  for i=#lights,1,-1 do if lights[i]==entry then table.remove(lights,i) end end
   pcall(function()
-   if here(s.trail) then s.trail:Deactivate() end
-  end)
-  pcall(function()
-   local l=s.light
-   if valid(l) and localOwner(s.owner) and same(l:GetOwner(),s.owner) then
+   local l=entry.light
+   if valid(l) and localOwner(entry.owner) and same(l:GetOwner(),entry.owner) then
     l:SetIntensity(0)
-    l:K2_DestroyComponent(s.owner)
+    l:K2_DestroyComponent(entry.owner)
    end
   end)
  end
- local function clear()
-  for i=#active,1,-1 do stop(i) end
-  frame,seen=0,{}
+ local function alive(entry)
+  return entry and localOwner(entry.owner) and here(entry.light) and same(entry.light:GetOwner(),entry.owner)
  end
- local function parse(text)
-  if type(text)~='string' or #text>88 then return end
-  local v={}
-  for part in text:gmatch('[^|]+') do
-   local n=tonumber(part)
-   if #v>=8 or not n or math.type(n)~='integer' or part~=tostring(n) then return end
-   if #v>=2 and math.abs(n)>2000000 then return end
-   v[#v+1]=n
+ local function oldestFlight()
+  for _,entry in ipairs(lights) do if entry.kind=='flight' then return entry end end
+  return lights[1]
+ end
+ local function lamp(kind,team,p,now)
+  local owner=owners[team]
+  if not localOwner(owner) then return end
+  if #lights>=LIGHTS then
+   local old=oldestFlight()
+   if old and old.shot then old.shot.glow=nil end
+   release(old)
   end
-  if #v~=8 or table.concat(v,'|')~=text or v[1]<1 or v[1]>99999999
-      or v[2]<1 or v[2]>99999999 then return end
-  return v
+  local cls=StaticFindObject('/Script/Engine.PointLightComponent')
+  if not valid(cls) or cls:GetFullName()~='Class /Script/Engine.PointLightComponent' then return end
+  local tr={Translation=p,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}}
+  local l=owner:AddComponentByClass(cls,true,tr,false)
+  if not valid(l) or not same(l:GetOwner(),owner) then return end
+  local look=LOOK[kind]
+  l:SetMobility(2)
+  l:SetCastShadows(false)
+  l:SetAttenuationRadius(look.radius)
+  l:SetLightColor(colors[team],false)
+  l:K2_SetWorldLocation(p,false,{},true)
+  l:SetIntensity(look.intensity)
+  local entry={kind=kind,light=l,owner=owner,start=now,at=p}
+  lights[#lights+1]=entry
+  return entry
  end
- -- Optional retail third-person trail. Never change the held weapon, or
- -- stream assets in a gameplay callback. Pooling is off, auto-destroy on.
+ -- Optional retail third-person trail, only when already resident. Never change the held weapon, or stream assets
+ -- in a gameplay callback. Pooling is off, auto-destroy on.
  local trailPath='/Game/VFX/Weapons/BoltLauncher/Heavy/Projectile/NS_BoltLauncher_Heavy_Projectile_3P.NS_BoltLauncher_Heavy_Projectile_3P'
- local function trail(p,x,y,z)
+ local function trail(p,d)
   local asset=StaticFindObject(trailPath)
   if not valid(asset) or asset:GetFullName()~='NiagaraSystem '..trailPath then return end
   local lib=StaticFindObject('/Script/Niagara.Default__NiagaraFunctionLibrary')
   if not valid(lib) then return end
-  local rotation={Pitch=math.deg(math.atan(z,math.sqrt(x*x+y*y))),Yaw=math.deg(math.atan(y,x)),Roll=0}
+  local rotation={Pitch=math.deg(math.atan(d.Z,math.sqrt(d.X*d.X+d.Y*d.Y))),Yaw=math.deg(math.atan(d.Y,d.X)),Roll=0}
   local c=lib:SpawnSystemAtLocation(world,asset,p,rotation,{X=1,Y=1,Z=1},true,true,0,true)
   if here(c) then return c end
  end
- local function shot(text,now,sound)
-  if closed or now<last or #active>=20 then return end
-  local v=parse(text)
-  if not v or v[2]<=(seen[v[1]] or 0) then return end
-  local row=view.replica(v[1])
-  if not row or row.id~=v[1] or not here(row.pawn) or not colors[row.team] then return end
+ local function stopTrail(shot)
+  local c=shot.trail
+  shot.trail=nil
+  pcall(function() if here(c) then c:Deactivate() end end)
+ end
+
+ -- Shots -----------------------------------------------------------------------------------------------------------
+ local function forget(shot)
+  if shots[shot.key]~=shot then return end
+  shots[shot.key]=nil
+  shotCount=shotCount-1
+  done[shot.key]=shot.t0+KEEP
+  release(shot.glow);shot.glow=nil
+  stopTrail(shot)
+ end
+ local function clear()
+  for _,shot in pairs(shots) do stopTrail(shot) end
+  for i=#lights,1,-1 do release(lights[i]) end
+  lights,shots,done,shotCount,frame,purge={},{},{},0,0,0
+ end
+ local function integers(text,first,count)
+  local v,i={},0
+  for part in text:gmatch('[^|]+') do
+   i=i+1
+   if i>=first then
+    local n=tonumber(part)
+    if #v>=count or not n or math.type(n)~='integer' or part~=tostring(n) then return end
+    v[#v+1]=n
+   end
+  end
+  if #v==count then return v end
+ end
+ local function ids(v) return v[1]>=1 and v[1]<=99999999 and v[2]>=1 and v[2]<=99999999 end
+ local function point(v,i) return math.abs(v[i])<=2000000 and math.abs(v[i+1])<=2000000 and math.abs(v[i+2])<=2000000 end
+ local function parse(text)
+  if type(text)~='string' or #text>88 then return end
+  local kind=text:sub(1,2)
+  if kind=='L|' then
+   local v=integers(text,2,12)
+   if not v or 'L|'..table.concat(v,'|')~=text or not ids(v) or (v[3]~=0 and v[3]~=1) or v[4]<1 or v[4]>8
+      or not point(v,5) or math.abs(v[8])>999999 or math.abs(v[9])>999999 or math.abs(v[10])>999999
+      or v[11]<0 or v[11]>60000 or v[12]<0 or v[12]>10000 then return end
+   return 'launch',v
+  elseif kind=='X|' then
+   local v=integers(text,2,2)
+   if v and 'X|'..table.concat(v,'|')==text and ids(v) then return 'out',v end
+   return
+  end
+  local v=integers(text,1,8)
+  if v and table.concat(v,'|')==text and ids(v) and point(v,3) and point(v,6) then return 'end',v end
+ end
+ local function oneWay()
+  local ok,s=pcall(function()
+   local value=env.pc.PlayerState.CompressedPing
+   assert(type(value)=='number' and value>=0)
+   return value*4/1000
+  end)
+  return (ok and math.min(s,2) or .1)/2
+ end
+ -- The host's point of a flying shot at time t, never past its life.
+ local function path(shot,t)
+  if shot.life<=0 then return shot.s end
+  return add(shot.s,shot.v,math.min(shot.life,shot.a0+math.max(0,t-shot.t0)))
+ end
+ local function drawn(shot,t)
+  if shot.ray then
+   local u=math.min(1,math.max(0,t-shot.t0)/shot.flight)
+   return add(shot.from,sub(shot.e,shot.from),u)
+  end
+  local dt=t-shot.t0
+  local w=0
+  if dt<shot.T then local x=math.max(0,dt)/shot.T;w=1-x*x*(3-2*x) end
+  return add(path(shot,t),shot.gap,w)
+ end
+ local function muzzleOf(shot)
+  if not shot.muzzle then return end
+  local ok,m=pcall(shot.muzzle,shot.row,shot.seat,shot.barrel)
+  if ok and type(m)=='table' and type(m.X)=='number' then return m end
+ end
+ local function admit(key,now)
+  if shots[key] or (done[key] and done[key]>now) then return false end
+  if shotCount>=SHOTS then
+   local oldest
+   for _,s in pairs(shots) do if not oldest or s.t0<oldest.t0 then oldest=s end end
+   forget(oldest)
+  end
+  return true
+ end
+ local function begin(shot,now,sound)
+  shots[shot.key]=shot
+  shotCount=shotCount+1
+  shot.flash=lamp('muzzle',shot.team,shot.from,now)
+  if shot.flash then shot.flash.shot=shot end
+  sound('shot',shot.row,shot.from,shot.seat)
+ end
+ -- The flight light, and the resident trail, from the muzzle along the drawn path.
+ local function fly(shot,now,direction)
+  shot.glow=lamp('flight',shot.team,shot.from,now)
+  if shot.glow then
+   shot.glow.shot=shot
+   local ok,component=pcall(trail,shot.from,direction)
+   if ok then shot.trail=component end
+  end
+ end
+ local function impact(shot,now)
+  local entry=lamp('impact',shot.team,shot.e,now)
+  if entry then entry.until_=now+LOOK.impact.seconds end
+ end
+ local function vehicleRow(id,start)
+  local row=view.replica(id)
+  if not row or row.id~=id or not here(row.pawn) or not colors[row.team] then return end
   local origin=row.pawn:K2_GetActorLocation()
-  local p={X=v[3],Y=v[4],Z=v[5]}
-  local dx,dy,dz=v[6]-p.X,v[7]-p.Y,v[8]-p.Z
-  local distance=math.sqrt(dx^2+dy^2+dz^2)
-  -- Allow up to one second of replication drift, never a remote effect
-  -- arbitrarily detached from a vehicle. Endpoints are integer centimetres.
-  if distance>40002 or (origin.X-p.X)^2+(origin.Y-p.Y)^2+(origin.Z-p.Z)^2>10000^2 then return end
-  seen[row.id]=v[2]
-  sound('shot',row,p)
-  local owner=owners[row.team]
-  if not localOwner(owner) then return v end
-  local cls=StaticFindObject('/Script/Engine.PointLightComponent')
-  if not valid(cls) or cls:GetFullName()~='Class /Script/Engine.PointLightComponent' then return v end
-  local tr={Translation=p,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}}
-  local lamp=owner:AddComponentByClass(cls,true,tr,false)
-  if not valid(lamp) or not same(lamp:GetOwner(),owner) then return v end
-  local t={owner=owner,light=lamp,start=now,p=p,x=dx,y=dy,z=dz,
-           flight=math.max(.09,math.min(.32,distance/80000)),hit=distance<39998}
-  active[#active+1]=t
-  lamp:SetMobility(2)
-  lamp:SetCastShadows(false)
-  lamp:SetAttenuationRadius(565)
-  lamp:SetLightColor(colors[row.team],false)
-  lamp:K2_SetWorldLocation(p,false,{},true)
-  lamp:SetIntensity(425)
-  local ok,component=pcall(trail,p,dx,dy,dz)
-  if ok then t.trail=component end
+  if (origin.X-start.X)^2+(origin.Y-start.Y)^2+(origin.Z-start.Z)^2>NEAR^2 then return end
+  return row
+ end
+ local function launch(v,now,sound,muzzle)
+  local key=v[1]..'|'..v[2]
+  local s={X=v[5],Y=v[6],Z=v[7]}
+  local row=vehicleRow(v[1],s)
+  if not row or not admit(key,now) then return end
+  local shot={key=key,id=v[1],n=v[2],row=row,team=row.team,seat=v[3],barrel=v[4],s=s,
+              v={X=v[8],Y=v[9],Z=v[10]},life=v[11]/1000,a0=v[12]/1000+oneWay(),t0=now,muzzle=muzzle}
+  shot.from=muzzleOf(shot) or s
+  if shot.life>0 then
+   local speed=len(shot.v)
+   shot.reach=speed*shot.life+3
+   shot.gap=sub(shot.from,path(shot,now))
+   -- As the shooter's own shot in projectile_launch_visual.lua: longer for a larger gap, done before the shot ends.
+   shot.T=math.max(.05,math.min(.12+len(shot.gap)/4000,.8*(shot.life-shot.a0)))
+   begin(shot,now,sound)
+   fly(shot,now,speed>0 and shot.v or {X=1,Y=0,Z=0})
+  else
+   shot.reach=REACH
+   begin(shot,now,sound)
+  end
+  return {v[1],v[2]}
+ end
+ -- The shot's end: an instant ray flies now; a flying shot lands where the host ended it.
+ local function ending(shot,e,now)
+  shot.e=e
+  if shot.ended then return end
+  shot.ended=true
+  if len(sub(e,shot.s))>shot.reach then forget(shot);return end
+  if shot.life<=0 then
+   shot.ray=true
+   local d=sub(e,shot.from)
+   local distance=len(d)
+   shot.flight=math.max(.09,math.min(.32,distance/80000))
+   shot.hit=len(sub(e,shot.s))<REACH-4
+   shot.t0=now
+   fly(shot,now,distance>0 and d or {X=1,Y=0,Z=0})
+   shot.land=now+shot.flight
+   return
+  end
+  -- Ended in the open at its life: no impact. Taken out for room: none either.
+  local expired=len(sub(e,add(shot.s,shot.v,shot.life)))<=2+shot.life
+  shot.hit=not expired and not shot.out
+  local speed=len(shot.v)
+  local k=speed>0 and len(sub(e,shot.s))/speed or 0
+  local left=k-shot.a0
+  shot.T=math.min(shot.T,math.max(.05,.8*left))
+  shot.land=shot.t0+math.max(left,shot.T)
+ end
+ local function shot(text,now,sound,muzzle)
+  if closed or now<last then return end
+  local kind,v=parse(text)
+  if kind=='launch' then return launch(v,now,sound,muzzle) end
+  if not kind then return end
+  local key=v[1]..'|'..v[2]
+  local s=shots[key]
+  if kind=='out' then
+   if s then s.out=true end
+   return
+  end
+  local e={X=v[6],Y=v[7],Z=v[8]}
+  if s then ending(s,e,now);return end
+  -- No launch record (an older host): an instant ray from the barrel nearest its start.
+  local start={X=v[3],Y=v[4],Z=v[5]}
+  if len(sub(e,start))>REACH then return end
+  local row=vehicleRow(v[1],start)
+  if not row or not admit(key,now) then return end
+  local one={key=key,id=v[1],n=v[2],row=row,team=row.team,s=start,v={X=0,Y=0,Z=0},life=0,a0=0,t0=now,
+             muzzle=muzzle,reach=REACH}
+  local best
+  for seat=0,1 do
+   for barrel=1,2 do
+    one.seat,one.barrel=seat,barrel
+    local m=muzzleOf(one)
+    if m and (not best or len(sub(m,start))<len(sub(best.at,start))) then best={at=m,seat=seat,barrel=barrel} end
+   end
+  end
+  one.seat,one.barrel=best and best.seat or nil,best and best.barrel or nil
+  one.from=best and best.at or start
+  begin(one,now,sound)
+  ending(one,e,now)
   return v
  end
  local function tick(now)
   if closed then return end
   if now<last then clear() end
   last=now
-  if #active==0 or now<frame then return end
+  if now>=purge then
+   purge=now+1
+   for key,untilTime in pairs(done) do if untilTime<=now then done[key]=nil end end
+  end
+  if now<frame then return end
   frame=now+1/60
-  for i=#active,1,-1 do
-   local t=active[i]
-   local age,l=now-t.start,t.light
-   local impact=age-t.flight
-   if age<0 or impact>=(t.hit and .1 or 0) or not localOwner(t.owner)
-       or not here(l) or not same(l:GetOwner(),t.owner) then stop(i)
-   else
-    local u=math.min(1,age/t.flight)
-    local at={X=t.p.X+t.x*u,Y=t.p.Y+t.y*u,Z=t.p.Z+t.z*u}
-    l:K2_SetWorldLocation(at,false,{},true)
-    if here(t.trail) then t.trail:K2_SetWorldLocation(at,false,{},true) end
-    l:SetIntensity(impact>=0 and 580*(1-impact/.1) or 185+240*(1-u)^4)
+  for _,s in pairs(shots) do
+   if s.land and now>=s.land then
+    if s.hit then impact(s,now) end
+    forget(s)
+   elseif not s.ended and s.life>0 and now-s.t0>s.life-s.a0+2 then
+    forget(s)
+   elseif not s.ended and s.life>0 and now-s.t0>=s.life-s.a0 then
+    -- vehicle-shot-from-shown-gun: the host sends no end record for a shot that ends in the open at its life, so
+    -- the light goes out there; the shot is kept a little longer for a hit record that arrives late.
+    if s.glow then release(s.glow);s.glow=nil end
+    stopTrail(s)
+   elseif s.glow then
+    if not alive(s.glow) then release(s.glow);s.glow=nil
+    else
+     local at=drawn(s,now)
+     local u=s.ray and math.min(1,(now-s.t0)/s.flight) or math.min(1,(now-s.t0)/math.max(s.T,.09))
+     s.glow.light:K2_SetWorldLocation(at,false,{},true)
+     s.glow.light:SetIntensity(LOOK.flight.floor+(LOOK.flight.intensity-LOOK.flight.floor)*(1-u)^4)
+     if here(s.trail) then s.trail:K2_SetWorldLocation(at,false,{},true) end
+    end
+   end
+  end
+  for i=#lights,1,-1 do
+   local entry=lights[i]
+   local look=LOOK[entry.kind]
+   local age=now-entry.start
+   if not alive(entry) or age<0 or (look.seconds and age>=look.seconds) then
+    if entry.shot and entry.shot.glow==entry then entry.shot.glow=nil end
+    release(entry)
+   elseif entry.kind=='muzzle' then
+    -- The flash stays on the gun as the vehicle moves.
+    local at=entry.shot and muzzleOf(entry.shot)
+    if at then entry.light:K2_SetWorldLocation(at,false,{},true) end
+    entry.light:SetIntensity(look.intensity*(1-age/look.seconds))
+   elseif entry.kind=='impact' then
+    entry.light:SetIntensity(look.intensity*(1-age/look.seconds))
    end
   end
  end
