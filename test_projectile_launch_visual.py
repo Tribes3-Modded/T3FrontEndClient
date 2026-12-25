@@ -1,0 +1,496 @@
+"""Fixtures for the shot launch visual (Tribes3-Modded/T3BackEndServer#740, #1174)."""
+from pathlib import Path
+import re
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+ROOT = Path(__file__).resolve().parent
+LIMITS = {}
+MODULE = ROOT / 'runtime-fixes/projectile_launch_visual.lua'
+CLIENT = ROOT / 'lua/client.lua'
+
+# A small world: one shooter, shots, a projectile root that flies its real path,
+# a non-colliding mesh and a trail below the root, and a colliding root sphere.
+FIXTURE = r"""
+local factory = ...
+local function object(t) t=t or {}; t.GetAddress=function(self) return self end; return t end
+local function add(a,b,k) k=k or 1; return {X=a.X+b.X*k,Y=a.Y+b.Y*k,Z=a.Z+b.Z*k} end
+local function sub(a,b) return {X=a.X-b.X,Y=a.Y-b.Y,Z=a.Z-b.Z} end
+local function len(a) return math.sqrt(a.X*a.X+a.Y*a.Y+a.Z*a.Z) end
+local classes = {}
+local function class(name) classes[name]=classes[name] or object({name=name}); return classes[name] end
+local time, queued, reports = 0, nil, {}
+function FName(name) return 'FName:'..name end
+function ExecuteInGameThreadAfterFrames(n, fn) assert(n==1 and not queued, 'one pump per frame'); queued=fn end
+function StaticFindObject(path)
+  if path:find('GameplayStatics') then return object({GetTimeSeconds=function() return time end}) end
+  if path:find('KismetSystemLibrary') then return SYS end
+  return class(path)
+end
+local S = {}
+function S.new(opts)
+  local world = object()
+  local env = {world=world, valid=function(o) return o~=nil and not o.dead end, scope=function() end,
+    signature=function() end, report=function(line) reports[#reports+1]=line end}
+  local pawn = object({world=world, loc=opts.shooter, vel=opts.shooterVel, aim=opts.aimRot})
+  pawn.GetWorld=function(self) return self.world end
+  pawn.IsA=function(_,c) return c==class('/Script/Engine.Character') end
+  pawn.K2_GetActorLocation=function(self) return self.loc end
+  pawn.GetVelocity=function(self) return self.vel end
+  pawn.GetPawnViewLocation=function(self) return add(self.loc,{X=0,Y=0,Z=60}) end
+  pawn.GetBaseAimRotation=function(self) return self.aim end
+  if opts.muzzle then
+    -- The third-person gun: its muzzle socket follows the shooter as shown here.
+    local gun = object({owner=opts.gunOwner and object() or pawn})
+    gun.GetOwner=function(self) return self.owner end
+    gun.DoesSocketExist=function(_,name) return name==FName('MuzzleSocket') and not opts.noSocket end
+    gun.GetSocketLocation=function(_,name)
+      assert(name==FName('MuzzleSocket'))
+      if opts.unposed then return {X=-90000,Y=0,Z=0} end -- a mesh never posed: the world origin
+      return add(pawn.loc, opts.muzzle)
+    end
+    pawn.GetGunMesh3P=function() return gun end
+  end
+  local pc = object({PlayerState={CompressedPing=math.floor(opts.ping*1000/4)}})
+  pc.GetControlRotation=function() return opts.aimRot end
+  if opts.own then pc.Pawn=pawn else pc.Pawn=object() end
+  env.controller=function() return pc end
+  local service = factory(env)
+  return {env=env, world=world, pawn=pawn, pc=pc, service=service}
+end
+-- Spawn a shot whose root starts at `start` and flies `velocity` (cm/s) under `gravity`.
+function S.shot(s, start, velocity, opts)
+  opts = opts or {}
+  local p = object({world=s.world, Instigator=s.pawn, bHidden=opts.hidden or false,
+    ProjectileMovement={InitialSpeed=opts.launch}, start=start, v=velocity, t0=time, writes=0})
+  local root = object({owner=p, collision=1, loc=start, writes=0})
+  p.RootComponent = root
+  local function component(collision, parent)
+    local c = object({owner=p, parent=parent or root, collision=collision,
+      RelativeLocation={X=0,Y=0,Z=0}, writes=0})
+    c.GetOwner=function(self) return self.owner end
+    c.GetAttachParent=function(self) return self.parent end
+    c.GetCollisionEnabled=function(self) return self.collision end
+    c.K2_GetComponentLocation=function(self) return add(self.parent.K2_GetComponentLocation(self.parent), self.RelativeLocation) end
+    c.K2_SetRelativeLocation=function(self,v,sweep,hit,teleport) assert(not sweep and teleport); self.writes=self.writes+1; self.RelativeLocation={X=v.X,Y=v.Y,Z=v.Z} end
+    c.K2_SetWorldLocation=function(self,v,sweep,hit,teleport) assert(not sweep and teleport); self.writes=self.writes+1; self.RelativeLocation=sub(v,self.parent.K2_GetComponentLocation(self.parent)) end
+    return c
+  end
+  root.GetOwner=function(self) return self.owner end
+  root.GetAttachParent=function() return nil end
+  root.GetCollisionEnabled=function(self) return self.collision end
+  root.K2_GetComponentLocation=function(self) return self.loc end
+  root.K2_SetRelativeLocation=function() error('root moved') end
+  root.K2_SetWorldLocation=function() error('root moved') end
+  p.mesh = component(0)
+  p.trail = component(0)       -- attached once the game creates it (the next frame)
+  p.sphere = component(1)      -- a colliding part is never moved
+  p.deep = component(0, p.mesh) -- below the mesh: moves with it, never on its own
+  p.list = {root, p.mesh, p.sphere, p.deep}
+  p.GetWorld=function(self) return self.world end
+  p.IsA=function(_,c) return c==class('/Script/Valhalla.ValProjectile') end
+  p.HasAuthority=function() return opts.authority end
+  p.GetVelocity=function(self) return self.v end
+  p.GetClass=function() return object({GetFullName=function() return 'BlueprintGeneratedClass /Game/X.BP_Projectile_Test_C' end}) end
+  p.lookups=0
+  p.K2_GetComponentsByClass=function(self,c) assert(c==class('/Script/Engine.PrimitiveComponent')); self.lookups=self.lookups+1; return self.list end
+  p.K2_SetActorLocation=function() error('actor moved') end
+  s.service.begin_play({get=function() return p end})
+  return p
+end
+function S.frame(s, p, dt, gravity)
+  time = time + dt
+  local t = time - p.t0
+  p.real = add(add(p.start, p.v, t), {X=0,Y=0,Z=-(gravity or 0)*t*t/2})
+  p.RootComponent.loc = p.real
+  s.pawn.loc = add(s.pawn.loc, s.pawn.vel, dt)
+  if not p.trailAdded then p.trailAdded=true; p.list[#p.list+1]=p.trail end
+  local fn = queued; queued = nil
+  if fn then fn() end
+end
+function S.visual(p) return p.mesh:K2_GetComponentLocation() end
+function S.trail(p) return p.trail:K2_GetComponentLocation() end
+function S.time() return time end
+function S.reports() return reports end
+function S.pending() return queued ~= nil end
+S.add, S.sub, S.len = add, sub, len
+return S
+"""
+
+DIRECTIONS = {
+    'forward': (1, 0, 0), 'left': (0, 1, 0), 'right': (0, -1, 0),
+    'back': (-1, 0, 0), 'up': (0, 0, 1), 'down': (0, 0, -1),
+}
+SPEEDS = (0, 1500, 3000, 5000)       # cm/s: 0, 15, 30 and 50 m/s
+PINGS = (0.05, 0.14, 0.30)           # seconds
+LAUNCH = 13500                       # Light Spinfusor launch speed (Dec 15 measurement)
+OTHER_GAP, OTHER_BLEND = 800, 0.25  # other players' shots: native over 8 m, on the real path by 0.25 s
+MUZZLE = (40, -25, 45)               # a third-person muzzle ahead, right of and below the eye (60 cm up)
+
+
+def lua_world(module_text=None):
+    lua = LuaRuntime()
+    sys_table = lua.execute('return {}')
+    lua.globals().SYS = sys_table
+    factory = lua.execute(module_text if module_text is not None else MODULE.read_text(encoding='utf-8'))
+    return lua, lua.execute(FIXTURE, factory)
+
+
+def vec(lua, x, y, z):
+    return lua.table_from({'X': x, 'Y': y, 'Z': z})
+
+
+def norm(v):
+    return (v['X'] ** 2 + v['Y'] ** 2 + v['Z'] ** 2) ** 0.5
+
+
+def run_shot(module_text=None, *, own, direction, speed, ping, forward_pct=1.0, lateral_pct=0.0,
+             wall=None, dt=1 / 60, frames=40, teleport_at=None, gravity=0, muzzle=None, gun=None):
+    """Fire straight ahead (+X) while the shooter moves along `direction`.
+
+    Returns per-frame samples: time since the shot, the visual and trail positions,
+    the real root, and where a gun that kept up with the shooter would have put it.
+    """
+    lua, S = lua_world(module_text)
+    d = DIRECTIONS[direction]
+    vs = [c * speed for c in d]
+    along = vs[0]
+    inherited = [forward_pct * max(along, 0), lateral_pct * vs[1], lateral_pct * vs[2]]
+    v = [LAUNCH + inherited[0], inherited[1], inherited[2]]
+    shooter = vec(lua, 0, 0, 0)
+    sys = lua.globals().SYS
+    traces = []
+
+    def trace(_self, ctx, start, end, types, complex_, ignore, draw, hit, ignore_self, a, b, t):
+        traces.append(1)
+        if wall is None:
+            return False
+        sx, ex = start['X'], end['X']
+        if ex <= wall or sx >= wall:
+            return False
+        hit['Time'] = (wall - sx) / (ex - sx)
+        return True
+    sys.LineTraceSingleForObjects = trace
+    options = {'own': own, 'shooter': shooter, 'shooterVel': vec(lua, *vs),
+               'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': ping}
+    if muzzle is not None:
+        options['muzzle'] = vec(lua, *muzzle)
+        options.update(gun or {})
+    s = S.new(lua.table_from(options))
+    if own:
+        start = vec(lua, 0, 0, 60)  # the predicted shot starts at our own camera
+    else:
+        # The server's shot is ahead along its path (one 30 Hz server tick) and the
+        # shooter we see trails the server's copy by about the one-way delay.
+        lag = ping / 2
+        start = vec(lua, v[0] / 30 + vs[0] * lag, v[1] / 30 + vs[1] * lag, 60 + v[2] / 30 + vs[2] * lag)
+    p = S.shot(s, start, vec(lua, *v), lua.table_from({'authority': own, 'launch': LAUNCH}))
+    eye0 = (0, 0, 60) if muzzle is None or own or gun else muzzle
+    samples = []
+    first = S.visual(p)
+    samples.append({'t': 0.0, 'visual': dict(first), 'real': dict(start), 'gun': eye0, 'trail': None,
+                    'root_writes': 0})
+    for i in range(frames):
+        if teleport_at is not None and i == teleport_at:
+            s.pawn.loc = vec(lua, 50000, 0, 0)
+        S.frame(s, p, dt, gravity)
+        t = (i + 1) * dt
+        pl = s.pawn.loc
+        # A gun that kept up: the shooter's eye at fire time plus launch along the aim, plus
+        # the shooter's whole motion since then.
+        gun = (eye0[0] + LAUNCH * t + pl['X'], eye0[1] + pl['Y'], eye0[2] + pl['Z'])
+        samples.append({'t': t, 'visual': dict(S.visual(p)), 'real': dict(p.real), 'gun': gun,
+                        'trail': dict(S.trail(p)), 'mesh_rel': dict(p.mesh.RelativeLocation),
+                        'trail_rel': dict(p.trail.RelativeLocation), 'sphere_writes': p.sphere.writes,
+                        'deep_writes': p.deep.writes})
+    run_shot.last = p
+    return samples, list(S.reports().values()), traces
+
+
+def dist(a, b):
+    if isinstance(a, dict):
+        a = (a['X'], a['Y'], a['Z'])
+    if isinstance(b, dict):
+        b = (b['X'], b['Y'], b['Z'])
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+class ProjectileLaunchVisualTests(unittest.TestCase):
+    def test_client_embeds_the_module_and_installs_it_once_per_world(self):
+        module = MODULE.read_text(encoding='utf-8')
+        client = CLIENT.read_text(encoding='utf-8')
+        self.assertIn('local projectileLaunchVisualFactory=(function()\n' + module + 'end)()\n', client)
+        self.assertNotIn('\r', module)
+        start = client.index('local projectileLaunchService,projectileLaunchWorld')
+        installer = client[start:client.index('\nend\n', start) + len('\nend\n')]
+        self.assertIn('    ensure_projectile_launch_visual(gs,pc)\n', client)
+        lua = LuaRuntime()
+        lua.compile(re.sub(r'@@[A-Z0-9_]+@@', '"fixture"', client))
+        lua.execute("""
+            local installer = ...
+            local hooks, made, retired = 0, 0, 0
+            function RegisterBeginPlayPostHook(fn) hooks = hooks + 1; HOOK = fn end
+            local function valid(o) return o ~= nil end
+            local function noop() end
+            local signature, scope, report = noop, noop, function(l) assert(not l:find('UNAVAILABLE'), l) end
+            local seen = {}
+            local projectileLaunchVisualFactory = function(env)
+                made = made + 1
+                return {begin_play = function(ctx) seen[#seen+1] = {made, env.controller()} end,
+                        retire = function() retired = retired + 1; return true end}
+            end
+            local ensure = load(installer .. ' return ensure_projectile_launch_visual', 'installer', 't',
+                setmetatable({valid=valid, signature=signature, scope=scope, report=report,
+                    projectileLaunchVisualFactory=projectileLaunchVisualFactory,
+                    RegisterBeginPlayPostHook=RegisterBeginPlayPostHook, tostring=tostring, pcall=pcall},
+                    {__index=_G}))()
+            local function world() return {GetAddress=function(self) return self end} end
+            local w1, w2 = world(), world()
+            local gs = {GetWorld=function() return CURRENT end}
+            CURRENT = w1
+            ensure(gs, 'pc1'); ensure(gs, 'pc1'); ensure(gs, 'pc2')
+            HOOK({})
+            assert(made == 1 and hooks == 1 and seen[1][2] == 'pc2')
+            CURRENT = w2
+            ensure(gs, 'pc3')
+            HOOK({})
+            assert(made == 2 and retired == 1 and hooks == 1, 'one hook, one service per world')
+            assert(seen[2][1] == 2 and seen[2][2] == 'pc3')
+        """, installer)
+
+    def test_own_shot_leaves_the_gun_in_every_direction_speed_and_ping(self):
+        for direction in DIRECTIONS:
+            for speed in SPEEDS:
+                for ping in PINGS:
+                    with self.subTest(direction=direction, speed=speed, ping=ping):
+                        samples, _, _ = run_shot(own=True, direction=direction, speed=speed, ping=ping)
+                        self.check_launch(samples, speed, own=True)
+
+    def test_other_players_shot_leaves_the_shooter_they_see(self):
+        for direction in DIRECTIONS:
+            for speed in SPEEDS:
+                for ping in PINGS:
+                    with self.subTest(direction=direction, speed=speed, ping=ping):
+                        samples, reports, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping)
+                        self.check_other(samples, reports, speed)
+
+    def check_other(self, samples, reports, speed):
+        """Another player's shot: blended within the limits, or left native. True when blended."""
+        gap0 = dist(samples[0]['gun'], samples[0]['real'])
+        if gap0 > OTHER_GAP:
+            for row in samples:
+                self.assertLess(dist(row['visual'], row['real']), 0.01, 'a shot over the limit must stay native')
+            self.assertTrue(any('SKIPPED|reason=gap_over_limit' in line for line in reports))
+            return False
+        # The first frame shows the shot at the shooter as seen here.
+        self.assertLess(dist(samples[0]['visual'], samples[0]['gun']), 1.0)
+        self.check_launch(samples, speed, own=False, gap0=gap0)
+        for row in samples:
+            if row['t'] >= OTHER_BLEND - 1e-9:
+                self.assertLess(dist(row['visual'], row['real']), 0.01, 'on the real path by 0.25 s')
+        blend = [int(re.search(r'blendMs=(\d+)', l).group(1)) for l in reports if '|who=other|' in l and 'blendMs' in l]
+        self.assertTrue(blend and max(blend) <= 250)
+        self.assertLessEqual(run_shot.last.lookups, 3)
+        return True
+
+    def check_launch(self, samples, speed, *, own, gap0=0.0):
+        missing = speed  # 0% lateral; forward is inherited only when moving forward
+        prev = None
+        for row in samples[1:]:
+            t = row['t']
+            visual, real = row['visual'], row['real']
+            off = dist(visual, real)
+            # Early on the shot keeps up with the gun: never the Dec 15 drift of speed x time.
+            if t <= 0.05 and missing:
+                gap = dist(visual, row['gun'])
+                self.assertLess(gap, 0.25 * missing * t + 8 + 0.12 * gap0, f'drifted off the gun at {t:.3f}s: {gap:.1f} cm')
+            # The trail stays on the visual throughout the blend.
+            self.assertLess(dist(row['trail'], visual), 0.01)
+            self.assertEqual(row['sphere_writes'], 0)
+            self.assertEqual(row['deep_writes'], 0)
+            if prev is not None:
+                step = abs(off - prev)
+                self.assertLess(step, (2 * missing + 6000) / 60 + 2, f'visible jump at {t:.3f}s: {step:.1f} cm')
+            prev = off
+        last = samples[-1]
+        self.assertLess(dist(last['visual'], last['real']), 0.01, 'never joined the real path')
+        self.assertEqual(last['mesh_rel'], {'X': 0, 'Y': 0, 'Z': 0})
+
+    def test_blend_ends_before_the_first_surface(self):
+        # A wall 10 m ahead: the shot arrives in 74 ms. The visual must be on the real path by then.
+        for direction in ('left', 'right', 'back', 'up'):
+            for own in (True, False):
+                with self.subTest(direction=direction, own=own):
+                    samples, reports, traces = run_shot(own=own, direction=direction, speed=5000, ping=0.05,
+                                                        wall=1000)
+                    self.assertTrue(traces)
+                    arrive = 1000 / LAUNCH
+                    for row in samples[1:]:
+                        if row['t'] >= arrive - 1e-9:
+                            self.assertLess(dist(row['visual'], row['real']), 0.01)
+                    self.assertTrue(any('hitCapped=true' in line for line in reports))
+
+    def test_inherited_motion_is_not_added_twice(self):
+        # 100% both ways: the real shot already leaves with the shooter, so nothing to blend.
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                samples, _, _ = run_shot(own=True, direction=direction, speed=3000, ping=0.05,
+                                         forward_pct=1.0, lateral_pct=1.0)
+                moved = DIRECTIONS[direction][0] >= 0
+                for row in samples[1:]:
+                    if moved:
+                        self.assertLess(dist(row['visual'], row['real']), 1.0)
+
+    def test_teleport_freezes_the_shooter_term(self):
+        samples, _, _ = run_shot(own=True, direction='left', speed=3000, ping=0.14, teleport_at=3)
+        for row in samples[1:]:
+            self.assertLess(dist(row['visual'], row['real']), 3000 * 0.05 + 10)
+
+    def test_gravity_shot_joins_its_falling_path(self):
+        samples, _, _ = run_shot(own=False, direction='right', speed=3000, ping=0.14, gravity=980)
+        self.assertLess(dist(samples[-1]['visual'], samples[-1]['real']), 0.01)
+
+    def test_shots_left_alone(self):
+        lua, S = lua_world()
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *a: False
+        aim = lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0})
+        for own, authority, hidden, start, why in (
+            (True, False, False, (0, 0, 60), 'own replicated copy'),
+            (False, False, True, (0, 0, 60), 'hidden copy'),
+            (False, False, False, (900000, 0, 60), 'came into view mid-flight far from its shooter'),
+        ):
+            with self.subTest(why=why):
+                s = S.new(lua.table_from({'own': own, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 3000, 0),
+                                          'aimRot': aim, 'ping': 0.3}))
+                p = S.shot(s, vec(lua, *start), vec(lua, LAUNCH, 0, 0),
+                           lua.table_from({'authority': authority, 'hidden': hidden, 'launch': LAUNCH}))
+                for _ in range(5):
+                    S.frame(s, p, 1 / 60, 0)
+                self.assertEqual(p.mesh.writes, 0, why)
+                self.assertEqual(p.trail.writes, 0, why)
+
+    def test_stopped_shot_returns_to_its_root_and_logs(self):
+        lua, S = lua_world()
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *a: False
+        s = S.new(lua.table_from({'own': True, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 3000, 0),
+                                  'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.05}))
+        p = S.shot(s, vec(lua, 0, 0, 60), vec(lua, LAUNCH, 0, 0), lua.table_from({'authority': True, 'launch': LAUNCH}))
+        for _ in range(3):
+            S.frame(s, p, 1 / 60, 0)
+        self.assertGreater(S.len(p.mesh.RelativeLocation), 1)
+        p.bStopped = True
+        S.frame(s, p, 1 / 60, 0)
+        self.assertEqual(S.len(p.mesh.RelativeLocation), 0)
+        self.assertFalse(S.pending())
+        lines = list(S.reports().values())
+        self.assertTrue(lines[0].startswith('PROJECTILE_LAUNCH_VISUAL_READY|'))
+        self.assertTrue(any(l.startswith('PROJECTILE_LAUNCH_VISUAL|who=own|') and 'missingCms=3000' in l for l in lines))
+        self.assertTrue(any(l.startswith('PROJECTILE_LAUNCH_VISUAL_DONE|who=own|reason=stopped') for l in lines))
+
+    def test_other_players_shot_starts_at_their_gun_muzzle(self):
+        for direction in DIRECTIONS:
+            for speed in SPEEDS:
+                for ping in PINGS:
+                    with self.subTest(direction=direction, speed=speed, ping=ping):
+                        samples, reports, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping,
+                                                       muzzle=MUZZLE)
+                        if self.check_other(samples, reports, speed):
+                            self.assertTrue(any('|who=other|from=muzzle|' in line for line in reports))
+
+    def test_other_players_shot_falls_back_to_the_eye(self):
+        for why, gun in (('no socket', {'noSocket': True}), ('pose not on the shooter', {'unposed': True}),
+                         ('gun of another actor', {'gunOwner': True})):
+            with self.subTest(why=why):
+                samples, reports, _ = run_shot(own=False, direction='left', speed=3000, ping=0.14,
+                                               muzzle=MUZZLE, gun=gun)
+                self.assertLess(dist(samples[0]['visual'], (0, 0, 60)), 1.0, why)
+                self.assertTrue(any('|who=other|from=eye|' in line for line in reports), why)
+        samples, reports, _ = run_shot(own=False, direction='left', speed=3000, ping=0.14)
+        self.assertTrue(any('|who=other|from=eye|' in line for line in reports), 'no third-person gun')
+
+    def test_others_shots_stay_near_their_real_path_and_join_it_by_a_quarter_second(self):
+        # The largest distance a target sees between another player's shot and its real path.
+        for speed in (1500, 3000, 5000):
+            for ping in PINGS:
+                worst, native = 0.0, 0
+                for direction in DIRECTIONS:
+                    samples, reports, _ = run_shot(own=False, direction=direction, speed=speed, ping=ping,
+                                                   muzzle=MUZZLE)
+                    if not self.check_other(samples, reports, speed):
+                        native += 1
+                    worst = max(worst, max(dist(r['visual'], r['real']) for r in samples))
+                self.assertLessEqual(worst, OTHER_GAP + speed * OTHER_BLEND)
+                LIMITS[(speed, ping)] = (round(worst), native)
+
+    def test_guard_others_blend_is_capped_but_own_is_not(self):
+        # CAUGHT: without the cap another player's shot blends for its full time.
+        uncapped = MODULE.read_text(encoding='utf-8').replace(
+            "if row.who=='other' and wanted>OTHER_BLEND then", 'if false then')
+        self.assertNotEqual(uncapped, MODULE.read_text(encoding='utf-8'))
+        samples, reports, _ = run_shot(uncapped, own=False, direction='left', speed=5000, ping=0.05, muzzle=MUZZLE)
+        with self.assertRaises(AssertionError):
+            self.check_other(samples, reports, 5000)
+        # The shooter's own shot keeps its full blend.
+        samples, reports, _ = run_shot(own=True, direction='left', speed=7000, ping=0.05)
+        line = next(l for l in reports if '|who=own|' in l and 'blendMs' in l)
+        self.assertIn('othersCapped=false', line)
+        self.assertGreater(int(re.search(r'blendMs=(\d+)', line).group(1)), 250)
+
+    def test_guard_a_33_m_gap_is_left_native(self):
+        # A 60 m/s shot from a 20 m/s shooter at 100 ms can arrive about 33 m from the shooter shown here.
+        lua, S = lua_world()
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *a: False
+        s = S.new(lua.table_from({'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 2000, 0),
+                                  'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.3}))
+        p = S.shot(s, vec(lua, 3300, 0, 60), vec(lua, 6000, 0, 0), lua.table_from({'authority': False, 'launch': 6000}))
+        for _ in range(20):
+            S.frame(s, p, 1 / 60, 0)
+        self.assertEqual(p.mesh.writes + p.trail.writes, 0)
+        self.assertTrue(any('SKIPPED|reason=gap_over_limit|gapCm=3300|limitCm=800' in l for l in S.reports().values()))
+        # CAUGHT: without the limit the same shot is moved.
+        loose = MODULE.read_text(encoding='utf-8').replace('if len(gap)>OTHER_GAP then', 'if false then')
+        lua, S = lua_world(loose)
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *a: False
+        s = S.new(lua.table_from({'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 2000, 0),
+                                  'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.3}))
+        p = S.shot(s, vec(lua, 3300, 0, 60), vec(lua, 6000, 0, 0), lua.table_from({'authority': False, 'launch': 6000}))
+        self.assertGreater(p.mesh.writes, 0)
+
+    def test_guard_parts_are_looked_up_at_most_three_times(self):
+        for own in (True, False):
+            with self.subTest(own=own):
+                samples, _, _ = run_shot(own=own, direction='left', speed=3000, ping=0.05, frames=40)
+                self.assertLessEqual(run_shot.last.lookups, 3)
+                # The trail, added a frame late, is still found and kept on the visual.
+                self.assertLess(dist(samples[3]['trail'], samples[3]['visual']), 0.01)
+        # CAUGHT: looking up on every frame.
+        every = MODULE.read_text(encoding='utf-8').replace('  if row.lookups>=3 then return end\n', '')
+        self.assertNotEqual(every, MODULE.read_text(encoding='utf-8'))
+        run_shot(every, own=True, direction='left', speed=3000, ping=0.05, frames=40)
+        self.assertGreater(run_shot.last.lookups, 3)
+
+    def test_guard_catches_a_module_that_starts_others_at_the_eye(self):
+        # CAUGHT: the eye-only start (ce76f4d) puts another player's shot about half a metre off their gun.
+        eye_only = MODULE.read_text(encoding='utf-8').replace('point,from=start_point(pawn)',
+                                                              "point,from=vec(pawn:GetPawnViewLocation()),'eye'")
+        self.assertNotEqual(eye_only, MODULE.read_text(encoding='utf-8'))
+        samples, _, _ = run_shot(eye_only, own=False, direction='right', speed=3000, ping=0.14, muzzle=MUZZLE)
+        self.assertGreater(dist(samples[0]['visual'], MUZZLE), 40)
+
+    def test_guard_catches_a_module_without_the_shooter_term(self):
+        # CAUGHT: the module with the shooter's motion removed reproduces the Dec 15 drift
+        # (the visual stays on the world-fixed path while the gun moves away).
+        broken = MODULE.read_text(encoding='utf-8').replace(
+            'row.drift=add(sub(s,row.s0),row.inherited,-t)', 'row.drift={X=0,Y=0,Z=0}')
+        self.assertNotEqual(broken, MODULE.read_text(encoding='utf-8'))
+        samples, _, _ = run_shot(broken, own=True, direction='left', speed=3500, ping=0.05)
+        with self.assertRaises(AssertionError):
+            self.check_launch(samples, 3500, own=True)
+        row = next(r for r in samples if r['t'] >= 0.05 - 1e-9)
+        # The Dec 15 measurement: about 175 cm at 50 ms for 35 m/s sideways.
+        self.assertGreater(dist(row['visual'], row['gun']), 150)
+
+
+if __name__ == '__main__':
+    unittest.main()
