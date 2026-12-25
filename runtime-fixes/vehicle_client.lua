@@ -284,19 +284,6 @@ return function(env)
  local lastExit,heldSince
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
- -- FIX(vehicle-aim-said) T3BackEndServer#1205: on a new press of a held gun, what the screen centre is (view.aimSeen()),
- -- as angles in degrees: at most one line every 2 s and 200 in a match, so about one per clip. With the host's
- -- VEHICLE_AIM for the same clip it says which of the camera, the pawn, the heading or the look is off.
- -- Depends on: view.aimSeen() (vehicle_view.lua).
- local aimAt,aimCount=-math.huge,0
- local function sayAim(row,now)
-  if not view.aimSeen or aimCount>=200 or now>=aimAt and now<aimAt+2 then return end
-  local ok,camYaw,camPitch,pawnYaw,sent,look=pcall(view.aimSeen,pc,row)
-  if not ok or type(camYaw)~='number' then return end
-  aimAt,aimCount=now,aimCount+1
-  env.report(('VEHICLE_AIM_SEEN|%s|camera=%.1f/%.1f|pawn=%.1f|heading=%.1f|look=%.1f'):format(
-   tostring(row.id),camYaw,camPitch,pawnYaw,sent,look))
- end
  -- FIX(grav-cycle-gun) backend #926: the Grav Cycle's driver holds fire, as in TA: 'fire' on the press and every RENEW
  -- while it is held, 'stop' on the release or whenever the seat can no longer fire. The host fires on its own clock in
  -- between. A new press goes no sooner than GAP after the last 'fire'. Other seats keep one request every 1.4 s. An older
@@ -402,10 +389,32 @@ return function(env)
   return not closed and same(controller,pc) and same(pc:GetWorld(),world) and pc:IsLocalPlayerController()
      and not pc:HasAuthority() and valid(pc.PlayerState) and same(pc.PlayerState:GetWorld(),world)
  end
+ -- FIX(vehicle-aim-said) T3BackEndServer#1205: as the launch record of shot 1, 11, 21 ... of the vehicle this player
+ -- drives arrives, what the screen centre is (view.aimSeen()) and where the record's launch velocity draws the trail,
+ -- as angles in degrees, with the host's shot number and the record's age: the host's VEHICLE_AIM for the same vehicle
+ -- and number says where it aimed, so one clip shows which of the camera, the pawn, the heading or the look is off. At
+ -- most 200 lines in a match.
+ -- Depends on: the host's launch record 'L|id|n|seat|barrel|x|y|z|vx|vy|vz|life|age' (vehicle_weapon.lua launched())
+ -- and its VEHICLE_AIM on the same numbers; view.aimSeen() (vehicle_view.lua).
+ local aimCount=0
+ local function sayAim(text)
+  if aimCount>=200 or not view.aimSeen or text:sub(1,2)~='L|' then return end
+  local f={}
+  for part in text:gmatch('[^|]+') do f[#f+1]=part end
+  local id,n,vx,vy,vz=tonumber(f[2]),tonumber(f[3]),tonumber(f[9]),tonumber(f[10]),tonumber(f[11])
+  if #f~=13 or not (id and n and vx and vy and vz) or n%10~=1 then return end
+  local ok,camYaw,camPitch,pawnYaw,sent,look=pcall(view.aimSeen,pc,id)
+  if not ok or type(camYaw)~='number' then return end
+  aimCount=aimCount+1
+  env.report(('VEHICLE_AIM_SEEN|%d|n=%d|t=%.2f|age_ms=%s|trail=%.1f/%.1f|camera=%.1f/%.1f|pawn=%.1f|heading=%.1f'
+   ..'|look=%.1f'):format(id,n,lastTick,f[13],math.deg(math.atan(vy,vx)),math.deg(math.atan(vz,math.sqrt(vx*vx+vy*vy))),
+   camYaw,camPitch,pawnYaw,sent,look))
+ end
  local function shot(controller,text)
   if localViewer(controller) and type(text)=='string' and #text>0 and #text<=88 then
    local seq=fx('shot',text,lastTick,sound,muzzleAt)
    if type(seq)=='table' then serial[seq[1]]=seq[2] end
+   pcall(sayAim,text)
   end
  end
  local function shape(controller,text)
@@ -777,7 +786,6 @@ return function(env)
     if holding then
      if pulling and pulling~=row.id then letGo() end
      if (not pulling and now>=pulled+GAP) or (pulling and now>=nextFire) then
-      if not pulling then sayAim(row,now) end
       nextFire,pulled,pulling,due=now+RENEW,now,row.id,0
       env.report('VEHICLE_ACTION|fire|'..row.id)
       fireState('sent')

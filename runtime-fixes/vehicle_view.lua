@@ -104,13 +104,15 @@ return function(env,world,view,probe)
       and same(s.car,r.pawn) and same(s.root,r.pawn.RootComponent)
       and same(s.camera.RootComponent:GetAttachParent(),s.root)
  end
- -- FIX(vehicle-aim-said) T3BackEndServer#1205: what this player's screen centre is when they press fire, for the line
- -- beside the host's VEHICLE_AIM: the chase camera's world yaw and pitch, the hull pawn's yaw it hangs from, the heading
- -- sent as the control yaw and the look beside it. nil without this ride's chase view.
- -- Depends on: chaseActive(); vehicle_driver.lua sending the heading as the control rotation's yaw.
- function view.aimSeen(pc,r)
-  if not view.chaseActive(pc,r) then return end
+ -- FIX(vehicle-aim-said) T3BackEndServer#1205: what this player's screen centre is as a shot of vehicle id arrives, for
+ -- the line beside the host's VEHICLE_AIM: the chase camera's world yaw and pitch, the hull pawn's yaw it hangs from,
+ -- the heading sent as the control yaw and the look beside it. nil without this player's chase view of that vehicle.
+ -- Depends on: active holding the ride's camera as the view target; vehicle_driver.lua sending the heading as the
+ -- control rotation's yaw.
+ function view.aimSeen(pc,id)
   local s=active
+  if not (s and s.id==id and same(s.pc,pc) and here(s.camera) and same(pc:GetViewTarget(),s.camera)
+          and valid(s.car)) then return end
   local cam,hull,sent=s.camera:K2_GetActorRotation(),s.car:K2_GetActorRotation(),pc:GetControlRotation()
   return cam.Yaw,cam.Pitch,hull.Yaw,sent.Yaw,s.look or 0
  end

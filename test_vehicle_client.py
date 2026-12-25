@@ -618,9 +618,12 @@ class VehicleClientTests(unittest.TestCase):
             # The bind left unexplained, as before.
             ('vehicle_client.lua', "     sayWhy(id,r,now)\n", "",
              'test_guard_a_vehicle_known_only_from_poses_says_why_its_model_did_not_bind'),
-            # No word of the screen centre on a press.
-            ('vehicle_client.lua', "      if not pulling then sayAim(row,now) end\n", "",
-             'test_guard_a_new_fire_press_says_what_the_screen_centre_is'),
+            # No word of the screen centre as a shot arrives.
+            ('vehicle_client.lua', "   pcall(sayAim,text)\n", "",
+             'test_guard_shot_records_say_what_the_screen_centre_is'),
+            # Every shot instead of the host's numbers.
+            ('vehicle_client.lua', " or n%10~=1 then return end\n", " then return end\n",
+             'test_guard_shot_records_say_what_the_screen_centre_is'),
             # The fleet's refusal silent again.
             ('vehicle_fleet.lua', "  if not same(a:GetAttachParentActor(),p) then return nil,'not_on_owner' end\n",
              "  if not same(a:GetAttachParentActor(),p) then return end\n",
@@ -698,22 +701,24 @@ class VehicleClientTests(unittest.TestCase):
     LEAVE = "mount(42,'ROLE',false);tick();for i=1,20 do tick({W=true},.05) end;for i=1,10 do tick(held,.05) end;" \
             "tick({},.2);tick({G=true},.05)"
 
-    def test_guard_a_new_fire_press_says_what_the_screen_centre_is(self):
-        """FIX(vehicle-aim-said) T3BackEndServer#1205: the camera's world yaw and pitch, the pawn's yaw, the heading sent
-        and the look, once per new press and no more than one line every 2 s."""
+    def test_guard_shot_records_say_what_the_screen_centre_is(self):
+        """FIX(vehicle-aim-said) T3BackEndServer#1205: as the launch record of shot 1, 11, 21 ... of the driven vehicle
+        arrives: the host's number, the record's age, the trail's angles, the camera's world yaw and pitch, the pawn's
+        yaw, the heading sent and the look. Not for another vehicle's shots, nor for other numbers."""
         run = self.start(WEAPON_FIXTURE)
         run("mount(42,'grav_cycle',false);tick();for i=1,20 do tick({},.05) end")
         run("""
             local cam=pc:GetViewTarget()
             function cam:K2_GetActorRotation() return {Pitch=-5,Yaw=30,Roll=0} end
             function pc:GetControlRotation() return {Pitch=0,Yaw=25,Roll=0} end
+            local function record(id,n) return 'L|'..id..'|'..n..'|0|1|0|0|100|0|9000|0|1000|40' end
+            for n=1,21 do service.shot(pc,record(42,n)) end
+            service.shot(pc,record(43,1))
         """)
-        run("for i=1,10 do tick(held,.05) end;tick({},.3);for i=1,10 do tick(held,.05) end")
-        run("tick({},2.5);for i=1,10 do tick(held,.05) end")
         lines = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_AIM_SEEN|')]
-        self.assertEqual(len(lines), 2, lines)
-        self.assertRegex(lines[0], r'^VEHICLE_AIM_SEEN\|42\|camera=30\.0/-5\.0\|pawn=-?\d+\.\d'
-                                   r'\|heading=25\.0\|look=-?\d+\.\d$')
+        self.assertEqual([l.split('|')[2] for l in lines], ['n=1', 'n=11', 'n=21'], lines)
+        self.assertRegex(lines[0], r'^VEHICLE_AIM_SEEN\|42\|n=1\|t=-?\d+\.\d\d\|age_ms=40\|trail=90\.0/0\.0'
+                                   r'\|camera=30\.0/-5\.0\|pawn=-?\d+\.\d\|heading=25\.0\|look=-?\d+\.\d$')
 
     def test_guard_e_leaves_the_vehicle_whatever_the_drive(self):
         for rules in ('nil', "{handling='full'}"):

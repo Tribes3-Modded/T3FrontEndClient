@@ -5771,19 +5771,19 @@
       "issues": [
         1205
       ],
-      "summary": "On a new press of a held vehicle gun the Starter says what the screen centre is: the chase camera's world yaw and pitch, the hull pawn's yaw, the heading sent as the control yaw and the look beside it; at most one line every 2 s and 200 in a match. With the host's VEHICLE_AIM for the same clip it shows which is off.",
+      "summary": "As the launch record of shots 1, 11, 21 ... of the vehicle this player drives arrives, the Starter says what the screen centre is: the chase camera's world yaw and pitch, the hull pawn's yaw, the heading sent as the control yaw, the look beside it, and the trail's angles from the record, with the host's shot number and the record's age; at most 200 lines a match. The host's VEHICLE_AIM for the same vehicle and number says where it aimed.",
       "code": [
         "runtime-fixes/vehicle_client.lua",
         "runtime-fixes/vehicle_view.lua"
       ],
       "depends_on": [
-        "view.aimSeen() reading the active chase view; vehicle_driver.lua sending the heading as the control rotation's yaw."
+        "The host's launch record carrying the shot number (T3BackEndServer vehicle_weapon.lua launched()) and its VEHICLE_AIM on the same numbers; view.aimSeen() reading the active chase view; vehicle_driver.lua sending the heading as the control rotation's yaw."
       ],
       "guards": [
-        "test_vehicle_client.VehicleClientTests.test_guard_a_new_fire_press_says_what_the_screen_centre_is",
+        "test_vehicle_client.VehicleClientTests.test_guard_shot_records_say_what_the_screen_centre_is",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_observed_board_guards_fail_without_their_fixes"
       ],
-      "in_game": "pending (T3BackEndServer#1205): the next GS01 vehicle match's Starter log has the lines."
+      "in_game": "pending (T3BackEndServer#1205): the next GS01 vehicle match's Starter log has VEHICLE_AIM_SEEN lines that pair with the host's."
     }
   ],
   "replaced": [
