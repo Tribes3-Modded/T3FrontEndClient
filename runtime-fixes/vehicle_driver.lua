@@ -141,6 +141,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
   end
   local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy,s.pilot,s.wheel)
+  -- FIX(vehicle-exit-first) T3FrontEndClient#856: the exit goes out before anything else the frame does. An exit's
+  -- command carries nothing but the action; the full drive's energy step read its thrust and broke off the Starter's
+  -- vehicles, so neither the exit nor another seat confirmation went out until the host's 15 s ran out (#749's body).
+  -- Depends on: vehicle_controls.lua's step() returning {action=...} alone for E, Home and BackSpace.
+  if command.action then
+   release()
+   return 'exit',s.pawn
+  end
   -- FIX(vehicle-own-mouse) T3BackEndServer#1157: up and down by the player's own look, at most 20.3 degrees a frame (as
   -- 140 counts were before).
   -- Depends on: the controls' degrees().
@@ -172,10 +180,6 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if s.fuel.unheard and not unheard then unheard=true;env.report('VEHICLE_BOOST|unheard|'..s.id) end
   end
   local pawn=s.pawn
-  if command.action then
-   release()
-   return 'exit',pawn
-  end
   -- Still handle exit while a wreck is waiting for an open route.
   if not command.armed or (view.destroyed and view.destroyed(row)) then settle(s);return end
   local move=pawn.CharacterMovement

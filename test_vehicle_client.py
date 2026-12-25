@@ -501,6 +501,43 @@ class VehicleClientTests(unittest.TestCase):
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42','VEHICLE_ACTION|exit|42'])
 
+    # FIX(vehicle-exit-first) T3FrontEndClient#856: drive, shoot, press E, with the simple drive and the full one.
+    LEAVE = "mount(42,'ROLE',false);tick();for i=1,20 do tick({W=true},.05) end;for i=1,10 do tick(held,.05) end;" \
+            "tick({},.2);tick({E=true},.05)"
+
+    def test_guard_e_leaves_the_vehicle_whatever_the_drive(self):
+        for rules in ('nil', "{handling='full'}"):
+            for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
+                with self.subTest(rules=rules, role=role):
+                    run = self.start(WEAPON_FIXTURE + f'env.vehicle_rules={rules}')
+                    run(self.LEAVE.replace('ROLE', role))
+                    self.assertEqual([a for a in self.actions() if 'exit' in a], ['VEHICLE_ACTION|exit|42'])
+                    events = list(self.lua.globals().events.values())
+                    self.assertFalse([e for e in events if e.startswith(('VEHICLE_UNAVAILABLE|', 'VEHICLE_RIDE_END|'))])
+
+    def test_guard_the_driver_hands_back_the_exit_before_its_drive(self):
+        """FIX(vehicle-exit-first): the exit returns before the full drive's energy step, which E gives no thrust."""
+        source = (RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        self.assertLess(source.index("return 'exit',s.pawn"), source.index('local may=command.thrust>0'))
+
+    def test_guard_an_exit_that_cannot_be_sent_says_why(self):
+        """FIX(vehicle-exit-said) #856: the driver's exit for another body is not sent; the line names the reason."""
+        run = self.start(WEAPON_FIXTURE + """
+            local driver=modules.driver
+            modules.driver=function(...)
+             local d=driver(...)
+             local tick=d.tick
+             d.tick=function(pc,now,ok)
+              if other then local o=other;other=nil;return 'exit',o end
+              return tick(pc,now,ok)
+             end
+             return d
+            end
+        """)
+        run("mount(42,'grav_cycle',false);tick();local car2=vehicle(43,'grav_cycle');tick({},.05);other=car2;tick({},.05)")
+        self.assertEqual([a for a in self.actions() if 'exit' in a], [])
+        self.assertIn('VEHICLE_EXIT_NOT_SENT|other_body', list(self.lua.globals().events.values()))
+
     def test_native_first_person_refresh_only_after_acknowledged_infantry_return(self):
         for mode in ('normal', 'third', 'death', 'external'):
             with self.subTest(mode=mode):
