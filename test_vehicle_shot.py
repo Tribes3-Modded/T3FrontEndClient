@@ -139,8 +139,10 @@ class ShotVisualTests(unittest.TestCase):
     def test_guide_mark_holds_still_when_the_shot_number_changes(self):
         # FIX(vehicle-steady-guide) #747, interim until backend #927: a weapon with two barrels shows
         # one mark at the midpoint of their bores, the same before and after every shot. The
-        # one-barrel Beowulf seats keep their own bore.
-        for role, passenger, mid in (('scout_flier', False, (75.5 - 75) / 2), ('grav_cycle', False, (-14.6235 + 13.3765) / 2),
+        # one-barrel Beowulf seats keep their own bore. The Grav Cycle's driver gets no mark at all: its gun aims at the
+        # screen's centre (vehicle-sight, T3BackEndServer#1205; test_vehicle_client
+        # test_guard_only_a_seat_aiming_elsewhere_gets_the_mark).
+        for role, passenger, mid in (('scout_flier', False, (75.5 - 75) / 2),
                                      ('assault_tank', False, None), ('assault_tank', True, None)):
             with self.subTest(role=role, passenger=passenger):
                 lua = LuaRuntime()

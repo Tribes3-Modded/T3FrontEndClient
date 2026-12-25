@@ -5249,6 +5249,27 @@
         "test_flag_marker_projection.FlagMarkerPlacementTest.test_one_hook_per_runtime_across_marker_services"
       ],
       "in_game": "pending: Dev Starter, flag markers placed on a second join in one game run"
+    },
+    {
+      "id": "vehicle-sight",
+      "summary": "The Grav Cycle gun aims each barrel at the point the gun's range ahead of the chase camera the Starter shows (TA's TrVehicle.GetWeaponAim), so its shots go to the screen's centre, where the game's own crosshair is. The camera's place and tilt are one table for both (vehicle_runtime.lua boomFor), and sight() in the shared vehicle_mounts.lua works out the camera from the hull and the driver's look the same way on both. The lobby's 'under' aims at the first thing the screen's centre shows past the hull instead. Before, the host aimed along the look from the hull's centre without the camera's 14 degree tilt, so the shots flew above the crosshair. The Starter draws no mark of its own for such a seat.",
+      "issues": [
+        863
+      ],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_mounts.lua",
+        "runtime-fixes/vehicle_runtime.lua"
+      ],
+      "depends_on": [
+        "vehicle_view.lua's look() and place() placing the camera from boomFor as sight() assumes.",
+        "The host's vehicle_weapon.lua aiming every seat that sighted() names by sight()."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
     }
   ]
 }

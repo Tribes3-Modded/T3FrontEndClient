@@ -1321,7 +1321,8 @@ class VehicleClientTests(unittest.TestCase):
                     """.replace('EXPECTED', str(expected)))
                     actions = [a for a in self.actions() if a.startswith('VEHICLE_ACTION|fire|')]
                     self.assertEqual(len(actions) > 0, expected == 1)
-                    self.assertEqual(self.lua.globals().guides > 0, expected == 1)
+                    # The Grav Cycle's driver never gets the mark: its gun aims at the screen's centre (vehicle-sight).
+                    self.assertEqual(self.lua.globals().guides > 0, expected == 1 and role != 'grav_cycle')
 
     def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
         for role in ('assault_tank', 'scout_flier'):
@@ -1526,6 +1527,61 @@ class VehicleClientTests(unittest.TestCase):
                     tick();service.health(pc,'77|1|900|900');tick();tick(held)
                     assert(camera==first and pc.target==pc.Pawn and #actions==0)
                 """)
+
+    def sighted(self, rules=''):
+        geometry = (RUNTIME / 'asset_pack_shapes.lua').read_text(encoding='utf8')
+        return self.start(WEAPON_FIXTURE + "local shape=(function()\n" + geometry + """
+            end)()
+            env.shapes.rotate,env.shapes.rotator_quat,env.shapes.quat_mul=shape.rotate,shape.rotator_quat,shape.quat_mul
+            mx,my=0,0
+            function pc:GetInputAnalogKeyState(key) return key.KeyName=='MouseX' and mx or key.KeyName=='MouseY' and my or 0 end
+        """ + rules)
+
+    def test_guard_the_hosts_aim_is_the_cameras_centre(self):
+        """FIX(vehicle-sight) T3BackEndServer#1205: vehicle_mounts.lua's sight(), by which the host aims the Grav Cycle
+        gun, is where this camera is and the way it looks: level, up, down and beside the hull."""
+        run = self.sighted("env.vehicle_rules={handling='full',grav_cycle_turn_control='view'}")
+        run("""
+            mount(42,'grav_cycle',false)
+            car=pc.Pawn
+            local _,_,s=modules.mounts(env)
+            sight=s
+            looked={}
+            function check()
+             local root,at,y=camera.RootComponent,car:K2_GetActorLocation(),math.rad(car:K2_GetActorRotation().Yaw)
+             local l,r=root.loc,root.rot
+             local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
+             local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
+             local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
+             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch+14)
+             for _,k in ipairs({'X','Y','Z'}) do
+              assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
+              assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
+             end
+             looked[#looked+1]=('%.0f,%.0f'):format(r.Yaw,r.Pitch)
+            end
+        """)
+        for mx, my in ((0, 0), (0, -30), (0, 40), (25, 0), (-40, 25)):
+            run(f'mx,my={mx},{my};for i=1,8 do tick({{}},.02) end;mx,my=0,0;tick({{}},.02);check()')
+        looked = list(self.lua.globals().looked.values())
+        self.assertEqual(len(set(looked)), 5, looked)  # five different looks, beside and up and down
+
+    def test_guard_only_a_seat_aiming_elsewhere_gets_the_mark(self):
+        """FIX(vehicle-sight) T3BackEndServer#1205: the Grav Cycle's driver sees only the game's crosshair (its shots go
+        there); the Shrike's pilot and the Beowulf's gunner keep the mark on their bore."""
+        guided = """
+            local factory=modules.hud
+            modules.hud=function(e)
+             local hud,remove,guide=factory(e)
+             return hud,remove,function(row,...) if row then guides=(guides or 0)+1 end;return guide(row,...) end
+            end
+        """
+        for role, passenger, marked in (('grav_cycle', False, False), ('scout_flier', False, True),
+                                        ('assault_tank', True, True)):
+            with self.subTest(role=role):
+                run = self.start(WEAPON_FIXTURE + guided)
+                run(f"mount(42,'{role}',{str(passenger).lower()});guides=0;tick();tick(held,.02);tick({{}},.2)")
+                self.assertEqual((self.lua.globals().guides or 0) > 0, marked)
 
     def test_beowulf_guide_accepts_only_current_host_seat_pose(self):
         run = self.start(WEAPON_FIXTURE + """
