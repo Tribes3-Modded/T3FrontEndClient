@@ -28,7 +28,7 @@
     "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746",
     "skin_contract.py": "eb8eb709352c3cedf8bcc414c446a2da12b5a90c5de6ee0f4c7b72af0d142514",
     "asset_pack_contract.py": "598a96c93d272b58bdb77b82a95bc6f1208545d49fc12f34260281529c1525dc",
-    "runtime-fixes/asset_pack_shapes.lua": "a804775d66d53ddfc9b793d455f31469d42d099f618925c6ae44ea4d4e3c4f6c",
+    "runtime-fixes/asset_pack_shapes.lua": "9d66ca52ce016570efeea92adc42e6e1701e97057d2ccc563ee889853ac68e38",
     "testdata/asset_packs/TA-BASE.fixture.json": "3196a4799acec43a566dcc87e97ae7567abebdfae2ecefb38408104f15be44a0",
     "runtime-fixes/vehicle_fleet.lua": "064859a8a06e2b582fb8639dc61fe9d2c7e9597553788e375e7c8142c1185636",
     "runtime-fixes/vehicle_flight.lua": "169a107142a007dccb79d2819d7a8dea7c1ce228ebac9798be0a3d51c3109c5b",

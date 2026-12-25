@@ -5569,7 +5569,7 @@
       "issues": [
         875
       ],
-      "summary": "Shared with the host (T3BackEndServer#875): a pack placement's anchor_position_cm is the T3 prop's corrected place and source_transform the source game's own; placement_shapes checks the pack against where the actor stands, never the anchor, and host_pose says which pose the host stood an actor at.",
+      "summary": "Shared with the host (T3BackEndServer#875): a pack placement's anchor_position_cm is the T3 prop's corrected place and source_transform the source game's own; placement_shapes checks the pack against where the actor stands, never the anchor, and host_pose says which pose the host stood an actor at. Both host_pose limits are 3 cm, so a T2 support raise (22-50 cm) reads as the retail pose after a host fallback.",
       "code": [
         "runtime-fixes/asset_pack_shapes.lua",
         "lua/asset_pack_shapes.lua"

@@ -191,8 +191,11 @@ end
 -- 'unknown' (neither: treated as retail, so no pack model is ever drawn at a moved actor). When the two poses lie
 -- within POSE_SPLIT_CM of each other (TA: the anchor is the source) the place can't tell, and it stays 'pack', as
 -- before #875. horizontal compares across only: a turret's height is its capsule's, set by the pre-spawn.
-local POSE_SPLIT_CM=50       -- the two poses closer than this can't be told apart by place
-local SOURCE_MATCH_CM=25     -- replicated places round to whole cm on each axis; the host stands it within 1
+-- Both 3 cm (Map Tool review, #875): the host stands a pack-backed actor within 1 cm of its source and replicated
+-- places round to whole cm per axis (at most 0.9 cm), so 3 cm holds every pack-backed actor, while a T2 support raise
+-- (22-50 cm, height only) still reads as the retail pose after a fallback.
+local POSE_SPLIT_CM=3        -- the two poses closer than this can't be told apart by place
+local SOURCE_MATCH_CM=3      -- an actor this close to its source stands at its source
 local function host_pose(placement,anchor,at,horizontal)
  if not vector(anchor) or not vector(at) or type(placement)~='table' or not vector(placement.position_cm) then
   return nil,'pose'
