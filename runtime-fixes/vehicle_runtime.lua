@@ -79,7 +79,18 @@ return function(env)
  -- Depends on: env.vehicle_rules holding the same values on the host and the Starter; none keeps the simple drive.
  local hover=module('hover')
  env.flight=module('flight')
- env.hoverFactory=function(role,floor,cmPerUnit,rule,lean) return hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules,env.flight) end
+ -- FIX(vehicle-steep-face) T3BackEndServer#1037: a lobby's drive numbers that give no usable steepest face keep .65;
+ -- that is said once: VEHICLE_STEEPEST_DEFAULT|role|why.
+ -- Depends on: vehicle_hover.lua's steepestProblem.
+ local steepestTold=false
+ env.hoverFactory=function(role,floor,cmPerUnit,rule,lean)
+  local h=hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules,env.flight)
+  if h.steepestProblem and not steepestTold and env.report then
+   steepestTold=true
+   env.report('VEHICLE_STEEPEST_DEFAULT|'..role..'|'..h.steepestProblem)
+  end
+  return h
+ end
  -- FIX(vehicle-full-flight) #1037: nothing for a role that doesn't fly, with the simple drive, or in a match of a host
  -- from before this flight: one that has it always names its choices.
  -- Depends on: env.vehicle_rules, as above; gameplay_settings.py handing over the choices at their defaults too.
