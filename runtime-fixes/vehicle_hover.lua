@@ -415,6 +415,10 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
           return drive and drive.climb(n.Z,up,speed,m or 1) or climb(n.Z,up,1,speed,p.boost)
          end,
          drive=drive,
+         -- FIX(vehicle-crease-slide) T3FrontEndClient#855 [MUST STAY ACTIVE]: cm/s2, what pulls the hull down with no
+         -- ground in reach: the weight vehicle_motion.lua's contact() counts on faces too steep to climb.
+         -- Depends on: the speed check falling with the same (drive.gravity, else 980).
+         fall=drive and drive.gravity or FALL,
          -- Goes on from an attitude the hull already has.
          start=function(rot) pitch,roll=-rot.Roll,rot.Pitch end,
          -- The last attitude had no room: the hull stays as it was and stops turning.

@@ -281,7 +281,10 @@ class VehicleUphillTests(unittest.TestCase):
 
     def test_speed_carried_into_a_face_still_counts(self):
         end, most, _ = self.climb('grav_cycle', 73, start=9000)
-        self.assertGreater(most, 20)
+        # FIX(vehicle-crease-slide) #855: up a face too steep to climb only the speed it carries turns upward, never the
+        # drive, so it goes about 13 m up and comes back down (with the drive turned up the face as well: 51 m, and stays).
+        self.assertGreater(most, 10)
+        self.assertLess(most, 20)
         self.assertLess(end, most)  # and then it comes back down
         end, most, _ = self.climb('assault_tank', 60, start=9000)
         self.assertGreater(most, 5)

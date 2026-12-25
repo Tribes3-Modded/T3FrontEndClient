@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-24
+- Updated: 2026-12-25
 - Target: not set
 - Repos: client, backend
 
@@ -35,6 +35,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #814 Vehicle station and pad: smooth movement while standing on them (host + client)
 - [ ] #820 Minimap: the player's own arrow stays behind while driving a vehicle
 - [ ] #674 Vehicles: draw TA weapon effects from TA-VEH (muzzle flash, projectile, impact, sounds) (host + client)
+- [ ] #855 Vehicles: gullies drive like slopes
 
 ## Progress log
 
@@ -127,3 +128,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-24: T3BackEndServer#1037 (uncommitted, worktree from fd7c326): the Grav Cycle with the full drive takes faces as steep as its drive climbs as ground, within its hover wheel's reach; an empty hull and the other vehicles keep .65; a lobby value with no usable result keeps .65 and is said once. Unit guards pass. Not verified in game.
 - 2026-12-24: #674 (backend #926): vehicle shots drawn from the gun as shown. vehicle_shot.lua reads the host's new launch (L) and taken-out (X) records and the end record, matched by vehicle and shot in any order, reach from each record's own flight; the muzzle is the mount data's ray() on the hull as shown with the seat's aim (vehicle_client.lua); the shot eases onto the host path before it lands; engine lights by event kind; heard at the muzzle, gunner seat by vehicle.<role>.gunner.fire (vehicle_audio.lua). Registered vehicle-shot-from-shown-gun with undo proofs. Branch pshotc, uncommitted; source tests only, not checked in game; TA's own effects wait for Map Tool #453.
 - 2026-12-24: #674 (backend #926), branch pshotc: a flying vehicle shot with no end record puts out its light at its life (the host now sends none for a shot that ends in the open) and is kept 2 s longer for a late hit record. Guard proven against three undos; no new frame callback or hook (driven by the existing vehicle tick). Source tests only, not checked in game.
+- 2026-12-25: #855 (branch pcreasec, not pushed): vehicles slide along steep creases the way they do on steep slopes. The shared contact law (vehicle_motion.lua's rise(), lift(), steepest()) counts the faces met together as one surface weighted by what each took; a gully the hull climbs drives like a slope of its angle, and on faces too steep to climb the drive adds no lift. The Starter passes its hover's own limit and weight in; vehicle_motion.lua and vehicle_hover.lua stay identical to the host's, pins moved together. Unit guards with undo proofs; source tests only, not checked in game.

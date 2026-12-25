@@ -222,6 +222,13 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
   -- FIX(vehicle-contact-slide) #1037
   -- Depends on: vehicle_ground.lua's sweep returning the nearest blocking contact {t,normal,inside}.
+  -- FIX(vehicle-crease-slide) T3FrontEndClient#855 [MUST STAY ACTIVE]: vehicles slide along steep creases the way
+  -- they do on steep slopes: the faces met together are one surface, and on one too steep to climb the drive adds no
+  -- lift. s.climb: the steepest face the hover's own climb takes, and its weight.
+  -- Depends on: vehicle_motion.lua's contact(), rise() and steepest(); vehicle_hover.lua's climb and fall.
+  if s.hover and not s.climb then
+   s.climb={limit=env.motion.steepest(s.hover.climb,.7),gravity=s.hover.fall}
+  end
   local frame=math.max(dt,.004)
   local lead=math.min(.07,math.max(.025,frame*2))
   local touched
@@ -235,7 +242,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    return blocked,contact
   -- FIX(vehicle-uphill-drive) #1037
   -- Depends on: vehicle_hover.lua's face().
-  end,s.hover and command.thrust~=0 and s.hover.face(command) or nil)
+  end,s.hover and command.thrust~=0 and s.hover.face(command) or nil,s.climb)
   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
   if drive and touched then a=drive.hold(a,v,frame,command.limits,command.down) end
   -- FIX(vehicle-held-prediction) #1044: no part of the move into a held player; the turn waits, as it does at a wall.
