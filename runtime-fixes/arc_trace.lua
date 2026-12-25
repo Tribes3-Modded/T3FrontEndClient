@@ -2,7 +2,8 @@
 -- first surface it would cross. Shared by pictures drawn ahead of a server
 -- object (the thrower's flag today); never moves anything and sends nothing.
 -- FIX(flag-throw-lead) T3BackEndServer#1171: the thrower's flag picture never passes the first surface on its arc.
--- Depends on: KismetSystemLibrary.LineTraceSingleForObjects filling OutHit.ImpactPoint; no readable hit, no answer.
+-- Depends on: KismetSystemLibrary.LineTraceSingleForObjects filling the OutHit table (ImpactPoint, else Location,
+-- either on the table or under its OutHit key); no readable hit, no answer and the reason why.
 return function(env)
  local valid=env.valid
  local NO_COLOUR={R=0,G=0,B=0,A=0}
@@ -17,8 +18,9 @@ return function(env)
   return {X=from.X+velocity.X*t,Y=from.Y+velocity.Y*t,Z=from.Z+velocity.Z*t+0.5*gravityZ*t*t}
  end
  -- Sweep WorldStatic and WorldDynamic along the arc in a few segments. Returns
- -- the clear time (duration when nothing blocks) and the hit point, or nil
- -- when a trace fails or its hit cannot be read.
+ -- the clear time (duration when nothing blocks) and the hit point, or nil and
+ -- 'unreadable' (a hit came back with no finite point) or 'refused' (the call
+ -- failed or did not return a bool) and the error.
  local function sweep(context,from,velocity,gravityZ,duration,ignore,segments)
   local ok,clear,point=pcall(function()
    if not valid(system) then system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary') end
@@ -33,8 +35,11 @@ return function(env)
     local blocked=system:LineTraceSingleForObjects(context,a,b,{0,1},true,ignore,0,hit,true,
                                                    NO_COLOUR,NO_COLOUR,0)
     if blocked==true then
-     local p=hit.ImpactPoint or hit.Location
-     assert(finite(p),'arc_trace_hit_unreadable')
+     -- UE4SS may fill the table itself or put the struct under the parameter's name.
+     local r=hit.OutHit or hit
+     local p=r.ImpactPoint
+     if not finite(p) then p=r.Location end
+     if not finite(p) then return nil,'unreadable' end
      local dx,dy,dz=b.X-a.X,b.Y-a.Y,b.Z-a.Z
      local length2=dx*dx+dy*dy+dz*dz
      local f=length2>0 and ((p.X-a.X)*dx+(p.Y-a.Y)*dy+(p.Z-a.Z)*dz)/length2 or 0
@@ -45,7 +50,9 @@ return function(env)
    end
    return duration
   end)
-  if ok then return clear,point end
+  if not ok then return nil,'refused',tostring(clear) end
+  if clear then return clear,point end
+  return nil,point
  end
  return {sweep=sweep,at=at}
 end

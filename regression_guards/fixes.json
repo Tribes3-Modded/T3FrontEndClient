@@ -597,7 +597,7 @@
     {
       "id": "flag-throw-lead",
       "issues": [],
-      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag along its arc by its replicated velocity and measured gravity x round trip (T3BackEndServer#1171, T3BackEndServer#1174): never past where a slowing flag stops or the first surface on the arc (a 3-segment line-trace sweep in arc_trace.lua, 30 cm short), at most 40 m and 10 s. The sweep runs the margin past the lead so the cap takes hold before the picture reaches a surface; the picture never steps back along the flag's horizontal travel after the ease (10 cm tolerance). Known limit: until the server's flag touches down nothing says how it will slide, so the picture waits at the landing point and may lag the perfect throw by up to one round trip of slide (9.2 m at 50 m/s and 300 ms); from the frame after touchdown it follows the server's slowing velocity. A lead grows no faster than the flag moves plus the whole lead over the 0.15 s turn fade, a turn over 60 degrees fades it out and in, the 10 s cap fades over 0.2 s; pickup, reattachment or return drop it at once. Picture only, local thrower only; a failed or unreadable sweep means no lead.",
+      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag along its arc by its replicated velocity and measured gravity x round trip (T3BackEndServer#1171, T3BackEndServer#1174): never past where a slowing flag stops or the first surface on the arc (a 3-segment line-trace sweep in arc_trace.lua, 30 cm short), at most 40 m and 10 s. The sweep runs the margin past the lead so the cap takes hold before the picture reaches a surface; the picture never steps back along the flag's horizontal travel after the ease (10 cm tolerance). Known limit: until the server's flag touches down nothing says how it will slide, so the picture waits at the landing point and may lag the perfect throw by up to one round trip of slide (9.2 m at 50 m/s and 300 ms); from the frame after touchdown it follows the server's slowing velocity. A lead grows no faster than the flag moves plus the whole lead over the 0.15 s turn fade, a turn over 60 degrees fades it out and in, the 10 s cap fades over 0.2 s; pickup, reattachment or return drop it at once. Picture only, local thrower only. A sweep that fails (refused) or returns a hit with no readable point (unreadable; ImpactPoint or Location, on the table or under OutHit) keeps the cap last read on this arc of this throw, else leaves the lead uncapped as before the trace; if the first 3 sweeps of a match that hit or fail all fail, sweeping stops for the match and FLAG_RELEASE_LEAD_TRACE|unreadable|reason=unreadable or refused is logged once. Until two replicated samples measure the flag's gravity, the world's gravity is used.",
       "code": [
         "runtime-fixes/flag_release_handoff.lua",
         "runtime-fixes/arc_trace.lua",
@@ -606,7 +606,8 @@
       "depends_on": [
         "The flag-release-handoff ease starts the art at the thrower's hands and passes the local round trip (PlayerState ExactPing, else CompressedPing x 4).",
         "ReplicatedMovement.LinearVelocity carries the server flag's velocity on every movement update; gravity and slowing are measured from those updates. The server path trails the thrower's own by about one round trip.",
-        "KismetSystemLibrary.LineTraceSingleForObjects (WorldStatic, WorldDynamic; ignoring the flag and the local pawn) fills OutHit.ImpactPoint; otherwise the lead is 0.",
+        "KismetSystemLibrary.LineTraceSingleForObjects (WorldStatic, WorldDynamic; ignoring the flag and the local pawn) fills the OutHit table after a plain call; otherwise the lead is uncapped (the #842 behaviour).",
+        "UILibrary.GetWorldSettings returns the world settings (bGlobalGravitySet, GlobalGravityZ), else PhysicsSettings.DefaultGravityZ; unreadable means a straight first sweep until gravity is measured.",
         "The attachment and owner replication report pickups and returns; a position step over the flag's replicated speed x the time since the last position change + 10 m means the flag went home."
       ],
       "guards": [
@@ -615,7 +616,11 @@
         "test_flag_release_handoff.FlagThrowLeadTests.test_surface_ahead_caps_the_picture",
         "test_flag_release_handoff.FlagThrowLeadTests.test_floor_under_a_falling_arc_caps_the_picture",
         "test_flag_release_handoff.FlagThrowLeadTests.test_floor_margin_and_falling_arc",
-        "test_flag_release_handoff.FlagThrowLeadTests.test_failed_or_unreadable_trace_removes_the_lead",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_failed_or_unreadable_trace_keeps_the_uncapped_lead",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_unreadable_trace_gives_up_once_per_match",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_last_read_cap_holds_while_the_sweep_fails",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_read_cap_is_not_carried_to_the_next_throw",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_first_sweep_already_curves",
         "test_flag_release_handoff.FlagThrowLeadTests.test_bounce_has_no_pop",
         "test_flag_release_handoff.FlagThrowLeadTests.test_expiry_fades_and_the_lead_is_capped",
         "test_flag_release_handoff.FlagThrowLeadTests.test_lead_drops_at_once_on_pickup_reattach_and_return",
@@ -623,6 +628,7 @@
         "test_flag_release_handoff.FlagThrowLeadTests.test_lead_is_only_for_the_local_thrower",
         "test_flag_release_handoff.ArcTraceTests.test_sweep_follows_the_arc_in_three_segments",
         "test_flag_release_handoff.ArcTraceTests.test_sweep_stops_at_the_first_surface_under_a_falling_arc",
+        "test_flag_release_handoff.ArcTraceTests.test_hit_is_read_in_either_shape",
         "test_flag_release_handoff.ArcTraceTests.test_failed_or_unreadable_sweep_returns_nothing"
       ],
       "in_game": "pending: high- and low-ping throws forward, left, right, back and down at speed on the test server, watched from the thrower's view"
