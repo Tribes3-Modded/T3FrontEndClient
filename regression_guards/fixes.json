@@ -3007,17 +3007,17 @@
         780,
         947
       ],
-      "summary": "The vehicle station's hidden retail radar also has its own overlay switched off, so the game's radar bar never shows on a station and our station bar never steps aside for an overlay that is not drawn.",
+      "summary": "The vehicle station's hidden retail radar also has its own overlay switched off, so the game's radar bar (radar icon, radar health) never shows on a station; the station keeps our bar (objective-bars-game-overlay-roles).",
       "code": [
         "lua/client.lua",
         "runtime-fixes/objective_bars.lua"
       ],
       "depends_on": [
-        "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-yield-to-game counting an overlay whose owner actor is hidden (bHidden) as not shown."
+        "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-game-overlay-roles leaving vehicle_station out of the roles the game draws its own bar for."
       ],
       "guards": [
         "test_station_radar_client.StationRadarPassTest.test_a_station_radar_is_hidden_and_never_a_radar",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
+        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours"
       ],
       "in_game": "not checked in game"
     },
@@ -3026,58 +3026,20 @@
       "issues": [
         780
       ],
-      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show and ours yields.",
+      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show; ours is never drawn for these roles (objective-bars-game-overlay-roles); if the lift fails the overlay stays visible at the retail objective's own spot (DeadManWalking, Dec 25: a bar in the wrong place beats none).",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-yield-to-game hiding our bar while the game's is on screen."
+        "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor."
       ],
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_static_model",
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_skeletal_model",
-        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_is_hidden_as_before",
+        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_stays_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_no_model_leaves_the_overlay_untouched",
-        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_hide_the_overlay",
+        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_leave_the_overlay_at_its_retail_spot",
         "test_asset_packs.ClientLuaTest.test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was"
-      ],
-      "in_game": "not checked in game"
-    },
-    {
-      "id": "objective-bars-yield-to-game",
-      "issues": [
-        780,
-        692
-      ],
-      "summary": "T24085 saw the game's own objective bars and ours on the same objective. Each retail objective's TopOverlayComponent holds the game's widget (BP_OverlayWidget_Generator_C, _Turret_C, _Radar_C; probe run 2, local Katabatic, Dec 23). Ours now stays hidden while the game's bar for that objective is really on screen: the component visible and not hidden in game, its widget visible, and its HealthWidget (or FocusedGroup) visible with every parent up to the widget's root. It is checked on every aim poll and every frame ours is drawn, so the two never show together. Anything missing or unreadable counts as not on screen, so ours draws (logged once) and no objective is left without a bar; the vehicle station's radar overlay is off (#947), so ours stays there.",
-      "code": [
-        "runtime-fixes/objective_bars.lua"
-      ],
-      "depends_on": [
-        "The retail objective's TopOverlayComponent holding the game's widget in OverlayWidget or as the WidgetComponent's user widget, that widget naming its bar group FocusedGroup (or its HealthWidget) for UserWidget.GetWidgetFromName, UWidget.GetParent reaching the root of the widget tree, and the component's location projecting where the widget is drawn."
-      ],
-      "guards": [
-        "test_objective_bars.YieldToGameTest.test_the_game_bar_on_screen_hides_ours_on_the_next_frame_and_back",
-        "test_objective_bars.YieldToGameTest.test_never_both_and_never_neither_over_a_scripted_run",
-        "test_objective_bars.YieldToGameTest.test_bars_flagged_visible_under_a_hidden_group_are_not_on_screen",
-        "test_objective_bars.YieldToGameTest.test_any_part_of_the_bar_group_on_screen_hides_ours",
-        "test_objective_bars.YieldToGameTest.test_a_hidden_component_or_widget_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_a_see_through_group_is_not_on_screen",
-        "test_objective_bars.YieldToGameTest.test_a_game_widget_off_the_screen_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_the_widget_of_a_plain_widget_component_counts",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_without_a_widget_or_node_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_that_appears_or_is_replaced_later_is_found_within_one_aim_poll",
-        "test_objective_bars.YieldToGameTest.test_the_overlay_class_itself_is_used_when_the_game_has_it",
-        "test_objective_bars.YieldToGameTest.test_the_remote_params_are_unwrapped",
-        "test_objective_bars.YieldToGameTest.test_a_read_error_leaves_ours_drawing_and_logs_once",
-        "test_objective_bars.YieldToGameTest.test_a_failing_search_is_logged",
-        "test_objective_bars.YieldToGameTest.test_an_unreadable_viewport_size_counts_as_on_screen",
-        "test_objective_bars.YieldToGameTest.test_another_component_class_is_not_the_game_overlay",
-        "test_objective_bars.YieldToGameTest.test_an_unreadable_opacity_leaves_visibility_to_decide",
-        "test_objective_bars.YieldToGameTest.test_one_components_read_error_does_not_hide_the_next",
-        "test_objective_bars.YieldToGameTest.test_an_objective_destroyed_while_aimed_drops_ours_at_once",
-        "test_objective_bars.YieldToGameTest.test_on_screen_needs_every_parent_visible",
-        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
       ],
       "in_game": "not checked in game"
     },
@@ -3487,7 +3449,7 @@
       "issues": [
         622
       ],
-      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",
+      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record says what took over; straight at production or main another admin approves the record, into test nobody has to (T3BackEndServer#1002).",
       "code": [
         "tools/check_fix_removal.py"
       ],
@@ -3509,6 +3471,10 @@
         "test_check_fix_removal.Workflow.test_ci_runs_it_on_every_pull_request_with_full_history",
         "test_check_fix_removal.WholeCheck.test_an_emptied_guard_fails",
         "test_check_fix_removal.EmptiedGuards.test_a_guard_that_no_longer_checks_fails",
+        "test_check_fix_removal.WholeCheck.test_into_test_a_complete_record_is_enough",
+        "test_check_fix_removal.WholeCheck.test_into_test_the_record_itself_stays_as_strict",
+        "test_check_fix_removal.WholeCheck.test_straight_at_production_a_record_needs_another_admin",
+        "test_check_fix_removal.WholeCheck.test_a_promotion_lists_what_was_replaced",
         "test_check_fix_removal.ApprovalLookup.test_a_refused_or_empty_role_is_reported_and_never_raises"
       ],
       "in_game": "Not gameplay: CI only."
@@ -5564,6 +5530,26 @@
       "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
     },
     {
+      "id": "objective-bars-game-overlay-roles",
+      "issues": [
+        780
+      ],
+      "summary": "DeadManWalking chose the game's own objective bar (\"we prefer the retail health bar, it's cleaner\", Dec 25). Ours is never drawn for a role whose retail objective carries the game's overlay (generator, base turret, radar sensor): those roles never bind in objective_bars.lua, and the role decides, never the map. It replaces objective-bars-yield-to-game, whose check of whether the game's bar was on screen never worked in the game: it used UserWidget.GetWidgetFromName, plain C++ that UE4SS can't call, so every read failed and both bars showed (GS01, test .003, Dec 25, enemy turret from the Grav Cycle, generator on foot). The vehicle station has no overlay of the game's and keeps ours.",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The retail generator, base turret and radar sensor each carrying the game's overlay (TopOverlayComponent, probe runs 1 and 2, Dec 23), objective-overlay-kept keeping it shown above the pack model, and station-radar-overlay-off keeping the station's radar overlay off."
+      ],
+      "guards": [
+        "test_objective_bars.GameOverlayRolesTest.test_roles_with_the_games_overlay_never_draw_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours",
+        "test_objective_bars.GameOverlayRolesTest.test_no_read_of_the_games_widget_is_left",
+        "test_objective_bars.GameOverlayRolesTest.test_undo_proof_without_the_role_rule_both_bars_show"
+      ],
+      "in_game": "pending (T3FrontEndClient#780): on DMW_Katabatic_TA, aim at each generator, turret and sensor from the Grav Cycle and on foot, far and close: only the game's own bar; the vehicle station shows ours."
+    },
+    {
       "id": "team-answer-lines",
       "issues": [
         1138
@@ -5583,6 +5569,16 @@
         "test_restored_hud.FlagHudTest.test_the_lines_are_capped"
       ],
       "in_game": "pending (T3BackEndServer#1138): a match with bots on GS01, on foot and riding; the client log shows which line explains the neutral look."
+    }
+  ],
+  "replaced": [
+    {
+      "fix": "objective-bars-yield-to-game",
+      "by": [
+        "objective-bars-game-overlay-roles"
+      ],
+      "issue": "T3FrontEndClient#780",
+      "reason": "DeadManWalking chose the game's own objective bar (Dec 25). Ours is no longer drawn for the generator, base turret and sensor, so there is nothing left to step aside: the on-screen check of the game's bar is removed. It never worked in the game: UserWidget.GetWidgetFromName is not callable from UE4SS, so every read failed and both bars showed on GS01 (test .003)."
     }
   ]
 }

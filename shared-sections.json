@@ -12,7 +12,7 @@
   "tools/agent_commit_guard.py": "1c14d7af7724107be2735ae14bf896c8ea67d2406c1f4459ea5c60848386eee5",
   "tools/check_all.py": "167d0b4b996c7d56bfd38a162f1b739a57634fee751f632014ad0d1108cd6cc2",
   "tools/check_commit_message.py": "9d56953dd6cdef9d1b6f5f706277b9a989c4417d5cfd1a197102c1e597a1d717",
-  "tools/check_fix_removal.py": "829affa7fd504cd0cd4ba9f134e9a6d5dddaf60ac2e38d2af4b33b240ab29e8d",
+  "tools/check_fix_removal.py": "bd94fcb93b6dced79f4b95b06bcdbdf9cb624fce45c5b3d53b4651a4102c0bf5",
   "tools/check_line_endings.py": "f0de32c0da875bdb1ba59e3ffc6c4b93dd58f4663854206423db83e051f60ea7",
   "tools/check_public_wording.py": "117d37aafdaa62b808c70134a46e9a57c6f37b263313680df13d7afca2a5690a",
   "tools/check_shared_sections.py": "78f84a9a1b157c03237d4b50d0709834392c5b676d4bd14c0858e5b3abcee5e9",
