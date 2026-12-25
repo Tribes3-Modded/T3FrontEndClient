@@ -5524,6 +5524,24 @@
         "test_asset_packs.ConvexClientTest.test_a_flat_hull_keeps_the_role_retail_and_both_tests_agree"
       ],
       "in_game": "Not checked in game: waits for the #1030 native check."
+    },
+    {
+      "id": "asset-pack-convex-built",
+      "issues": [
+        1030
+      ],
+      "summary": "As on the host (T3BackEndServer#1030): the Starter reads the hull back from the component's body after AddCollisionConvexMesh (exactly one convex element); a throw or an empty cook undoes every copy, so the actor stays retail. Shared byte-pinned runtime-fixes/asset_pack_shapes.lua.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The backend's ConvexTest guarding the read-back in the same shared file."
+      ],
+      "guards": [
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "Not checked in game: the #1030 native check reads the same count."
     }
   ]
 }

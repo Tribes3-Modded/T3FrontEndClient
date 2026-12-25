@@ -113,11 +113,22 @@ local function world_shapes(role,placement,cm_per_unit)
   -- and its points are in the component's own space, in cm, with the pivot applied.
   if shape.kind=='convex' then
    if not hull_solid(shape.vertices) then return nil,'shape_'..index end
-   local points={}
+   local points,low,high={},{X=math.huge,Y=math.huge,Z=math.huge},{X=-math.huge,Y=-math.huge,Z=-math.huge}
    for i,v in ipairs(shape.vertices) do
-    points[i]={X=role.pivot[1]*size+v[1]*mesh,Y=role.pivot[2]*size+v[2]*mesh,Z=role.pivot[3]*size+v[3]*mesh}
+    local point={X=role.pivot[1]*size+v[1]*mesh,Y=role.pivot[2]*size+v[2]*mesh,Z=role.pivot[3]*size+v[3]*mesh}
+    points[i]=point
+    for _,axis in ipairs({'X','Y','Z'}) do
+     low[axis]=math.min(low[axis],point[axis]);high[axis]=math.max(high[axis],point[axis])
+    end
    end
-   result[#result+1]={kind='convex',points=points,rotation=frame.rotation,
+   -- The points' bounding box in the same component space ({centre, extent}): data for code that can only handle
+   -- boxes to decide on (Vehicles, #1030); it is never built as collision here. Not named extent, so no box-only
+   -- caller takes a hull for a box unawares.
+   local bounds={centre={},extent={}}
+   for _,axis in ipairs({'X','Y','Z'}) do
+    bounds.centre[axis]=(low[axis]+high[axis])/2;bounds.extent[axis]=(high[axis]-low[axis])/2
+   end
+   result[#result+1]={kind='convex',points=points,bounds=bounds,rotation=frame.rotation,
                       location={X=frame.position[1],Y=frame.position[2],Z=frame.position[3]}}
    goto next_shape
   end
@@ -293,13 +304,22 @@ local function add_copies(ue,actor,shapes,profiles)
    if shape.kind=='convex' then
     -- asset-pack-convex-runtime: collision only, hidden before it has any collision; no mesh section, so nothing is
     -- drawn. Simple collision answers queries (ComplexAsSimple off), and the hull is cooked now, not a frame later.
-    component:SetVisibility(false,false)
-    component:SetHiddenInGame(true,false)
-    component:SetCastShadow(false)
-    component.bUseComplexAsSimpleCollision=false
-    component.bUseAsyncCooking=false
-    component:ClearCollisionConvexMeshes()
-    component:AddCollisionConvexMesh(shape.points)
+    -- FIX(asset-pack-convex-built) #1030: the hull is read back from the component's body (one convex element); a
+    -- call that throws, a point list that doesn't reach the engine, or a cook that builds nothing undoes every copy,
+    -- so the actor stays fully retail rather than having nothing to block players or shots (review, Dec 25).
+    -- Depends on: ProceduralMeshComponent keeping its body in ProcMeshBodySetup, with AggGeom.ConvexElems one per
+    -- AddCollisionConvexMesh; the native check on #1030 reading the same count.
+    local ok,elements=pcall(function()
+     component:SetVisibility(false,false)
+     component:SetHiddenInGame(true,false)
+     component:SetCastShadow(false)
+     component.bUseComplexAsSimpleCollision=false
+     component.bUseAsyncCooking=false
+     component:ClearCollisionConvexMeshes()
+     component:AddCollisionConvexMesh(shape.points)
+     return component.ProcMeshBodySetup.AggGeom.ConvexElems:GetArrayNum()
+    end)
+    if not ok or elements~=1 then return undo('convex_'..index) end
    end
    component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D=scale},
                                   false,{},true)
