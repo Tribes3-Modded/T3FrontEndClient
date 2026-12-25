@@ -18,8 +18,10 @@ function off(a) return math.abs((yaw-a+180)%360-180) end"""
 class VehicleSteeringDriverTests(unittest.TestCase):
     """Through the Starter's own driver and controls."""
 
-    def start(self, rules):
-        vm = motion.VehicleMotionTests().start('grav_cycle', 95, '', rules and f'{{{rules}}}')
+    def start(self, rules, driver=None):
+        # driver: a changed vehicle_driver.lua, for an undo proof.
+        before = '' if driver is None else 'driverFactory=load([=====[' + driver + ']=====])()'
+        vm = motion.VehicleMotionTests().start('grav_cycle', 95, '', rules and f'{{{rules}}}', before)
         vm.execute(MOUSE + ';run(.1,60)')
         return vm
 
@@ -400,11 +402,15 @@ class VehicleNoseAimDriverTests(unittest.TestCase):
     look it sends the host, at the setting's rate and within its limit; off, and without the setting, the hull stays
     as W and S and the ground leave it. Through the Starter's own driver and controls."""
 
-    def lean(self, rules, counts, seconds=.5, frames=1):
-        vm = VehicleSteeringDriverTests.start(self, rules)
-        vm.execute(MOUSE_Y + f';run(.5,60);level=-drivenRow.hull.body.RelativeRotation.Roll'
+    def lean(self, rules, counts, seconds=.5, frames=1, driver=None):
+        # vehicle-nose-drawn (T3BackEndServer#1204): the look leans the drawn mesh (pilotPose) only, never the boxes.
+        vm = VehicleSteeringDriverTests.start(self, rules, driver)
+        vm.execute('drivenRow.pilotPose=function(p,r) drawnRot=r end;' + MOUSE_Y +
+                   f';run(.5,60);level=-drivenRow.hull.body.RelativeRotation.Roll;drawnLevel=-drawnRot.Roll'
                    f';my={counts};run({frames}/60,60);my=0;run({seconds},60)')
-        return vm.eval('-drivenRow.hull.body.RelativeRotation.Roll-level'), vm.eval('pitch')
+        self.assertAlmostEqual(vm.eval('-drivenRow.hull.body.RelativeRotation.Roll-level'), 0, delta=1e-9,
+                               msg='the boxes take no look')
+        return vm.eval('-drawnRot.Roll-drawnLevel'), vm.eval('pitch')
 
     def test_guard_the_nose_follows_the_look_the_host_gets(self):
         for rules, limit, rate in ((VIEW + ",grav_cycle_nose_follows_aim='on'", 25, 90),
@@ -419,12 +425,48 @@ class VehicleNoseAimDriverTests(unittest.TestCase):
                 nose, _ = self.lean(rules, 100, 1 / 60)
                 self.assertAlmostEqual(nose, rate * 2 / 60, delta=.01, msg='at its rate')
 
+    def test_undo_proof_with_the_look_on_the_query_boxes_the_guard_fails(self):
+        # FIX(vehicle-nose-drawn) T3BackEndServer#1204: the boxes leaning by the drawn attitude fail the look guard.
+        import test_vehicle_client as client_tests
+        source = (client_tests.RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        old = 'a,shown,gap,_,tilt=s.hover.update('
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaisesRegex(AssertionError, 'the boxes take no look'):
+            self.lean(VIEW + ",grav_cycle_nose_follows_aim='on'", 100, 1,
+                      driver=source.replace(old, 'a,tilt,gap,_,shown=s.hover.update('))
+
     def test_guard_off_and_without_the_setting_the_look_leans_nothing(self):
         for rules in (VIEW + ",grav_cycle_nose_follows_aim='off'", VIEW, None):
             with self.subTest(rules=rules):
                 nose, pitch = self.lean(rules, 100, 1)
                 self.assertAlmostEqual(pitch, 14.5, delta=.001)
                 self.assertAlmostEqual(nose, 0, delta=1e-9)
+
+    # On a 15 degree slope at rest the hull leans with the ground; a box ends up inside something once it leans more
+    # than 5 degrees either way.
+    ROOM = """
+        groundHeight=function(x,y) return x*math.tan(math.rad(15)) end
+        boxIn=function(d) return math.abs(drivenRow.hull.body.RelativeRotation.Roll)>5 end
+        most=0
+        for i=1,120 do run(1/60,60);most=math.max(most,math.abs(drivenRow.hull.body.RelativeRotation.Roll)) end
+    """
+
+    def test_guard_on_the_ground_a_tilt_with_a_box_inside_is_not_taken(self):
+        # FIX(vehicle-ground-tilt-room) T3BackEndServer#1204: as on the host, the Starter's query hull takes a ground
+        # tilt only where none of its boxes ends up inside something.
+        vm = VehicleSteeringDriverTests.start(self, "handling='full'")
+        vm.execute(self.ROOM)
+        self.assertLessEqual(vm.eval('most'), 5)
+        self.assertGreater(vm.eval('most'), 1, 'the scene leans the hull at all')
+
+    def test_undo_proof_without_the_ground_room_check_the_boxes_go_inside(self):
+        import test_vehicle_client as client_tests
+        source = (client_tests.RUNTIME / 'vehicle_driver.lua').read_text('utf-8')
+        old = "    if not (ok and (hit==false or (c~=nil and not c.inside))) then s.hover.keep();tilt=nil end\n"
+        self.assertEqual(source.count(old), 1)
+        vm = VehicleSteeringDriverTests.start(self, "handling='full'", source.replace(old, ''))
+        vm.execute(self.ROOM)
+        self.assertGreater(vm.eval('most'), 5)
 
     def test_the_starter_knows_the_settings(self):
         self.assertEqual(set(CLIENT_RULES['vehicle.grav_cycle_nose_follows_aim']), {'on', 'off'})

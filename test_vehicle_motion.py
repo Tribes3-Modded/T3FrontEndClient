@@ -56,6 +56,8 @@ end
 -- Solid half spaces {n=outward normal,d=offset}. The hull is a point: boxes are the sweep's own tests.
 planes={}
 local function sweep(_,_,_,delta)
+ -- A test's own boxes (vehicle-ground-tilt-room): boxIn(delta) true puts one inside something.
+ if boxIn and boxIn(delta) then return true,1,{t=0,normal=vec(0,0,1),inside=true} end
  local at=me.at
  local best
  for _,p in ipairs(planes) do

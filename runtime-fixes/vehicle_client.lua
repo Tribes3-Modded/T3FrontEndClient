@@ -502,10 +502,27 @@ return function(env)
  -- for drawing that seat's shots from it: the mount data's ray(), as the aiming guide uses it, with the seat's aim.
  -- Depends on: vehicle_mounts ray() returning the barrel's start and its 1-based number for shot numbers 0, 1, ...
  -- (barrel = shot % barrels + 1), seat 1 being the Beowulf gunner; row.hull.body following the vehicle as shown.
+ -- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: a barrel is where it is drawn: the hull's query
+ -- body takes the shown vehicle's attitude (the look's lean on top of the hull's) for the ray alone and is put back;
+ -- its boxes never keep it.
+ -- Depends on: row.actor.RootComponent carrying the drawn attitude (the host's model, or pilotPose for a local pilot)
+ -- in the frame the body uses (vehicle_station.lua mirrors one onto the other for every other row).
+ local function drawn(row,...)
+  local body,c=row.hull.body,valid(row.actor) and row.actor.RootComponent
+  local shown=valid(c) and c.RelativeRotation
+  if not shown then return ray(...) end
+  local r=body.RelativeRotation
+  local was={Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
+  body:K2_SetRelativeRotation({Pitch=shown.Pitch,Yaw=shown.Yaw,Roll=shown.Roll},false,{},true)
+  local out=table.pack(pcall(ray,...))
+  body:K2_SetRelativeRotation(was,false,{},true)
+  if not out[1] then error(out[2],0) end
+  return table.unpack(out,2,out.n)
+ end
  muzzleAt=function(row,seat,barrel)
   if closed or not ray or type(row)~='table' or type(row.hull)~='table' or not valid(row.hull.body)
      or (seat~=0 and seat~=1) or math.type(barrel)~='integer' or barrel<1 then return end
-  local _,start,_,b=ray(row.role,seat==1,row.hull.body,barrel-1,1,aims[row.id])
+  local _,start,_,b=drawn(row,row.role,seat==1,row.hull.body,barrel-1,1,aims[row.id])
   if start and b==barrel then return {X=start.X,Y=start.Y,Z=start.Z} end
  end
  local function spawned(controller,text,tag)
@@ -887,7 +904,8 @@ return function(env)
    -- game's own crosshair there is the one reticle, and the shots go to it (the host aims there).
    -- Depends on: vehicle_mounts.lua sighted() naming the seats the host's vehicle_weapon.lua aims by sight().
    local own=row and sighted and sighted(row.role,passenger)
-   guide(showFire and not own and row or nil,not not passenger,ray,row and serial[row.id] or 0,now,row and aims[row.id])
+   guide(showFire and not own and row or nil,not not passenger,ray and function(...) return drawn(row,...) end,
+         row and serial[row.id] or 0,now,row and aims[row.id])
   end
   local driving=ok and row~=nil and not passenger and action~='exit' and not view.destroyed(row)
   sound('tick',now,driving and boost and row,wrecked)

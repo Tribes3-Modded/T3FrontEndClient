@@ -394,6 +394,43 @@ class ShotFromGunTests(unittest.TestCase):
         assert(lampAt(far)==1,'the long shot landed')
         """)
 
+    DRAWN = """
+        -- The Grav Cycle drawn 25 degrees nose down (the look's lean) while its boxes keep the hull's level attitude.
+        local row=visible[7]
+        local body=row.hull.body
+        function body:K2_GetComponentRotation()
+         local r=self.RelativeRotation or {Pitch=0,Yaw=-90,Roll=0}
+         return {Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
+        end
+        body.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+        local drawn={Pitch=0,Yaw=-90,Roll=25}
+        row.actor.RootComponent.RelativeRotation=drawn
+        local level=shown(7,0,1)
+        body.RelativeRotation=drawn
+        local m=shown(7,0,1)
+        body.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+        assert(not close(level,m,1),'the scene proves nothing')
+        local s={X=math.floor(m.X)+3000,Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        service.shot(pc,L(7,1,0,1,s,{X=17280,Y=0,Z=0},10000,50))
+        assert(#lamps==2 and close(lamps[1].at,m),'not from the drawn barrel')
+        assert(body.RelativeRotation.Roll==0,'the boxes kept the drawn attitude')
+    """
+
+    def test_guard_a_shot_starts_at_the_drawn_barrel_and_the_boxes_keep_the_hull(self):
+        """FIX(vehicle-nose-drawn) T3BackEndServer#1204: with the look's lean drawn on the model only, a shot still
+        starts at the barrel as this player sees it; the hull's boxes are put back."""
+        self.scene(self.DRAWN)
+
+    def test_undo_proof_the_drawn_barrel_guard_fails_without_it(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        for old, new in (("  local _,start,_,b=drawn(row,row.role,", "  local _,start,_,b=ray(row.role,"),
+                         ("  body:K2_SetRelativeRotation(was,false,{},true)\n  if not out[1]", "  if not out[1]")):
+            with self.subTest(undo=old):
+                self.assertEqual(source.count(old), 1)
+                with self.assertRaisesRegex(LuaError, 'not from the drawn barrel|kept the drawn attitude'):
+                    self.scene(self.DRAWN, client=source.replace(old, new))
+
     def test_guard_old_and_new_records_together(self):
         """An end record with no launch (an older host) starts at the shown barrel nearest its start; bad records do
         nothing."""

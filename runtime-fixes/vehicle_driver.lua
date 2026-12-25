@@ -190,16 +190,30 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local limit=move.MaxAcceleration
   if not finite(limit) or limit<=0 then release();return end
   local v=pawn:GetVelocity()
-  local a,tilt
+  local a,tilt,shown
   if s.hover then
    local gap
-   a,tilt,gap=s.hover.update(pawn,pawn:K2_GetActorLocation(),v,command.heading,command,now,dt)
-   -- As on the host: in the air a tilt needs room.
+   -- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: the query boxes lean by the hull's own attitude
+   -- (the fifth value); the look's lean is drawn by the host's model only, so a look never wedges a box in the ground.
+   -- Depends on: vehicle_hover.lua's update() returning the hull's attitude as its fifth value.
+   a,shown,gap,_,tilt=s.hover.update(pawn,pawn:K2_GetActorLocation(),v,command.heading,command,now,dt)
+   -- As on the host: in the air a tilt needs room for its arc.
    if s.hover.airborne(gap) then
     local d={X=0,Y=0,Z=.5,tilt={from=s.body.RelativeRotation,to=tilt}}
     local obstructed=sweep(pawn,pawn,row.hull.boxes,d)
     if not matches(s,pc,current(pc)) then release();return end
     if obstructed~=false then s.hover.keep();tilt=nil end
+   else
+    -- FIX(vehicle-ground-tilt-room) T3BackEndServer#1204: as on the host (env.groundTilt), on the ground the new
+    -- attitude alone is tried on the query hull and taken back; one that leaves a box inside something is not taken.
+    -- Depends on: vehicle_ground.lua's sweep reporting a start inside as contact.inside.
+    local r=s.body.RelativeRotation
+    local was={Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
+    s.body:K2_SetRelativeRotation(tilt,false,{},true)
+    local ok,hit,_,c=pcall(sweep,pawn,pawn,row.hull.boxes,{X=0,Y=0,Z=.5})
+    s.body:K2_SetRelativeRotation(was,false,{},true)
+    if not matches(s,pc,current(pc)) then release();return end
+    if not (ok and (hit==false or (c~=nil and not c.inside))) then s.hover.keep();tilt=nil end
    end
    -- The query hull belongs to this viewer. The replicated visual belongs to the server.
    if tilt then s.body:K2_SetRelativeRotation(tilt,false,{},true) end
@@ -303,7 +317,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
      tilt=nil
     end
    end
-   if tilt then row.pilotPose(pawn,tilt) end
+   -- vehicle-nose-drawn: the drawn mesh takes the look's lean too, once the hull's own attitude was taken.
+   if tilt then row.pilotPose(pawn,shown or tilt) end
   end
   -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera looks where the driver looks, not where the hull points.
   -- Depends on: vehicle_view.lua's look(); vehicle_hover.lua's wheel.
@@ -330,5 +345,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local f=session and session.fuel
   return f and f.known and math.max(0,f.energy)/session.drive.numbers.energy_pool or nil
  end
- return {tick=tick,current=current,told=count,energy=energy,close=function()closed=true;release() end}
+ -- vehicle-nose-drawn: the query body this driver leans by the hull's own attitude; vehicle_station.lua leaves it be.
+ local function body() return session and session.body end
+ return {tick=tick,current=current,told=count,energy=energy,body=body,close=function()closed=true;release() end}
 end
