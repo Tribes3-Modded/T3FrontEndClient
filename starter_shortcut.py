@@ -253,6 +253,8 @@ def enable_ranked_links(root, server=None):
             winreg.SetValueEx(action, '', 0, winreg.REG_SZ, command)
 
 
+# FIX(ranked-shortcut-handoff) #888 [MUST STAY ACTIVE]
+# Depends on: the registered Windows shortcut passing the complete invitation.
 def start_ranked(root, args):
     import runpy
     from release_installs import RECONNECT_SERVER_ENV, STARTER_PAGE_ENV

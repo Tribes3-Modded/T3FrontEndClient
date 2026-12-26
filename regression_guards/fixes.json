@@ -2,6 +2,46 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "ranked-invitation-confirmation",
+      "issues": [
+        888
+      ],
+      "must_stay_active": true,
+      "summary": "Confirm ranked invitations in Starter and keep them through a failed request.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "Idle Ranked panel",
+        "One outstanding poll"
+      ],
+      "guards": [
+        "test_ranked_launcher.RankedLauncherTests.test_declining_ranked_invitation_keeps_panel_idle",
+        "test_ranked_launcher.RankedLauncherTests.test_pasted_invitation_retries_until_acknowledged",
+        "test_ranked_launcher.RankedLauncherTests.test_discord_join_uses_an_idle_linked_ranked_panel"
+      ],
+      "in_game": "pending: paired ranked host, Starter and Discord check-in"
+    },
+    {
+      "id": "ranked-shortcut-handoff",
+      "issues": [
+        888
+      ],
+      "must_stay_active": true,
+      "summary": "Hand off the complete DM launch link to the selected Starter server.",
+      "code": [
+        "starter_shortcut.py"
+      ],
+      "depends_on": [
+        "Windows launch command and ranked panel handoff"
+      ],
+      "guards": [
+        "test_starter_shortcut.RankedShortcutTests.test_fixed_command_and_ranked_handoff",
+        "test_starter_shortcut.RankedShortcutTests.test_ranked_shortcut_requires_complete_link"
+      ],
+      "in_game": "pending: paired ranked host, Starter and Discord check-in"
+    },
+    {
       "id": "training-map-default",
       "issues": [
         984

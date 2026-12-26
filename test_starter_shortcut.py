@@ -181,6 +181,15 @@ if __name__ == '__main__':
 
 
 class RankedShortcutTests(unittest.TestCase):
+    def test_ranked_shortcut_requires_complete_link(self):
+        from starter_shortcut import start_ranked
+        with mock.patch.object(sc, 'ranked_command'), mock.patch.dict(os.environ), \
+                mock.patch('os.chdir'), mock.patch('runpy.run_path') as run:
+            for suffix in ('?other', '/path', '#more'):
+                with self.assertRaises(ValueError):
+                    start_ranked(Path.cwd(), ['--discord-ranked', 'phoenixranked://open/' + 'c' * 48 + suffix])
+            run.assert_not_called()
+
     def test_fixed_command_and_ranked_handoff(self):
         import os
         import tempfile
