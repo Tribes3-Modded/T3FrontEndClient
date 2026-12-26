@@ -297,14 +297,18 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
     event_rows, binding_rows = document.get('events', []), document.get('bindings', {})
     if not isinstance(event_rows, list) or not isinstance(binding_rows, dict):
         raise ValueError(f'Invalid packaged sound rows: {path}')
-    events, bindings = {}, {}
+    events, bindings, cue_events = {}, {}, {}
     for event in event_rows:
         if not isinstance(event, dict):
             continue
         event_id = event.get('id')
         if isinstance(event_id, str) and SOURCE_SOUND_EVENT.fullmatch(event_id):
-            if cue := (pack_type == 'MUS' and music_event_sound(event)) or pack_event_sound(event.get('graph')):
+            if cue := pack_event_sound(event.get('graph')):
                 events[event_id] = cue
+            # As ta-music-cue-gains: the gains reach only the music-state player (cue_events), so an existing
+            # music.match binding plays exactly as before.
+            if pack_type == 'MUS' and (gained := music_event_sound(event)):
+                cue_events[event_id] = gained
     for event_id in sorted(binding_rows):
         if not PACK_EVENT_ID.fullmatch(event_id):
             continue
@@ -364,7 +368,10 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
     ambients = placed_sounds(document.get('ambients', [])) if play_ambience else []
     if wave_index is not None:
         wave_index.update(sound_waves(document.get('waves')))
-    return {'events': events, 'bindings': bindings, 'ambients': ambients}
+    sounds = {'events': events, 'bindings': bindings, 'ambients': ambients}
+    if cue_events:
+        sounds['cue_events'] = cue_events
+    return sounds
 
 
 def sound_waves(rows):
@@ -1034,12 +1041,14 @@ local function apply_pack(id, authored)
  -- FIX(ta-music-cues-play) T3BackEndServer#657: each music state the map names (TrMapMusicInfo's cues) is looked
  -- up by its source id in the map override, then the selected MUS pack, with the cue's own gains. A cue neither
  -- holds is named once and that state stays silent; the map's other states still play.
- -- Depends on: music_event_sound keeping the cue and modulator gains; music_cues_contract checking the block.
+ -- Depends on: music_event_sound keeping the cue and modulator gains in the layer's cue_events; music_cues_contract
+ -- checking the block.
  row.music_cue_sounds=nil
  if row.music_cues and (music or override) then
   local found,missing={},{}
   local function resolve(role,cue)
-   local sound=(override and override.events and override.events[cue]) or (music and music.events[cue])
+   local sound=(override and override.cue_events and override.cue_events[cue])
+    or (music and music.cue_events and music.cue_events[cue])
    if not sound then missing[#missing+1]=cue;return end
    local gain,options=sound.gain or 1,{}
    if sound.choices then

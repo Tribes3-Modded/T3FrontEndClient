@@ -8,7 +8,7 @@ import unittest
 
 from lupa.lua54 import LuaRuntime
 
-from client_entry import music_event_sound, write_map_definitions
+from client_entry import music_event_sound, packaged_sounds, write_map_definitions
 from community_maps import MapDefinition
 from test_map_music import PLAYBACK
 
@@ -96,6 +96,18 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([round(flag[i].volume, 3) for i in (1, 2)], [0.75, 0.5])
         self.assertFalse(any('MUSIC_CUES' in line for line in said), said)
 
+    def test_guard_cue_gains_reach_only_the_state_player(self):
+        # Review of 7546e7f: a music.match binding on a modulated cue must not start resolving through the gains.
+        flag = {'kind': 'random', 'properties': {'Weights': [1.0, 1.0]},
+                'children': [modulated('SW_MUS_Flag_01', 1.5), looping('SW_MUS_Flag_03')]}
+        pack = {'format': 1, 'kind': 'pack', 'set': 'TA', 'pack': 'TA-MUS', 'pack_type': 'MUS',
+                'events': [event(FLAG, flag, 0.5)], 'bindings': {'music.match': {'event': FLAG}}}
+        row = self.row('sound-packs/TA-MUS/pack.json', json.dumps(pack).encode())
+        sounds = packaged_sounds(self.root, {row['path']: row}, row['path'], 'pack', sound_set='TA', pack_type='MUS')
+        self.assertNotIn(FLAG, sounds['events'])
+        self.assertNotIn('music.match', sounds['bindings'])
+        self.assertEqual([round(choice['gain'], 3) for choice in sounds['cue_events'][FLAG]['choices']], [0.75, 0.5])
+
     def test_a_cue_the_pack_lacks_is_named_and_the_rest_still_play(self):
         row, said = self.definitions(f'{{battle={{low="{LOW}",high="AUD_MUS_Missing.A_CUE_High"}}}}')
         self.assertIsNotNone(row.music_cue_sounds['battle.low'])
@@ -112,16 +124,17 @@ end}
 function set_scores(own,other) scores={own,other} end
 pc.PlayerState={r_TeamId=1,r_bDead=false}
 function set_dead(value) pc.PlayerState.r_bDead=value end
-local function read_rounds_goal() return nil end
+local rounds_won
+function set_rounds(one,two) rounds_won={one,two} end
+local function read_rounds_goal()
+ if rounds_won then return 3,rounds_won[1],rounds_won[2],3,false end
+ return nil
+end
 local flags={}
 function carry_flag(value)
  pc.Pawn=object(40)
  flags=value and {{GetWorld=function() return world end,GetAddress=function() return 41 end,
   GetHeldBy=function() return {bReturned=false,Holder=pc.Pawn} end}} or {}
-end
-local function FindAllOf(name)
- if name=='TopPickup_Flag' then return flags end
- return {stock,effect,last}
 end
 for _,name in ipairs({'Low','High','Flag','Death','Win'}) do
  local path='/Game/Community/Test/'..name..'.'..name
@@ -138,6 +151,25 @@ test.music_cue_sounds={
  won={{asset='/Game/Community/Test/Win.Win',weight=1,volume=1.25}},
 }
 function set_medium(value) test.music_cues.intensity.medium=value end
+function drop_cues() test.music_cue_sounds,test.music_cues=nil,nil end
+-- Review of 7546e7f: SpawnSound2D works only once bound, and every component the script made is visible.
+local bound={}
+local function signature(path) bound[path]=true end
+local spawn=statics.SpawnSound2D
+function statics:SpawnSound2D(...)
+ assert(bound['/Script/Engine.GameplayStatics:SpawnSound2D'],'unbound SpawnSound2D')
+ local made=spawn(self,...)
+ function made:FadeIn(duration) self.faded_in=duration end
+ function made:FadeOut(duration) self.fading_out=duration end
+ return made
+end
+function report_lines() return reports end
+local function FindAllOf(name)
+ if name=='TopPickup_Flag' then return flags end
+ local all={stock,effect}
+ for _,made in ipairs(playing) do all[#all+1]=made end
+ return all
+end
 '''
 
 
@@ -149,6 +181,7 @@ class PlaybackTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         config = Path(temp.name) / 'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
+        self.config = config
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         loader = source[source.index('local function load_community_asset'):source.index('local function scope()')]
         start = source.index('local update_match_music=(function()')
@@ -160,7 +193,7 @@ class PlaybackTests(unittest.TestCase):
 
     def step(self):
         self.tick(self.env.pc, self.env.gs)
-        playing = [c for c in self.env.playing.values() if c.active]
+        playing = [c for c in self.env.playing.values() if c.active and not c.fading_out]
         return playing[-1] if playing else None
 
     def name(self, component):
@@ -174,7 +207,9 @@ class PlaybackTests(unittest.TestCase):
         self.env.set_scores(7, 0)
         high = self.step()
         self.assertEqual(self.name(high), 'High')
-        self.assertFalse(low.active)
+        self.assertEqual(low.fading_out, 1)  # the map's own fade_s.out
+        self.assertFalse(low.paused)  # review of 7546e7f: the fading track is heard, not paused
+        self.assertTrue(self.env.stock.paused)
         self.env.set_scores(5, 0)  # medium, which this map leaves out: the next lower state it has
         self.assertEqual(self.name(self.step()), 'Low')
         self.env.set_medium(0.4)
@@ -199,6 +234,37 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(self.name(won), 'Win')
         won.active = False
         self.assertIsNone(self.step())
+
+    def test_guard_a_cue_map_alone_binds_the_native_calls(self):
+        # Review of 7546e7f: with no map track played earlier, the state player binds SpawnSound2D itself.
+        self.assertEqual(self.name(self.step()), 'Low')
+        self.assertFalse(any('UNAVAILABLE' in line for line in self.env.report_lines().values()),
+                         list(self.env.report_lines().values()))
+
+    def test_guard_the_bus_is_unmuted_on_a_later_map_without_cues_or_saved_level(self):
+        self.step()
+        self.env.set_scores(3, 3)
+        self.env.end_match(True)
+        self.step()
+        self.assertEqual(self.env.mute_level(), 0)
+        self.config.unlink()  # no saved music level, no soundtrack
+        self.env.drop_cues()
+        self.env.end_match(False)
+        self.env.replace_world()
+        self.step()
+        self.assertEqual(self.env.mute_level(), 1)
+
+    def test_retry_waits_on_the_wall_clock(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertIn('sync_cues(pc,gs,cueRow,gain,phase,ended,now)', source)
+        self.assertNotIn('sync_cues(pc,gs,cueRow,gain,phase,ended,os.clock())', source)
+
+    def test_arena_result_is_rounds_won_not_respawns_left(self):
+        self.step()
+        self.env.set_rounds(2, 1)
+        self.env.set_scores(1, 5)  # respawns left in the last round
+        self.env.end_match(True)
+        self.assertEqual(self.name(self.step()), 'Win')
 
     def test_a_tie_plays_no_result_and_keeps_the_retail_music_muted(self):
         self.step()

@@ -6501,7 +6501,8 @@
       ],
       "guards": [
         "test_ta_music_cues.MusicEventTests.test_guard_a_looping_cue_keeps_its_volume_multiplier",
-        "test_ta_music_cues.MusicEventTests.test_guard_flag_music_keeps_each_choices_fixed_modulator"
+        "test_ta_music_cues.MusicEventTests.test_guard_flag_music_keeps_each_choices_fixed_modulator",
+        "test_ta_music_cues.CatalogTests.test_guard_cue_gains_reach_only_the_state_player"
       ],
       "in_game": "Not heard yet: needs TA-MUS released on the test index and a map exported with music_cues."
     },
@@ -6518,7 +6519,9 @@
       ],
       "guards": [
         "test_ta_music_cues.PlaybackTests.test_guard_battle_level_follows_the_maps_own_goal_fraction",
-        "test_ta_music_cues.PlaybackTests.test_guard_flag_death_and_result_take_over_in_tas_order"
+        "test_ta_music_cues.PlaybackTests.test_guard_flag_death_and_result_take_over_in_tas_order",
+        "test_ta_music_cues.PlaybackTests.test_guard_a_cue_map_alone_binds_the_native_calls",
+        "test_ta_music_cues.PlaybackTests.test_guard_the_bus_is_unmuted_on_a_later_map_without_cues_or_saved_level"
       ],
       "in_game": "Not heard yet: Katabatic on GameServer01 once TA-MUS and a music_cues export are on the test index."
     }
