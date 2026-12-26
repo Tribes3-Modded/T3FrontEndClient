@@ -497,6 +497,73 @@ def map_sound_cues(document, waves):
     return cues, skipped
 
 
+# FIX(map-sound-zones) T3FrontEndClient#901: the Starter plays a sounds.json zone's looping sound while the camera is
+# inside the zone's hull. The zone of highest priority decides, its sound fades in and out over fade_s, and nothing
+# keeps playing after the map. Zones are sorted here, highest priority first, so the player stops at the first hit.
+# Depends on: map_sounds zones carrying hull planes and the optional sound (T3BackEndServer#1300); the zone player
+# in lua/damnation_water.lua; pack waves resolved as for emitters.
+def map_sound_zones(document, waves):
+    """(zones, skipped) for the Lua zone player from a checked sounds.json zones[] (T3FrontEndClient#901).
+
+    Each zone keeps its priority, its pieces as planes with a bounding box per piece and per zone, and its looping
+    sound resolved to pack assets. Reverb has no pack preset to load yet, and interior settings are not played;
+    both are counted in ``skipped`` by name, as is every zone left out."""
+    zones, skipped = [], {}
+
+    def skip(reason):
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    for order, zone in enumerate(document['zones']):
+        if not zone['enabled']:
+            skip('disabled')
+            continue
+        planes = zone['hull'].get('planes')
+        if not planes:
+            skip('no_planes')  # docs/MAP_SOUNDS.md: a game skips a zone without planes; old exports are re-exported
+            continue
+        pieces = []
+        for points, faces in zip(zone['hull']['pieces'], planes):
+            xs, ys, zs = zip(*points)
+            # 1 cm wider than the corners, as the contract allows each corner 1 cm outside its planes.
+            pieces.append({'box': [min(xs) - 1, min(ys) - 1, min(zs) - 1, max(xs) + 1, max(ys) + 1, max(zs) + 1],
+                           'planes': [list(face) for face in faces]})
+        row = {'id': zone['id'], 'priority': zone['priority'], 'pieces': pieces,
+               'box': [min(piece['box'][axis] for piece in pieces) for axis in range(3)]
+               + [max(piece['box'][axis] for piece in pieces) for axis in range(3, 6)]}
+        if zone.get('reverb', {}).get('apply'):
+            skip('reverb_no_preset')  # the sound packs carry no reverb presets yet (#901)
+        if 'interior' in zone:
+            skip('interior_not_played')
+        sound = zone.get('sound')
+        if sound is not None:
+            played = {'volume': list(sound['volume']), 'pitch': list(sound['pitch']), 'fade': sound['fade_s']}
+            source = sound['sound']
+            if 'event' in source:
+                if SOURCE_SOUND_EVENT.fullmatch(source['event']):
+                    played['event'] = source['event']
+                else:
+                    skip('event_name')
+                    played = None
+            else:
+                picks = source['choices'] if 'choices' in source else [{'clip': source['clip'], 'weight': 1}]
+                choices = []
+                for pick in picks:
+                    asset = waves.get(pick['wave'] if 'wave' in pick else 'audio/' + pick['clip'])
+                    if asset and pick['weight'] > 0:
+                        choices.append({'asset': asset, 'weight': pick['weight'],
+                                        'volume': pick.get('volume', 1), 'pitch': pick.get('pitch', 1)})
+                if choices:
+                    played['choices'] = choices
+                else:
+                    skip('wave_missing')
+                    played = None
+            if played:
+                row['sound'] = played
+        zones.append((-zone['priority'], order, row))
+    # A zone without a sound still counts: inside it, a lower zone's sound is silent, as with reverb.
+    return [row for _, _, row in sorted(zones, key=lambda item: item[:2])], skipped
+
+
 def placed_sounds(rows):
     if not isinstance(rows, list) or len(rows) > 4096:
         raise ValueError('Invalid placed ambient sounds.')
@@ -851,6 +918,7 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
         wave_map = {**pack, **waves.get('map:' + map_id, {})}
         rows, skipped = map_sound_rows(document, wave_map, weather_off)
         cues, cue_skipped = map_sound_cues(document, wave_map)
+        zones, zone_skipped = map_sound_zones(document, wave_map)
     except (OSError, ValueError, MapSoundsError) as exc:
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason={type(exc).__name__}', flush=True)
         return []
@@ -870,6 +938,15 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     else:
         # Nothing the Starter can play (every row left out, a missing pack for instance): keep today's sounds.
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=no_rows|left_out={summary or "none"}', flush=True)
+    if any('sound' in zone for zone in zones):
+        zone_summary = ','.join(f'{reason}={count}' for reason, count in sorted(zone_skipped.items()))
+        print(f'MAP_SOUND_ZONES|map={map_id}|zones={len(zones)}|with_sound={sum("sound" in z for z in zones)}'
+              f'|left_out={zone_summary or "none"}', flush=True)
+        lines.append(f'do local row=maps[{target}]; if row then row.map_zones={pack_lua(zones)} end end')
+    elif document['zones']:
+        zone_summary = ','.join(f'{reason}={count}' for reason, count in sorted(zone_skipped.items()))
+        print(f'MAP_SOUND_ZONES|map={map_id}|zones={len(document["zones"])}|with_sound=0'
+              f'|left_out={zone_summary or "none"}', flush=True)
     if cues:
         cue_summary = ','.join(f'{reason}={count}' for reason, count in sorted(cue_skipped.items()))
         print(f'MAP_SOUND_CUES|map={map_id}|cues={len(cues)}|left_out={cue_summary or "none"}', flush=True)

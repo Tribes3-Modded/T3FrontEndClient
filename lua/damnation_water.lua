@@ -668,6 +668,165 @@ local function map_sound_player(env,load)
     end, clear
 end
 
+-- Sound zones from the map's sounds.json (T3FrontEndClient#901, T3BackEndServer#1300). client_entry turns the checked
+-- zones into descriptor.map_zones, highest priority first; the first zone whose hull holds the camera decides, and
+-- its looping sound plays with no position, fading in and out over its fade_s. A zone without a sound still decides,
+-- so inside it a lower zone is silent.
+-- FIX(map-sound-zones) T3FrontEndClient#901: zone sounds play only inside their hull and stop with the map.
+-- Depends on: client_entry.map_sound_zones sorting zones and boxing each piece; the factory calling this every tick
+-- with the current game state, and once with none on leaving. No engine object is made or kept: sounds are spawned
+-- 2D components, only ever stopped, and every one is checked with valid() before use (T3BackEndServer#1248).
+local function map_zone_player(env,load)
+    local valid,report=env.valid,env.report
+    local CHECK_EVERY,PLANE_BUDGET,MAX_FADING,RETRY=0.25,20000,4,1
+    local world,current,next_check,last,named,gameplay,checked=nil,nil,0,nil,{},nil,false
+    local voices,fading={},{}
+    local function name_once(key,line)
+        if not named[key] then named[key]=true;report(line) end
+    end
+    local function stop(voice)
+        if voice and valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+    end
+    local function clear()
+        for _,voice in pairs(voices) do stop(voice) end
+        world,current,next_check,last,named,gameplay=nil,nil,0,nil,{},nil
+        voices,fading={},{}
+    end
+    -- true or false, and the plane tests left; nil when the budget runs out (the caller keeps its last answer).
+    local function inside(zone,p,budget)
+        local b=zone.box
+        if p.X<b[1] or p.Y<b[2] or p.Z<b[3] or p.X>b[4] or p.Y>b[5] or p.Z>b[6] then return false,budget end
+        for _,piece in ipairs(zone.pieces) do
+            local q=piece.box
+            if p.X>=q[1] and p.Y>=q[2] and p.Z>=q[3] and p.X<=q[4] and p.Y<=q[5] and p.Z<=q[6] then
+                local planes=piece.planes
+                if #planes>budget then return nil,0 end
+                budget=budget-#planes
+                local hit=true
+                for _,f in ipairs(planes) do
+                    if f[1]*p.X+f[2]*p.Y+f[3]*p.Z>f[4] then hit=false;break end
+                end
+                if hit then return true,budget end
+            end
+        end
+        return false,budget
+    end
+    local function winner(zones,p)
+        local budget=PLANE_BUDGET
+        for index,zone in ipairs(zones) do
+            local hit
+            hit,budget=inside(zone,p,budget)
+            if hit==nil then
+                name_once('budget','MAP_ZONES_BUDGET|zones='..#zones)
+                return current
+            end
+            if hit then return index end
+        end
+    end
+    local function pick(range)
+        return range[1]+(range[2]-range[1])*math.random()
+    end
+    local function candidates(sound,descriptor)
+        if sound.event then return descriptor.resolve_sound and descriptor.resolve_sound(sound.event) end
+        local total=0
+        for _,choice in ipairs(sound.choices) do total=total+choice.weight end
+        local roll=math.random()*total
+        local result={}
+        for _,choice in ipairs(sound.choices) do
+            roll=roll-choice.weight
+            if roll<=0 then result[1]=choice;break end
+        end
+        for _,choice in ipairs(sound.choices) do
+            if choice~=result[1] then result[#result+1]=choice end
+        end
+        return result
+    end
+    local function spawn(gs,zone,voice,descriptor)
+        local sound=zone.sound
+        for _,candidate in ipairs(candidates(sound,descriptor) or {}) do
+            local asset=load(candidate.asset,'/Script/Engine.SoundBase')
+            if asset then
+                local volume=pick(sound.volume)*(candidate.volume or 1)
+                local pitch=math.max(0.1,math.min(4,pick(sound.pitch)*(candidate.pitch or 1)))
+                local ok,component=pcall(gameplay.SpawnSound2D,gameplay,gs,asset,
+                    volume*math.max(voice.level,0.001),pitch,0,nil,false,true)
+                if ok and valid(component) then
+                    voice.component,voice.volume=component,volume
+                    return true
+                end
+                if not ok then
+                    name_once('spawn:'..zone.id,'MAP_ZONES_SPAWN_ERROR|id='..zone.id..'|'..tostring(component):sub(1,200))
+                end
+            end
+        end
+        name_once('sound:'..zone.id,'MAP_ZONES_NO_ASSET|id='..zone.id)
+        return false
+    end
+    local function fade(voice,dt)
+        local step=voice.fade>0 and dt/voice.fade or 1
+        if voice.level<voice.target then voice.level=math.min(voice.target,voice.level+step)
+        elseif voice.level>voice.target then voice.level=math.max(voice.target,voice.level-step) end
+    end
+    return function(gs,pc,descriptor)
+        local zones=descriptor and descriptor.map_zones
+        if not zones or #zones==0 or not valid(pc) then clear();return end
+        local game_world,client_world=gs:GetWorld(),pc:GetWorld()
+        if not valid(game_world) or not valid(client_world)
+            or game_world:GetAddress()~=client_world:GetAddress() then clear();return end
+        if world~=game_world:GetAddress() then clear();world=game_world:GetAddress() end
+        if not checked and env.signature then
+            env.signature('/Script/Engine.AudioComponent:Stop',{})
+            env.signature('/Script/Engine.AudioComponent:IsPlaying',{{'ReturnValue','BoolProperty',0}})
+            env.signature('/Script/Engine.AudioComponent:SetVolumeMultiplier',{{'NewVolumeMultiplier','FloatProperty',0}})
+            env.signature('/Script/Engine.GameStateBase:HasMatchEnded',{{'ReturnValue','BoolProperty',0}})
+            checked=true
+        end
+        if gs:HasMatchEnded() then clear();world=game_world:GetAddress();return end
+        local camera=pc.PlayerCameraManager
+        if not valid(camera) then clear();return end
+        if not valid(gameplay) then gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics') end
+        if not valid(gameplay) then clear();return end
+        local now=gs:GetServerWorldTimeSeconds()
+        local dt=last and math.max(0,math.min(1,now-last)) or 0
+        last=now
+        if now>=next_check then
+            next_check=now+CHECK_EVERY
+            local best=winner(zones,camera:GetCameraLocation())
+            if best~=current then
+                if current and voices[current] then
+                    voices[current].target=0
+                    fading[#fading+1]=current
+                end
+                current=best
+            end
+            local zone=current and zones[current]
+            if zone and zone.sound then
+                local voice=voices[current] or {level=0,due=0,fade=zone.sound.fade or 0}
+                voices[current],voice.target=voice,1
+                for i=#fading,1,-1 do if fading[i]==current then table.remove(fading,i) end end
+            end
+            while #fading>MAX_FADING do
+                local oldest=table.remove(fading,1)
+                if oldest~=current then stop(voices[oldest]);voices[oldest]=nil end
+            end
+        end
+        for index,voice in pairs(voices) do
+            fade(voice,dt)
+            local playing=valid(voice.component) and voice.component:IsPlaying()
+            if voice.target==0 and voice.level<=0 then
+                stop(voice);voices[index]=nil
+                for i=#fading,1,-1 do if fading[i]==index then table.remove(fading,i) end end
+            elseif playing then
+                voice.component:SetVolumeMultiplier(voice.volume*math.max(voice.level,0.001))
+            elseif voice.target>0 and now>=voice.due then
+                -- A wave that is not a loop ends: the zone's sound always loops, so it starts again.
+                voice.component=nil
+                if not spawn(gs,zones[index],voice,descriptor) then voice.due=now+RETRY end
+            end
+        end
+    end, clear
+end
+
 -- The pack has paired waves but no client foot-contact notifications.
 -- Carry stride distance only across consecutive grounded samples in the same water.
 local function water_steps(resolve,valid)
@@ -933,12 +1092,13 @@ local function factory(env)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
     local map_sounds,clear_map_sounds=map_sound_player(env,load)
-    local ambient_error_reported,map_sounds_error_reported=false,false
+    local map_zones,clear_map_zones=map_zone_player(env,load)
+    local ambient_error_reported,map_sounds_error_reported,map_zones_error_reported=false,false,false
     return function(game_state,pc)
         current_pc=pc
         if not game_state then
-            clear_ambience();clear_map_sounds();clear_underwater()
-            ambient_error_reported,map_sounds_error_reported=false,false
+            clear_ambience();clear_map_sounds();clear_map_zones();clear_underwater()
+            ambient_error_reported,map_sounds_error_reported,map_zones_error_reported=false,false,false
             return
         end
         local name=game_state:GetFullName()
@@ -955,6 +1115,14 @@ local function factory(env)
             if not map_sounds_error_reported then
                 map_sounds_error_reported=true
                 report('MAP_SOUNDS_ERROR|'..tostring(sounds_why):sub(1,250))
+            end
+        end
+        local zones_ok,zones_why=pcall(map_zones,game_state,pc,descriptor)
+        if not zones_ok then
+            clear_map_zones()
+            if not map_zones_error_reported then
+                map_zones_error_reported=true
+                report('MAP_ZONES_ERROR|'..tostring(zones_why):sub(1,250))
             end
         end
         local ambient_ok,why=pcall(ambience,game_state,pc,descriptor)

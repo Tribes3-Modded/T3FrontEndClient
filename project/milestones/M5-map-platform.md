@@ -48,6 +48,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #710 Water splash and audio stop after the first ski-water crossing (8-argument trace call)
 - [ ] #807 Map sounds join the map objectives at preparation and would stop the map (backend #657)
 - [ ] #918 Map sounds: read zone sounds, skip only the row with an unknown field (backend #1300)
+- [ ] #901 Play a map's sound zones from sounds.json (room echo, underwater, the sound inside a zone)
 - [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
 - [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
 - [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
@@ -206,3 +207,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-25: T3BackEndServer#1246: the TA field team look keeps no material between ticks (found again by name and address, forgotten on a map change) and waits for a late team; review points on #897. Branch dev/aoakeley; source tests only.
 - 2026-12-26: T3BackEndServer#657 TA map music: the Starter plays music_cues (battle by goal fraction, flag, death, won, lost, fades) from the TA-MUS pack with each cue's own gains (local reference/657-ta-music, not pushed). Source only; not run or heard in game.
 - 2026-12-26: #918 (backend T3BackEndServer#1300) on dev/aoakeley: the shared map_sounds.py now carries zone sounds and leaves out only a row with an unknown field; the Starter names the left-out rows. Contract and loading tests only; zone playback is #901; nothing played.
+- 2026-12-26: #901 on dev/aoakeley: the Starter plays a sounds.json zone's looping sound while the camera is inside the zone's hull (highest priority decides, fade_s, stops with the map, bounded check). Reverb waits: the T2-ENV and TA-ENV packs carry no reverb presets. Tests written; not run yet; nothing played.
