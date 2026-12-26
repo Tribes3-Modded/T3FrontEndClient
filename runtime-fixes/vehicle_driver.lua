@@ -11,6 +11,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
  -- (below).
  -- Depends on: vehicle_flight.lua's SIGHT; vehicle_client.lua handing on only sight|<id>|ask, on or off for its ride.
  local sights={}
+ -- FIX(vehicle-sight-probe-held-keys) T3BackEndServer#1205: when a probe ends with fewer frames than the host needs to
+ -- read it (SIGHT.reads), once per ask: VEHICLE_SIGHT_PROBE|<vehicle>|<frames>. A full probe logs nothing.
+ -- Depends on: vehicle_flight.lua's SIGHT.reads, the host's count of reads for 'fine2'.
+ local function starved(id,w)
+  w.told=true
+  local need=env.flight and env.flight.SIGHT and env.flight.SIGHT.reads or 0
+  if (w.frames or 0)<need then env.report('VEHICLE_SIGHT_PROBE|'..id..'|'..(w.frames or 0)) end
+ end
  -- FIX(vehicle-sight-pack-limits) T3BackEndServer#1205 [MUST STAY ACTIVE]: the engine's view update holds the roll
  -- within the camera manager's ViewRollMin..ViewRollMax; most of PACK lies outside and arrived at the host as 89.9 (a
  -- look 48 degrees aside). At an ask this Starter reads its own limits: when they hold all of PACK2 and PROBE2
@@ -197,11 +205,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    word.from=word.from or now
    if now>=word.from+probing.hold or now<word.from then word.ask=nil end
   end
-  -- vehicle-sight-probe-held-keys: once per ask, when its probe ends, how many frames carried it.
-  if word and word.from and not word.ask and not word.told then
-   word.told=true
-   env.report('VEHICLE_SIGHT_PROBE|'..s.id..'|'..(word.frames or 0))
-  end
+  if word and word.from and not word.ask and not word.told then starved(s.id,word) end
   if not (word and word.ask) then probing=nil end
   if s.hover then
    if not command.armed or probing then s.stick=0
@@ -430,9 +434,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local function sight(id,said)
   if type(id)~='number' or (said~='ask' and said~='on' and said~='off') then return end
   if said=='ask' then
-   -- vehicle-sight-probe-held-keys: an ask that replaces a probe still running says how far that one got.
+   -- vehicle-sight-probe-held-keys: an ask that replaces a probe still running ends that one.
    for old,w in pairs(sights) do
-    if w.from and not w.told then w.told=true;env.report('VEHICLE_SIGHT_PROBE|'..old..'|'..(w.frames or 0)) end
+    if w.from and not w.told then starved(old,w) end
    end
    sights={[id]={ask=true}}
   elseif sights[id] then

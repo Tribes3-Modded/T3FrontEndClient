@@ -5522,21 +5522,22 @@
       "issues": [
         "T3BackEndServer#1205"
       ],
-      "summary": "The finer aim switches on even when a key is held while boarding: the Starter answers the host's ask with the probe roll for the whole HOLD whether or not the drive has armed yet (it arms once every key is up), and sends only that roll then, so the hull doesn't move by it. It logs VEHICLE_SIGHT_ASK|<vehicle>|<word> once per ride (taken, or not_bound, other_ride, not_admitted, no_view, not_driver) and VEHICLE_SIGHT_PROBE|<vehicle>|<frames> once per ask when its probe ends. GS01 .001: VEHICLE_SIGHT|1|none.",
+      "summary": "The finer aim switches on even when a key is held while boarding: the Starter answers the host's ask with the probe roll for the whole HOLD whether or not the drive has armed yet (it arms once every key is up), and sends only that roll then, so the hull doesn't move by it. It logs only what failed: VEHICLE_SIGHT_ASK|<vehicle>|<word> once per ride when a gate turns the ask away (not_bound, other_ride, not_admitted, no_view, not_driver), and VEHICLE_SIGHT_PROBE|<vehicle>|<frames> once per ask when its probe ended with fewer frames than the host reads (SIGHT.reads). A taken ask and a full probe log nothing. GS01 .001: VEHICLE_SIGHT|1|none.",
       "code": [
         "runtime-fixes/vehicle_driver.lua",
         "runtime-fixes/vehicle_client.lua"
       ],
       "depends_on": [
         "vehicle_controls.lua's step() arming the drive only once every key is up; the host reading the probe as neither stick nor boost; settle() clearing the roll afterwards.",
-        "vehicle_client.lua's sight gate keeping the order the ask line names."
+        "vehicle_client.lua's sight gate keeping the order the ask line names; vehicle_flight.lua's SIGHT.reads."
       ],
       "guards": [
         "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_guard_keys_held_through_the_ask_still_send_the_probe",
-        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_guard_the_ask_says_taken_or_the_gate_that_refused_it_once_per_ride",
+        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_guard_a_probe_the_host_could_not_read_is_logged_once",
+        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_guard_a_refused_ask_names_its_gate_once_per_ride_and_a_taken_one_logs_nothing",
         "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_undo_proof_the_held_key_guards_fail_without_their_fixes"
       ],
-      "in_game": "pending (T3BackEndServer#1205): on GS01, board a Grav Cycle holding W and drive off at once: the host logs VEHICLE_SIGHT|<id>|fine2, the Starter VEHICLE_SIGHT_ASK|<id>|taken and VEHICLE_SIGHT_PROBE|<id>|<frames>."
+      "in_game": "pending (T3BackEndServer#1205): on GS01, board a Grav Cycle holding W and drive off at once: the host logs VEHICLE_SIGHT|<id>|fine2; the Starter logs no VEHICLE_SIGHT_ASK or VEHICLE_SIGHT_PROBE line."
     },
     {
       "id": "vehicle-sight-pack",
