@@ -665,6 +665,7 @@ local asset_pack_runtime=function(env)
    modelReported[roleName]=true
    report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role='..roleName..'|reason='..tostring(missing))
   end
+  return drawn
  end
  -- FIX(flag-stand-pack-model) T3BackEndServer#881: each team's own source-game stand (TA: Blood Eagle and Diamond
  -- Sword, each its own mesh) is drawn on that team's stand: the local stand a Map Tool map gets (#756), at the pose the
@@ -674,38 +675,164 @@ local asset_pack_runtime=function(env)
  -- Depends on: client_entry.py giving editor_layout flag_stands as asset_pack_flag_stands; asset_packs.py giving a
  -- flag_stand model with its frame (source_scale, pivot) and team looks; the local stands (map-tool-local-flag-stands)
  -- carrying TeamNum on this client.
- local standModels={world=nil,drawn={},stand={}}
+ -- FIX(flag-stand-retail-hidden) T3BackEndServer#881: a map uses its source game's own objects, 1:1 (DeadManWalking's
+ -- standing rule), so once the pack stand is really drawn the retail stand's own visible parts are hidden, through the
+ -- same path as every pack role (a skeletal stand only once its pose checks out). If the pack stand goes away or
+ -- fails, exactly those parts are shown again. Look only: visibility, never collision, so capture, its triggers, the
+ -- Heavy Defense perk and the stand's icon (its overlay, never hidden) stay as they are; the flag is its own actor
+ -- (TopPickup_Flag) and SetVisibility(false,false) reaches no attached actor, so it is never hidden with the stand.
+ -- FIX(flag-stand-search-limit) T3BackEndServer#881: the stands are searched at most once a second, and a team's
+ -- stand is drawn at most STAND_TRIES times a world, so a map in a mode without stands searches once a second and
+ -- never redraws forever. No engine object is kept between searches (T3BackEndServer#1248): stands, the pack model
+ -- and the hidden parts are found again by address each time.
+ -- Depends on: show_model returning the drawn component; draw_model and await_pose hiding the owner's visible,
+ -- non-overlay primitive components and only those; os.clock.
+ local STAND_SEARCH_S,STAND_TRIES=1,3
+ local standModels={world=nil,drawn={},tries={},next=0}
  local standReported={}
+ local function parts_of(stand)
+  local out={}
+  local primitive=env.load_class('/Script/Engine.PrimitiveComponent')
+  if not valid(primitive) then return out end
+  for _,item in ipairs(stand:K2_GetComponentsByClass(primitive) or {}) do
+   local part=module().native_element(item)
+   if valid(part) then out[tostring(part:GetAddress())]=part end
+  end
+  return out
+ end
+ local function stands_of(current)
+  local stands={}
+  for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+   if valid(stand) and stand:GetWorld():GetAddress()==current:GetAddress() and (stand.TeamNum==1 or stand.TeamNum==2) then
+    stands[stand.TeamNum]=stands[stand.TeamNum] or stand
+   end
+  end
+  return stands
+ end
+ -- flag-stand-open-close: the drawn look's Open and Close (the team's own mesh's, else the model's).
+ local function stand_events(row,team,variant)
+  local model=row.asset_pack_models.flag_stand
+  if variant~=nil then model=type(model.variants)=='table' and model.variants[variant] or nil end
+  if type(model)~='table' then return nil end
+  local look=team_look(model,team)
+  local events=look and look.mesh and look.events or not (look and look.mesh) and model.events or nil
+  if type(events)=='table' and type(events.flag_taken)=='table' and type(events.flag_home)=='table' then return events end
+ end
  local function draw_stands(row,current,key)
   local rows=row.asset_pack_flag_stands
   if type(rows)~='table' or type(row.asset_pack_models)~='table' or not row.asset_pack_models.flag_stand then return end
-  if standModels.world~=key then standModels={world=key,drawn={},stand={}} end
-  -- Only look for stands while one row has no live stand drawn on (a stand a map's own stand replaces is redrawn).
-  local need=false
-  for _,entry in ipairs(rows) do
-   local held=type(entry)=='table' and standModels.stand[entry.team]
-   if not (held and valid(held)) then need=true end
-  end
-  if not need then return end
+  if standModels.world~=key then standModels={world=key,drawn={},tries={},next=0} end
+  local now=os.clock()
+  if now<standModels.next then return end
+  standModels.next=now+STAND_SEARCH_S
   local ok,why=pcall(function()
-   local stands={}
-   for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
-    if valid(stand) and stand:GetWorld():GetAddress()==current:GetAddress() and (stand.TeamNum==1 or stand.TeamNum==2) then
-     stands[stand.TeamNum]=stands[stand.TeamNum] or stand
-    end
-   end
+   local stands=stands_of(current)
    for _,entry in ipairs(rows) do
-    local stand=type(entry)=='table' and stands[entry.team]
+    local team=type(entry)=='table' and entry.team
+    local stand=stands[team]
     local address=stand and tostring(stand:GetAddress())
-    if address and standModels.drawn[entry.team]~=address then
-     standModels.drawn[entry.team],standModels.stand[entry.team]=address,stand
-     show_model(row,stand,entry.id,'flag_stand',entry.source_transform,false,entry.team,nil,entry.variant)
+    local drawn=address and standModels.drawn[team]
+    if drawn and drawn.stand==address then
+     local parts=parts_of(stand)
+     if not parts[drawn.component] then  -- the pack stand went away or failed its pose: the retail one again
+      for part in pairs(drawn.retail) do if parts[part] then parts[part]:SetVisibility(true,false) end end
+      standModels.drawn[team]=nil
+      report('ASSET_PACK_FLAG_STAND_RETAIL|team='..tostring(team)..'|reason=model_gone')
+     end
+    elseif address and (standModels.tries[team] or 0)<STAND_TRIES then
+     standModels.tries[team]=(standModels.tries[team] or 0)+1
+     local retail={}
+     for part_address,part in pairs(parts_of(stand)) do
+      if part:IsVisible() and not is_overlay(part) then retail[part_address]=true end
+     end
+     local component=show_model(row,stand,entry.id,'flag_stand',entry.source_transform,true,team,nil,entry.variant)
+     if valid(component) then
+      local own=tostring(component:GetAddress())
+      retail[own]=nil
+      standModels.drawn[team]={stand=address,component=own,retail=retail,events=stand_events(row,team,entry.variant)}
+     end
     end
    end
   end)
   if not ok and not standReported[key] then
    standReported[key]=true
-   report('ASSET_PACK_FLAG_STAND_ERROR|'..tostring(why):gsub('[\r\n|]',' '):sub(1,200))
+   report('ASSET_PACK_FLAG_STAND_ERROR|'..(tostring(why):gsub('[\r\n|]',' ')):sub(1,200))
+  end
+ end
+ -- FIX(flag-stand-open-close) T3FrontEndClient#643: the pack stand opens when its flag is taken and closes when the
+ -- flag comes home, as TA's TrCTFBase.OnFlagTaken (Open) and OnFlagComesHome (Close) play it. A flag is home only
+ -- while its GetHeldBy() says bReturned, the read the flag HUD uses, so a dropped flag keeps the stand open until it
+ -- is really back. A stand first seen (a late join, a redraw, a flag already away) is put at the end of the clip its
+ -- flag's state calls for, without playing it. It waits for the drawn model to show (a skeletal model shows only
+ -- once its pose checks out, and a clip set before would fail that check). Read only: it changes no flag state,
+ -- icon, capture or collision. The flags are read four times a second while a drawn stand has clips; a stand is
+ -- searched again only when its flag's state differs from the one it shows. Clips are found each time, never kept
+ -- (T3BackEndServer#1248). A clip that can't be found leaves that stand still, reported once.
+ -- Depends on: asset_packs.py giving flag_stand events {flag_taken, flag_home}; TopPickup_Flag:GetHeldBy().bReturned
+ -- and r_TeamId on this client; SkeletalMeshComponent single-node play (SetAnimationMode(1), SetAnimation,
+ -- SetPosition, Play) as turret_anim.lua's fire clips use it.
+ local STAND_FLAG_S=0.25
+ local standMotion={world=nil,next=0}
+ local function stand_clip(clip)
+  local full=clip.asset..'.'..(clip.asset:match('([^/]+)$') or '')
+  local anim=StaticFindObject(full)
+  if not valid(anim) then anim=env.load_asset(full) end
+  if valid(anim) then return anim end
+ end
+ local function stand_motion(current,key)
+  if standMotion.world~=key then standMotion={world=key,next=0} end
+  if standModels.world~=key then return end
+  local any=false
+  for _,drawn in pairs(standModels.drawn) do if drawn.events then any=true end end
+  if not any then return end
+  local now=os.clock()
+  if now<standMotion.next then return end
+  standMotion.next=now+STAND_FLAG_S
+  local ok,why=pcall(function()
+   local home,seen={},{}
+   for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
+    if valid(flag) and flag:GetWorld():GetAddress()==current:GetAddress() then
+     local team=flag.r_TeamId
+     local info=(team==1 or team==2) and flag:GetHeldBy() or nil
+     if info and type(info.bReturned)=='boolean' then
+      -- Two flags of one team (a flag actor being replaced): leave that stand as it is.
+      if seen[team] then home[team]=nil else home[team]=info.bReturned end
+      seen[team]=true
+     end
+    end
+   end
+   local stands=nil
+   for team,drawn in pairs(standModels.drawn) do
+    local want=home[team]==true and 'flag_home' or home[team]==false and 'flag_taken' or nil
+    if drawn.events and want and drawn.state~=want then
+     stands=stands or stands_of(current)
+     local stand=stands[team]
+     local c=stand and tostring(stand:GetAddress())==drawn.stand and parts_of(stand)[drawn.component] or nil
+     if c and c:IsVisible() then
+      local clip=drawn.events[want]
+      local anim=stand_clip(clip)
+      if not anim then
+       drawn.events=nil
+       report('ASSET_PACK_FLAG_STAND_STILL|team='..tostring(team)..'|reason=clip_missing|event='..want)
+      else
+       c:SetAnimationMode(1,true)
+       c:SetAnimation(anim)
+       c:SetPlayRate(1)
+       if drawn.state==nil then
+        c:SetPosition(clip.length,false)
+       else
+        c:SetPosition(0,false)
+        c:Play(false)
+       end
+       drawn.state=want
+      end
+     end
+    end
+   end
+  end)
+  if not ok and not standReported['motion:'..key] then
+   standReported['motion:'..key]=true
+   report('ASSET_PACK_FLAG_STAND_ERROR|motion|'..(tostring(why):gsub('[\r\n|]',' ')):sub(1,200))
   end
  end
  local function tick(gs,pc)
@@ -1006,6 +1133,7 @@ local asset_pack_runtime=function(env)
     end
    end
    draw_stands(row,current,key)
+   stand_motion(current,key)
   end)
   if not ok then fail(why) end
  end
@@ -4578,17 +4706,71 @@ local force_field_styles=function(env)
  local valid,report,descriptors,load=env.valid,env.report,env.descriptors,env.load
  -- force_field_style: Source Game Default is the only value; a later lobby mutator adds others (#338).
  local SETTING='source_game_default'
- -- FIX(force-field-style-ta) T3BackEndServer#1246: a TA map keeps the retail shield, even with a ForceFieldStyleTA
- -- pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph'), which this frames
- -- path can't draw. The Starter that reads material_kind adds TA; this one stays on today's drawing.
- -- Depends on: resolve() returning nil for a style not in STYLES, before any pack asset is loaded.
- local STYLES={T2=true}  -- Styles with a pack this Starter draws. T3 is the retail shield.
+ -- FIX(force-field-style-ta) T3BackEndServer#1246: a TA map is drawn only through its force_field_types (TA's look
+ -- is a material graph with a viewer parameter, material_kind 'graph'); a TA map without them keeps the retail
+ -- shield, as an older Starter does for every TA map.
+ -- FIX(force-field-graph-kind) T3BackEndServer#1246: each field is drawn by its type's kind from the map's
+ -- force_field_types: 'frames' is T2's flipbook, 'graph' the source game's own material on the slab with unit UV.
+ -- An unknown kind, uv or viewer parameter keeps the retail shield, so no Starter draws what it doesn't know.
+ -- Depends on: client_entry.py passing force_field_types; the Map Tool copying each type's kind from its pack
+ -- (validate_force_field_style.py check_map_fields); resolve() returning nil for a style not in STYLES.
+ -- untyped: the kind a map with no force_field_types is drawn with. Only T2's exports predate the table.
+ local STYLES={T2={untyped='frames'},TA={}}  -- Styles with a pack this Starter draws. T3 is the retail shield.
+ local VIEWER_KEYS={name=true,own_team=true,other_team=true,default=true,set_on=true}
  local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
  local decided,assets,reported={},{},{}
  local nextPoll,failed
  -- Inside a field, T2 washed the whole view in the field's colour. The slab's faces can't: its ends and floor sit
  -- behind walls ("inside is still not filled", DeadManWalking, Dec 8), so the camera fade tints the screen instead.
  local styled,inside_of,tintFailed={},nil,false
+ -- FIX(force-field-viewer-parameter) T3BackEndServer#1246: a graph field's viewer parameter (TA's bBlocker) is set
+ -- from the local player's team on each local spawn, as TA's ClientRestart does: own team's field own_team, the
+ -- other's other_team. A field drawn later takes the value of the last spawn; before the first spawn, and for a
+ -- spectator who never had a pawn, every field keeps the default. A team switch shows from the next spawn.
+ -- FIX(force-field-viewer-late-team) T3BackEndServer#1246: a spawned pawn counts once its team is known: one that
+ -- arrives before PlayerState.r_TeamId is 1 or 2 is looked at again on the next tick, so the fields never keep the
+ -- default for that life.
+ -- FIX(force-field-viewer-no-kept-material) T3BackEndServer#1248: no engine object is kept between ticks. A field's
+ -- entry holds its actor's full name and address, its viewer and team, and the full name of the material drawn on
+ -- it; at a spawn the live field is found again and its mesh's current material set only while it is still that
+ -- material. Everything is forgotten on a world change, before the spawn is looked at, so a reused address in the
+ -- next map is never written.
+ -- Depends on: the PlayerController's Pawn changing on each spawn, and PlayerState.r_TeamId giving the local team;
+ -- env.find('BP_Deployed_ForceField_C') and ForceFieldMesh:GetMaterial(0) returning the drawn dynamic material.
+ local viewers,spawn={},{pawn=nil,team=nil}
+ local function viewer_value(viewer,team)
+  local at=spawn.team
+  if at~=1 and at~=2 then return viewer.default end
+  return at==team and viewer.own_team or viewer.other_team
+ end
+ local function set_viewer(material,entry)
+  material:SetScalarParameterValue(FName(entry.viewer.name),viewer_value(entry.viewer,entry.team))
+ end
+ local function apply_viewers()
+  if next(viewers)==nil then return end
+  for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
+   local entry=valid(actor) and viewers[actor:GetFullName()..'|'..tostring(actor:GetAddress())]
+   if entry then
+    local mesh=actor.ForceFieldMesh
+    local material=valid(mesh) and mesh:GetMaterial(0) or nil
+    if valid(material) and material:GetFullName()==entry.material then set_viewer(material,entry) end
+   end
+  end
+ end
+ local function local_spawn(pc)
+  if not valid(pc) then return end
+  local ok,pawn,team=pcall(function()
+   local ps=pc.PlayerState
+   return pc.Pawn,valid(ps) and ps.r_TeamId or nil
+  end)
+  if not ok then return end
+  local address=valid(pawn) and tostring(pawn:GetAddress()) or nil
+  if address==spawn.pawn then return end
+  if address==nil then spawn.pawn=nil return end  -- no pawn: keep the last value
+  if team~=1 and team~=2 then return end  -- a team not known yet (or a spectator): look again next tick
+  spawn.pawn,spawn.team=address,team
+  apply_viewers()
+ end
  -- A map whose own material stands in for Unreal's tonemapper (an Ascend map: it draws TA's picture) never shows
  -- the camera's fade, because Unreal mixes that in inside the colour table such a map does not use. Those maps
  -- carry a parameter collection their material reads (Tribes3MapTool environment_ue5.py, MPC_ViewFade), so the
@@ -4617,6 +4799,25 @@ local force_field_styles=function(env)
   if type(style)~='string' or not STYLES[style] or type(row.force_fields)~='table' then return nil end
   return style
  end
+ -- How a field type is drawn: 'frames', or 'graph' with its viewer parameter; nil keeps the retail shield.
+ local function kind_of(row,style,gate)
+  local types=row.force_field_types
+  if types==nil then return STYLES[style].untyped end
+  local entry=type(types)=='table' and types[gate.field_type]
+  if type(entry)~='table' then return nil end
+  if entry.material_kind=='frames' then return 'frames' end
+  if entry.material_kind~='graph' or entry.uv~='unit' then return nil end
+  local viewer=entry.viewer_parameter
+  if viewer==nil then return 'graph' end
+  if type(viewer)~='table' or viewer.set_on~='local_spawn' or type(viewer.name)~='string'
+     or not viewer.name:match('^[A-Za-z][A-Za-z0-9_]*$') then return nil end
+  for key in pairs(viewer) do if not VIEWER_KEYS[key] then return nil end end
+  for _,key in ipairs({'own_team','other_team','default'}) do
+   local v=viewer[key]
+   if type(v)~='number' or v~=v or math.abs(v)>1000 then return nil end
+  end
+  return 'graph',viewer
+ end
  local function pack_asset(style,name)
   local path='/Game/Community/ForceFieldStyle'..style..'/'..name..'.'..name
   if assets[path]==nil then
@@ -4641,17 +4842,23 @@ local force_field_styles=function(env)
   end
   return best
  end
- local function draw(style,actor,gate)
+ local function draw(style,actor,gate,kind,viewer)
   local box,mesh=actor.Box,actor.ForceFieldMesh
-  if not valid(box) or not valid(mesh) then return false end
+  if not valid(box) or not valid(mesh) or (kind~='frames' and kind~='graph') then return false end
   local parent=pack_asset(style,'MI_'..gate.field_type)
   local slab=parent and pack_asset(style,'SM_ForceFieldSlab')
   if not slab then return false end
   local clone=env.library():CreateDynamicMaterialInstance(mesh,parent,FName('None'),0)
   if not valid(clone) then return false end
   local extent=box:GetScaledBoxExtent()
-  clone:SetScalarParameterValue(FName('FieldWidthM'),2*extent.Y/100)
-  clone:SetScalarParameterValue(FName('FieldHeightM'),2*extent.Z/100)
+  if kind=='frames' then
+   clone:SetScalarParameterValue(FName('FieldWidthM'),2*extent.Y/100)
+   clone:SetScalarParameterValue(FName('FieldHeightM'),2*extent.Z/100)
+  elseif viewer then  -- graph, unit UV: the slab face's own 0..1 runs across the field, so nothing is sized
+   local entry={viewer=viewer,team=gate.team,material=clone:GetFullName()}
+   set_viewer(clone,entry)
+   viewers[actor:GetFullName()..'|'..tostring(actor:GetAddress())]=entry
+  end
   mesh:SetStaticMesh(slab)
   mesh:SetMaterial(0,clone)
   -- The slab is a 100 cm cube centred on its origin: fill the field's own box, whatever the mesh's parent.
@@ -4758,8 +4965,18 @@ local force_field_styles=function(env)
   else report('FORCE_FIELD_RETAIL_FAILED|'..tostring(why):sub(1,300)) end
  end
 
+ local worldKey
  return function(gs,pc)
   if failed or not valid(gs) then return end
+  -- force-field-viewer-no-kept-material: a new map (a new game state) forgets every field of the last one.
+  local key=gs:GetFullName()..'|'..tostring(gs:GetAddress())
+  if key~=worldKey then
+   worldKey=key
+   viewers,styled,decided,spawn={},{},{},{pawn=nil,team=nil}
+   inside_of,fadedMap,nextPoll=nil,nil,nil
+  end
+  local spawned,why=pcall(local_spawn,pc)
+  if not spawned and not spawn.failed then spawn.failed=true;report('FORCE_FIELD_VIEWER_FAILED|'..tostring(why):sub(1,300)) end
   tint(pc)
   local now=env.now()
   if nextPoll and now<nextPoll then return end
@@ -4775,8 +4992,10 @@ local force_field_styles=function(env)
      if not decided[key] then
       decided[key]=true  -- Styled or shown retail, each actor is decided once.
       local gate=style and gate_for(row.force_fields,actor:K2_GetActorLocation())
-      if gate and draw(style,actor,gate) then
-       report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type)
+      local kind,viewer
+      if gate then kind,viewer=kind_of(row,style,gate) end
+      if gate and kind and draw(style,actor,gate,kind,viewer) then
+       report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type..'|kind='..kind)
       else
        show_retail(actor)
       end
@@ -4784,6 +5003,7 @@ local force_field_styles=function(env)
     end
    end
    for key in pairs(decided) do if not present[key] then decided[key]=nil end end
+   for key in pairs(viewers) do if not present[key] then viewers[key]=nil end end
    for key,entry in pairs(styled) do
     if not present[key] then
      if inside_of==entry then leave(valid(pc) and pc.PlayerCameraManager or nil) end

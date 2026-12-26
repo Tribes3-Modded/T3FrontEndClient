@@ -635,6 +635,36 @@ def turret_turns(entry, asset_root):
         return None
 
 
+# FIX(flag-stand-open-close) T3FrontEndClient#643: the TA flag stand's Open and Close, each team's own, as TA plays
+# them from TrCTFBase.OnFlagTaken (Open) and OnFlagComesHome (Close). Both clips or none: a pack without them
+# (TA-BASE .002), or with a clip out of shape, leaves the stand still.
+# Depends on: Tribes3MapTool's asset_pack_anim TRIGGERS["flag_stand"] (#659) writing model.animation triggers
+# flag_taken -> Open and flag_home -> Close; T3BackEndServer's validator accepting them (docs/ASSET_PACKS.md).
+STAND_EVENTS = ('flag_taken', 'flag_home')
+
+
+def _event_clips(animation, asset_root, events):
+    """{event: {asset, length}} for every one of ``events`` in a model.animation, else None."""
+    if not isinstance(animation, dict) or not isinstance(asset_root, str):
+        return None
+    root = asset_root.rstrip('/') + '/'
+    try:
+        sequences = {row['name']: row for row in animation['sequences']}
+        found = {}
+        for row in animation['triggers']:
+            if row['event'] not in events or row['event'] in found:
+                continue
+            clip = sequences[row['play']]
+            asset, length = clip['asset'], clip['length']
+            if (not isinstance(asset, str) or object_path(asset) is None or not asset.startswith(root)
+                    or '.' in asset or not _number(length, 0, 60) or length <= 0):
+                return None
+            found[row['event']] = {'asset': asset, 'length': float(length)}
+    except (TypeError, KeyError, AttributeError):
+        return None
+    return found if set(found) == set(events) else None
+
+
 def _model(document, role, asset_root):
     """{mesh, kind} for a role's model under the pack's asset root, else None (retail look)."""
     # FIX(asset-pack-skeletal-models) #614
@@ -689,6 +719,10 @@ def _drawn(role, entry, model, asset_root):
     loop = _loop(model.get('animation'), asset_root) if kind == 'skeletal' else None
     if loop is not None:
         drawn['loop'] = loop
+    events = _event_clips(model.get('animation'), asset_root, STAND_EVENTS) if (
+        role == 'flag_stand' and kind == 'skeletal') else None
+    if events is not None:
+        drawn['events'] = events
     teams = _team_looks(role, entry, model, asset_root)
     if teams:
         drawn['teams'] = teams
@@ -735,6 +769,11 @@ def _team_looks(role, entry, model, asset_root):
             if mesh is None or not mesh.startswith(root) or kind not in MODEL_KINDS:
                 continue
             row.update(mesh=mesh, kind=kind)
+            # flag-stand-open-close: a team's own stand mesh plays that team's own Open and Close.
+            events = _event_clips(look.get('animation'), asset_root, STAND_EVENTS) if (
+                role == 'flag_stand' and kind == 'skeletal') else None
+            if events is not None:
+                row['events'] = events
             slots = []
         else:
             slots = []

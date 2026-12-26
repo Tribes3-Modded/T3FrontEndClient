@@ -1077,7 +1077,7 @@ local function apply_weather(id,path)
  else return end
  if draft then
   for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','music_cues','lift_zones','launchers','velocity_zones',
-                   'force_field_source','force_fields','weather','weather_drawn','weather_camera','emergency_lighting',
+                   'force_field_source','force_fields','force_field_types','weather','weather_drawn','weather_camera','emergency_lighting',
                    'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
@@ -1124,6 +1124,9 @@ local function apply_weather(id,path)
  if type(authored.force_field_source)=='string' and type(authored.force_fields)=='table' then
   row.force_field_source=authored.force_field_source
   row.force_fields=authored.force_fields
+  -- FIX(force-field-graph-kind) T3BackEndServer#1246: how each field type is drawn, copied from its style pack.
+  -- Depends on: the Map Tool export writing force_field_types beside force_fields; client.lua checking each entry.
+  if type(authored.force_field_types)=='table' then row.force_field_types=authored.force_field_types end
  end
  if authored.emergency_lighting~=nil then
   assert(type(authored.emergency_lighting)=='boolean','emergency_lighting_setting_required')
