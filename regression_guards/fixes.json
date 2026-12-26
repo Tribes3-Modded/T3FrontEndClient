@@ -6000,7 +6000,7 @@
     },
     {
       "id": "vehicle-camera-screen-shape",
-      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit.",
+      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. A failed write or read-back is reported once (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
       "issues": [
         891
       ],
@@ -6013,7 +6013,9 @@
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_a_ride_keeps_the_screens_own_shape",
-        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix"
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_camera_that_refuses_the_shape_keeps_the_ride_view",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_refused_shape_guard_fails_with_a_fatal_shape"
       ],
       "in_game": "pending (T3FrontEndClient#891): on a screen wider than 16:9, a ride shows no bars at the sides and the picture keeps its size when getting on and off."
     },
