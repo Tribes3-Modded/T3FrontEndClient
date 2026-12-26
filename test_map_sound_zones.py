@@ -16,6 +16,7 @@ from map_sounds import validate
 
 ROOT = Path(__file__).parent
 SOURCE = (ROOT / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
+HELPER = SOURCE[SOURCE.index('local function held_objects'):SOURCE.index('local function pack_ambience')]
 PLAYER = SOURCE[SOURCE.index('local function map_zone_player'):SOURCE.index('-- The pack has paired waves')]
 
 
@@ -128,10 +129,10 @@ end
 
 @unittest.skipUnless(LuaRuntime, 'Lua 5.4 test runtime required')
 class ZonePlayerTests(unittest.TestCase):
-    def run_lua(self, zones, body, loader='function(asset) return asset end', source=None):
+    def run_lua(self, zones, body, loader='function(asset) return asset end', helper=None):
         rows = client_entry.map_sound_zones(document(*zones), WAVES)[0]
         lua = LuaRuntime()
-        lua.execute(FAKES + (source or PLAYER) + f'''
+        lua.execute(FAKES + (helper or HELPER) + PLAYER + f'''
         tick,clear=map_zone_player({{valid=function(o) return type(o)=='table' end,
             report=function(line) reports[#reports+1]=line end}},{loader})
         descriptor={{map_zones=load('return '..{json.dumps(client_entry.pack_lua(rows))})()}}
@@ -291,9 +292,9 @@ class ZonePlayerTests(unittest.TestCase):
         self.assertEqual(lua.globals().old_calls, 0)
 
     def test_undo_proof_the_held_guard_fails_without_the_name_check(self):
-        undone = PLAYER.replace("valid(k.o) and full_name(k.o)==k.name", "valid(k.o)")
-        self.assertNotEqual(undone, PLAYER)
-        lua = self.run_lua([zone('hum', 0, 500, fade=0)], self.HELD_BODY, source=undone)
+        undone = HELPER.replace("valid(k.o) and full_name(k.o)==k.name", "valid(k.o)")
+        self.assertNotEqual(undone, HELPER)
+        lua = self.run_lua([zone('hum', 0, 500, fade=0)], self.HELD_BODY, helper=undone)
         self.assertGreater(lua.globals().reused_calls, 0)
 
 

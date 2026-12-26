@@ -486,7 +486,7 @@ class DamnationWaterContactTests(unittest.TestCase):
 
     def test_t2_breath_follows_submersion_armor_and_closest_loop_range(self):
         source = Path(self.lua.globals().liquid_runtime).read_text(encoding='utf-8')
-        code = source[source.index('local function underwater_loops'):source.index('local function factory(env)')]
+        code = source[source.index('local function held_objects'):source.index('local function pack_ambience')] + source[source.index('local function underwater_loops'):source.index('local function factory(env)')]
         self.lua.execute(code + '''
             local function valid(o) return o~=nil end
             local env={valid=valid,signature=function()end,report=function(line)error(line)end}
@@ -510,6 +510,8 @@ class DamnationWaterContactTests(unittest.TestCase):
                 local audio={gain=gain,IsPlaying=function()return true end}
                 function audio:SetVolumeMultiplier(value) self.gain=value end
                 function audio:Stop() playing[asset]=nil end
+                local audio_name='AudioComponent '..count
+                function audio:GetFullName() return audio_name end
                 playing[asset]=audio
                 return audio
             end
@@ -579,6 +581,8 @@ class DamnationWaterContactTests(unittest.TestCase):
                 end
                 local component={playing=true,gain=gain,IsPlaying=function(self)return self.playing end,
                     SetVolumeMultiplier=function(self,value)self.gain=value end}
+                local component_name='AudioComponent '..tostring(component)
+                function component:GetFullName() return component_name end
                 function component:Stop()
                     assert(self.playing)
                     self.playing=false
@@ -708,7 +712,7 @@ class DamnationWaterContactTests(unittest.TestCase):
 
     def test_ambient_voices_follow_camera_distance_and_stop_after_match(self):
         source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
-        code = source[source.index('local function pack_ambience'):source.index('local function factory')]
+        code = source[source.index('local function held_objects'):source.index('local function factory')]
         lua = LuaRuntime()
         lua.execute(r'''
         local spawned={}
@@ -716,6 +720,7 @@ class DamnationWaterContactTests(unittest.TestCase):
         function game:SpawnSoundAtLocation(_,asset,location,_,volume,pitch)
             local voice={asset=asset,location=location,volume=volume,pitch=pitch,playing=true}
             function voice:Stop() self.playing=false end
+            function voice:GetFullName() return 'AudioComponent '..tostring(self) end
             function voice:IsPlaying() return self.playing end
             function voice:SetVolumeMultiplier(value) self.volume=value end
             spawned[#spawned+1]=voice
@@ -765,7 +770,7 @@ class DamnationWaterContactTests(unittest.TestCase):
 
     def test_placed_lava_spawn_failure_keeps_river_playing_and_can_recover(self):
         source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
-        code = source[source.index('local function pack_ambience'):source.index('local function underwater_loops')]
+        code = source[source.index('local function held_objects'):source.index('local function underwater_loops')]
         self.lua.execute(code + r'''
         local now, failed_spawns, errors = 0, 0, {}
         local spawned = {}
@@ -791,6 +796,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             end
             local voice={asset=sound,playing=true}
             function voice:Stop() self.playing=false end
+            function voice:GetFullName() return 'AudioComponent '..tostring(self) end
             function voice:IsPlaying() return self.playing end
             function voice:SetVolumeMultiplier() end
             spawned[#spawned+1]=voice
