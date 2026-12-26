@@ -45,6 +45,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #864 Vehicles: the Grav Cycle's nose follows the aim (lobby setting)
 - [ ] #859 Vehicles: let the player choose the key for leaving a vehicle (E clashes with throwing the flag)
 - [ ] #852 Vehicles: the drive prediction stops at turrets and other non-player bodies
+- [ ] T3BackEndServer#1279 Vehicles leave the pad facing where the player looks, not the pad's direction (host + client)
 
 ## Progress log
 
@@ -166,3 +167,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-26: T3BackEndServer#1231 review: boarding checks the way to the seat, also right at the vehicle (shared vehicle_ground.lua, pinned). Source guards with undo proofs; not checked in game.
 - 2026-12-26: T3BackEndServer#1266: boarding checks the way to the seat itself (shared vehicle_ground.lua, vehicle_spawn.lua, asset_pack_shapes.lua and asset_pack_contract.py, pinned). Source guards with undo proofs; not checked in game.
 - 2026-12-26: T3BackEndServer#1205: the finer aim switches on even when a key is held while boarding; the Starter logs only an ask it turned away (VEHICLE_SIGHT_ASK) and a probe too short for the host to read (VEHICLE_SIGHT_PROBE). Source guards with undo proofs; not checked in game.
+- 2026-12-26: T3BackEndServer#1279: a ride starts at the heading the host gave the empty hull (shared vehicle_station.lua keeps it while no controller on this Starter holds the hull; vehicle_driver.lua takes it once), never at the view the Starter had on foot. A hull already turned away is named once (VEHICLE_SEAT_TURN_FAULT, starter) and turned back through the drive's swept turn. The host turns the view to the hull at seating (T3BackEndServer vehicle_seat.lua, ClientSetRotation). Local commit on reference/vehicles-1279-pad-client; guards written, not run yet; not checked in game.

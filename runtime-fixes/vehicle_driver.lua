@@ -5,6 +5,7 @@
 return function(env,world,view,floor,sweep,crowd,evict)
  local valid=env.valid
  local session,closed,unheard
+ local SEAT_DEG=1.5 -- vehicle-seat-heading: above the replicated rotation's step, 360/256 degrees
  local told={} -- the host's last word on each vehicle's boost energy
  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight words for each ride: 'ask' starts the probe (HOLD seconds
  -- of the probe roll PROBE2, stick and boost released), 'on' or 'off' is its answer; after 'on' the roll is packed
@@ -141,6 +142,20 @@ return function(env,world,view,floor,sweep,crowd,evict)
    flight=env.flightFactory and env.flightFactory(row.role) or nil
   end
   local yaw=row.pawn:K2_GetActorRotation().Yaw
+  -- FIX(vehicle-seat-heading) T3BackEndServer#1279 [MUST STAY ACTIVE]: the ride starts at the heading the host gave the
+  -- hull before this player sat in it (vehicle_station.lua's row.heading, taken once), never at the view this Starter
+  -- had on foot. The host turns this view to the hull when it seats the player (vehicle_seat.lua face()). A hull
+  -- already turned more than SEAT_DEG away from it is named once, VEHICLE_SEAT_TURN_FAULT|<id>|<role>|starter|<before>|
+  -- <after>, and the drive's first step turns it back through the turn's own sweep (tick()), as any turn: a turn
+  -- without room keeps where the hull is. A ride that starts again later finds no heading and keeps the hull's own.
+  -- Depends on: vehicle_station.lua writing row.heading only while no controller here holds the hull; the replicated
+  -- rotation's precision (360/256 degrees at worst) staying under SEAT_DEG.
+  local before=row.heading
+  row.heading=nil
+  if type(before)=='number' and math.abs((yaw-before+180)%360-180)>SEAT_DEG then
+   env.report(('VEHICLE_SEAT_TURN_FAULT|%s|%s|starter|%.2f|%.2f'):format(tostring(row.id),tostring(row.role),before,yaw))
+   yaw=before
+  end
   local drive=flight or hover and hover.drive
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
           wheel=hover and hover.wheel and hover.wheel(yaw),fuel=drive and drive.pool(),drive=drive,flight=flight,pilot=flight and flight.pilot(yaw,0),role=row.role,team=row.team,mouse=mouse,degrees=degrees,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,

@@ -6524,6 +6524,33 @@
         "test_ta_music_cues.PlaybackTests.test_guard_the_bus_is_unmuted_on_a_later_map_without_cues_or_saved_level"
       ],
       "in_game": "Not heard yet: Katabatic on GameServer01 once TA-MUS and a music_cues export are on the test index."
+    },
+    {
+      "id": "vehicle-seat-heading",
+      "issues": [
+        1279
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: seating never turns the hull, on the Starter too. The host turns the view to the hull when it seats a driver (T3BackEndServer's vehicle_seat.lua, through the engine's ClientSetRotation). Here the ride starts at the heading the host gave the hull before the player sat in it (vehicle_station.lua's row.heading, written only while no controller on this Starter holds the hull, taken once), never at the view the Starter had on foot. A hull already turned more than 1.5 degrees away from it (above the replicated rotation's step) is named once, VEHICLE_SEAT_TURN_FAULT|<id>|<role>|starter|<before>|<after>, and the drive's first step turns it back through the turn's own sweep, as any turn: a turn without room keeps where the hull is. A ride that starts again later finds no heading and keeps the hull's own.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "vehicle_station.lua refresh() writing row.heading only while APawn.Controller names no controller on this Starter, and scanning at least once between the hull standing empty and the player being seated.",
+        "vehicle_driver.lua tick() sweeping every turn from the hull's yaw to the command's heading before it sets the control rotation.",
+        "The host's vehicle_seat.lua face() turning the view to the hull (T3BackEndServer#1279)."
+      ],
+      "guards": [
+        "test_vehicle_seat_heading.StarterSeatHeadingTests.test_guard_a_hull_turned_to_the_view_on_foot_turns_back_through_the_sweep",
+        "test_vehicle_seat_heading.StarterSeatHeadingTests.test_guard_a_turn_back_without_room_keeps_where_the_hull_is",
+        "test_vehicle_seat_heading.StarterSeatHeadingTests.test_guard_within_the_replicated_step_no_line_and_no_turn",
+        "test_vehicle_seat_heading.StarterSeatHeadingTests.test_guard_a_ride_that_starts_again_takes_no_old_heading",
+        "test_vehicle_seat_heading.StarterSeatHeadingTests.test_undo_proof_without_the_heading_the_guards_fail",
+        "test_vehicle_seat_heading.StarterHeadingScanTests.test_guard_the_heading_is_written_only_while_no_controller_here_holds_the_hull",
+        "test_vehicle_seat_heading.StarterHeadingScanTests.test_undo_proof_writing_it_while_held_fails_the_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#1279): on GS01, buy each vehicle while looking away from the pad's direction: no VEHICLE_SEAT_TURN_FAULT line in the Starter's events log, and the hull leaves the pad the way the pad points."
     }
   ],
   "replaced": [

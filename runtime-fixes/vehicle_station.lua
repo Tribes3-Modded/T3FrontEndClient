@@ -119,6 +119,17 @@ return function(env)
      local ok,why=pcall(movement,r.pawn,r.role)
      if not ok then drop(id);error(why) end
     end
+    -- FIX(vehicle-seat-heading) T3BackEndServer#1279 [MUST STAY ACTIVE]: the heading the host gives a hull while no
+    -- controller here holds it, for the moment this player is seated in it (vehicle_driver.lua start() takes it once).
+    -- Once this player's controller holds the hull it is no longer written: the view this Starter had on foot could
+    -- have turned the hull by then. A rotation that can't be read leaves no heading.
+    -- Depends on: APawn.Controller naming only this player's own controller on a Starter; this scan running at least
+    -- once between the hull standing empty and this player being seated in it.
+    if not valid(r.pawn.Controller) then
+     local read,rot=pcall(function() return r.pawn:K2_GetActorRotation() end)
+     local yaw=read and type(rot)=='table' and rot.Yaw
+     r.heading=type(yaw)=='number' and yaw==yaw and math.abs(yaw)<math.huge and yaw or nil
+    end
     -- Mirror the host's visual slope on the local query boxes. Do not
     -- change replicated pawn transforms or take control of another player.
     -- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: never the boxes this player drives: the drawn
