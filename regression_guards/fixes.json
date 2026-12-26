@@ -6488,6 +6488,39 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_board_reason_guard_fails_without_its_fix"
       ],
       "in_game": "pending (T3BackEndServer#1231): on GS01, press G at a parked Grav Cycle from behind a wall: the reason shows in place of 'Boarding Grav Cycle'."
+    },
+    {
+      "id": "ta-music-cue-gains",
+      "issues": [],
+      "summary": "T3BackEndServer#657: a MUS pack's source music cues keep their own mix. The SoundCue's VolumeMultiplier is the event's gain, and a fixed-volume modulator under a looping wave (TA's flag cues, 1.1 to 1.5) is that choice's gain. Without it TA's flag cue (random over modulated loops) could not be read at all and every TA track played at the wrong level.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "The MUS pack's event properties carrying the SoundCue's VolumeMultiplier (Map Tool sound_packs.py)."
+      ],
+      "guards": [
+        "test_ta_music_cues.MusicEventTests.test_guard_a_looping_cue_keeps_its_volume_multiplier",
+        "test_ta_music_cues.MusicEventTests.test_guard_flag_music_keeps_each_choices_fixed_modulator"
+      ],
+      "in_game": "Not heard yet: needs TA-MUS released on the test index and a map exported with music_cues."
+    },
+    {
+      "id": "ta-music-cues-play",
+      "issues": [],
+      "summary": "T3BackEndServer#657, Tribes3MapTool#564: a map with music_cues plays its own TA states as TrMusicManager does. Low, Medium or High come from the goal fraction and the map's own thresholds (a state the map leaves out falls to the next lower one). Flag music plays while this player carries a flag, the dirge while dead, and won or lost once at match end. Fades come from the map's fade_s, and the volume is the player's music setting times the cue's own gain. Retail match music stays paused or muted on such a map. A cue the pack lacks is named (MUSIC_CUES_MISSING) and only that state is silent.",
+      "code": [
+        "lua/client.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "apply_pack building music_cue_sounds from the MUS pack; gs.r_ScoreToWin and r_CurrentTeamScores; read_rounds_goal; TopPickup_Flag:GetHeldBy(); ps.r_bDead."
+      ],
+      "guards": [
+        "test_ta_music_cues.PlaybackTests.test_guard_battle_level_follows_the_maps_own_goal_fraction",
+        "test_ta_music_cues.PlaybackTests.test_guard_flag_death_and_result_take_over_in_tas_order"
+      ],
+      "in_game": "Not heard yet: Katabatic on GameServer01 once TA-MUS and a music_cues export are on the test index."
     }
   ],
   "replaced": [

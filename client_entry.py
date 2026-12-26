@@ -128,6 +128,66 @@ def pack_event_sound(graph):
         return {'choices': choices}
 
 
+# FIX(ta-music-cue-gains) T3BackEndServer#657: a MUS pack's source cues keep their own mix: the cue's
+# VolumeMultiplier as 'gain', and a fixed-volume modulator under a looping wave (TA's flag cues) as the choice's
+# 'gain'. Only the music player reads them; any other node leaves the event to pack_event_sound as before.
+# Depends on: the MUS pack's event 'properties' carrying the SoundCue's VolumeMultiplier (sound_packs.py).
+def music_event_sound(event):
+    """A MUS event with its source gains, or None when its graph is not waves, loops and fixed modulators."""
+    def gain_of(value):
+        return type(value) in (int, float) and 0 < value <= 16
+
+    def leaf(graph):
+        gain = 1.0
+        for _ in range(17):
+            if not isinstance(graph, dict):
+                return None
+            kind, children = graph.get('kind'), graph.get('children')
+            if kind == 'wave':
+                asset = pack_asset_path(graph.get('asset'))
+                return (asset, gain) if asset else None
+            if kind not in ('looping', 'modulator') or not isinstance(children, list) or len(children) != 1:
+                return None
+            if kind == 'modulator':
+                fields = graph.get('properties', {})
+                if not isinstance(fields, dict):
+                    return None
+                low, high = fields.get('VolumeMin', 1.0), fields.get('VolumeMax', 1.0)
+                if (low != high or not gain_of(low)
+                        or fields.get('PitchMin', 1.0) != 1.0 or fields.get('PitchMax', 1.0) != 1.0):
+                    return None
+                gain *= low
+            graph = children[0]
+        return None
+
+    properties = event.get('properties', {}) if isinstance(event, dict) else None
+    if not isinstance(properties, dict):
+        return None
+    cue_gain = properties.get('VolumeMultiplier', 1.0)
+    if not gain_of(cue_gain):
+        return None
+    graph = event.get('graph')
+    if found := leaf(graph):
+        return {'asset': found[0], 'gain': cue_gain * found[1]}
+    if not isinstance(graph, dict) or graph.get('kind') != 'random':
+        return None
+    children, weights = graph.get('children'), graph.get('properties', {}).get('Weights')
+    if not isinstance(children, list) or not 1 <= len(children) <= 32:
+        return None
+    weights = [1] * len(children) if weights is None else weights
+    if (not isinstance(weights, list) or len(weights) != len(children)
+            or any(type(weight) not in (int, float) or not 0 <= weight <= 1e6 for weight in weights)):
+        return None
+    choices = []
+    for child, weight in zip(children, weights):
+        if weight <= 0:
+            continue
+        if not (found := leaf(child)):
+            return None
+        choices.append({'asset': found[0], 'weight': weight, 'gain': found[1]})
+    return {'choices': choices, 'gain': cue_gain} if choices else None
+
+
 # The first released T2-ENV pack has two exit waves with a quiet lead-in (#332).
 # Pin both the compressed samples and their decoder metadata so a recook with
 # the same package name does not inherit an offset measured on different audio.
@@ -243,7 +303,7 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
             continue
         event_id = event.get('id')
         if isinstance(event_id, str) and SOURCE_SOUND_EVENT.fullmatch(event_id):
-            if cue := pack_event_sound(event.get('graph')):
+            if cue := (pack_type == 'MUS' and music_event_sound(event)) or pack_event_sound(event.get('graph')):
                 events[event_id] = cue
     for event_id in sorted(binding_rows):
         if not PACK_EVENT_ID.fullmatch(event_id):
@@ -971,6 +1031,33 @@ local function apply_pack(id, authored)
   if kept and #named>0 then table.sort(named);print('MUSIC_CUES_IGNORED|map='..id..'|keys='..table.concat(named,',')) end
  end
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
+ -- FIX(ta-music-cues-play) T3BackEndServer#657: each music state the map names (TrMapMusicInfo's cues) is looked
+ -- up by its source id in the map override, then the selected MUS pack, with the cue's own gains. A cue neither
+ -- holds is named once and that state stays silent; the map's other states still play.
+ -- Depends on: music_event_sound keeping the cue and modulator gains; music_cues_contract checking the block.
+ row.music_cue_sounds=nil
+ if row.music_cues and (music or override) then
+  local found,missing={},{}
+  local function resolve(role,cue)
+   local sound=(override and override.events and override.events[cue]) or (music and music.events[cue])
+   if not sound then missing[#missing+1]=cue;return end
+   local gain,options=sound.gain or 1,{}
+   if sound.choices then
+    for _,choice in ipairs(sound.choices) do
+     options[#options+1]={asset=choice.asset,weight=choice.weight,volume=gain*(choice.gain or 1)}
+    end
+   else
+    options[1]={asset=sound.asset,weight=1,volume=gain}
+   end
+   found[role]=options
+  end
+  for level,cue in pairs(row.music_cues.battle or {}) do resolve('battle.'..level,cue) end
+  for _,role in ipairs({'flag','death','won','lost','ambient'}) do
+   if row.music_cues[role] then resolve(role,row.music_cues[role]) end
+  end
+  if #missing>0 then table.sort(missing);print('MUSIC_CUES_MISSING|map='..id..'|cues='..table.concat(missing,',')) end
+  if next(found) then row.music_cue_sounds=found end
+ end
 end
 
 -- FIX(t2-minimap-turrets) #327, Tribes3MapTool#57: the turret count comes from the map's own layout.

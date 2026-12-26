@@ -8048,6 +8048,21 @@ local update_match_music=(function()
         paused={}
     end
 
+    -- The game's own music on the same bus pauses while a map's own track plays.
+    local function pause_retail(keep)
+        for _,component in ipairs(FindAllOf('AudioComponent') or {}) do
+            if valid(component) and not same_object(component,keep) and same_object(component:GetWorld(),world)
+                and not paused[component:GetAddress()] and component:IsPlaying() then
+                local sound=component.Sound
+                if valid(sound) and valid(sound.SoundSubmixObject)
+                    and sound.SoundSubmixObject:GetFullName()=='SoundSubmix '..busPath then
+                    component:SetPaused(true)
+                    paused[component:GetAddress()]=component
+                end
+            end
+        end
+    end
+
     local function native_candidate(spec)
         local asset=load_community_asset(spec.asset)
         assert(valid(asset),'soundtrack_asset_unavailable')
@@ -8102,18 +8117,157 @@ local update_match_music=(function()
         if not valid(native) then release_native();return false end
         if not native:IsPlaying() then return false end
         native:SetVolumeMultiplier(music*nativeGain)
-        for _,component in ipairs(FindAllOf('AudioComponent') or {}) do
-            if valid(component) and not same_object(component,native) and same_object(component:GetWorld(),world)
-                and not paused[component:GetAddress()] and component:IsPlaying() then
-                local sound=component.Sound
-                if valid(sound) and valid(sound.SoundSubmixObject)
-                    and sound.SoundSubmixObject:GetFullName()=='SoundSubmix '..busPath then
-                    component:SetPaused(true)
-                    paused[component:GetAddress()]=component
+        pause_retail(native)
+        return true
+    end
+
+    -- FIX(ta-music-cues-play) T3BackEndServer#657: a map with music_cues (TA's TrMapMusicInfo) plays its own
+    -- states as TA's TrMusicManager does: Low, Medium or High by the fraction of the goal score (the map's own
+    -- thresholds), flag music while this player carries a flag, the dirge while dead, won or lost when the match
+    -- ends. A change fades the old track out and the new one in over the map's fade_s; flag music uses its own.
+    -- Loops restart when they end; the dirge, won and lost play once. Volume is the player's music setting times
+    -- the cue's own gain. A rounds goal (Arena) has no score fraction here and stays on Low (TA's Arena branch is
+    -- not decoded, docs/GAME_PRESETS.md "Map music").
+    -- Depends on: apply_pack's music_cue_sounds; gs.r_ScoreToWin and r_CurrentTeamScores; read_rounds_goal;
+    -- TopPickup_Flag:GetHeldBy() naming the carrier; ps.r_bDead.
+    local cue={}
+    local fades
+    local ONCE={death=true,won=true,lost=true}
+
+    local function release_cue()
+        if valid(cue.component) then pcall(cue.component.Stop,cue.component) end
+        cue={}
+    end
+
+    local function bind_fades()
+        if fades==nil then
+            fades=pcall(function()
+                signature('/Script/Engine.AudioComponent:FadeIn',
+                    {{'FadeInDuration','FloatProperty',0},{'FadeVolumeLevel','FloatProperty',4},
+                     {'StartTime','FloatProperty',8},{'FadeCurve','ByteProperty',12}})
+                signature('/Script/Engine.AudioComponent:FadeOut',
+                    {{'FadeOutDuration','FloatProperty',0},{'FadeVolumeLevel','FloatProperty',4},
+                     {'FadeCurve','ByteProperty',8}})
+            end)
+            if not fades then report('MATCH_MUSIC_CUES_FADES_UNAVAILABLE') end
+        end
+        return fades
+    end
+
+    local function carries_flag(pc)
+        local pawn=pc.Pawn
+        if not valid(pawn) then return false end
+        for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
+            if valid(flag) and same_object(flag:GetWorld(),world) then
+                local ok,held=pcall(function() return flag:GetHeldBy() end)
+                if ok and held and held.bReturned==false and valid(held.Holder) and same_object(held.Holder,pawn) then
+                    return true
                 end
             end
         end
-        return true
+        return false
+    end
+
+    local function team_scores(gs)
+        local scores={}
+        pcall(function()
+            gs.r_CurrentTeamScores:ForEach(function(_,element)
+                local row=element:get()
+                if type(row.Score)=='number' then scores[row.TeamNum]=row.Score end
+            end)
+        end)
+        return scores
+    end
+
+    local function cue_role(pc,gs,row,phase,ended,now)
+        local sounds,cues=row.music_cue_sounds,row.music_cues
+        local ps=pc.PlayerState
+        local team=valid(ps) and ps.r_TeamId or nil
+        if ended then
+            local scores=team_scores(gs)
+            local own,other=scores[team],team and scores[3-team]
+            if type(own)~='number' or type(other)~='number' or own==other then return nil end
+            local role=own>other and 'won' or 'lost'
+            return sounds[role] and role or nil
+        end
+        if sounds.death and valid(ps) and ps.r_bDead==true then return 'death' end
+        if sounds.flag and carries_flag(pc) then return 'flag' end
+        if phase~='GamePhase.GameplayStartPhase' then return sounds.ambient and 'ambient' or nil end
+        local level='low'
+        local rule=cues.intensity
+        local goal=gs.r_ScoreToWin
+        if rule and rule.by=='goal_fraction' and type(goal)=='number' and goal>0 and not read_rounds_goal(goal) then
+            local scores=team_scores(gs)
+            local score=scores[team]
+            if rule.score=='leading' then score=math.max(scores[1] or 0,scores[2] or 0) end
+            if type(score)=='number' then
+                local fraction=score/goal
+                level=fraction>=rule.high and 'high' or fraction>=rule.medium and 'medium' or 'low'
+            end
+        end
+        local order=level=='high' and {'high','medium','low'} or level=='medium' and {'medium','low'} or {'low'}
+        for _,try in ipairs(order) do
+            if sounds['battle.'..try] then return 'battle.'..try end
+        end
+        return nil
+    end
+
+    local function sync_cues(pc,gs,row,music,phase,ended,now)
+        local role=cue_role(pc,gs,row,phase,ended,now)
+        local fade=row.music_cues.fade_s or {}
+        if role~=cue.role then
+            if valid(cue.component) then
+                local out=fade.out or 0
+                if not (out>0 and bind_fades() and pcall(cue.component.FadeOut,cue.component,out,0,0)) then
+                    pcall(cue.component.Stop,cue.component)
+                end
+            end
+            cue={role=role}
+            report('MATCH_MUSIC_CUE|'..tostring(role))
+        end
+        if not role then return false end
+        if valid(cue.component) and cue.component:IsPlaying() then
+            cue.component:SetVolumeMultiplier(music*cue.volume)
+            pause_retail(cue.component)
+            return true
+        end
+        if (ONCE[role] and cue.spawns) or (cue.retry and now<cue.retry) then return false end
+        local options=row.music_cue_sounds[role]
+        local total=0
+        for _,option in ipairs(options) do total=total+option.weight end
+        local pick,first=math.random()*total,options[1]
+        for _,option in ipairs(options) do
+            pick=pick-option.weight
+            if pick<=0 then first=option;break end
+        end
+        local order={first}
+        for _,option in ipairs(options) do if option~=first then order[#order+1]=option end end
+        for _,spec in ipairs(order) do
+            if spec.available~=false then
+                local ok,component=pcall(function()
+                    local asset=native_candidate(spec)
+                    local defaults=loaded('/Script/Engine.Default__GameplayStatics',
+                                          'GameplayStatics /Script/Engine.Default__GameplayStatics')
+                    local result=defaults:SpawnSound2D(pc,asset,music*spec.volume,1,0,nil,false,true)
+                    assert(valid(result),'soundtrack_component_unavailable')
+                    return result
+                end)
+                if ok then
+                    local fadeIn=role=='flag' and fade.flag or fade['in'] or 0
+                    if not cue.spawns and fadeIn>0 and bind_fades() then
+                        pcall(component.FadeIn,component,fadeIn,1,0,0)
+                    end
+                    cue.component,cue.volume,cue.spawns=component,spec.volume,(cue.spawns or 0)+1
+                    if cue.spawns==1 then report('MATCH_MUSIC_CUE_PLAYING|'..role..'|'..spec.asset) end
+                    pause_retail(component)
+                    return true
+                end
+                spec.available=false
+                report('MATCH_MUSIC_CUE_UNAVAILABLE|'..role..'|'..spec.asset..'|'..tostring(component):sub(1,300))
+            end
+        end
+        cue.retry=now+5
+        return false
     end
 
     local function set_request(value, now)
@@ -8153,12 +8307,13 @@ local update_match_music=(function()
     end
 
     return function(pc,gs)
-        if not pc or not gs then release_native();assetOptions=nil;set_request(nil,os.time());return end
+        if not pc or not gs then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
         local current=pc:GetWorld()
-        if not valid(current) then release_native();assetOptions=nil;set_request(nil,os.time());return end
+        if not valid(current) then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
         local worldChanged=not same_object(current,world)
         if worldChanged then
             release_native()
+            release_cue()
             assetOptions=nil
             local previousRequest=request
             set_request(nil,os.time())
@@ -8172,7 +8327,7 @@ local update_match_music=(function()
             local now=os.time()
             local selected
             local phase=gs.r_GameplayPhaseInfo.Phase.TagName:ToString()
-            if soundtrack and matchEndSupported==nil then
+            if matchEndSupported==nil then
                 matchEndSupported=pcall(signature,'/Script/Engine.GameStateBase:HasMatchEnded',
                                          {{'ReturnValue','BoolProperty',0}})
             end
@@ -8187,12 +8342,27 @@ local update_match_music=(function()
                 end
             end
             local gain=math.max(0,math.min(1,music or 1))
-            local nativePlaying=sync_native(pc,selected and selected.music_candidates,gain)
+            -- A map with its own music states (music_cues) plays only those, in every phase of its match.
+            local cueRow
+            for _,row in pairs(mapDefinitions) do
+                if row.music_cue_sounds and row.music_cues and gs:GetFullName():find(row.world,1,true) then
+                    cueRow=row
+                    break
+                end
+            end
+            local cuePlaying=false
+            if cueRow then
+                cuePlaying=sync_cues(pc,gs,cueRow,gain,phase,ended,os.clock())
+                selected=nil
+            elseif cue.role~=nil or valid(cue.component) then
+                release_cue()
+            end
+            local nativePlaying=cuePlaying or sync_native(pc,selected and selected.music_candidates,gain)
             local route=not nativePlaying and selected and selected.music_route
             if route and not soundtrack.routes[route] then route=nil end
             local ready=route and track_ready(route,now)
-            local wantMute=music==0 or ready==true
-            if wantMute or (muted and (music~=nil or soundtrack)) then
+            local wantMute=music==0 or ready==true or (cueRow~=nil and not cuePlaying)
+            if wantMute or (muted and (music~=nil or soundtrack or cueRow)) then
                 if not valid(bus) then
                     signature('/Script/Engine.SoundSubmix:SetSubmixOutputVolume',
                               {{'WorldContextObject','ObjectProperty',0},{'InOutputVolume','FloatProperty',8}})
@@ -8210,6 +8380,7 @@ local update_match_music=(function()
         if ok then failures=0
         else
             release_native()
+            release_cue()
             set_request(nil,os.time())
             failures=failures+1
             if failures==3 then report('MATCH_MUSIC_MUTE_UNAVAILABLE|'..tostring(why):sub(1,300)) end
