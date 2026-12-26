@@ -947,53 +947,6 @@ return function(env)
   if type(v)=='boolean' then foot=v end
  end
  function view.onFoot() return foot end
- -- FIX(vehicle-rider-body-report) T3BackEndServer#1121: once a second, a rider's body seen attached to a hull's model,
- -- and a driven hull that has none: one line per hull and seat, eight a match at most. It tells whether the body the
- -- host parks on the seat arrives attached here, at which bone, and how its mesh is hidden. It reads, never changes.
- -- Depends on: view.eachReplica rows carrying the model actor (row.actor); the host attaching the body's capsule to
- -- that actor's root at the seat bone (vehicle_seat.lua attach()); env.infantry naming a player body.
- local bodySaid,bodyCount,bodyAt,drivenSince={},0,nil,{}
- local function flag(v) return v==true and '1' or v==false and '0' or '?' end
- local function riderBodies(now)
-  if bodyCount>=8 or (bodyAt and now>=bodyAt and now<bodyAt+1) then return end
-  bodyAt=now
-  env.signature('/Script/Engine.SceneComponent:GetNumChildrenComponents',{{'ReturnValue','IntProperty',0}})
-  env.signature('/Script/Engine.SceneComponent:GetChildComponent',{{'ChildIndex','IntProperty',0},{'ReturnValue','ObjectProperty',8}})
-  env.signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
-  view.eachReplica(function(row)
-   local root=valid(row.actor) and row.actor.RootComponent
-   if not valid(root) then return end
-   local found={}
-   local count=root:GetNumChildrenComponents()
-   for n=0,math.min(type(count)=='number' and count or 0,16)-1 do
-    local c=root:GetChildComponent(n)
-    local body=valid(c) and c:GetOwner()
-    if valid(body) and env.infantry(body) then
-     local socket=c:GetAttachSocketName():ToString()
-     found[socket:lower()]=true
-     local key=row.id..'|'..socket
-     if not bodySaid[key] and bodyCount<8 then
-      bodySaid[key],bodyCount=true,bodyCount+1
-      local mesh=valid(body.Mesh) and body.Mesh or {IsVisible=function() end}
-      env.report(('VEHICLE_RIDER_BODY|%s|%s|own=%s|actor_hidden=%s|mesh_visible=%s|mesh_hidden=%s|owner_no_see=%s')
-       :format(row.id,socket,flag(same(body.Controller,pc) or same(body.PlayerState,pc.PlayerState)),flag(body.bHidden),
-         flag(mesh:IsVisible()),flag(mesh.bHiddenInGame),flag(mesh.bOwnerNoSee)))
-     end
-    end
-   end
-   -- A hull someone drives (its PlayerState arrived) with no body at Driver after two seconds.
-   if valid(row.pawn) and valid(row.pawn.PlayerState) and not found.driver then
-    drivenSince[row.id]=drivenSince[row.id] or now
-    local key=row.id..'|Driver'
-    if now>=drivenSince[row.id]+2 and not bodySaid[key] and bodyCount<8 then
-     bodySaid[key],bodyCount=true,bodyCount+1
-     env.report('VEHICLE_RIDER_BODY|'..row.id..'|Driver|absent')
-    end
-   else
-    drivenSince[row.id]=nil
-   end
-  end)
- end
  local function tick(now)
   if now<lastTick then serial={};padOrders={};aims={} end
   for id,a in pairs(aims) do if wrecked[id] or now>=a.expires then aims[id]=nil end end
@@ -1010,11 +963,6 @@ return function(env)
   if held and (now>=held.untilTime or now<lastTick or not owner or not same(pc.Pawn,held.pawn)) then release() end
   local ok=owner and not pc.bShowMouseCursor and (held~=nil or not pc:IsMoveInputIgnored()) and not pc:IsLookInputIgnored()
   pcall(footFlag,now)
-  local bodyOK,bodyWhy=pcall(riderBodies,now)
-  if not bodyOK and not bodySaid.error then
-   bodySaid.error=true
-   env.report('VEHICLE_RIDER_BODY_UNAVAILABLE|'..tostring(bodyWhy):sub(1,120))
-  end
   local action,pawn,id,boost=view.tick(pc,now,ok)
   if next(poses) then observers(now) end
   if next(pending) or next(effects) then deployment(now) end
