@@ -1603,5 +1603,57 @@ class SharedCopyTest(unittest.TestCase):
         self.assertEqual(compare_map_packages.ASSET_PACK_CONTENT, 'content/community/assetpacks/')
 
 
+class SeatFieldsContractTest(unittest.TestCase):
+    """T3BackEndServer#1288: seat rows from Map Tool #708 carry holds, mesh_offset and pose, which no host or Starter
+    reads yet. The shared contract keeps each seat's place and visible as before, whatever those fields hold."""
+
+    SEAT = {'socket': 'Seat_Driver', 'visible': True, 'offset': [10, 0, -5], 'source': 'x'}
+    EXTRA = {'holds': 'own_weapon', 'mesh_offset': {'value': [1, 2, 3], 'frame': 'rider_mesh'},
+             'pose': {'cooked': False, 'sets': [{'anim_set': 'a', 'anim_tree': 't', 'armor_dependent': True,
+                                                 'faction_dependent': False}]}, 'later_field': {'any': 1}}
+    BAD = {'holds': 'everything', 'mesh_offset': [1, 2], 'pose': 'sitting', 'later_field': None}
+
+    def choices(self, extra):
+        """runtime rows of a TA-VEH and TA-BASE built here, the Driver seat on a turned socket on a child bone."""
+        folder = '/Game/Community/AssetPacks/TA'
+        cylinder = {'kind': 'cylinder', 'centre': [0, 0, -40], 'radius': 60, 'half_height': 5, 'rotation': [0, 0, 0]}
+        station = {'model': {'mesh': folder + '/BASE/VehicleStation/SK_STN_Vehicle', 'materials': [
+                       {'slot': 0, 'instance': 'MI'}]},
+                   'gameplay': {'collision': [cylinder], 'spawn': {'vehicles': [
+                       {'vehicle': role, 'location': [0, 0, 0]} for role in apc.VEHICLE_SEATS]}}}
+        pad = {'model': {'mesh': folder + '/BASE/VehiclePad/SK_STN_VehicleSpawner', 'materials': [
+            {'slot': 0, 'instance': 'MI'}]}}
+        skeleton = [{'name': 'root', 'parent': None, 'location': [0, 0, 0], 'rotation': [0, 0, 0]},
+                    {'name': 'seat', 'parent': 'root', 'location': [5, 0, 20], 'rotation': [0, 90, 0]}]
+        vehicles = {'roles': {}}
+        for role, seats in apc.VEHICLE_SEATS.items():
+            sockets = [{'name': name, 'bone': 'seat', 'location': [0, -10, 40], 'rotation': [0, 90, 0]}
+                       for name in seats]
+            vehicles['roles'][role] = {
+                'model': {'mesh': f'{folder}/VEH/{role}', 'materials': [{'slot': 0, 'instance': 'MI'}],
+                          'sockets': sockets},
+                'gameplay': {'skeleton': skeleton, 'seats': [dict(self.SEAT, **extra)]}}
+        rows = {'cm_per_unit': 2.0, 'roles': {
+            role: {'pack': 'TA-VEH' if role in apc.VEHICLE_SEATS else 'TA-BASE', 'source_scale': 1.0,
+                   'pivot': [0.0, 0.0, 0.0]} for role in (*apc.VEHICLE_SEATS, 'vehicle_station', 'vehicle_pad')}}
+        apc._vehicle_options([('TA-VEH', *apc.TA_VEHICLE_PACK, vehicles),
+                              ('TA-BASE', *apc.TA_STATION_PACK, {'roles': {'vehicle_station': station,
+                                                                           'vehicle_pad': pad}})], rows)
+        return {choice['spec']['role']: choice['seats'] for choice in rows['vehicles']['choices']}
+
+    def test_guard_newer_seat_fields_leave_the_seats_place_and_visible(self):
+        """FIX(vehicle-rider-seat) T3BackEndServer#1288: a pack whose seat rows carry holds, mesh_offset, pose or a
+        field no Starter knows yet still loads, every seat where and as drawn as without them."""
+        plain = self.choices({})
+        driver = plain['assault_tank']['Seat_Driver']
+        self.assertIs(driver['visible'], True)
+        self.assertNotEqual(driver['place'], {'location': [0.0, 0.0, 0.0], 'rotation': [0.0, 0.0, 0.0]})
+        for name, extra in (('newer fields', self.EXTRA), ('values not read yet', self.BAD)):
+            with self.subTest(name):
+                self.assertEqual(self.choices(extra), plain)
+                row = dict(self.SEAT, **extra)
+                self.assertEqual(apc._seat_rows({'seats': [row]}), {'Seat_Driver': row})
+
+
 if __name__ == '__main__':
     unittest.main()
