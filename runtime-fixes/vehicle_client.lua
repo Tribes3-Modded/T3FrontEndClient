@@ -970,6 +970,120 @@ return function(env)
    end
   end
  end
+ -- FIX(vehicle-own-hull-sight) T3BackEndServer#1138: in this Starter only, the hull this player rides lets the
+ -- Visibility channel (ECC_Visibility, 3) through, from the seat's confirmation until the ride ends in any way (exit,
+ -- wreck, death, another hull, a new hull, a stop of the vehicles, a new map). Each part of the hull (row.pawn) and of
+ -- its model (row.actor) that blocked or overlapped the channel ignores it, and gets back exactly the response it had:
+ -- only onto the same live part of the same live actor, and only while it still ignores the channel as it was left.
+ -- Nothing else changes: no other hull or player, no wall, no range, no angle, no visibility.
+ -- Depends on: (inferred, not read) the game's enemy marker check (the body's ValPingComponent enemy check) starting at
+ -- the rider's body and tracing EnemyCheckTraceChannel=3 as ECC_Visibility. The property's type is not read; were it
+ -- an ETraceTypeQuery, 3 would be another channel and this would change nothing (#1138: read the type first then).
+ -- Depends on: collision responses not replicating (UPrimitiveComponent.BodyInstance), so the host and every other
+ -- player keep the hull as it is; the host owning every hit, aim and seat (this Starter sends ride ids and the control
+ -- rotation only); vehicle_station.lua's driverRow() and passengerRow() naming the ridden hull and its model.
+ local VISIBILITY,IGNORE=3,0
+ local sight,sightClass,sightBroken={parts={}},nil,false
+ local function ident(o)
+  local ok,address,name=pcall(function() return o:GetAddress(),o:GetFullName() end)
+  if ok then return address,name end
+ end
+ local function still(o,address,name)
+  if not valid(o) then return false end
+  local a,n=ident(o)
+  return a~=nil and a==address and n==name
+ end
+ local function element(e)
+  if type(e)=='userdata' or type(e)=='table' then
+   local ok,get=pcall(function() return e.get end)
+   if ok and type(get)=='function' then return e:get() end
+  end
+  return e
+ end
+ -- One part back to the response it had. False when it is not the same live part of the same live actor here.
+ local function giveBack(r)
+  local ok,done=pcall(function()
+   if not (still(r.actor,r.actorAddress,r.actorName) and still(r.part,r.address,r.name)
+           and same(r.part:GetWorld(),world) and still(r.part:GetOwner(),r.actorAddress,r.actorName)) then return false end
+   if r.part:GetCollisionResponseToChannel(VISIBILITY)~=IGNORE then return false end
+   r.part:SetCollisionResponseToChannel(VISIBILITY,r.before)
+   return true
+  end)
+  return ok and done==true
+ end
+ local function giveSightBack()
+  local parts,said=sight.parts,sight.said
+  sight={parts={}}
+  local count=0
+  for _,r in ipairs(parts) do if giveBack(r) then count=count+1 end end
+  if said then pcall(env.report,('VEHICLE_HULL_SIGHT|off|%d/%d'):format(count,#parts)) end
+ end
+ local function seeThrough(row,now)
+  local hull,model=row.pawn,row.actor
+  local address,name=ident(hull)
+  assert(address~=nil and valid(hull) and same(hull:GetWorld(),world),'no live hull')
+  -- A new hull (another vehicle, or the same one spawned again): the last one gets its own back, or nothing if gone.
+  if sight.address~=nil and not (sight.address==address and sight.name==name) then giveSightBack() end
+  sight.address,sight.name=address,name
+  if sight.next and now<sight.next and now>=sight.next-.2 then return end
+  sight.next=now+.2
+  if not sightClass then
+   env.signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})
+   env.signature('/Script/Engine.PrimitiveComponent:GetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'ReturnValue','ByteProperty',1}})
+   env.signature('/Script/Engine.PrimitiveComponent:SetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'NewResponse','ByteProperty',1}})
+   sightClass=StaticFindObject('/Script/Engine.PrimitiveComponent')
+   assert(valid(sightClass),'no PrimitiveComponent class')
+  end
+  local actors={}
+  for _,actor in ipairs({hull,model}) do
+   if valid(actor) and same(actor:GetWorld(),world) then
+    local a,n=ident(actor)
+    if a~=nil then actors[#actors+1]={actor=actor,address=a,name=n} end
+   end
+  end
+  -- A part of an actor that is no longer this ride's (a model the fleet replaced) gets its own back now.
+  local kept={}
+  for _,r in ipairs(sight.parts) do
+   local ours=false
+   for _,x in ipairs(actors) do if r.actorAddress==x.address and r.actorName==x.name then ours=true end end
+   if ours then kept[#kept+1]=r else giveBack(r) end
+  end
+  sight.parts=kept
+  for _,x in ipairs(actors) do
+   local found=x.actor:K2_GetComponentsByClass(sightClass) or {}
+   for i=1,math.min(#found,64) do
+    local part=element(found[i])
+    if valid(part) and still(part:GetOwner(),x.address,x.name) then
+     local pa,pn=ident(part)
+     local response=part:GetCollisionResponseToChannel(VISIBILITY)
+     assert(response==0 or response==1 or response==2,'unknown collision response')
+     if pa~=nil and response~=IGNORE then
+      local r
+      for _,s in ipairs(sight.parts) do if s.address==pa and s.name==pn then r=s end end
+      if not r and #sight.parts<128 then
+       r={part=part,address=pa,name=pn,actor=x.actor,actorAddress=x.address,actorName=x.name,before=response}
+       sight.parts[#sight.parts+1]=r
+      end
+      if r then part:SetCollisionResponseToChannel(VISIBILITY,IGNORE) end
+     end
+    end
+   end
+  end
+  if not sight.said then sight.said=true;pcall(env.report,'VEHICLE_HULL_SIGHT|on|'..#sight.parts) end
+ end
+ -- riding: the confirmed row of a live, unwrecked ride, or nil. A failure gives everything back and stops for good.
+ local function hullSight(riding,now)
+  if not riding or sightBroken then
+   if sight.address~=nil or #sight.parts>0 then giveSightBack() end
+   return
+  end
+  local ok,why=pcall(seeThrough,riding,now)
+  if not ok then
+   sightBroken=true
+   giveSightBack()
+   pcall(env.report,'VEHICLE_HULL_SIGHT|error|'..tostring(why):sub(1,120))
+  end
+ end
  -- FIX(vehicle-exit-view-own-body) T3FrontEndClient#749: twice a second, on foot in first person, the flag the game
  -- gives this player's own body (Mesh.bOwnerNoSee), for the exit view's check (vehicle_view.lua checkEyes()). Never
  -- while the view module is at work, nor in a vehicle: the value is the game's own, not one after our switches.
@@ -1041,6 +1155,9 @@ return function(env)
    gunWarning=true
    env.report('VEHICLE_GUN_EFFECTS_UNAVAILABLE|'..tostring(why):sub(1,120))
   end
+  -- vehicle-own-hull-sight: a confirmed seat in a hull that is not wrecked; anything else gives the hull's sight back.
+  local riding=seated and row and not wrecked[row.id] and not view.destroyed(row) and not (reading and reading.hp<=0)
+  hullSight(riding and row or nil,now)
   local showFire,localWarning=fire(row,passenger,ok,seated,now)
   lastTick=now
   if row then request,seatWait=nil,nil end
@@ -1159,6 +1276,7 @@ return function(env)
   end
   step('view',view.close)
   step('gun',restoreGun)
+  step('sight',giveSightBack)
   step('poses',function() for id,r in pairs(poses) do clearPose(id,r) end end)
   for _,part in ipairs{{'sound',sound},{'lights',lights},{'anim',anim},{'debris',debris},{'nozzles',nozzles},{'fx',fx}} do
    step(part[1],part[2],'close')
