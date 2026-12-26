@@ -158,17 +158,33 @@ return function(env)
   env.report('VEHICLE_STATION_STOP|'..tostring(site.id)..'|hold_ms='..math.floor(HOLD*1000+.5))
  end
  local order,showingPicker,request
+ -- FIX(vehicle-ride-wait-view) T3BackEndServer#1231: the seat the host gave this player (its receipt), while the ride's
+ -- model is not yet bound: the view waits behind the hull, never in the body (GS01 .005: "stuck in chest mode").
+ -- Depends on: vehicle_view.lua asking view.awaiting() only while no row names the seat; a row ending the wait.
+ local seatWait
+ function view.awaiting(controller,pawn,now)
+  local w=seatWait
+  if w and same(controller,pc) and same(pawn,w.pawn) and same(pc.Pawn,pawn) and same(pc.PlayerState,w.state)
+     and type(now)=='number' and now<w.untilTime then return w end
+ end
  local function orderReply(controller,text)
   if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
   -- Keep the order identity across the change of pawn. Only a recent
   -- local request followed by real possession can accept this notice.
   local role,id,team=text:match('^([a-z_]+)|driver|([1-9]%d*)|([12])$')
   if role then
+   -- vehicle-board-receipt: a board request takes the host's receipt for its own vehicle id only.
    if request and role==request.role and #id<=8 and tonumber(team)==request.team
+      and (not request.id or tonumber(id)==request.id)
       and lastTick<request.untilTime and admitted() and same(request.state,pc.PlayerState)
       and pc.PlayerState.r_TeamId==request.team and not same(request.pawn,pc.Pawn)
       and not env.infantry(pc.Pawn) and env.fleet and env.fleet.pilot
-      and env.fleet.pilot(pc,pc.Pawn,tonumber(id),request.team,role,request.untilTime) then request=nil end
+      and env.fleet.pilot(pc,pc.Pawn,tonumber(id),request.team,role,request.untilTime,request.id) then
+    -- vehicle-ride-wait-view: the seat the host gave, until its model binds.
+    seatWait={pawn=pc.Pawn,state=pc.PlayerState,id=tonumber(id),role=role,team=request.team,
+              untilTime=request.untilTime}
+    request=nil
+   end
    return
   end
   if not order or not same(order.pawn,pc.Pawn) or not admitted()
@@ -232,7 +248,10 @@ return function(env)
     hint,waiting,due=replies.prematch,now+2,0
    elseif count==1 and now>=waiting then
     if ride and car and car==boardArmed then
-     request=nil
+     -- FIX(vehicle-board-receipt) T3BackEndServer#1231: a board waits for the host's driver receipt as an order does,
+     -- for this vehicle's id only, within the host's 15 s to bind (GS01 .005: the receipt was dropped, no request).
+     -- Depends on: orderReply() matching request.id; vehicle_fleet.lua pilot() taking it as asked.
+     request={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=car.role,id=car.id,untilTime=now+15}
      env.report('VEHICLE_ACTION|board|'..car.id)
      waiting,hint=now+1,'Boarding '..titles[car.role]
     elseif selection and station and armed==station then
@@ -961,7 +980,7 @@ return function(env)
   end
   local showFire,localWarning=fire(row,passenger,ok,seated,now)
   lastTick=now
-  if row then request=nil end
+  if row then request,seatWait=nil,nil end
   -- FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: an exit holds a due confirmation EXIT_WAIT s after the latest
   -- exit, at most EXIT_WAIT s past due; every press still sends its exit. A clock that went back clears the hold.
   -- Depends on: lastExit and heldSince above; nextConfirm's 5 s cadence, which an exit no longer moves.
@@ -1063,7 +1082,7 @@ return function(env)
  -- Depends on: vehicle_runtime's close() treating false as not cleaned up (closed stays false, no service.failed).
  local closeFaults={}
  local function close()
-  closed,order,request,pending=true,nil,nil,{}
+  closed,order,request,pending,seatWait=true,nil,nil,{},nil
   release()
   local failed={}
   local function step(name,f,...)

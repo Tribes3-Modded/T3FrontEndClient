@@ -607,6 +607,123 @@ class VehicleClientTests(unittest.TestCase):
                                  'VEHICLE_BIND_WHY|7|grav_cycle|near=0|reason=not_on_owner'])
         self.assertLessEqual(self.lua.globals().whyAsked, 3)
 
+    # FIX(vehicle-board-receipt) T3BackEndServer#1231, FIX(vehicle-ride-wait-view): DMW's GS01 .005 ride, Katabatic, Grav
+    # Cycle 1, in its order: the first ride from the pad bound after VEHICLE_BIND_WAIT|no_visual; after the exit the
+    # Starter drew the parked vehicle from the host's poses; G sent board|1 and the host seated the driver again
+    # (VEHICLE_REENTERED|1), but the Starter took no receipt and bound nothing, the view in the body for 15 s until the
+    # host's binding_timeout. The receipts go to the real vehicle_fleet.lua; its local model is a stand-in.
+    GS01_005 = """
+        local find=FindAllOf
+        function FindAllOf(name) if name=='SkeletalMeshActor' then return {} end;return find(name) end
+        -- The exit view's game: first person, the camera at the eyes.
+        changes,third=0,false
+        function pc:IsThirdPerson() return third end
+        function pc:ToggleThirdPerson() changes=changes+1;third=not third end
+        p.BaseEyeHeight,p.Mesh=62,{bOwnerNoSee=true}
+        function p:GetPawnViewLocation() error('loaded_identity_required') end
+        pc.PlayerCameraManager={GetCameraLocation=function() return {X=p.pos.X,Y=p.pos.Y,Z=p.pos.Z+62} end}
+        made=0
+        local function factory(ctx)
+         local m={}
+         function m.localPilot(pawn,t)
+          made=made+1
+          local a=object();a.bReplicates=false;a.RootComponent=object()
+          m.actor,m.t=a,t
+          return a
+         end
+         function m.pilotPose() end
+         function m.find(pawn,a) return a and a.RootComponent end
+         function m.team() return m.t end
+         function m.release() if m.actor then m.actor.dead=true end;return true end
+         return m
+        end
+        real=fleetSource({rows={packs={{id='TA-VEH',sha256=string.rep('a',64)}}},valid=env.valid,scope=env.scope,
+                          host=false,player=true,pc=pc,report=report},{{spec={role='grav_cycle'}}},factory)
+        real.prepare(world)
+        accepted=0
+        env.fleet.pilot=function(...) local ok=real.pilot(...);if ok then accepted=accepted+1 end;return ok end
+        car=vehicle(1,'grav_cycle');local row=visible[1];visible[1]=nil
+        car.bReplicates,car.CapsuleComponent=true,car.RootComponent
+        function car:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+        function car:GetLocalRole() return 2 end
+        function car.RootComponent:GetAttachParent() return nil end
+        local function seat(v) possess(v);pc.AcknowledgedPawn,ps.PawnPrivate=v,v end
+        -- 1. The first ride, ordered at the station; the host's receipt; the model binds.
+        p.pos={X=-1210,Y=9000,Z=210}
+        tick();tick({F5=true})
+        assert(actions[#actions]=='VEHICLE_ACTION|grav_cycle|0','no order')
+        service.stationReply(pc,'grav_cycle|ready')
+        seat(car);service.stationReply(pc,'grav_cycle|driver|1|2')
+        assert(accepted==1,'the first receipt was refused')
+        tick();tick()
+        assert(pc.target~=car and camera and pc.target==camera,'the first ride waited inside the body')
+        visible[1]=row;for _=1,5 do tick() end
+        assert(pc.target==camera and not camera.dead,'the first ride has no chase view')
+        -- 2. The exit.
+        p.pos={X=0,Y=0,Z=0}
+        seat(p);visible[1]=nil;for _=1,20 do tick() end
+        -- 3. The parked vehicle, drawn from the host's poses.
+        for _=1,3 do pose(1,200,0);tick() end
+        assert(draws>0,'not drawn')
+        -- 4. Getting back on.
+        pose(1,200,0);tick({G=true})
+        assert(actions[#actions]=='VEHICLE_ACTION|board|1','no board request')
+        seat(car)
+        service.stationReply(pc,'grav_cycle|driver|2|2')
+        assert(accepted==1,'a receipt for a vehicle this player did not board was taken')
+        service.stationReply(pc,'grav_cycle|driver|1|2')
+        assert(accepted==2,'the receipt for getting back on was refused')
+        real.refresh(now)
+        local bound=real.lookup(car)
+        assert(bound and bound.id==1 and made==1,'nothing to bind the ride to')
+        tick();tick()
+        assert(pc.target~=car and pc.target==camera and not camera.dead,'the view went inside the body while the ride waits')
+        local waiting=camera
+        visible[1]=row;for _=1,3 do tick() end
+        assert(pc.target==waiting and not waiting.dead,'the ride did not take over the waiting view')
+    """
+
+    def gs01_005(self):
+        run = self.observed()
+        source = RUNTIME_SOURCE_OVERRIDE.get('vehicle_fleet.lua') or (RUNTIME / 'vehicle_fleet.lua').read_text('utf-8')
+        self.lua.globals().fleetSource = self.lua.execute(source)
+        run(self.GS01_005)
+        return [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_VIEW|')]
+
+    def test_guard_getting_back_on_replays_the_gs01_005_ride(self):
+        """FIX(vehicle-board-receipt), FIX(vehicle-ride-wait-view) #1231: the receipt for getting back on is taken and
+        the ride binds; while each ride waits for its model the view is behind the hull, never in the body."""
+        self.assertEqual(self.gs01_005(), ['VEHICLE_VIEW|waiting|1', 'VEHICLE_VIEW|bound|1',
+                                           'VEHICLE_VIEW|waiting|1', 'VEHICLE_VIEW|bound|1'])
+
+    def test_undo_proof_the_gs01_005_guard_fails_without_its_fixes(self):
+        undo = (
+            # GS01 .005's code: a board waits for no receipt.
+            ('vehicle_client.lua', "     request={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=car.role,"
+             "id=car.id,untilTime=now+15}\n", "     request=nil\n"),
+            # Any of the host's receipts taken for a board, whatever vehicle it names.
+            ('vehicle_client.lua', "      and (not request.id or tonumber(id)==request.id)\n", ""),
+            # The fleet refusing the same vehicle again.
+            ('vehicle_fleet.lua', "(id<=highWater and id~=asked)", "id<=highWater"),
+            # No view while the ride waits.
+            ('vehicle_view.lua', "  local wait=not r and not same(waitTried,p) and view.awaiting and view.awaiting(pc,p,now)\n",
+             "  local wait=false\n"),
+            # The ride opening a camera of its own over the waiting one.
+            ('vehicle_view.lua', "     if w and w.id==s.id and w.role==s.role and same(p,s.pawn) and same(pc:GetViewTarget(),s.camera)"
+             " then return end\n", ""),
+        )
+        for name, old, new in undo:
+            with self.subTest(old=old):
+                source = (RUNTIME / name).read_text('utf-8')
+                self.assertEqual(source.count(old), 1, old)
+                RUNTIME_SOURCE_OVERRIDE[name] = source.replace(old, new)
+                try:
+                    result = unittest.TestResult()
+                    VehicleClientTests('test_guard_getting_back_on_replays_the_gs01_005_ride').run(result)
+                finally:
+                    RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                self.assertTrue(result.failures or result.errors, 'the GS01 .005 guard passed without: ' + old)
+
     def test_undo_proof_the_observed_board_guards_fail_without_their_fixes(self):
         undo = (
             # GS01 .004's code: only a bound vehicle is offered.

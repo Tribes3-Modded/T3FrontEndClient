@@ -316,8 +316,11 @@ return function(env)
     nextScan=now+.1
    end
    if not driver then
+    -- FIX(vehicle-ride-wait-view) T3BackEndServer#1231: or a seat the host gave whose model is not bound yet.
+    -- Depends on: view.awaiting (vehicle_client.lua; nil on the host and in other clients).
     if not (valid(pc) and same(pc:GetWorld(),world) and pc:IsLocalPlayerController()
-            and not pc:HasAuthority() and (lookup(pc.Pawn) or view.passengerRow(pc))) then return end
+            and not pc:HasAuthority() and (lookup(pc.Pawn) or view.passengerRow(pc)
+              or (view.awaiting and view.awaiting(pc,pc.Pawn,now)))) then return end
     -- FIX(vehicle-held-prediction) #1044: the driver asks the same ground for the bodies along its move and where
     -- each could go, as the host's crowd does. Depends on: vehicle_ground.lua returning crowd and evict seventh and eighth.
     local floor,remove,sweep,_,_,probe,crowd,evict=env.groundFactory(ctx)
