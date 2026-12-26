@@ -67,10 +67,13 @@ class RejectionTests(unittest.TestCase):
         doc = fixture('T2')
         self.assertRejected(dict(doc, format=2))
         self.assertRejected(dict(doc, format=True))
-        self.assertRejected(dict(doc, extra=1))
+        # Unknown fields are refused by the strict check (the Map Tool, tests); a reader skips the row (#1300).
+        with self.assertRaises(MapSoundsError):
+            validate(dict(doc, extra=1), strict=True)
         bad = copy.deepcopy(doc)
         bad['emitters'][0]['loudness'] = 1
-        self.assertRejected(bad)
+        with self.assertRaises(MapSoundsError):
+            validate(bad, strict=True)
 
     def test_set_and_game_must_match(self):
         self.assertRejected(dict(fixture('T2'), source_game='ascend'))
@@ -284,7 +287,6 @@ class ExtensionTests(unittest.TestCase):
                      lambda c: c.update(delay={'speed_m_s': 330, 'horizontal': 1}),
                      lambda c: c.update(volume=[1, 17]),
                      lambda c: c.update(pitch=[0, 1]),
-                     lambda c: c.update(position_cm=[0, 0, 0]),
                      lambda c: c['sound']['choices'][0].update(wave='AUD.Thunder'),
                      lambda c: c['sound']['choices'][0].pop('clip'),
                      lambda c: c['sound']['choices'][0].update(clip='fx/Environment/x.wav')):
@@ -304,7 +306,12 @@ class ExtensionTests(unittest.TestCase):
     def test_delay_belongs_to_cues_only(self):
         bad = extended()
         bad['emitters'][-1]['delay'] = {'speed_m_s': 330, 'horizontal': True}
-        self.assertRejected(bad)
+        with self.assertRaises(MapSoundsError):
+            validate(bad, strict=True)
+        bad = extended()
+        bad['cues'][0]['position_cm'] = [0, 0, 0]
+        with self.assertRaises(MapSoundsError):
+            validate(bad, strict=True)
 
     def test_cue_ids_are_their_own_namespace(self):
         doc = extended()
@@ -357,6 +364,91 @@ class ExtensionTests(unittest.TestCase):
         bad = extended()
         bad['zones'][-1]['interior'] = {'exterior_volume': 1}
         self.assertRejected(bad)
+
+
+
+def zoned():
+    doc = fixture('TA')
+    doc['zones'][0]['sound'] = {'sound': {'clip': 'fx/environment/hum.wav'}, 'volume': [1, 1], 'pitch': [1, 1],
+                                'fade_s': 0.5}
+    return doc
+
+
+class ZoneSoundTests(unittest.TestCase):
+    """#1300: a zone may carry a looping sound heard only inside its hull, and then needs no reverb."""
+
+    def test_guard_a_zone_carries_a_sound_and_reverb_is_optional(self):
+        doc = zoned()
+        self.assertIs(validate(doc, strict=True), doc)
+        doc['zones'][0]['kind'] = 'sound'
+        del doc['zones'][0]['reverb']
+        self.assertIs(validate(doc, strict=True), doc)
+        self.assertEqual(load(raw(doc), strict=True)['zones'][0]['sound']['fade_s'], 0.5)
+
+    def test_guard_each_kind_needs_its_own_block(self):
+        doc = zoned()
+        del doc['zones'][0]['reverb']
+        with self.assertRaises(MapSoundsError):
+            validate(doc)  # a reverb zone still needs reverb
+        doc = fixture('TA')
+        doc['zones'][0]['kind'] = 'sound'
+        with self.assertRaises(MapSoundsError):
+            validate(doc)  # a sound zone needs sound
+
+    def test_guard_bad_zone_sounds_are_refused(self):
+        for edit in (lambda s: s.update(volume=[1, 17]), lambda s: s.update(pitch=[0, 1]),
+                     lambda s: s.update(fade_s=601), lambda s: s.update(sound={'clip': '../hum.wav'}),
+                     lambda s: s.pop('fade_s')):
+            doc = zoned()
+            edit(doc['zones'][0]['sound'])
+            with self.subTest(edit=edit), self.assertRaises(MapSoundsError):
+                validate(doc)
+
+
+class UnknownFieldTests(unittest.TestCase):
+    """#1300: an unknown field leaves out only its row; the rest of the map's sounds still play."""
+
+    def test_guard_an_unknown_field_skips_only_its_row(self):
+        doc = fixture('TA')
+        first, second = doc['emitters'][0]['id'], doc['emitters'][1]['id']
+        doc['emitters'][0]['loudness'] = 1
+        doc['zones'][0]['reverb']['wet'] = 1  # inside a block of the row
+        skipped = []
+        kept = validate(doc, skipped=skipped)
+        self.assertNotIn(first, [row['id'] for row in kept['emitters']])
+        self.assertIn(second, [row['id'] for row in kept['emitters']])
+        self.assertEqual(kept['zones'], [])
+        self.assertEqual(len(skipped), 2)
+        self.assertTrue(any('loudness' in note for note in skipped))
+        with self.assertRaises(MapSoundsError):
+            validate(doc, strict=True)
+
+    def test_guard_unknown_top_level_keys_and_sound_kinds_are_ignored(self):
+        doc = fixture('T2')
+        doc['future_block'] = {'anything': 1}
+        doc['emitters'][0]['sound'] = {'synth': 'hum'}
+        kept = load(raw(doc))
+        self.assertNotIn('future_block', kept)
+        self.assertEqual(len(kept['emitters']), len(doc['emitters']) - 1)
+
+    def test_guard_a_trigger_naming_a_skipped_emitter_is_skipped_too(self):
+        doc = fixture('T2')
+        target = doc['emitters'][0]['id']
+        doc['emitters'][0]['loudness'] = 1
+        doc['triggers'] = [{'id': 'start', 'on': {'event': 'level_loaded'}, 'action': 'play', 'targets': [target]}]
+        self.assertEqual(validate(doc)['triggers'], [])
+        doc['triggers'][0]['targets'] = ['no_such_emitter']
+        with self.assertRaises(MapSoundsError):
+            validate(doc)  # an emitter that never existed still refuses the file
+
+    def test_guard_other_bad_values_still_refuse_the_file(self):
+        doc = fixture('T2')
+        doc['emitters'][0]['volume'] = [1, 17]
+        doc['emitters'][1]['loudness'] = 1
+        with self.assertRaises(MapSoundsError):
+            validate(doc)
+        with self.assertRaises(MapSoundsError):
+            validate(dict(fixture('T2'), format=2))
 
 
 if __name__ == '__main__':
