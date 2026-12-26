@@ -99,6 +99,8 @@ return function(env,world,view,probe)
   assert(root:K2_AttachToComponent(active.root,FName('None'),2,2,2,false),'chase_camera_attach')
   local pv=boom.pivot or {X=0,Y=0,Z=0}
   root:K2_SetRelativeLocation({X=pv.X+boom.position.X,Y=pv.Y,Z=pv.Z+boom.position.Z},false,{},true)
+  -- vehicle-camera-pivot: the arm it was placed with, for a new attitude of the hull (adjust()).
+  active.arm={boom.position.X,boom.position.Z}
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
   camera.CameraComponent:SetFieldOfView(84)
   -- FIX(vehicle-camera-screen-shape) T3FrontEndClient#891: a ride's view keeps the screen's own shape, as on foot; the
@@ -145,9 +147,26 @@ return function(env,world,view,probe)
  -- FIX(vehicle-camera-ta) T3FrontEndClient#873: around the seat's pivot (boomFor's pivot), fixed on the hull, as TA's
  -- camera goes; look() and flight() take the arm from env.boomArm, clearance() probes from the pivot.
  -- Depends on: env.boomFor's pivot and env.boomArm (vehicle_runtime.lua).
+ -- FIX(vehicle-camera-pivot) T3BackEndServer#1289: the pivot turns with the hull as this player sees it drawn, nose up,
+ -- nose down and banked (TA's GetCameraFocus turns it by the hull's whole rotation), so the hull keeps its place on the
+ -- screen; the host's sight() turns it by the attitude it draws. attitude() is the drawn rotation on the hull's root:
+ -- row.actor's root, the host's model or pilotPose for a local pilot; nil while there is none (a waiting camera).
+ -- Depends on: env.boomPivot (vehicle_runtime.lua); row.actor.RootComponent carrying the drawn attitude in the frame
+ -- the camera hangs in (vehicle_client.lua drawn()); adjust() placing again when it changes.
+ local function attitude(s)
+  local c=valid(s.actor) and s.actor.RootComponent
+  local r=valid(c) and c.RelativeRotation
+  if r then return {Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll} end
+ end
+ local function turned(s)
+  local d,n=s.drawn,attitude(s)
+  if not d or not n then return (d==nil)~=(n==nil) end
+  return d.Pitch~=n.Pitch or d.Yaw~=n.Yaw or d.Roll~=n.Roll
+ end
  local function place(s,x,z)
   local a=math.rad(s.look or 0)
-  local pv=env.boomFor[s.role].pivot or {X=0,Y=0,Z=0}
+  s.drawn,s.arm=attitude(s),{x,z}
+  local pv=env.boomPivot(env.boomFor[s.role],s.drawn)
   s.camera.RootComponent:K2_SetRelativeLocation({X=pv.X+x*math.cos(a),Y=pv.Y+x*math.sin(a),Z=pv.Z+z},false,{},true)
  end
  function view.flight(pc,r,pitch,bank)
@@ -186,8 +205,8 @@ return function(env,world,view,probe)
   local at=s.car:K2_GetActorLocation()
   local hull=math.rad(s.car:K2_GetActorRotation().Yaw)
   local yaw=hull+math.rad(s.look or 0)
-  -- vehicle-camera-ta: probe from the seat's pivot on the hull.
-  local pv=env.boomFor[s.role].pivot or {X=0,Y=0,Z=0}
+  -- vehicle-camera-ta: probe from the seat's pivot on the hull; vehicle-camera-pivot: turned with the hull as drawn.
+  local pv=env.boomPivot(env.boomFor[s.role],attitude(s))
   at={X=at.X+pv.X*math.cos(hull)-pv.Y*math.sin(hull),Y=at.Y+pv.X*math.sin(hull)+pv.Y*math.cos(hull),Z=at.Z+pv.Z}
   local function cast(x,z)
    local t=probe(s.car,at,{X=at.X+math.cos(yaw)*x,Y=at.Y+math.sin(yaw)*x,Z=at.Z+z})
@@ -204,7 +223,13 @@ return function(env,world,view,probe)
   return t,x,z
  end
  local function adjust(pc,p,r,now)
-  if not probe or not active then return end
+  if not active then return end
+  -- vehicle-camera-pivot: a hull drawn at a new attitude carries the pivot, and the camera on its arm, along.
+  if not probe then
+   local s=active
+   if s.arm and turned(s) then place(s,s.arm[1],s.arm[2]) end
+   return
+  end
   local s=active
   local ok,t,x,z=pcall(clearance,s,now)
   if active~=s then return end
@@ -217,7 +242,7 @@ return function(env,world,view,probe)
    return
   end
   local boom=env.boomFor[s.role].position
-  if (s.x or boom.X)~=x or (s.z or boom.Z)~=z then
+  if (s.x or boom.X)~=x or (s.z or boom.Z)~=z or turned(s) then
    place(s,x,z)
   end
   s.fraction,s.time,s.x,s.z=t,now,x,z
