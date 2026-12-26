@@ -137,6 +137,38 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
                 lines = self.run_with(f'{{world="{WORLD}",force_field_source="T2",force_fields={{{row}}}}}')
                 self.assertIn('scale 0.06 18.70 6.42', lines)
 
+    def test_a_ta_gate_is_drawn_from_the_ta_pack(self):
+        # FIX(force-field-style-ta) T3BackEndServer#1246: a TA map's team field takes TA's own pack, by its row's type.
+        ta = '/Game/Community/ForceFieldStyleTA/'
+        for name in ('MI_ta_team_blocker', 'SM_ForceFieldSlab'):
+            self.fakes.assets[f'{ta}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
+        gate = GATE.replace('defaultallslowfieldbare', 'ta_team_blocker')
+        lines = self.run_with(f'{{world="{WORLD}",force_field_source="TA",force_fields={{{gate}}}}}', pack=False)
+        self.assertIn('material MI_ta_team_blocker', lines)
+        self.assertIn(f'load {ta}MI_ta_team_blocker.MI_ta_team_blocker', lines)
+        self.assertEqual([line for line in lines if line.startswith('FORCE_FIELD_STYLED')],
+                         ['FORCE_FIELD_STYLED|style=TA|gate=T2Object77|type=ta_team_blocker'])
+        self.assertFalse([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_SHOWN')], lines)
+
+    def test_a_ta_map_without_its_pack_stays_retail(self):
+        # FIX(force-field-style-ta): no ForceFieldStyleTA installed (an older client kit) keeps the retail shield.
+        gate = GATE.replace('defaultallslowfieldbare', 'ta_team_blocker')
+        lines = self.run_with(f'{{world="{WORLD}",force_field_source="TA",force_fields={{{gate}}}}}', pack=False)
+        self.assertIn('FORCE_FIELD_STYLE_MISSING|asset=/Game/Community/ForceFieldStyleTA/MI_ta_team_blocker'
+                      '.MI_ta_team_blocker', lines)
+        self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]), 1)
+
+    def test_the_retail_line_names_how_far_the_field_is_stretched(self):
+        # FIX(force-field-retail-scale) T3BackEndServer#1246: Bella Omega's 63 x 23 m field is the stock one x15.85 x7.06.
+        self.fakes.actors[1] = self.fakes.field(-29000, 43900, False)
+        self.lua.execute('return function(a) a.GetActorScale3D=function() return {X=1,Y=15.85,Z=7.06} end end')(
+            self.fakes.actors[1])
+        descriptors = self.lua.execute(f'return {{{DRAFT.id}={{world="{WORLD}",sound_set="TA"}}}}')
+        self.styles(self.fakes.env(descriptors))(self.fakes.gs)
+        shown = [line for line in self.lines() if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]
+        self.assertEqual(len(shown), 1)
+        self.assertTrue(shown[0].endswith('|scale=1.00,15.85,7.06'), shown)
+
     def test_the_retail_shield_stays_without_rows_style_pack_or_match(self):
         cases = {
             'no rows': (f'{{world="{WORLD}",sound_set="T2"}}', {}),

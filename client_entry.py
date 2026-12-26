@@ -1134,6 +1134,9 @@ local function apply_weather(id,path)
   row.asset_pack_layout=layout.entries
   -- Plain pack actors (TA vehicle station and pad, T3BackEndServer#865), built here as on the host.
   row.asset_pack_actors=layout.pack_actors
+  -- FIX(flag-stand-pack-model) T3BackEndServer#881: each team's source-game stand pose, drawn by lua/client.lua.
+  -- Depends on: the Map Tool export writing editor_layout flag_stands ({id, team, source_transform}).
+  if type(layout.flag_stands)=='table' then row.asset_pack_flag_stands=layout.flag_stands end
  end
  if export and type(layout)=='table' and layout.powered_interiors~=nil then
   row.interior_power={interiors=layout.powered_interiors,groups=layout.power_groups,entries=layout.entries}
