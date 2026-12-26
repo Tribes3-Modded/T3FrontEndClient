@@ -4,6 +4,8 @@
 return function(env,world,view,probe)
  local valid=env.valid
  local active,attempted,closed,resume
+ -- vehicle-ride-wait-view: the seat pawn a waiting camera was opened for (one per seat).
+ local waitTried
  -- FIX(vehicle-exit-view) #749: the exit restore, armed by the pawn change or by the ride ending first.
  -- Depends on: restoreEyes below clearing these on a new ride, an error or close.
  local returning,checking,clockNow
@@ -65,7 +67,12 @@ return function(env,world,view,probe)
   s.camera:K2_DestroyActor()
   if not ok then env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160)) end
  end
- local function open(pc,p,r)
+ -- FIX(vehicle-ride-wait-view) T3BackEndServer#1231: with the host's seat (view.awaiting) and no model bound yet, the
+ -- chase camera opens behind the hull at once (VEHICLE_VIEW|waiting) and the ride takes it over when its row binds
+ -- (VEHICLE_VIEW|bound); GS01 .005 showed the body's own view for the whole wait, up to 15 s.
+ -- Depends on: view.awaiting() (vehicle_client.lua) naming this pawn, role and id; the camera hanging from the pawn,
+ -- which is the hull the row's pawn will be.
+ local function open(pc,p,r,wait)
   env.signature('/Script/Engine.PlayerController:SetViewTargetWithBlend',{{'NewViewTarget','ObjectProperty',0},
    {'BlendTime','FloatProperty',8},{'BlendFunc','ByteProperty',12},{'BlendExp','FloatProperty',16},
    {'bLockOutgoing','BoolProperty',20}})
@@ -74,11 +81,13 @@ return function(env,world,view,probe)
    {'ScaleRule','EnumProperty',18},{'bWeldSimulatedBodies','BoolProperty',19},{'ReturnValue','BoolProperty',20}})
   local cls=StaticFindObject('/Script/Engine.CameraActor')
   assert(valid(cls) and cls:GetFullName()=='Class /Script/Engine.CameraActor','no_chase_camera')
-  local boom=env.boomFor[r.role]
-  active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r.actor,id=r.id,team=r.team,role=r.role,
-          car=r.pawn,root=r.pawn.RootComponent,
-          localPilot=same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function'}
-  local camera=world:SpawnActor(cls,r.pawn:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
+  local seat=r or wait
+  local car=r and r.pawn or p
+  local boom=assert(env.boomFor[seat.role],'no_chase_boom')
+  active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r and r.actor,id=seat.id,team=seat.team,role=seat.role,
+          car=car,root=car.RootComponent,waiting=not r,
+          localPilot=r and same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function' or false}
+  local camera=world:SpawnActor(cls,car:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
   active.camera=camera
   assert(here(camera),'bad_chase_camera')
   camera:SetActorEnableCollision(false)
@@ -89,10 +98,11 @@ return function(env,world,view,probe)
   root:K2_SetRelativeLocation({X=pv.X+boom.position.X,Y=pv.Y,Z=pv.Z+boom.position.Z},false,{},true)
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
   camera.CameraComponent:SetFieldOfView(84)
-  assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and current(pc,p)==r,'occupant_changed')
+  assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and (r and current(pc,p)==r
+         or not r and view.awaiting(pc,p,clockNow)==wait),'occupant_changed')
   pc:SetViewTargetWithBlend(camera,0,0,0,false)
   assert(same(pc:GetViewTarget(),camera),'chase_camera_rejected')
-  env.report('VEHICLE_VIEW|bound|'..r.id)
+  env.report('VEHICLE_VIEW|'..(r and 'bound|' or 'waiting|')..seat.id)
  end
  -- Only this ride's exact view can authorize fire. Another camera may
  -- share its parent, for example while a spectator view takes over.
@@ -491,6 +501,7 @@ return function(env,world,view,probe)
    return release()
   end
   if not same(p,attempted) then attempted=nil;prior=nil end
+  if not same(p,waitTried) then waitTried=nil end
   if not active and attempted and not prior then return end
   local r=current(pc,p)
   if prior and not (r and now>=prior.lostAt and now-prior.lostAt<=1
@@ -500,6 +511,19 @@ return function(env,world,view,probe)
      and same(prior.root,r.pawn.RootComponent)) then return end
   local s=active
   if s then
+   -- vehicle-ride-wait-view: the ride takes over the waiting camera, its own seat only; else the wait goes on.
+   if s.waiting then
+    if not r then
+     local w=view.awaiting and view.awaiting(pc,p,now)
+     if w and w.id==s.id and w.role==s.role and same(p,s.pawn) and same(pc:GetViewTarget(),s.camera) then return end
+     return release()
+    end
+    if not (s.id==r.id and s.role==r.role and s.team==r.team and same(r.pawn,s.car) and same(p,s.pawn)
+       and same(r.pawn.RootComponent,s.root)) then return release() end
+    s.waiting,s.actor,attempted=false,r.actor,p
+    s.localPilot=same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function'
+    env.report('VEHICLE_VIEW|bound|'..r.id)
+   end
    if s.localPilot and (not r or s.waitAt or not same(s.actor,r.actor)) then
     if not handoff(s,pc,p,r,now) then return release() end
     if not r then return end
@@ -511,7 +535,8 @@ return function(env,world,view,probe)
   -- Do not consume the single chase-camera attempt against the old pawn.
   local known,ack=pcall(function()return pc.AcknowledgedPawn end)
   if known and ack~=nil and not same(ack,p) then return end
-  if not r or pc.bShowMouseCursor or pc:IsMoveInputIgnored() or pc:IsLookInputIgnored() then return end
+  local wait=not r and not same(waitTried,p) and view.awaiting and view.awaiting(pc,p,now)
+  if not (r or wait) or pc.bShowMouseCursor or pc:IsMoveInputIgnored() or pc:IsLookInputIgnored() then return end
   local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
   if not valid(clock) or clock:IsGamePaused(world) then return end
   env.signature('/Script/Engine.Controller:GetViewTarget',{{'ReturnValue','ObjectProperty',0}})
@@ -522,8 +547,12 @@ return function(env,world,view,probe)
   local target=pc:GetViewTarget()
   if prior and not valid(target) then resume=prior;return end
   if not same(target,p) then return end
-  attempted=p
   returning,checking,owed=nil,nil,nil
+  if wait then
+   waitTried=p
+   return open(pc,p,nil,wait)
+  end
+  attempted=p
   open(pc,p,r)
   adjust(pc,p,r,now)
  end

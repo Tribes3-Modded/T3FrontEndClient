@@ -5915,6 +5915,47 @@
       ],
       "must_stay_active": true,
       "in_game": "Not checked in game yet. The GS01 check is recorded on T3BackEndServer#1220."
+    },
+    {
+      "id": "vehicle-board-receipt",
+      "issues": [
+        1231
+      ],
+      "summary": "Getting back on a vehicle with G waits for the host's driver receipt as a station order does, for that vehicle's id only, within the host's 15 s to bind; the fleet takes a receipt for a vehicle id it has seen before only when this player asked to board that very vehicle. GS01 .005: the host seated the driver again (VEHICLE_REENTERED) and sent its receipt, the Starter had no request to match it and the fleet refused the id as old, so nothing bound and the host ended the ride after 15 s (binding_timeout), twice.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_fleet.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer vehicle_host.lua reclaim() sending the driver receipt (notifyPilot) to a player who gets back on; the fleet's local model for a seat with no replicated model (localPilot)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_getting_back_on_replays_the_gs01_005_ride",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_vehicle_seen_before_takes_a_receipt_only_when_asked",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_the_same_vehicle_guard_fails_without_its_fix",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_gs01_005_guard_fails_without_its_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): on GS01, getting back on as driver of a Grav Cycle after leaving it."
+    },
+    {
+      "id": "vehicle-ride-wait-view",
+      "issues": [
+        1231
+      ],
+      "summary": "From the host's driver receipt until the ride's model binds, the chase camera waits behind the hull (VEHICLE_VIEW|waiting), and the ride takes the same camera over when its row binds (VEHICLE_VIEW|bound). GS01 .005 showed the body's own view for the whole wait (\"stuck in chest mode\").",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "vehicle-board-receipt and station orders giving the receipt; the camera hanging from the seat pawn, which is the row's pawn."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_getting_back_on_replays_the_gs01_005_ride",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_gs01_005_guard_fails_without_its_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): on GS01, the view behind the vehicle while a ride waits for its model, for the first ride from a pad and for getting back on."
     }
   ],
   "replaced": [

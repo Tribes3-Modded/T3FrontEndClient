@@ -291,6 +291,36 @@ class VehicleModelTests(unittest.TestCase):
             assert(failed.dead and last==failed and not fleet.lookup(p))
         """)
 
+    # FIX(vehicle-board-receipt) T3BackEndServer#1231: a receipt for a vehicle id seen before is taken only for the
+    # vehicle this player asked to board, and never lowers the newest id seen.
+    SAME_AGAIN = """
+            assert(fleet.pilot(pc,p,5,2,'scout_flier'))
+            assert(not fleet.pilot(pc,p,5,2,'scout_flier'),'an old receipt replayed')
+            assert(not fleet.pilot(pc,p,3,2,'scout_flier',nil,4),'a receipt for another vehicle than the one asked for')
+            assert(fleet.pilot(pc,p,3,2,'scout_flier',nil,3),'getting back on vehicle 3 was refused')
+            assert(not fleet.pilot(pc,p,4,2,'scout_flier'),'the newest id seen went down')
+            assert(fleet.pilot(pc,p,6,2,'scout_flier'))
+    """
+
+    def test_guard_a_vehicle_seen_before_takes_a_receipt_only_when_asked(self):
+        self.fleet()
+        self.run_lua(self.SAME_AGAIN)
+
+    def test_undo_proof_the_same_vehicle_guard_fails_without_its_fix(self):
+        from lupa.lua54 import LuaError
+        source = FLEET_SOURCE.read_text(encoding='utf-8')
+        for old, new, says in (('(id<=highWater and id~=asked)', 'id<=highWater', 'getting back on'),
+                               ('(id<=highWater and id~=asked)', 'false', 'replayed'),
+                               ('receipt,highWater=r,math.max(highWater,id)', 'receipt,highWater=r,id', 'went down')):
+            with self.subTest(undo=old, new=new):
+                self.assertEqual(source.count(old), 1)
+                changed = source.replace(old, new)
+                self.assertNotIn(']==]', changed)
+                self.run_lua(self.FLEET.replace("dofile('runtime-fixes/vehicle_fleet.lua')",
+                                                'load([==[' + changed + ']==])()'))
+                with self.assertRaisesRegex(LuaError, says):
+                    self.run_lua(self.SAME_AGAIN)
+
     def test_no_reuse_after_pawn_loss_or_ambiguous_replication(self):
         self.fleet()
         self.run_lua("""

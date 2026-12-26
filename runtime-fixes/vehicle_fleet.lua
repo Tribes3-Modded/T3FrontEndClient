@@ -61,13 +61,17 @@ return function(env,choices,factory)
       and p:GetClass():GetFullName()=='Class /Script/Engine.Character' and p:GetLocalRole()==2
       and same(p.RootComponent,p.CapsuleComponent) and not valid(p.RootComponent:GetAttachParent())
  end
- local function pilot(pc,p,id,team,role,deadline)
+ -- FIX(vehicle-board-receipt) T3BackEndServer#1231: a receipt names a newer ride than the last, or the very vehicle this
+ -- player asked to board (asked): getting back on a parked one keeps its id, and the host's receipt for it was refused
+ -- as old (GS01 .005: VEHICLE_REENTERED|1, then binding_timeout, twice).
+ -- Depends on: vehicle_client.lua passing asked only for its own board request of that id.
+ local function pilot(pc,p,id,team,role,deadline,asked)
   scope()
   if not same(pc,env.pc) or not byRole[role] or (team~=1 and team~=2)
-     or math.type(id)~='integer' or id<=highWater or id>99999999 then return end
+     or math.type(id)~='integer' or (id<=highWater and id~=asked) or id>99999999 then return end
   local r={pawn=p,state=pc.PlayerState,id=id,team=team,role=role,deadline=deadline}
   if not owns(r) then return end
-  receipt,highWater=r,id
+  receipt,highWater=r,math.max(highWater,id)
   return true
  end
  local function discard()
