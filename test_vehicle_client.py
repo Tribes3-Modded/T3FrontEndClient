@@ -4126,6 +4126,34 @@ class VehicleClientTests(unittest.TestCase):
         # The host disables parked bodies' collision, but bActorEnableCollision
         # isn't a replicated property. Run the real pilot and hull sweep with
         # synthetic overlap results that honour the native ignore list.
+        self.crew_turn('model')
+
+    def test_guard_the_crew_on_the_hulls_capsule_is_left_out_of_the_turn(self):
+        """FIX(vehicle-rider-seat) T3BackEndServer#1288, #1121: a newer host seats the riders' bodies on the hull's own
+        capsule, at Driver and Passenger; the Starter's own sweeps leave them out there as on the model."""
+        self.crew_turn('car')
+
+    def test_undo_proof_the_capsule_crew_guard_fails_without_its_fix(self):
+        """vehicle-rider-seat (T3BackEndServer#1288): the guard fails with the Starter's crew taken from the model only."""
+        undo = (
+            ("      if seat=='driver' or (seat=='passenger' and secondSeat(r,team)) then\n",
+             "      if (seat=='driver' and holder==r.actor) or (seat=='passenger' and secondSeat(r,team)) then\n"),
+            ("        local parked=env.infantry(body) and not valid(body.Controller)\n",
+             "        local parked=holder==r.actor and env.infantry(body) and not valid(body.Controller)\n"),
+        )
+        for old, new in undo:
+            with self.subTest(old=old):
+                source = (RUNTIME / 'vehicle_station.lua').read_text('utf-8')
+                self.assertEqual(source.count(old), 1, old)
+                RUNTIME_SOURCE_OVERRIDE['vehicle_station.lua'] = source.replace(old, new)
+                try:
+                    result = unittest.TestResult()
+                    VehicleClientTests('test_guard_the_crew_on_the_hulls_capsule_is_left_out_of_the_turn').run(result)
+                finally:
+                    RUNTIME_SOURCE_OVERRIDE.pop('vehicle_station.lua', None)
+                self.assertTrue(result.failures or result.errors, 'the crew guard passed without: ' + old)
+
+    def crew_turn(self, holder):
         run = self.start("""
             local boxHook
             function RegisterHook(path,before,after)
@@ -4176,14 +4204,15 @@ class VehicleClientTests(unittest.TestCase):
             function car.RootComponent:GetOwner()return car end
             function car.RootComponent:GetCollisionObjectType()return 2 end
             local model=visible[61].actor
-            local root=model.RootComponent
+            local holder=HOLDER
+            local root=holder.RootComponent
             root.AttachChildren={GetArrayNum=function(self)return #self end}
             env.infantry=function(v)return v==p or v.foot==true end
             function body(socket,foot)
              local v,c=object(),object()
              v.RootComponent,v.CapsuleComponent,v.bReplicates,v.foot=c,c,true,foot
              function v:GetClass()return {GetFullName=function()return 'Class /Script/Engine.Character' end}end
-             function v:GetAttachParentActor()return model end
+             function v:GetAttachParentActor()return holder end
              c.parent,c.socket=root,socket
              function c:GetOwner()return v end
              function c:GetAttachParent()return self.parent end
@@ -4215,7 +4244,7 @@ class VehicleClientTests(unittest.TestCase):
             pilot.Controller=object();blocked(pilot)
             assert(not table.concat(events,','):find('trace_unavailable',1,true))
             service.stop()
-        """)
+        """.replace('HOLDER', holder))
 
     def test_a_walking_player_never_stops_the_local_prediction_but_a_wall_does(self):
         # FIX(vehicle-crowd-clear) #1036: the Starter predicts as the host decides: players and bots never stop a

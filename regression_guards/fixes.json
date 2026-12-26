@@ -6609,6 +6609,76 @@
       "in_game": "pending (T3BackEndServer#1279): on GS01, buy each vehicle while looking away from the pad's direction: the hull leaves the pad the way the pad points, and steers at once after seating; the Starter's events log has no VEHICLE_SEAT line."
     },
     {
+      "id": "vehicle-rider-seat",
+      "issues": [
+        1288,
+        1121
+      ],
+      "summary": "A newer host seats the riders' bodies on the hull's own capsule, at Driver and Passenger; the Starter's own driving sweeps leave them out there as on the model (shared vehicle_station.lua turnCrew()). The shared contract and model carry each seat's place and whether it is drawn.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_model.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The hull pawn's RootComponent being its replicated capsule (vehicle_spawn.lua build()), which reaches every Starter; the host's model actor does not (GS01 .005: none_near).",
+        "vehicle_model.lua seatPlace() turning the seat's model-space place onto the capsule exactly as spawnVisual() hangs the model there (centre, Yaw -90, spec.scale).",
+        "asset_pack_contract._seat_place folding gameplay.skeleton (reference pose, parent chain) and the seat socket with Unreal's FRotator/FQuat conventions, the fold vehicle_mounts.lua uses.",
+        "The Starter's vehicle_station.lua turnCrew() finding the bodies on the capsule at Driver and Passenger, so its own sweeps leave them out (bActorEnableCollision is not replicated)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_crew_on_the_hulls_capsule_is_left_out_of_the_turn",
+        "test_vehicle_client.VehicleClientTests.test_local_turn_ignores_only_the_current_hulls_attached_crew",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_capsule_crew_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1288): on GS01, drive a Grav Cycle with a passenger and turn hard beside a wall; the turn is never stopped by your own crew."
+    },
+    {
+      "id": "vehicle-rider-seat-hidden",
+      "issues": [
+        1288,
+        1121
+      ],
+      "summary": "On each Starter, a rider parked at a seat the shared rows don't draw (TA's bSeatVisible false, or no row saying true) is not drawn: only the rider's own parts, named one by one (GetMesh3P, GetGunMesh3P, GetJetpackMesh, as spectator_client.lua hides them), are set invisible locally. Anything else attached to the body stays drawn, and a carried flag is always drawn, whether it was taken before boarding or during the ride. The host never hides a rider, and the Starter never hides the actor or the body's other components (the ValPingComponent enemy check #1138 relies on). A part already invisible is never touched.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "vehicle_seat.lua reserve() seating the body on the hull's capsule at Driver or Passenger; the shared rows' visible flag per seat (asset_pack_contract.py, vehicle_model.lua seatPlace()); view.tick() running look() with each 0.1 s scan; ValCharacter GetMesh3P, GetGunMesh3P and GetJetpackMesh returning parts the body owns; parts() keeping only the body's own parts and never a TopPickup_Flag's."
+      ],
+      "guards": [
+        "test_vehicle_rider_look.RiderLookTests.test_guard_a_seat_the_rows_do_not_draw_hides_the_rider_here",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_the_starter_never_hides_the_actor_or_its_other_components",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_a_carried_flag_is_always_drawn",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_a_flag_carried_then_dropped_leaves_nothing_behind",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_an_unknown_attached_actor_stays_drawn",
+        "test_vehicle_rider_look.RiderLookTests.test_undo_proof_the_flag_and_attachment_guards_fail_without_the_named_parts",
+        "test_vehicle_rider_look.RiderLookTests.test_undo_proof_the_look_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending: on GS01, while the TA-VEH pack has no seat rows, no rider is drawn on any seat, and riders still see enemy markers as on foot (#1138); after Map Tool #708, the Beowulf's seats stay hidden and the rows that say visible draw their rider; a rider carrying a flag at a hidden seat shows the flag to a second player."
+    },
+    {
+      "id": "vehicle-rider-seat-shown",
+      "issues": [
+        1288,
+        1121
+      ],
+      "must_stay_active": true,
+      "summary": "What a Starter hid of a rider is shown again as soon as the body is not parked at a hidden seat of a hull it knows: exit, park, failed boarding, death, team change, disconnect, wreck, a new body, another controller, an error in the look, the fleet failing to refresh, a round or match end, the hull gone, the vehicles stopping or the map ending. Showing wins: rows, a body or a hull that can't be read is shown; the player's own body is shown the moment it is theirs again. Nobody plays on unseen.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "view.tick() calling look() every scan and own() every frame; close() calling showAll(); restore() showing only what look() hid."
+      ],
+      "guards": [
+        "test_vehicle_rider_look.RiderLookTests.test_guard_every_way_out_shows_the_rider_again",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_an_error_here_is_named_once_and_shows_everyone",
+        "test_vehicle_rider_look.RiderLookTests.test_undo_proof_the_look_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (#1288): on GS01, a second player sees the rider again on every way out: exit, exit at speed, death in the seat, wreck, Leave Match and rejoin, and a round end while riding."
+    },
+    {
       "id": "asset-pack-inventory-station-client",
       "issues": [
         905

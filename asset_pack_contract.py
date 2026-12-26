@@ -811,6 +811,78 @@ def _scenery_animation(entry):
         return None
 
 
+# FIX(vehicle-rider-seat) T3BackEndServer#1288, #1121: each seat's place in the model's own space (source units): the
+# seat bone's chain from the skeleton's root in reference pose, then the socket, then the pack's seat offset (TA's
+# SeatOffset, in the socket's frame), with whether the source draws the rider there (TA's bSeatVisible). The host parks
+# the rider's body on the hull's own capsule at this place, so every Starter draws it on the seat.
+# Depends on: gameplay.skeleton rows in reference pose naming their parent (validate_asset_pack.check_tree); Unreal's
+# FRotator and FQuat conventions, as asset_pack_shapes.lua rotator_quat, quat_mul and rotate; vehicle_model.lua
+# seatPlace() turning the place onto the capsule as spawnVisual() hangs the model there.
+def _rotator_quat(r):
+    half = math.radians(.5)
+    sp, cp = math.sin(r[0]*half), math.cos(r[0]*half)
+    sy, cy = math.sin(r[1]*half), math.cos(r[1]*half)
+    sr, cr = math.sin(r[2]*half), math.cos(r[2]*half)
+    return (cr*sp*sy-sr*cp*cy, -cr*sp*cy-sr*cp*sy, cr*cp*sy-sr*sp*cy, cr*cp*cy+sr*sp*sy)
+
+
+def _quat_mul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw*bx+ax*bw+ay*bz-az*by, aw*by-ax*bz+ay*bw+az*bx, aw*bz+ax*by-ay*bx+az*bw, aw*bw-ax*bx-ay*by-az*bz)
+
+
+def _rotate(q, v):
+    x, y, z, w = q
+    tx, ty, tz = 2*(y*v[2]-z*v[1]), 2*(z*v[0]-x*v[2]), 2*(x*v[1]-y*v[0])
+    return (v[0]+w*tx+(y*tz-z*ty), v[1]+w*ty+(z*tx-x*tz), v[2]+w*tz+(x*ty-y*tx))
+
+
+def _quat_rotator(q):
+    """Unreal's FQuat::Rotator: (pitch, yaw, roll) in degrees."""
+    x, y, z, w = q
+    singularity = z*x-w*y
+    yaw = math.degrees(math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z)))
+    if singularity < -0.4999995:
+        return (-90.0, yaw, (-yaw-2*math.degrees(math.atan2(x, w))+180) % 360-180)
+    if singularity > 0.4999995:
+        return (90.0, yaw, (yaw-2*math.degrees(math.atan2(x, w))+180) % 360-180)
+    return (math.degrees(math.asin(2*singularity)), yaw,
+            math.degrees(math.atan2(-2*(w*x+y*z), 1-2*(x*x+y*y))))
+
+
+def _seat_place(gameplay, socket, row):
+    """{location, rotation} of one seat in model space, or ValueError."""
+    bones = {bone['name']: bone for bone in gameplay['skeleton']}
+    chain, name = [], socket['bone']
+    while name is not None:
+        if name in (bone['name'] for bone in chain) or len(chain) > 64:
+            raise ValueError('The seat bone has no root.')
+        chain.append(bones[name])
+        name = bones[name]['parent']
+    frames = [*reversed(chain), socket]
+    offset = row.get('offset', [0.0, 0.0, 0.0]) if row else [0.0, 0.0, 0.0]
+    if not vector(offset) or not all(vector(f['location']) and vector(f['rotation'], limit=360) for f in frames):
+        raise ValueError('A seat frame is not a vector.')
+    # Innermost first: the offset in the socket's frame, then out through each parent to the model.
+    point, turn = tuple(float(n) for n in offset), (0.0, 0.0, 0.0, 1.0)
+    for frame in reversed(frames):
+        q = _rotator_quat(frame['rotation'])
+        point = tuple(a+b for a, b in zip(_rotate(q, point), frame['location']))
+        turn = _quat_mul(q, turn)
+    return dict(location=[round(n, 4) for n in point], rotation=[round(n, 4) for n in _quat_rotator(turn)])
+
+
+def _seat_rows(gameplay):
+    """gameplay.seats keyed by socket: {visible, offset} as the pack gives them; a bad row is left out."""
+    found = {}
+    for row in gameplay.get('seats') or () if isinstance(gameplay.get('seats'), list) else ():
+        if (isinstance(row, dict) and isinstance(row.get('socket'), str) and type(row.get('visible')) is bool
+                and vector(row.get('offset', [0.0, 0.0, 0.0])) and row['socket'] not in found):
+            found[row['socket']] = row
+    return found
+
+
 def _vehicle_options(packs, rows):
     docs = {i: (v, sha, d) for i, v, sha, d in packs}
     if docs.get('TA-VEH', ())[:2] != TA_VEHICLE_PACK:
@@ -838,8 +910,14 @@ def _vehicle_options(packs, rows):
                 scenery[role] = spec
                 continue
             sockets = {v['name']: v for v in model['sockets']}
+            gameplay = docs[ident][2]['roles'][role]['gameplay']
+            # vehicle-rider-seat: a seat the pack doesn't describe is hidden, with no offset (#1121): no rider is drawn
+            # standing through a vehicle until the pack says where and whether the source draws one.
+            described = _seat_rows(gameplay)
             seats = {name: {'name': name, 'bone': sockets[name]['bone'],
-                            'location': sockets[name]['location'], 'rotation': sockets[name]['rotation']}
+                            'location': sockets[name]['location'], 'rotation': sockets[name]['rotation'],
+                            'place': _seat_place(gameplay, sockets[name], described.get(name)),
+                            'visible': described.get(name, {}).get('visible', False)}
                      for name in VEHICLE_SEATS[role]}
             options.append(dict(spec=spec, seats=seats, offset=offsets[role]))
         # FIX(vehicle-station-touch) #991: TA's own touch cylinder of the station starts its use (TrVehicleStation's
