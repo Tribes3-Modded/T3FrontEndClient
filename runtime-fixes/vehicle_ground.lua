@@ -172,6 +172,21 @@ return function(env,rangeOnly)
     end
     return
    end
+   if q.seat then
+    -- vehicle-board-slope-path: the line to the seat. Anything that blocks the player stops it, except the ground:
+    -- a walkable face (as the floor reads it) of anything that isn't a force field.
+    if q.block then return end
+    local hit=item:get()
+    local c=blocks(hit.Component:Get(),q.channel)
+    if not c then return end
+    local n,owner=hit.ImpactNormal,c:GetOwner()
+    local field=false
+    for _,a in ipairs(q.seat.fields) do if same(a,owner) then field=true end end
+    if not field and hit.bBlockingHit==true and hit.bStartPenetrating==false and n and finite(n.Z)
+       and n.Z>=.65 and n.Z<=1.001 then return end
+    q.block=true
+    return
+   end
    if q.block then return end
    local hit=item:get()
    local c=blocks(hit.Component:Get(),q.channel)
@@ -219,7 +234,9 @@ return function(env,rangeOnly)
   assert(here(capsule) and same(capsule:GetOwner(),pawn),'invalid pawn capsule')
   local channel=capsule:GetCollisionObjectType()
   assert(finite(channel) and channel%1==0 and channel>=0 and channel<32,'invalid capsule channel')
-  local q={path=path,pawn=pawn,channel=channel,ray=path==line and detail,camera=path==box and detail==true,least=least,
+  local seat=path==line and detail and detail.seat or nil
+  local q={path=path,pawn=pawn,channel=channel,ray=path==line and not seat and detail,seat=seat,
+           camera=path==box and detail==true,least=least,
            drive=path==box and detail=='drive',bodies=path==box and detail=='bodies' and {} or nil,seen_bodies={}}
   local call=path==line and sys.LineTraceMultiForObjects
              or path==capsuleTrace and sys.CapsuleTraceMultiForObjects or sys.BoxTraceMultiForObjects
@@ -391,7 +408,11 @@ return function(env,rangeOnly)
  -- trace is hooked the first time it is needed. If it can't be, boarding keeps the box check it had before (a path check
  -- all the same, so nobody boards through a wall; only steep slopes refuse as before), said once per ground
  -- (GROUND|capsule_trace_fallback); one capsule call that fails or can't be read takes the box check for that request
- -- alone, without a line. Out of reach is false,'reach'; something in the way false,'path'; unconfirmed nil.
+ -- alone, without a line. Before either, and also when the body already touches the hull, a line from the body's centre
+ -- to the seat's place (the nearest box's centre) must meet nothing that blocks the player but the ground (a walkable
+ -- face of anything but a force field): a hull straddling a field or a wall never lets a player on the blocked side
+ -- board, however near it stands. Fields this player may pass are left out (env.bodyFields; none given: none).
+ -- Out of reach is false,'reach'; something in the way false,'path'; unconfirmed nil.
  -- Depends on: trace() refusing an unconfirmed query; hull()'s 240 cm reach and nearest box; ignore exactly
  -- {player, hull}; the CapsuleTraceMultiForObjects layout below (as CapsuleTraceSingleForObjects', network.lua).
  local SKIN=2
@@ -469,14 +490,25 @@ return function(env,rangeOnly)
      if clearPath(from,target,{X=radius,Y=radius,Z=half*.75}) then return alive() or nil end
      if alive() then return false,'path' end
     end
+    -- The line to the seat, on every branch below. Unconfirmed: the whole check is unconfirmed (nil).
+    local fields={pass={},all={}}
+    if env.bodyFields then
+     local got=env.bodyFields(original)
+     if type(got)=='table' then fields={pass=got.pass or {},all=got.all or {}} end
+    end
+    local ignore={original,car}
+    for _,a in ipairs(fields.pass) do ignore[#ignore+1]=a end
+    if not alive() then return end
+    if trace(line,original,{seat={fields=fields.all}},from,target,{0,1,2},true,ignore,0,{},true,clear,clear,0).block then
+     return false,'path'
+    end
     local r,h=radius-SKIN,half-SKIN
     if not (r>0 and capsuleReady()) then return boxCheck() end
     local function gap(f)
      return segmentGap({X=from.X+(target.X-from.X)*f,Y=from.Y+(target.Y-from.Y)*f,Z=from.Z+(target.Z-from.Z)*f},h-r,which)-r
     end
     -- At the box centre the gap is below zero; the first touch is the one root of a convex gap between.
-    -- Already touching it: nothing can be between, as the body overlaps the hull box itself. A wall there would cut
-    -- through that overlap, where neither can be: the hull's sweep stops at walls, and a capsule is never inside one.
+    -- Already touching it: the line to the seat above has checked what a hull straddling a field or a wall could hide.
     if gap(0)<=0 then return alive() or nil end
     local lo,hi=0,1
     for _=1,40 do

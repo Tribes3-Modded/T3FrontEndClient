@@ -128,14 +128,34 @@ function sys:CapsuleTraceMultiForObjects(p,a,b,radius,half,types,complex,ignore,
  return found
 end
 function sys:LineTraceMultiForObjects(p,a,b,types,complex,ignore,debug,out,skip)
- assert(self==sys and p==car and skip and complex and debug==0)
- assert(#ignore==1 and ignore[1]==car)
- local shooting=#types>1
- if shooting then assert(table.concat(types,',')=='0,1,2,3,4,5')
- else assert(#types==1 and types[1]==0) end
- local q={start=a,finish=b}
+ -- vehicle-board-slope-path: the boarding line to the seat runs from the player (seat=true).
+ local seat=p==rider
+ assert(self==sys and (p==car or seat) and skip and complex and debug==0)
+ local shooting=false
+ if seat then
+  assert(#ignore>=2 and ignore[1]==rider and ignore[2]==car and table.concat(types,',')=='0,1,2')
+ else
+  assert(#ignore==1 and ignore[1]==car)
+  shooting=#types>1
+  if shooting then assert(table.concat(types,',')=='0,1,2,3,4,5')
+  else assert(#types==1 and types[1]==0) end
+ end
+ local q={start=a,finish=b,seat=seat,ignore={table.unpack(ignore)}}
  queries[#queries+1]=q
  local rows=responses and responses(q,#queries) or {}
+ if seat then
+  -- A response may be a component or a hit; only the requested types, never an ignored actor's.
+  local kept={}
+  for _,h in ipairs(rows) do
+   if not h.component then h={component=h} end
+   local skip=false
+   for _,x in ipairs(ignore) do if h.component.owner==x then skip=true end end
+   local typed=false
+   for _,t in ipairs(types) do if (h.component.channel or 2)==t then typed=true end end
+   if typed and not skip then kept[#kept+1]=h end
+  end
+  rows=kept
+ end
  local active=true
  local function ref(v) return {get=function()assert(active);return v end} end
  local hits={}
@@ -392,18 +412,19 @@ class VehicleGroundTests(unittest.TestCase):
         self.lua.execute("""
             boxes[1].component.rot=rot(90)
             rider.at=vec(0,705,610)
-            assert(board()==true and #queries==1)
-            local q=queries[1]
+            assert(board()==true and #queries==2)
+            assert(queries[1].seat and queries[1].start==rider.at and queries[1].finish.Z==250)
+            local q=queries[2]
             -- vehicle-board-slope-path: the player's capsule, 2 cm inside it, from the player to where it meets the hull.
             assert(q.capsule and q.start==rider.at and q.radius==53 and q.half==108)
             assert(q.finish.Z<610 and q.finish.Z>250 and math.abs(q.finish.X)<1e-6)
             rider.at.Y=705.01;assert(board()==false and select(2,board())=='reach')
             rider.at.Y=705;rider.at.Z=610.01;assert(not board())
             rider.at=vec(520,705,250);assert(not board())
-            rider.at=vec(0,1001,200);assert(not board() and #queries==1)
+            rider.at=vec(0,1001,200);assert(not board() and #queries==2)
             boxes[2]=shape(vec(0,480,300),vec(75,75,70))
             rider.at=vec(0,630,300)
-            assert(board() and math.abs(queries[2].finish.Y-(480+75+53))<.01)
+            assert(board() and queries[3].finish.Y==480 and math.abs(queries[4].finish.Y-(480+75+53))<.01)
         """)
 
     def test_boarding_requires_a_clear_path_to_the_hull(self):
@@ -415,7 +436,7 @@ class VehicleGroundTests(unittest.TestCase):
              assert(open==false and why=='path')
             end
             responses=function()return {trigger}end
-            assert(board() and #queries==4)
+            assert(board() and #queries==5)
         """)
 
     def test_exit_sweeps_upright_capsule_and_overhead_and_allows_midair(self):
@@ -994,8 +1015,12 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
         responses=function(q)
          local out={}
          for _,w in ipairs(planes) do
-          local m=math.huge
-          if q.capsule then
+          local c,m=w.c or solid,math.huge
+          for _,x in ipairs(q.ignore or {}) do if c.owner and c.owner==x then c=nil end end
+          if not c then
+          elseif q.seat then
+           m=math.min(dist(w,q.start),dist(w,q.finish))
+          elseif q.capsule then
            local l=q.half-q.radius
            for _,c in ipairs({q.start,q.finish}) do for _,o in ipairs({-l,l}) do
             m=math.min(m,dist(w,vec(c.X,c.Y,c.Z+o))-q.radius)
@@ -1005,7 +1030,7 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
             m=math.min(m,dist(w,p))
            end end
           end
-          if m<0 then out[#out+1]=solid end
+          if m<0 then out[#out+1]=q.seat and {component=c,normal=w.n} or c end
          end
          return out
         end
@@ -1043,11 +1068,16 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
          rider.at=place(hi)
          return ux,uy
         end
-        -- A wall across the way, `ahead` cm in front of the player's body; solid on the hull's side.
-        function wall(ux,uy,ahead)
+        -- A wall across the way, `ahead` cm in front of the player's body; solid on the hull's side. c: its component
+        -- (a force field's box, say), else plain scenery.
+        function wall(ux,uy,ahead,c)
          local wx,wy=rider.at.X-ux*(cap.radius+ahead),rider.at.Y-uy*(cap.radius+ahead)
-         planes[#planes+1]={n=vec(ux,uy,0),d=ux*wx+uy*wy}
+         planes[#planes+1]={n=vec(ux,uy,0),d=ux*wx+uy*wy,c=c}
         end
+        -- Force fields: one the player may not pass, one of the player's own team (env.bodyFields).
+        shut,own=object{},object{}
+        shutBox,ownBox=object{channel=0,owner=shut},object{channel=0,owner=own}
+        ctx.bodyFields=function(p) assert(p==rider);return {pass={own},all={shut,own}} end
     """
 
     def setUp(self, ground=None):
@@ -1101,8 +1131,12 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
             scene(40,45,0)
             stand(90,20)
             queries={}
-            assert(board()==true and #queries==1)
-            local q=queries[1]
+            assert(board()==true and #queries==2)
+            -- First the line to the seat (the nearest box's centre), then the body.
+            local l=queries[1]
+            assert(l.seat and l.start==rider.at and l.finish.X==boxes[1].component.at.X and l.finish.Z==boxes[1].component.at.Z)
+            assert(l.ignore[1]==rider and l.ignore[2]==car and l.ignore[3]==own and #l.ignore==3)
+            local q=queries[2]
             assert(q.capsule and q.start==rider.at and q.radius==40 and q.half==94)
             assert(q.ignore[1]==rider and q.ignore[2]==car and #q.ignore==2)
             local touch=capsuleBox(q.finish,q.radius,q.half,boxes[1])
@@ -1121,7 +1155,8 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
              stand(90,20)
              queries={}
              assert(board()==true,'open ground refused')
-             assert(#queries==1 and not queries[1].capsule and queries[1].size.X==42 and queries[1].size.Z==96*.75)
+             assert(#queries==2 and queries[1].seat and not queries[2].capsule and queries[2].size.X==42
+                    and queries[2].size.Z==96*.75)
              local ux,uy=stand(90,60)
              wall(ux,uy,30)
              local open,why=board()
@@ -1145,32 +1180,70 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
              stand(90,20)
              queries={};_G[fail]=true
              assert(board()==true,fail..': open ground refused')
-             assert(#queries==2 and queries[1].capsule and not queries[2].capsule,fail..': no box check')
+             assert(#queries==3 and queries[1].seat and queries[2].capsule and not queries[3].capsule,fail..': no box check')
              local ux,uy=stand(90,60)
              wall(ux,uy,30)
              queries={};_G[fail]=true
              local open,why=board()
-             assert(open==false and why=='path' and #queries==2,fail..': a wall did not refuse')
+             assert(open==false and why=='path',fail..': a wall did not refuse')
+             _G[fail]=false  -- the line to the seat refused before the body's path ran
              planes={planes[1]};stand(90,20)
              queries={}
-             assert(board()==true and #queries==1 and queries[1].capsule,fail..': the next request kept the box')
+             assert(board()==true and #queries==2 and queries[2].capsule,fail..': the next request kept the box')
             end
             for _,line in ipairs(logs) do assert(not line:find('^GROUND|'),line) end
         """)
 
-    def test_guard_a_body_already_touching_the_hull_boards_without_a_trace(self):
+    def test_guard_a_body_already_touching_the_hull_boards_after_the_line_to_the_seat(self):
+        # Touching the hull box (on flat ground and on a 30 degree slope, from every side), the body needs no capsule
+        # path; only the line to the seat runs, and the ground it crosses doesn't count.
         self.lua.execute("""
             cap.radius,cap.half=42,96
-            scene(0,0,0)
-            stand(90,-3)  -- the body 3 cm into the hull box: 1 cm with the probe's 2 cm skin
-            queries={}
-            assert(board()==true and #queries==0)
+            for _,c in ipairs({{0,0},{30,0},{30,45},{30,180}}) do
+             for _,side in ipairs({0,90,180,270}) do
+              scene(c[1],c[2],0)
+              stand(side,-3)  -- the body 3 cm into the hull box: 1 cm with the probe's 2 cm skin
+              queries={}
+              assert(board()==true and #queries==1 and queries[1].seat,('slope %d falling %d side %d'):format(c[1],c[2],side))
+             end
+            end
+            -- A rise of the ground across the line (a walkable face) is still ground.
+            scene(0,0,0);stand(90,-3)
+            local mid=vec((rider.at.X+car.at.X)/2,(rider.at.Y+car.at.Y)/2,(rider.at.Z+car.at.Z)/2)
+            local n=vec(0,-.6,.8)
+            planes[2]={n=n,d=n.X*mid.X+n.Y*mid.Y+n.Z*mid.Z}
+            assert(board()==true,'a walkable rise refused')
+        """)
+
+    def test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side(self):
+        # The hull box spans y -45..45; the barrier's face at y=40 or 20 runs through it, the player on its far side:
+        # right at the body (touching the hull), 50 cm and 150 cm in front of it. A field of the player's own team
+        # (they may pass it) doesn't block; with nothing there the player boards.
+        self.lua.execute("""
+            cap.radius,cap.half=42,96
+            for i,case in ipairs({{40,0},{20,50},{20,150}}) do
+             if only and only~=i then goto next end
+             local face,ahead=case[1],case[2]
+             for _,what in ipairs({'field','wall','own','none'}) do
+              scene(0,0,0)
+              rider.at=vec(0,face+42+ahead,0);rider.at.Z=(cap.half-cap.radius)+cap.radius+2.15
+              if what~='none' then
+               wall(0,1,ahead,what=='field' and shutBox or what=='own' and ownBox or nil)
+              end
+              local open,why=board()
+              local blocked=what=='field' or what=='wall'
+              assert((blocked and open==false and why=='path') or (not blocked and open==true),
+                     ('%s %d cm in front of the body: %s %s'):format(what,ahead,tostring(open),tostring(why)))
+             end
+             ::next::
+            end
         """)
 
     def test_guard_fails_with_the_old_box_no_path_check_or_no_refusal(self):
         # Proof: the old upright box from the capsule centre, no path trace, a full-size probe, refusing or skipping
-        # the check without the capsule hook, no box check for one failed call, or refusing a body already touching
-        # the hull each fail a guard above.
+        # the check without the capsule hook, no box check for one failed call, refusing a body already touching the
+        # hull, the ground counted on the line to the seat, own-team fields not left out, or no line to the seat
+        # (each barrier distance on its own) each fail a guard above.
         start = "    if q.block then return false,'path' end\n"
         trace = ("    local read,q=pcall(trace,capsuleTrace,original,nil,from,stop,r,h,{0,1,2},true,{original,car},0,{},"
                  "true,clear,clear,0)\n")
@@ -1178,12 +1251,22 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
         read = "    if not read then return boxCheck() end\n"
         skin = " local SKIN=2\n"
         touch = "    if gap(0)<=0 then return alive() or nil end\n"
-        for text in (start, trace, ready, read, skin, touch):
+        walkable = "       and n.Z>=.65 and n.Z<=1.001 then return end\n"
+        passed = "    for _,a in ipairs(fields.pass) do ignore[#ignore+1]=a end\n"
+        seat = ("    if trace(line,original,{seat={fields=fields.all}},from,target,{0,1,2},true,ignore,0,{},true,clear,clear,0)"
+                ".block then\n")
+        for text in (start, trace, ready, read, skin, touch, walkable, passed, seat):
             self.assertEqual(GROUND.count(text), 1, text)
+        # The old skip (no line to the seat) lets each barrier case through: right at the body, 50 cm and 150 cm.
+        for only in (1, 2, 3):
+            self.setUp(GROUND.replace(seat, "    if false then\n"))
+            self.lua.globals().only = only
+            with self.subTest(only=only), self.assertRaises(LuaError):
+                self.test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side()
         old_box = ("    local read,q=true,{block=not clearPath(from,target,{X=radius,Y=radius,Z=half*.75})}\n")
         cases = ((GROUND.replace(trace, old_box),
                   ('test_guard_boarding_works_on_every_slope_up_to_44_degrees_from_every_side',)),
-                 (GROUND.replace(start, ""),
+                 (GROUND.replace(start, "").replace(seat, "    if false then\n"),
                   ('test_guard_a_wall_between_or_leaned_on_or_a_far_hull_still_refuses',)),
                  (GROUND.replace(skin, " local SKIN=0\n"),
                   ('test_guard_the_probe_is_the_body_2_cm_inside_from_the_player_to_the_hull',)),
@@ -1194,7 +1277,11 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
                  (GROUND.replace(read, "    if not read then return end\n"),
                   ('test_guard_one_failed_capsule_call_takes_the_box_check',)),
                  (GROUND.replace(touch, "    if gap(0)<=0 then return end\n"),
-                  ('test_guard_a_body_already_touching_the_hull_boards_without_a_trace',)))
+                  ('test_guard_a_body_already_touching_the_hull_boards_after_the_line_to_the_seat',)),
+                 (GROUND.replace(walkable, "       and n.Z>=2 and n.Z<=1.001 then return end\n"),
+                  ('test_guard_a_body_already_touching_the_hull_boards_after_the_line_to_the_seat',)),
+                 (GROUND.replace(passed, ""),
+                  ('test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side',)))
         for broken, guards in cases:
             self.assertNotEqual(broken, GROUND)
             for guard in guards:
