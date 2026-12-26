@@ -41,6 +41,19 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
+ -- FIX(vehicle-turn-adopt) T3BackEndServer#1285: the host's heading for the ride this player drives (turn|<vehicle>|
+ -- <hundredths of a degree>, vehicle_client.lua) is taken at the next frame of that same ride, so the vehicle and the
+ -- view stay together; the drive goes on from there. Nothing else sets it: no look, flick or frame rate. A host that
+ -- sends no turn| leaves the drive as it was.
+ -- Depends on: vehicle_client.lua handing on only turn|<id>|<n> for this driver's own ride, through view.turn, which
+ -- this drive sets on the view it is given (vehicle_station.lua makes one drive per view); start() making a new session
+ -- for every ride, so a word never reaches another one.
+ local turned
+ local function turn(id,yaw)
+  local s=session
+  if type(id)~='number' or not finite(yaw) or math.abs(yaw)>180 or not s or s.id~=id then return end
+  turned={s=s,yaw=yaw}
+ end
  -- FIX(vehicle-held-prediction) #1044: where the host holds the hull at a player (no room to put them aside and no
  -- crush that kills), the driver stops there too, instead of driving in and being put back. The rules are the host's
  -- own (vehicle_hold.lua); what the Starter can't judge is guessed to hold, and so is a crush near the edge.
@@ -196,6 +209,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local s=session
   local dt=math.min(now-s.last,.1)
   s.last=now
+  -- vehicle-turn-adopt: the host's heading, for this same ride only.
+  local given=turned
+  turned=nil
+  if given and given.s==s then
+   s.yaw=given.yaw
+   if s.pilot then s.pilot.keep(given.yaw) end
+   if s.wheel then s.wheel.keep(given.yaw) end
+  end
   local dx,dy=0,0
   if (not s.hover or s.wheel or s.hover.control=='mouse' or s.hover.view) and s.mouse and dt>0 then
    local ok,x,y=pcall(s.mouse)
@@ -475,6 +496,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    sights[id].on=said=='on'
   end
  end
- return {tick=tick,current=current,told=count,energy=energy,body=body,sight=sight,
+ view.turn=turn -- vehicle-turn-adopt
+ return {tick=tick,current=current,told=count,energy=energy,body=body,sight=sight,turn=turn,
          sighted=function(id) return sights[id] and sights[id].on and sights[id].two end,close=function()closed=true;release() end}
 end
