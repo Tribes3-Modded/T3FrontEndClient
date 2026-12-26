@@ -34,7 +34,7 @@ return function(env)
    env.motion.limits(m)
   end
   if env.host then
-   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard=env.seatFactory(env,world,paired,active)
+   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard,reveal=env.seatFactory(env,world,paired,active)
    local pose=env.poseFactory(env,world,paired,active,ctx)
    local function board(pc,pawn,id)
     local car=valid(pawn) and active[pawn:GetAddress()]
@@ -84,7 +84,18 @@ return function(env)
     local row=valid(pawn) and active[pawn:GetAddress()]
     if row and same(row.pawn,pawn) then row.drift=on and {} or nil end
    end
-   return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=pose.tick,
+   -- vehicle-rider-seat-shown (vehicle_seat.lua, T3BackEndServer#1288): every tenth of a second the host's seat shows
+   -- any body it hid that is no longer exactly on its seat, whatever ended the ride. vehicle_host.lua calls
+   -- service.tick(now) every frame; vehicle_seat.lua returns reveal last.
+   local nextReveal=0
+   local function tick(now)
+    if reveal and not (type(now)=='number' and now<nextReveal) then
+     nextReveal=type(now)=='number' and now+.1 or 0
+     reveal()
+    end
+    return pose.tick(now)
+   end
+   return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=tick,
        boardPassenger=boardPassenger,passenger=passenger,unboard=unboard,
        occupied=occupied,abandon=abandon,lost=lost,close=function()
     for key,r in pairs(active) do
@@ -252,6 +263,9 @@ return function(env)
    if not r or r.team~=team then return end
    local crew={}
    -- vehicle-passenger-hull-seat: the stand-in may sit on the hull's capsule instead of the model.
+   -- FIX(vehicle-rider-seat) T3BackEndServer#1288, #1121: the riders' bodies sit on the hull's capsule too, at the
+   -- driver's and the passenger's seat; an older host's sit on its model. Either way they are this ride's crew.
+   -- Depends on: vehicle_seat.lua reserve() naming the attachment by the seat bone (Driver, Passenger).
    for _,holder in ipairs({r.actor,car}) do
     local root=holder.RootComponent
     local children=root.AttachChildren
@@ -261,12 +275,12 @@ return function(env)
      local c=children[i]
      if valid(c) and same(c:GetAttachParent(),root) then
       local seat=c:GetAttachSocketName():ToString():lower()
-      if (seat=='driver' and holder==r.actor) or (seat=='passenger' and secondSeat(r,team)) then
+      if seat=='driver' or (seat=='passenger' and secondSeat(r,team)) then
        local body=c:GetOwner()
        if valid(body) and not body:HasAuthority() and body.bReplicates==true
           and same(body:GetWorld(),world) and same(body.RootComponent,c)
           and same(body:GetAttachParentActor(),holder) then
-        local parked=holder==r.actor and env.infantry(body) and not valid(body.Controller)
+        local parked=env.infantry(body) and not valid(body.Controller)
            and not valid(body.PlayerState)
         local proxy=seat=='passenger' and body:GetClass():GetFullName()=='Class /Script/Engine.Character'
         if (parked or proxy) and same(body.CapsuleComponent,c) then crew[#crew+1]=body end

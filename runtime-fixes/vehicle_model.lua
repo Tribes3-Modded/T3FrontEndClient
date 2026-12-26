@@ -354,5 +354,23 @@ return function(env)
           end
           return actor.RootComponent,seat
          end,
+         -- FIX(vehicle-rider-seat) T3BackEndServer#1288, #1121: where a rider sits on the hull's own capsule, the
+         -- parent every Starter has (the host's model never reaches them, GS01 .005: none_near). The seat's place in
+         -- the model (asset_pack_contract._seat_place) turned and scaled as spawnVisual() hangs the model on the capsule:
+         -- at its centre, Yaw -90, spec.scale. visible: whether the source draws the rider there (hidden unless said).
+         -- Depends on: spawnVisual() keeping that transform; the contract's place, bone and visible on each seat.
+         seatPlace=function(passenger)
+          local name=passenger and ({grav_cycle='Seat_Rear',assault_tank='Seat_Top'})[spec.role] or 'Seat_Driver'
+          local seat=env.choice.seats[name]
+          local place=seat and seat.place
+          assert(place and type(place.location)=='table' and type(place.rotation)=='table','unknown_seat_place')
+          local l,r,k=place.location,place.rotation,spec.scale
+          for i=1,3 do
+           assert(type(l[i])=='number' and math.abs(l[i])<=2000 and type(r[i])=='number' and math.abs(r[i])<=360,
+             'invalid_seat_place')
+          end
+          return {name=name,bone=seat.bone,visible=seat.visible==true,
+                  location={l[2]*k,-l[1]*k,l[3]*k},rotation={r[1],r[2]-90,r[3]}}
+         end,
          team=function()return team end,seat=env.choice.seats.Seat_Driver}
 end
