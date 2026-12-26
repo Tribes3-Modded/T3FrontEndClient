@@ -105,6 +105,23 @@ return function(env)
   entry='Boarding failed    •    Try again at the station',
   prematch='Vehicle station locked    •    Opens when the match starts'
  }
+ -- vehicle-board-reason: what the host's board|<id>|<word> says, in place of 'Boarding ...'.
+ local boardReplies={
+  riding='Already in a vehicle',
+  body='Boarding unavailable right now',
+  flag='Drop the flag before boarding',
+  gone='Vehicle no longer available',
+  team='Vehicle belongs to the other team',
+  taken='Seat taken',
+  wrecked='Vehicle destroyed',
+  settling='Vehicle still settling    •    Try again',
+  moving='Vehicle moving too fast to board',
+  reach='Move closer to the vehicle',
+  path='Way to the vehicle is blocked',
+  unknown='Boarding not confirmed    •    Try again',
+  blocked='No room to board',
+  seat='Boarding failed    •    Try again'
+ }
  local closed,lastTick=false,0
  -- FIX(vehicle-station-stop) T3BackEndServer#991: entering the touch cylinder of a free, powered station of your team stops
  -- you on it, as TA's PawnEnteredStation does: speed and acceleration to zero, move input ignored for the hold (TA 1 s),
@@ -373,6 +390,19 @@ return function(env)
   local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
   if ended then
    if #ended<=8 and endReasons[why] then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end
+   return
+  end
+  -- FIX(vehicle-board-reason) T3BackEndServer#1231: the host says why it did not board this player (board|<id>|<word>);
+  -- taken for the vehicle this player just asked to board only, it replaces 'Boarding ...' with a short reason.
+  -- Depends on: vehicle_host.lua refuse() sending it to that player only; a board request keeping request.id.
+  local refusedId,refusedWord=text:match('^board|([1-9]%d*)|([a-z]+)$')
+  if refusedId then
+   if request and request.id and #refusedId<=8 and tonumber(refusedId)==request.id and boardReplies[refusedWord]
+      and lastTick<request.untilTime and admitted() and same(request.state,pc.PlayerState)
+      and same(request.pawn,pc.Pawn) then
+    request=nil
+    hint,waiting,due=boardReplies[refusedWord],lastTick+2,0
+   end
    return
   end
   local id,code=text:match('^fire|([1-9]%d*)|([a-z_]+)$')

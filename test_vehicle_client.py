@@ -927,6 +927,39 @@ class VehicleClientTests(unittest.TestCase):
                     else:
                         RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = saved
 
+    def board_reason(self):
+        run = self.start('p.pos={X=15000,Y=0,Z=0}')
+        run("car=crewVehicle(42,'grav_cycle');car.PlayerState=nil;car.Controller=nil;tick()")
+        run("tick();tick({G=true});assert(actions[1]=='VEHICLE_ACTION|board|42')")
+        run("assert(label.text:find('Boarding Grav Cycle',1,true),label.text)")
+        # Another vehicle's answer, a word this Starter doesn't know and a text that isn't one: nothing changes.
+        run("for _,t in ipairs({'board|43|path','board|42|later','board|42|path|x'}) do service.stationReply(pc,t) end")
+        run("tick({},.05);assert(label.text:find('Boarding Grav Cycle',1,true),label.text)")
+        run("service.stationReply(pc,'board|42|path');tick({},.05)")
+        run("assert(label.text:find('Way to the vehicle is blocked',1,true),label.text)")
+        run("assert(not label.text:find('Boarding',1,true),label.text)")
+
+    def test_guard_the_screen_says_why_the_host_did_not_board(self):
+        """FIX(vehicle-board-reason) T3BackEndServer#1231: the host's board|<id>|<word> for the vehicle the player
+        just asked to board replaces 'Boarding ...' with its reason; any other vehicle's is ignored."""
+        self.board_reason()
+
+    def test_undo_proof_the_board_reason_guard_fails_without_its_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        for old, new in (("  local refusedId,refusedWord=text:match('^board|([1-9]%d*)|([a-z]+)$')\n",
+                          "  local refusedId,refusedWord\n"),
+                         (" and tonumber(refusedId)==request.id and boardReplies[refusedWord]\n",
+                          " and boardReplies[refusedWord]\n")):
+            self.assertEqual(source.count(old), 1, old)
+            with self.subTest(undo=old.strip()[:40]):
+                RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = source.replace(old, new)
+                try:
+                    with self.assertRaises(LuaError):
+                        self.board_reason()
+                finally:
+                    RUNTIME_SOURCE_OVERRIDE.pop('vehicle_client.lua', None)
+
     # FIX(vehicle-exit-first) T3FrontEndClient#856: drive, shoot, press E, with the simple drive and the full one.
     LEAVE = "mount(42,'ROLE',false);tick();for i=1,20 do tick({W=true},.05) end;for i=1,10 do tick(held,.05) end;" \
             "tick({},.2);tick({G=true},.05)"

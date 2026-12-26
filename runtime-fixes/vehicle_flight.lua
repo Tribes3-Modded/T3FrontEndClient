@@ -57,8 +57,11 @@ end
 -- sight(): 'fine' (at least READS reads within FINE of PROBE), 'coarse' (at least READS reads on the one step of a
 -- one-byte roll nearest PROBE, STEP) or 'none'. PROBE lies outside every stick (-1..1) and boost (BOOST/2..BOOST*2)
 -- value and off every byte step, so a probe read is never taken for either (probe()), and 'coarse' is told apart.
+-- A Starter that packs with PACK2 (below) probes PROBE2 instead: inside the same band, so an older host takes it for a
+-- probe and nothing else, but off PROBE's 'fine' and both byte steps, so an older host says 'none' (and 'off') to it.
+-- sight() says 'fine2' for it. A host with PACK2 says 'on' to 'fine2' only.
 -- Depends on: the host asking only a Starter that confirmed its seat, and an older Starter never answering.
-M.SIGHT={probe=12.37,band=2,hold=.5,window=1.5,reads=3,step=360/256,most=64}
+M.SIGHT={probe=12.37,probe2=13.37,band=2,hold=.5,window=1.5,reads=3,step=360/256,most=64}
 -- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on', the roll carries the stick
 -- (0.1 steps), the boost and the look's yaw beside the heading (OFFSETS: 0.25 degrees up to 20, whole degrees out to
 -- 105), as one of BLOCKS blocks (one stick and boost each) of CELLS cells (one offset each) in FROM..TO, a range no
@@ -106,6 +109,75 @@ function M.unpack(roll)
  local c=math.max(0,math.min(PACK.cells-1,math.floor((p-block*PACK.block)/PACK.width)-1))
  return (block//2)/PACK.steps-1,block%2==1,offset(c)
 end
+-- FIX(vehicle-sight-pack-limits) T3BackEndServer#1205 [MUST STAY ACTIVE]: the player controller's view update holds the
+-- roll of the control rotation within its camera manager's ViewRollMin..ViewRollMax (APlayerCameraManager::
+-- LimitViewRoll, FMath::ClampAngle; -89.9 and 89.9 in this game's own constructor). PACK lies outside them for every
+-- stick from -0.5 to 0.5 (and some of -0.6 and 0.6): the Grav Cycle's with the throttle let go, a Shrike's always.
+-- Such a roll arrives as 89.9 or -89.9: stick -0.6, boost on, offset -48, or stick 0.6, boost off, offset 48 (GS01,
+-- test .007: 9 of 12 shots aimed 48 degrees aside). PACK2 carries the same three inside the limits with ROOM to
+-- spare: in SPANS, never a stick (-1..1), an older reader's boost (BOOST/2..BOOST*2), the probe band or a limit. The
+-- stick goes in quarter steps (9 sticks: -1, 0 and 1 exact, as the throttle sends them), the offsets as PACK's;
+-- BLOCKS blocks of BLOCK degrees with CELLS+2 cells each, so a cell is 0.026 degrees and 'fine2' a quarter of one, over
+-- twice what a 16-bit roll can be off by. The Starter probes PROBE2 and packs with PACK2 only when its own limits hold
+-- both (fits()). The host says 'on' only to PROBE2 and reads PACK2 only then; an older Starter (PROBE, 'fine') is told
+-- 'off' and drives with its plain words, without a look. A roll PACK2 refuses is no reading at all: no look, no word
+-- for boost, no new stick; plain() names the words a Starter sends before it heard 'on', read as before.
+-- Depends on: the engine's ClampAngle leaving a roll within the limits as it is; the host deciding by the probe which
+-- packing a Starter sends; PACK's offsets (cell(), offset()).
+local LIMIT={roll=89.9,room=.5}
+local PACK2={spans={{-88.5,-2.5},{16,88.5}},steps=4,block=8.6}
+PACK2.sticks=2*PACK2.steps+1
+PACK2.blocks=2*PACK2.sticks
+PACK2.cells=PACK.cells
+PACK2.width=PACK2.block/(PACK2.cells+2)
+PACK2.starts={}
+for _,span in ipairs(PACK2.spans) do
+ for i=0,math.floor((span[2]-span[1])/PACK2.block+1e-9)-1 do
+  if #PACK2.starts<PACK2.blocks then PACK2.starts[#PACK2.starts+1]=span[1]+i*PACK2.block end
+ end
+end
+assert(#PACK2.starts==PACK2.blocks,'PACK2 does not fit its spans')
+M.LIMIT,M.PACK2=LIMIT,PACK2
+M.SIGHT.fine2=PACK2.width/4
+function M.pack2(stick,on,yaw)
+ if type(stick)~='number' or stick~=stick or type(yaw)~='number' or yaw~=yaw or math.abs(yaw)==math.huge then return end
+ yaw=(yaw+180)%360-180
+ local block=2*math.max(0,math.min(PACK2.sticks-1,rounded((stick+1)*PACK2.steps)))+(on and 1 or 0)
+ return PACK2.starts[block+1]+(cell(yaw)+1.5)*PACK2.width
+end
+-- The stick, the boost and the offset a PACK2 roll carries, the roll as sent or as the engine wraps it; nil for any
+-- other roll.
+function M.unpack2(roll)
+ if type(roll)~='number' or roll~=roll or math.abs(roll)==math.huge then return end
+ local r=(roll+180)%360-180
+ for i,from in ipairs(PACK2.starts) do
+  if r>=from and r<from+PACK2.block then
+   local block=i-1
+   local c=math.max(0,math.min(PACK2.cells-1,math.floor((r-from)/PACK2.width)-1))
+   return (block//2)/PACK2.steps-1,block%2==1,offset(c)
+  end
+ end
+end
+-- Whether a camera manager's ViewRollMin and ViewRollMax hold every PACK2 roll and PROBE2, with ROOM to spare, as
+-- ClampAngle sees them: an arc from lo, (hi-lo)%360 long. Anything not a number holds nothing.
+function M.fits(lo,hi)
+ local function number(x) return type(x)=='number' and x==x and math.abs(x)<math.huge end
+ if not (number(lo) and number(hi)) then return false end
+ local arc=(hi-lo)%360
+ local function at(x) return (x-lo)%360 end
+ local function inside(x) return at(x)>=LIMIT.room and at(x)<=arc-LIMIT.room end
+ for _,span in ipairs(PACK2.spans) do
+  if not (inside(span[1]) and inside(span[2]) and at(span[1])<=at(span[2])) then return false end
+ end
+ return inside(M.SIGHT.probe2)
+end
+-- Whether a roll is one a Starter sends before it heard 'on': a stick (-1..1), a stick with the boost (read()) or the
+-- probe. Never one at a view-roll limit, nor any packed one.
+function M.plain(roll)
+ if type(roll)~='number' or roll~=roll or math.abs(roll)==math.huge then return false end
+ local r=(roll+180)%360-180
+ return math.abs(r)<=1 or select(2,M.read(r)) or M.probe(r)
+end
 -- Whether a roll is the probe, read finely or coarsely: never a stick or a boost.
 function M.probe(roll)
  if type(roll)~='number' or roll~=roll then return false end
@@ -113,16 +185,19 @@ function M.probe(roll)
 end
 function M.sight(reads)
  local S=M.SIGHT
- local fine,coarse=0,0
+ local fine,fine2,coarse=0,0,0
  local snap=math.floor(S.probe/S.step+.5)*S.step
+ local snap2=math.floor(S.probe2/S.step+.5)*S.step
  for _,r in ipairs(type(reads)=='table' and reads or {}) do
   if type(r)=='number' and r==r then
    r=(r+180)%360-180
    if math.abs(r-S.probe)<=S.fine then fine=fine+1
-   elseif math.abs(r-snap)<=S.step/64 then coarse=coarse+1 end
+   -- vehicle-sight-pack-limits: PROBE2, from a Starter that packs with PACK2.
+   elseif math.abs(r-S.probe2)<=S.fine2 then fine2=fine2+1
+   elseif math.abs(r-snap)<=S.step/64 or math.abs(r-snap2)<=S.step/64 then coarse=coarse+1 end
   end
  end
- return fine>=S.reads and 'fine' or coarse>=S.reads and 'coarse' or 'none'
+ return fine2>=S.reads and 'fine2' or fine>=S.reads and 'fine' or coarse>=S.reads and 'coarse' or 'none'
 end
 -- The last word on a frame's acceleration: what is above the cap (most) is gone at once, down to `to` if that is less.
 function M.held(a,v,dt,most,to)

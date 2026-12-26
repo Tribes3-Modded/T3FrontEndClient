@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-25
+- Updated: 2026-12-26
 - Target: not set
 - Repos: client, backend
 
@@ -161,3 +161,6 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-25: T3BackEndServer#1248 (dev/aoakeley): vehicle sounds and their attenuation are held for the match by an engine reference, and every engine object the vehicle audio keeps across frames is used only while it keeps its full name (likely cause of the re-boarding crash, not proven); VEHICLE_SOUND names each sound before it starts; a camera that refuses the screen-shape write keeps the ride view (#891). Guards with undo proofs; not seen in game yet.
 - 2026-12-25: T3BackEndServer#1248 (dev/aoakeley): flipbook frames, a wreck's mesh and paint, and the station picker's images are used again only while they keep their full name, otherwise found or imported again; guards with undo proofs. Other Starter Lua keeping engine objects across time is listed on its own backend issue. Not seen in game yet.
 - 2026-12-25: T3FrontEndClient#896, #893 (dev/aoakeley): the vehicle sound holders never auto-activate and are reused per event, the camera shape line is logged once a match, and fire requests wait out the whole gap even when a timed wait ends early (guard on a controlled clock). Guards with undo proofs; not seen in game yet.
+- 2026-12-25: T3BackEndServer#1205 (dev/aoakeley, with #1231): the Starter reads its camera manager's view-roll limits at the host's ask, probes 13.37 and packs the stick, boost and look within them (PACK2, vehicle-sight-pack-limits); limits that don't hold it: no probe, VEHICLE_SIGHT_LIMIT once. Source tests only; not checked in a match.
+- 2026-12-25: T3BackEndServer#1231: boarding checks the way to the vehicle with the player's own body shape (shared vehicle_ground.lua, pinned; the previous check remains when that shape can't be traced), so a vehicle parked on steep ground can be boarded from any side; the host's board|<id>|<word> answer for the vehicle the player asked to board shows a short reason in place of 'Boarding ...'. Guards vehicle-board-slope-path, vehicle-board-reason. Source tests only; not checked in game.
+- 2026-12-26: T3BackEndServer#1231 review: boarding checks the way to the seat, also right at the vehicle (shared vehicle_ground.lua, pinned). Source guards with undo proofs; not checked in game.

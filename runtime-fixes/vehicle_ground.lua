@@ -3,6 +3,7 @@ return function(env,rangeOnly)
  local sys,world,valid=env.sys,env.world,env.valid
  local line='/Script/Engine.KismetSystemLibrary:LineTraceMultiForObjects'
  local box='/Script/Engine.KismetSystemLibrary:BoxTraceMultiForObjects'
+ local capsuleTrace='/Script/Engine.KismetSystemLibrary:CapsuleTraceMultiForObjects'
  local clear={R=0,G=0,B=0,A=0}
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(o) return valid(o) and same(o:GetWorld(),world) end
@@ -13,7 +14,7 @@ return function(env,rangeOnly)
  local function hull(car,boxes,origin,right,from)
   if not xyz(origin) or not xyz(from) or
      (from.X-origin.X)^2+(from.Y-origin.Y)^2+(from.Z-origin.Z)^2>1000^2 then return end
-  local nearest,best,leftEdge,rightEdge=nil,math.huge,0,0
+  local nearest,best,leftEdge,rightEdge,which=nil,math.huge,0,0,nil
   assert(#boxes>=1 and #boxes<=64,'invalid station hull')
   for i=1,#boxes do
    local c,e=boxes[i].component,boxes[i].extent
@@ -43,9 +44,12 @@ return function(env,rangeOnly)
    local horizontal=dx*dx+dy*dy
    if horizontal<=240^2 and math.abs(dz)<=240 and horizontal+dz*dz<best then
     nearest,best={X=p.X,Y=p.Y,Z=p.Z},horizontal+dz*dz
+    -- vehicle-board-slope-path: the nearest box itself, for the boarding probe to stop where it meets it.
+    which={at=nearest,e={X=e.X,Y=e.Y,Z=e.Z},axes={{cp*cy,cp*sy,sp},{sr*sp*cy-cr*sy,sr*sp*sy+cr*cy,-sr*cp},
+           {-cr*sp*cy-sr*sy,-cr*sp*sy+sr*cy,cr*cp}}}
    end
   end
-  return nearest,leftEdge,rightEdge,best
+  return nearest,leftEdge,rightEdge,best,which
  end
  -- F8 needs the same surface test before the player has a seat. Do not
  -- register trace hooks or perform native access sweeps to draw a hint.
@@ -168,6 +172,21 @@ return function(env,rangeOnly)
     end
     return
    end
+   if q.seat then
+    -- vehicle-board-slope-path: the line to the seat. Anything that blocks the player stops it, except the ground:
+    -- a walkable face (as the floor reads it) of anything that isn't a force field.
+    if q.block then return end
+    local hit=item:get()
+    local c=blocks(hit.Component:Get(),q.channel)
+    if not c then return end
+    local n,owner=hit.ImpactNormal,c:GetOwner()
+    local field=false
+    for _,a in ipairs(q.seat.fields) do if same(a,owner) then field=true end end
+    if not field and hit.bBlockingHit==true and hit.bStartPenetrating==false and n and finite(n.Z)
+       and n.Z>=.65 and n.Z<=1.001 then return end
+    q.block=true
+    return
+   end
    if q.block then return end
    local hit=item:get()
    local c=blocks(hit.Component:Get(),q.channel)
@@ -181,7 +200,7 @@ return function(env,rangeOnly)
      q.touch={at=at,normal={X=n.X,Y=n.Y,Z=n.Z},inside=hit.bStartPenetrating==true}
     end
     if not blocked then q.name=c:GetFullName() end
-   elseif hit.bBlockingHit==true and hit.bStartPenetrating==false then
+   elseif q.path==line and hit.bBlockingHit==true and hit.bStartPenetrating==false then
     local z,n=hit.ImpactPoint.Z,hit.ImpactNormal.Z
     if finite(z) and finite(n) and n>=(q.least or .65) and n<=1 then
      q.z,q.n=z,n
@@ -215,9 +234,12 @@ return function(env,rangeOnly)
   assert(here(capsule) and same(capsule:GetOwner(),pawn),'invalid pawn capsule')
   local channel=capsule:GetCollisionObjectType()
   assert(finite(channel) and channel%1==0 and channel>=0 and channel<32,'invalid capsule channel')
-  local q={path=path,pawn=pawn,channel=channel,ray=path==line and detail,camera=path==box and detail==true,least=least,
+  local seat=path==line and detail and detail.seat or nil
+  local q={path=path,pawn=pawn,channel=channel,ray=path==line and not seat and detail,seat=seat,
+           camera=path==box and detail==true,least=least,
            drive=path==box and detail=='drive',bodies=path==box and detail=='bodies' and {} or nil,seen_bodies={}}
-  local call=path==line and sys.LineTraceMultiForObjects or sys.BoxTraceMultiForObjects
+  local call=path==line and sys.LineTraceMultiForObjects
+             or path==capsuleTrace and sys.CapsuleTraceMultiForObjects or sys.BoxTraceMultiForObjects
   pending=q
   local ok,found=pcall(call,sys,pawn,...)
   pending=nil
@@ -378,11 +400,63 @@ return function(env,rangeOnly)
   if hit then return true,index,hit end
   return false
  end
+ -- FIX(vehicle-board-slope-path) T3BackEndServer#1231 [MUST STAY ACTIVE]: the boarding path is the player's own body,
+ -- SKIN inside its capsule (a capsule trace), from where the player stands to where it first meets the nearest hull
+ -- box. It never starts inside what the player only stands on or touches, at any slope, step or wall angle, and still
+ -- meets anything solid between the body and the hull (GS01 .007: the old box, wider than the body at its corners and
+ -- reaching below its round bottom, started inside a steep slope, so every board there was refused). The capsule
+ -- trace is hooked the first time it is needed. If it can't be, boarding keeps the box check it had before (a path check
+ -- all the same, so nobody boards through a wall; only steep slopes refuse as before), said once per ground
+ -- (GROUND|capsule_trace_fallback); one capsule call that fails or can't be read takes the box check for that request
+ -- alone, without a line. Before either, and also when the body already touches the hull, a line from the body's centre
+ -- to the seat's place (the nearest box's centre) must meet nothing that blocks the player but the ground (a walkable
+ -- face of anything but a force field): a hull straddling a field or a wall never lets a player on the blocked side
+ -- board, however near it stands. Fields this player may pass are left out (env.bodyFields; none given: none).
+ -- Out of reach is false,'reach'; something in the way false,'path'; unconfirmed nil.
+ -- Depends on: trace() refusing an unconfirmed query; hull()'s 240 cm reach and nearest box; ignore exactly
+ -- {player, hull}; the CapsuleTraceMultiForObjects layout below (as CapsuleTraceSingleForObjects', network.lua).
+ local SKIN=2
+ local removeCapsule,capsuleMissing
+ local function capsuleReady()
+  if removeCapsule then return true end
+  if capsuleMissing then return false end
+  local ok,why=pcall(function()
+   env.signature(capsuleTrace,{{'WorldContextObject','ObjectProperty',0},{'Start','StructProperty',8},
+    {'End','StructProperty',32},{'Radius','FloatProperty',56},{'HalfHeight','FloatProperty',60},
+    {'ObjectTypes','ArrayProperty',64},{'bTraceComplex','BoolProperty',80},{'ActorsToIgnore','ArrayProperty',88},
+    {'DrawDebugType','ByteProperty',104},{'OutHits','ArrayProperty',112},{'bIgnoreSelf','BoolProperty',128},
+    {'TraceColor','StructProperty',132},{'TraceHitColor','StructProperty',148},{'DrawTime','FloatProperty',164},
+    {'ReturnValue','BoolProperty',168}})
+   return hook(capsuleTrace,10)
+  end)
+  if ok then removeCapsule=why;return true end
+  capsuleMissing=true
+  if env.report then env.report('GROUND|capsule_trace_fallback|'..tostring(why):sub(1,200)) end
+  return false
+ end
+ -- How far a point is from a box ({at, e, axes}), and how far an upright segment (centre c, half length l) is.
+ local function pointGap(p,b)
+  local dx,dy,dz,s=p.X-b.at.X,p.Y-b.at.Y,p.Z-b.at.Z,0
+  for k,a in ipairs(b.axes) do
+   local o=math.max(0,math.abs(dx*a[1]+dy*a[2]+dz*a[3])-(k==1 and b.e.X or k==2 and b.e.Y or b.e.Z))
+   s=s+o*o
+  end
+  return math.sqrt(s)
+ end
+ local function segmentGap(c,l,b)
+  -- Convex along the segment: a ternary search finds its least distance.
+  local lo,hi=-l,l
+  for _=1,48 do
+   local m1,m2=lo+(hi-lo)/3,hi-(hi-lo)/3
+   if pointGap({X=c.X,Y=c.Y,Z=c.Z+m1},b)<=pointGap({X=c.X,Y=c.Y,Z=c.Z+m2},b) then hi=m2 else lo=m1 end
+  end
+  return pointGap({X=c.X,Y=c.Y,Z=c.Z+(lo+hi)/2},b)
+ end
  -- An occupied vehicle stays collidable. Only this query ignores it and
  -- the boarding/riding infantry. The caller still owns the native fit check.
  local function access(car,original,boxes,boarding,destroyed)
   if closed or pending or type(boarding)~='boolean' then return nil end
-  local ok,result=pcall(function()
+  local ok,result,why=pcall(function()
    env.scope()
    if not (here(car) and here(original) and not same(car,original)) then return end
    local cap=original.CapsuleComponent
@@ -403,13 +477,50 @@ return function(env,rangeOnly)
    local right={X=-math.sin(math.rad(yaw)),Y=math.cos(math.rad(yaw))}
    local from=at
    if boarding then from=original:K2_GetActorLocation() end
-   local target,leftEdge,rightEdge=hull(car,boxes,at,right,from)
+   local target,leftEdge,rightEdge,_,which=hull(car,boxes,at,right,from)
    local upright={Pitch=0,Yaw=0,Roll=0}
    local function clearPath(a,b,extent)
     return alive() and not trace(box,original,nil,a,b,extent,upright,{0,1,2},true,{original,car},0,{},true,clear,clear,0).block
    end
    if boarding then
-    if target and clearPath(from,target,{X=radius,Y=radius,Z=half*.75}) and alive() then return true end
+    -- vehicle-board-slope-path: the body, SKIN inside its capsule, to where it first meets the nearest box.
+    if not target then return false,'reach' end
+    -- The check before #1231: an upright box from the capsule centre to the nearest box's centre.
+    local function boxCheck()
+     if clearPath(from,target,{X=radius,Y=radius,Z=half*.75}) then return alive() or nil end
+     if alive() then return false,'path' end
+    end
+    -- The line to the seat, on every branch below. Unconfirmed: the whole check is unconfirmed (nil).
+    local fields={pass={},all={}}
+    if env.bodyFields then
+     local got=env.bodyFields(original)
+     if type(got)=='table' then fields={pass=got.pass or {},all=got.all or {}} end
+    end
+    local ignore={original,car}
+    for _,a in ipairs(fields.pass) do ignore[#ignore+1]=a end
+    if not alive() then return end
+    if trace(line,original,{seat={fields=fields.all}},from,target,{0,1,2},true,ignore,0,{},true,clear,clear,0).block then
+     return false,'path'
+    end
+    local r,h=radius-SKIN,half-SKIN
+    if not (r>0 and capsuleReady()) then return boxCheck() end
+    local function gap(f)
+     return segmentGap({X=from.X+(target.X-from.X)*f,Y=from.Y+(target.Y-from.Y)*f,Z=from.Z+(target.Z-from.Z)*f},h-r,which)-r
+    end
+    -- At the box centre the gap is below zero; the first touch is the one root of a convex gap between.
+    -- Already touching it: the line to the seat above has checked what a hull straddling a field or a wall could hide.
+    if gap(0)<=0 then return alive() or nil end
+    local lo,hi=0,1
+    for _=1,40 do
+     local m=(lo+hi)/2
+     if gap(m)<=0 then hi=m else lo=m end
+    end
+    local stop={X=from.X+(target.X-from.X)*hi,Y=from.Y+(target.Y-from.Y)*hi,Z=from.Z+(target.Z-from.Z)*hi}
+    if not alive() then return end
+    local read,q=pcall(trace,capsuleTrace,original,nil,from,stop,r,h,{0,1,2},true,{original,car},0,{},true,clear,clear,0)
+    if not read then return boxCheck() end
+    if q.block then return false,'path' end
+    if alive() then return true end
     return
    end
    local start={X=at.X,Y=at.Y,Z=at.Z+half+8}
@@ -432,7 +543,7 @@ return function(env,rangeOnly)
    return exits(forward,rear,front)
   end)
   if not ok then unavailable(result);return nil end
-  return result
+  return result,why
  end
  -- FIX(vehicle-crowd-clear) #1036: the walking bodies the hull's boxes reach: along the path from the hull's last
  -- checked spot (path, from the boxes' place now) or, with no path, inside them (the same short upward query as a
@@ -552,6 +663,7 @@ return function(env,rangeOnly)
   closed,pending=true,nil
   local ok,why=pcall(removeLine)
   removeBox()
+  if removeCapsule then removeCapsule();removeCapsule=nil end
   assert(ok,why)
  end
  return floor,close,sweep,access,cast,env.replica and probe or nil,crowd,evict

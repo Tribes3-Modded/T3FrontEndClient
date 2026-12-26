@@ -5495,7 +5495,7 @@
     },
     {
       "id": "vehicle-sight-probe",
-      "summary": "Once per ride, after the Starter confirmed its seat, the host asks the driver of a hover or a flyer how finely the roll of the control rotation arrives (sight|<id>|ask). A new Starter sends a probe roll (12.37 degrees, outside every stick and boost value and off every one-byte step) for 0.5 s, its stick and boost released and its own drive going as the host reads it. The host reads the roll for 1.5 s from the ask and decides: fine (at least 3 reads within 0.01 degrees), coarse (on the nearest one-byte step) or none. It logs VEHICLE_SIGHT|<id>|fine|coarse|none once and answers on (fine only) or off. Every roll stays the stick and the boost as before and the probe is neither, so an old Starter drives on unchanged and an old host never asks. Nothing reads or packs the look's yaw yet: the answer only says whether it may come (#1205's yaw pair).",
+      "summary": "Once per ride, after the Starter confirmed its seat, the host asks the driver of a hover or a flyer how finely the roll of the control rotation arrives (sight|<id>|ask). A new Starter sends a probe roll (12.37 degrees, outside every stick and boost value and off every one-byte step) for 0.5 s, its stick and boost released and its own drive going as the host reads it. The host reads the roll for 1.5 s from the ask and decides: fine (at least 3 reads within 0.01 degrees), coarse (on the nearest one-byte step) or none. It logs VEHICLE_SIGHT|<id>|fine|coarse|none once and answers on (fine only) or off. Since vehicle-sight-pack-limits a new Starter probes PROBE2 (13.37) instead, read as fine2, and only fine2 gets 'on'. Every roll stays the stick and the boost as before and the probe is neither, so an old Starter drives on unchanged and an old host never asks. Nothing reads or packs the look's yaw yet: the answer only says whether it may come (#1205's yaw pair).",
       "issues": [
         1205
       ],
@@ -5519,7 +5519,7 @@
     },
     {
       "id": "vehicle-sight-pack",
-      "summary": "After the host's 'on' (the probe read fine), the Starter's roll carries the stick in 0.1 steps, the boost and the look's yaw beside the heading (0.25 degrees up to 20, whole degrees out to 105) in one roll between 20 and 340 degrees, a range no older reader takes for a boost and the probe never reaches. Each stick and boost has its own block of cells with an empty cell at each end, so a read off by half a cell is exact and one off by a cell and a half changes at most the offset, never the stick or the boost. 'fine' asks for a quarter of a cell. The host unpacks only after it said 'on'; any other roll is read as before, so the moves before the Starter heard 'on' drive and aim as today. The gun takes the offset only when it is a number within the firing cone and its allowance, else the shot goes along the heading; it aims the shot and nothing else. The pose takes a packed roll's stick, within -1..1 as any stick. With 'coarse' or 'none' nothing is packed and the shot follows the heading.",
+      "summary": "After the host's 'on' (the probe read fine), the Starter's roll carries the stick in 0.1 steps, the boost and the look's yaw beside the heading (0.25 degrees up to 20, whole degrees out to 105) in one roll between 20 and 340 degrees, a range no older reader takes for a boost and the probe never reaches. Each stick and boost has its own block of cells with an empty cell at each end, so a read off by half a cell is exact and one off by a cell and a half changes at most the offset, never the stick or the boost. 'fine' asks for a quarter of a cell. The host unpacks only after it said 'on'; any other roll is read as before, so the moves before the Starter heard 'on' drive and aim as today. The gun takes the offset only when it is a number within the firing cone and its allowance, else the shot goes along the heading; it aims the shot and nothing else. The pose takes a packed roll's stick, within -1..1 as any stick. With 'coarse' or 'none' nothing is packed and the shot follows the heading. Since vehicle-sight-pack-limits the Starter packs with PACK2 instead and the host unpacks only PACK2: PACK lay beyond the engine's view-roll limits for sticks near 0.",
       "issues": [
         1205
       ],
@@ -5540,6 +5540,32 @@
         "test_vehicle_sight_probe.SightPackTests.test_undo_proof_packing_without_on_fails_the_guard"
       ],
       "in_game": "pending (T3BackEndServer#1205): the Starter packs after the host's 'on' in a vehicle match."
+    },
+    {
+      "id": "vehicle-sight-pack-limits",
+      "summary": "The player controller's view update holds the roll of the control rotation within its camera manager's ViewRollMin..ViewRollMax (APlayerCameraManager::LimitViewRoll, FMath::ClampAngle; -89.9 and 89.9 in this game's own constructor, TribesRivals.exe 0x1433B8B5D/0x1433B8B67). vehicle-sight-pack's PACK (20..340 degrees) lies outside them for every stick from -0.5 to 0.5: the Grav Cycle with its throttle let go, the Shrike always. Such a roll arrived as 89.9 or -89.9, read as stick -0.6, boost on and a look 48 degrees aside, or stick 0.6, boost off, look 48 (GS01 test .007: 9 of 12 shots 48 degrees aside; the Shrike's boost word turned round). PACK2 carries the stick (quarter steps, nine sticks: -1, 0 and 1 exact), the boost and the same look offsets (0.25 degrees to 20, whole degrees to 105) in -88.5..-2.5 and 16..88.5: inside the limits with 1.4 degrees to spare, never a stick, an older reader's boost, the probe band or a limit; cells of 0.026 degrees, 'fine2' a quarter of one (over twice a 16-bit roll's error). A new Starter reads its own camera manager's limits at the ask: when they hold PACK2 and PROBE2 (fits()) it probes PROBE2 (13.37, in the old probe band, off the old 'fine' and byte steps) and packs with PACK2 after 'on'; otherwise it sends no probe and logs VEHICLE_SIGHT_LIMIT|min|max once per match. The host says 'on' only to 'fine2' and reads PACK2 only then; an older Starter (PROBE, 'fine') is told 'off' and drives with its plain words, its shots along the heading; an older host says 'none' and 'off' to PROBE2. After 'on' a plain word (a stick, its boost or the probe, sent before the Starter heard 'on') is read as before; a roll PACK2 refuses gives no look, no new word for boost (the count goes on as it was: it neither starts nor ends a boost) and the last good stick to the pose, logged once as VEHICLE_SIGHT_REFUSED|id|roll.",
+      "issues": [
+        "T3BackEndServer#1205"
+      ],
+      "must_stay_active": true,
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_flight.lua"
+      ],
+      "depends_on": [
+        "The engine's ClampAngle leaving a roll within the camera manager's view-roll limits as it is.",
+        "The host saying 'on' only to PROBE2 and reading PACK2 only then (T3BackEndServer vehicle_host.lua).",
+        "vehicle_flight.lua's fits(), pack2() and SIGHT.probe2 being the host's too (shared-contracts.json).",
+        "pc.PlayerCameraManager's ViewRollMin and ViewRollMax being readable; unreadable counts as not holding PACK2."
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.SightLimitTests.test_guard_every_packed_roll_passes_the_limit_unchanged",
+        "test_vehicle_sight_probe.SightLimitTests.test_undo_proof_the_old_packing_is_held_at_the_limit",
+        "test_vehicle_sight_probe.SightLimitTests.test_guard_limits_that_do_not_hold_pack2_send_no_probe_and_say_so_once",
+        "test_vehicle_sight_probe.SightLimitTests.test_undo_proof_probing_whatever_the_limits_fails_the_guard",
+        "test_vehicle_sight_probe.SightProbeTests.test_guard_the_ask_gets_the_probe_for_half_a_second_without_stick_or_boost"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): the Starter probes 13.37 and packs within the limits in a vehicle match; no VEHICLE_SIGHT_LIMIT line on retail limits."
     },
     {
       "id": "vehicle-key-setting",
@@ -6367,6 +6393,50 @@
         "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_quiet_holder_guard_fails_without_each_part"
       ],
       "in_game": "pending: vehicle sounds play as before over a long match with many rides."
+    },
+    {
+      "id": "vehicle-board-slope-path",
+      "issues": [
+        "T3BackEndServer#1231"
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: boarding checks the way from the player to the hull with the player's own body: a capsule trace 2 cm inside the player's capsule, from where the player stands to where it first meets the nearest hull box, ignoring only the player and the hull. It never starts inside the slope, step or wall the player stands on or touches, so boarding works on any slope a player can stand on, from any side, while anything solid between the body and the hull or a hull out of the 240 cm reach still refuses. If the capsule trace can't be hooked, boarding keeps the box check it had before (still a path check: a wall refuses, open ground boards, steep slopes refuse as before), said once per ground as GROUND|capsule_trace_fallback; one capsule call that throws or can't be read takes that box check for that request alone. Before the body's path, and also when the body already touches the hull, a line from the body's centre to the seat's place (the nearest box's centre) must meet nothing that blocks the player except the ground (a walkable face of anything but a force field), so a hull straddling a force field or a wall never lets a player on the blocked side board, right at the hull or up to its reach. Fields this player may pass are left out (env.bodyFields, which only the host gives; the Starter never runs this check); an unconfirmed line is an unconfirmed check. GS01 .007: the old upright box from the capsule centre was wider than the body at its corners and reached below its round bottom, so on a steep snow slope it started inside the ground and every board was refused. The Starter keeps the file byte for byte (shared-contracts.json).",
+      "code": [
+        "runtime-fixes/vehicle_ground.lua"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): on GS01, park a Grav Cycle on a steep snow slope (Katabatic) and get back on from each side; then stand behind a wall or rock from it and press G: refused, with the reason on screen.",
+      "depends_on": [
+        "trace() refusing an unconfirmed query (nil), hull()'s 240 cm reach and nearest box, ignore exactly {player, hull}.",
+        "shared-contracts.json pinning vehicle_ground.lua to the host's copy."
+      ],
+      "guards": [
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_boarding_works_on_every_slope_up_to_44_degrees_from_every_side",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_a_wall_between_or_leaned_on_or_a_far_hull_still_refuses",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_the_probe_is_the_body_2_cm_inside_from_the_player_to_the_hull",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_no_capsule_trace_falls_back_to_the_box_check",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_one_failed_capsule_call_takes_the_box_check",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_a_body_already_touching_the_hull_boards_after_the_line_to_the_seat",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_fails_with_the_old_box_no_path_check_or_no_refusal"
+      ]
+    },
+    {
+      "id": "vehicle-board-reason",
+      "issues": [
+        "T3BackEndServer#1231"
+      ],
+      "summary": "When the host does not board the player, its board|<id>|<word> for the vehicle the player just asked to board replaces 'Boarding ...' with a short reason for 2 s; an answer for any other vehicle, an unknown word or a longer text is ignored. An older host never sends it.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer vehicle_host.lua refuse() sending board|<id>|<word> to that player only (vehicle-board-refusal-line); a board request keeping request.id."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_screen_says_why_the_host_did_not_board",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_board_reason_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): on GS01, press G at a parked Grav Cycle from behind a wall: the reason shows in place of 'Boarding Grav Cycle'."
     }
   ],
   "replaced": [
