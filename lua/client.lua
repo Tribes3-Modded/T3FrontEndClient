@@ -700,6 +700,24 @@ local asset_pack_runtime=function(env)
   end
   return out
  end
+ local function stands_of(current)
+  local stands={}
+  for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+   if valid(stand) and stand:GetWorld():GetAddress()==current:GetAddress() and (stand.TeamNum==1 or stand.TeamNum==2) then
+    stands[stand.TeamNum]=stands[stand.TeamNum] or stand
+   end
+  end
+  return stands
+ end
+ -- flag-stand-open-close: the drawn look's Open and Close (the team's own mesh's, else the model's).
+ local function stand_events(row,team,variant)
+  local model=row.asset_pack_models.flag_stand
+  if variant~=nil then model=type(model.variants)=='table' and model.variants[variant] or nil end
+  if type(model)~='table' then return nil end
+  local look=team_look(model,team)
+  local events=look and look.mesh and look.events or not (look and look.mesh) and model.events or nil
+  if type(events)=='table' and type(events.flag_taken)=='table' and type(events.flag_home)=='table' then return events end
+ end
  local function draw_stands(row,current,key)
   local rows=row.asset_pack_flag_stands
   if type(rows)~='table' or type(row.asset_pack_models)~='table' or not row.asset_pack_models.flag_stand then return end
@@ -708,12 +726,7 @@ local asset_pack_runtime=function(env)
   if now<standModels.next then return end
   standModels.next=now+STAND_SEARCH_S
   local ok,why=pcall(function()
-   local stands={}
-   for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
-    if valid(stand) and stand:GetWorld():GetAddress()==current:GetAddress() and (stand.TeamNum==1 or stand.TeamNum==2) then
-     stands[stand.TeamNum]=stands[stand.TeamNum] or stand
-    end
-   end
+   local stands=stands_of(current)
    for _,entry in ipairs(rows) do
     local team=type(entry)=='table' and entry.team
     local stand=stands[team]
@@ -736,7 +749,7 @@ local asset_pack_runtime=function(env)
      if valid(component) then
       local own=tostring(component:GetAddress())
       retail[own]=nil
-      standModels.drawn[team]={stand=address,component=own,retail=retail}
+      standModels.drawn[team]={stand=address,component=own,retail=retail,events=stand_events(row,team,entry.variant)}
      end
     end
    end
@@ -744,6 +757,82 @@ local asset_pack_runtime=function(env)
   if not ok and not standReported[key] then
    standReported[key]=true
    report('ASSET_PACK_FLAG_STAND_ERROR|'..(tostring(why):gsub('[\r\n|]',' ')):sub(1,200))
+  end
+ end
+ -- FIX(flag-stand-open-close) T3FrontEndClient#643: the pack stand opens when its flag is taken and closes when the
+ -- flag comes home, as TA's TrCTFBase.OnFlagTaken (Open) and OnFlagComesHome (Close) play it. A flag is home only
+ -- while its GetHeldBy() says bReturned, the read the flag HUD uses, so a dropped flag keeps the stand open until it
+ -- is really back. A stand first seen (a late join, a redraw, a flag already away) is put at the end of the clip its
+ -- flag's state calls for, without playing it. It waits for the drawn model to show (a skeletal model shows only
+ -- once its pose checks out, and a clip set before would fail that check). Read only: it changes no flag state,
+ -- icon, capture or collision. The flags are read four times a second while a drawn stand has clips; a stand is
+ -- searched again only when its flag's state differs from the one it shows. Clips are found each time, never kept
+ -- (T3BackEndServer#1248). A clip that can't be found leaves that stand still, reported once.
+ -- Depends on: asset_packs.py giving flag_stand events {flag_taken, flag_home}; TopPickup_Flag:GetHeldBy().bReturned
+ -- and r_TeamId on this client; SkeletalMeshComponent single-node play (SetAnimationMode(1), SetAnimation,
+ -- SetPosition, Play) as turret_anim.lua's fire clips use it.
+ local STAND_FLAG_S=0.25
+ local standMotion={world=nil,next=0}
+ local function stand_clip(clip)
+  local full=clip.asset..'.'..(clip.asset:match('([^/]+)$') or '')
+  local anim=StaticFindObject(full)
+  if not valid(anim) then anim=env.load_asset(full) end
+  if valid(anim) then return anim end
+ end
+ local function stand_motion(current,key)
+  if standMotion.world~=key then standMotion={world=key,next=0} end
+  if standModels.world~=key then return end
+  local any=false
+  for _,drawn in pairs(standModels.drawn) do if drawn.events then any=true end end
+  if not any then return end
+  local now=os.clock()
+  if now<standMotion.next then return end
+  standMotion.next=now+STAND_FLAG_S
+  local ok,why=pcall(function()
+   local home,seen={},{}
+   for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
+    if valid(flag) and flag:GetWorld():GetAddress()==current:GetAddress() then
+     local team=flag.r_TeamId
+     local info=(team==1 or team==2) and flag:GetHeldBy() or nil
+     if info and type(info.bReturned)=='boolean' then
+      -- Two flags of one team (a flag actor being replaced): leave that stand as it is.
+      if seen[team] then home[team]=nil else home[team]=info.bReturned end
+      seen[team]=true
+     end
+    end
+   end
+   local stands=nil
+   for team,drawn in pairs(standModels.drawn) do
+    local want=home[team]==true and 'flag_home' or home[team]==false and 'flag_taken' or nil
+    if drawn.events and want and drawn.state~=want then
+     stands=stands or stands_of(current)
+     local stand=stands[team]
+     local c=stand and tostring(stand:GetAddress())==drawn.stand and parts_of(stand)[drawn.component] or nil
+     if c and c:IsVisible() then
+      local clip=drawn.events[want]
+      local anim=stand_clip(clip)
+      if not anim then
+       drawn.events=nil
+       report('ASSET_PACK_FLAG_STAND_STILL|team='..tostring(team)..'|reason=clip_missing|event='..want)
+      else
+       c:SetAnimationMode(1,true)
+       c:SetAnimation(anim)
+       c:SetPlayRate(1)
+       if drawn.state==nil then
+        c:SetPosition(clip.length,false)
+       else
+        c:SetPosition(0,false)
+        c:Play(false)
+       end
+       drawn.state=want
+      end
+     end
+    end
+   end
+  end)
+  if not ok and not standReported['motion:'..key] then
+   standReported['motion:'..key]=true
+   report('ASSET_PACK_FLAG_STAND_ERROR|motion|'..(tostring(why):gsub('[\r\n|]',' ')):sub(1,200))
   end
  end
  local function tick(gs,pc)
@@ -1044,6 +1133,7 @@ local asset_pack_runtime=function(env)
     end
    end
    draw_stands(row,current,key)
+   stand_motion(current,key)
   end)
   if not ok then fail(why) end
  end

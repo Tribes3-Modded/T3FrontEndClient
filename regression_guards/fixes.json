@@ -6176,6 +6176,32 @@
         "test_asset_packs.ClientLuaTest.test_each_team_stand_gets_its_own_model_once_and_no_collision"
       ],
       "in_game": "pending: TA map rebuild"
+    },
+    {
+      "id": "flag-stand-open-close",
+      "issues": [
+        643
+      ],
+      "summary": "The TA pack flag stand opens when its flag is taken and closes when the flag comes home, each team's own Open and Close, as TA's TrCTFBase.OnFlagTaken and OnFlagComesHome play them. A flag is home only while GetHeldBy() says bReturned (the flag HUD's read), so a dropped flag keeps the stand open until it is really back. A stand first seen (a late join, a redraw, a flag already away) is put at the end of its clip without playing it, and only once the drawn model shows. Read only: no flag state, icon, capture or collision changes. A pack without both clips (TA-BASE .002), or a clip that can't be found (reported once), leaves the stand still.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Tribes3MapTool asset_pack_anim TRIGGERS[\"flag_stand\"] (#659): model.animation triggers flag_taken -> Open, flag_home -> Close",
+        "TopPickup_Flag:GetHeldBy().bReturned and r_TeamId on this client",
+        "SkeletalMeshComponent single-node play as turret_anim.lua's fire clips use it",
+        "flag-stand-pack-model drawing the stand and flag-stand-retail-hidden recording the drawn component"
+      ],
+      "guards": [
+        "test_asset_packs.ModelVersionTest.test_each_teams_stand_carries_its_own_open_and_close",
+        "test_asset_packs.ClientLuaTest.test_a_stand_starts_in_its_flags_pose_without_playing",
+        "test_asset_packs.ClientLuaTest.test_taken_opens_and_only_home_closes",
+        "test_asset_packs.ClientLuaTest.test_a_stand_waits_for_its_model_to_show",
+        "test_asset_packs.ClientLuaTest.test_a_pack_without_clips_or_a_missing_clip_leaves_the_stand_still",
+        "test_asset_packs.ClientLuaTest.test_the_stand_player_only_reads_the_flags"
+      ],
+      "in_game": "pending: TA-BASE rebuilt with #659, then a TA CTF map on GameServer01"
     }
   ],
   "replaced": [
