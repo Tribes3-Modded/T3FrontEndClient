@@ -5997,6 +5997,25 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_passenger_guard_fails_without_its_fixes"
       ],
       "in_game": "pending (T3BackEndServer#1231): on GS01, boarding as passenger with G a vehicle another player drives."
+    },
+    {
+      "id": "vehicle-camera-screen-shape",
+      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit.",
+      "issues": [
+        891
+      ],
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "The chase camera being our own CameraActor (vehicle_view.lua open()).",
+        "CameraComponent.bConstrainAspectRatio being BlueprintReadWrite (UE 5.3 CameraComponent.h)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_a_ride_keeps_the_screens_own_shape",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#891): on a screen wider than 16:9, a ride shows no bars at the sides and the picture keeps its size when getting on and off."
     }
   ],
   "replaced": [
