@@ -447,8 +447,8 @@ class FlagStandClientTest(unittest.TestCase):
         # Since T3BackEndServer#881 (flag-stand-pack-model) the stand's model is drawn as a look only: the one line that
         # names the role is that show_model call, never a collision path (pack_made, placement_shapes, apply).
         named = [line.strip() for line in text.splitlines() if "'flag_stand'" in line]
-        self.assertEqual(named, ["show_model(row,stand,entry.id,'flag_stand',entry.source_transform,false,entry.team,nil,"
-                                 "entry.variant)"])
+        self.assertEqual(named, ["local component=show_model(row,stand,entry.id,'flag_stand',entry.source_transform,true,team,"
+                                 "nil,entry.variant)"])
         self.assertNotRegex(text, r"(pack_made|placement_shapes)\([^)]*'flag_stand'")
 
 

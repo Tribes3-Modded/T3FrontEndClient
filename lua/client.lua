@@ -665,6 +665,7 @@ local asset_pack_runtime=function(env)
    modelReported[roleName]=true
    report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role='..roleName..'|reason='..tostring(missing))
   end
+  return drawn
  end
  -- FIX(flag-stand-pack-model) T3BackEndServer#881: each team's own source-game stand (TA: Blood Eagle and Diamond
  -- Sword, each its own mesh) is drawn on that team's stand: the local stand a Map Tool map gets (#756), at the pose the
@@ -674,19 +675,38 @@ local asset_pack_runtime=function(env)
  -- Depends on: client_entry.py giving editor_layout flag_stands as asset_pack_flag_stands; asset_packs.py giving a
  -- flag_stand model with its frame (source_scale, pivot) and team looks; the local stands (map-tool-local-flag-stands)
  -- carrying TeamNum on this client.
- local standModels={world=nil,drawn={},stand={}}
+ -- FIX(flag-stand-retail-hidden) T3BackEndServer#881: a map uses its source game's own objects, 1:1 (DeadManWalking's
+ -- standing rule), so once the pack stand is really drawn the retail stand's own visible parts are hidden, through the
+ -- same path as every pack role (a skeletal stand only once its pose checks out). If the pack stand goes away or
+ -- fails, exactly those parts are shown again. Look only: visibility, never collision, so capture, its triggers, the
+ -- Heavy Defense perk and the stand's icon (its overlay, never hidden) stay as they are; the flag is its own actor
+ -- (TopPickup_Flag) and SetVisibility(false,false) reaches no attached actor, so it is never hidden with the stand.
+ -- FIX(flag-stand-search-limit) T3BackEndServer#881: the stands are searched at most once a second, and a team's
+ -- stand is drawn at most STAND_TRIES times a world, so a map in a mode without stands searches once a second and
+ -- never redraws forever. No engine object is kept between searches (T3BackEndServer#1248): stands, the pack model
+ -- and the hidden parts are found again by address each time.
+ -- Depends on: show_model returning the drawn component; draw_model and await_pose hiding the owner's visible,
+ -- non-overlay primitive components and only those; os.clock.
+ local STAND_SEARCH_S,STAND_TRIES=1,3
+ local standModels={world=nil,drawn={},tries={},next=0}
  local standReported={}
+ local function parts_of(stand)
+  local out={}
+  local primitive=env.load_class('/Script/Engine.PrimitiveComponent')
+  if not valid(primitive) then return out end
+  for _,item in ipairs(stand:K2_GetComponentsByClass(primitive) or {}) do
+   local part=module().native_element(item)
+   if valid(part) then out[tostring(part:GetAddress())]=part end
+  end
+  return out
+ end
  local function draw_stands(row,current,key)
   local rows=row.asset_pack_flag_stands
   if type(rows)~='table' or type(row.asset_pack_models)~='table' or not row.asset_pack_models.flag_stand then return end
-  if standModels.world~=key then standModels={world=key,drawn={},stand={}} end
-  -- Only look for stands while one row has no live stand drawn on (a stand a map's own stand replaces is redrawn).
-  local need=false
-  for _,entry in ipairs(rows) do
-   local held=type(entry)=='table' and standModels.stand[entry.team]
-   if not (held and valid(held)) then need=true end
-  end
-  if not need then return end
+  if standModels.world~=key then standModels={world=key,drawn={},tries={},next=0} end
+  local now=os.clock()
+  if now<standModels.next then return end
+  standModels.next=now+STAND_SEARCH_S
   local ok,why=pcall(function()
    local stands={}
    for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
@@ -695,17 +715,35 @@ local asset_pack_runtime=function(env)
     end
    end
    for _,entry in ipairs(rows) do
-    local stand=type(entry)=='table' and stands[entry.team]
+    local team=type(entry)=='table' and entry.team
+    local stand=stands[team]
     local address=stand and tostring(stand:GetAddress())
-    if address and standModels.drawn[entry.team]~=address then
-     standModels.drawn[entry.team],standModels.stand[entry.team]=address,stand
-     show_model(row,stand,entry.id,'flag_stand',entry.source_transform,false,entry.team,nil,entry.variant)
+    local drawn=address and standModels.drawn[team]
+    if drawn and drawn.stand==address then
+     local parts=parts_of(stand)
+     if not parts[drawn.component] then  -- the pack stand went away or failed its pose: the retail one again
+      for part in pairs(drawn.retail) do if parts[part] then parts[part]:SetVisibility(true,false) end end
+      standModels.drawn[team]=nil
+      report('ASSET_PACK_FLAG_STAND_RETAIL|team='..tostring(team)..'|reason=model_gone')
+     end
+    elseif address and (standModels.tries[team] or 0)<STAND_TRIES then
+     standModels.tries[team]=(standModels.tries[team] or 0)+1
+     local retail={}
+     for part_address,part in pairs(parts_of(stand)) do
+      if part:IsVisible() and not is_overlay(part) then retail[part_address]=true end
+     end
+     local component=show_model(row,stand,entry.id,'flag_stand',entry.source_transform,true,team,nil,entry.variant)
+     if valid(component) then
+      local own=tostring(component:GetAddress())
+      retail[own]=nil
+      standModels.drawn[team]={stand=address,component=own,retail=retail}
+     end
     end
    end
   end)
   if not ok and not standReported[key] then
    standReported[key]=true
-   report('ASSET_PACK_FLAG_STAND_ERROR|'..tostring(why):gsub('[\r\n|]',' '):sub(1,200))
+   report('ASSET_PACK_FLAG_STAND_ERROR|'..(tostring(why):gsub('[\r\n|]',' ')):sub(1,200))
   end
  end
  local function tick(gs,pc)

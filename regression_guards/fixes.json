@@ -6057,7 +6057,7 @@
       "issues": [
         881
       ],
-      "summary": "A map whose packs carry flag_stand draws each team's own source-game stand (TA: Blood Eagle and Diamond Sword, each its own mesh) on that team's local stand, at the pose the map's flag_stands row gives. A look only: no collision (stands are no obstacle), the retail stand keeps capture, its icon and the Heavy Defense perk, and anything missing (no rows, no model, no stand yet) leaves the stand as it is. A stand that can't be drawn is reported once and never stops the match.",
+      "summary": "A map whose packs carry flag_stand draws each team's own source-game stand (TA: Blood Eagle and Diamond Sword, each its own mesh) on that team's local stand, at the pose the map's flag_stands row gives. A look only (the retail stand's own mesh is hidden under it, flag-stand-retail-hidden): no collision (stands are no obstacle), the retail stand keeps capture, its icon and the Heavy Defense perk, and anything missing (no rows, no model, no stand yet) leaves the stand as it is. A stand that can't be drawn is reported once and never stops the match.",
       "code": [
         "lua/client.lua",
         "asset_packs.py",
@@ -6138,6 +6138,44 @@
         "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_graph_field_is_drawn_with_unit_uv_and_the_viewer_default"
       ],
       "in_game": "pending: look check from both teams and as a spectator on GameServer01"
+    },
+    {
+      "id": "flag-stand-retail-hidden",
+      "issues": [
+        881
+      ],
+      "summary": "A map uses its source game's own objects, 1:1 (DeadManWalking's standing rule): once the pack stand is really drawn (a skeletal one only after its pose checks out), the retail stand's own visible parts are hidden through the same path as every pack role, and exactly those parts are shown again if the pack stand goes away or fails. Visibility only: capture and its trigger keep their collision, the Heavy Defense perk and the stand's icon overlay stay, and the flag (its own actor, TopPickup_Flag) is never hidden with it.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "show_model returning the drawn component",
+        "draw_model and await_pose hiding the owner's visible, non-overlay primitive components with SetVisibility(false,false) and only those",
+        "the flag being its own actor, not a component of TopFlagStand"
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_retail_stand_is_hidden_under_the_pack_stand_and_nothing_else_changes",
+        "test_asset_packs.ClientLuaTest.test_the_retail_stand_comes_back_when_the_pack_stand_goes"
+      ],
+      "in_game": "pending: TA map with the flag_stand pack on GameServer01 (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "flag-stand-search-limit",
+      "issues": [
+        881
+      ],
+      "summary": "The local stands are searched at most once a second, and each team's stand is drawn at most three times a world, so a map whose mode has no stands, or whose stand model can't be drawn, never searches or redraws on every tick. No engine object is kept between searches (T3BackEndServer#1248): stands, the pack model and the hidden parts are found again by address each time.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "os.clock in the Starter's Lua"
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_stand_search_runs_at_most_once_a_second",
+        "test_asset_packs.ClientLuaTest.test_each_team_stand_gets_its_own_model_once_and_no_collision"
+      ],
+      "in_game": "pending: TA map rebuild"
     }
   ],
   "replaced": [
