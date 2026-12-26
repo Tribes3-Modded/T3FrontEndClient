@@ -27,7 +27,8 @@ function parts(actor,...)
   function c:GetOwner() return self.owner end
   function c:GetCollisionResponseToChannel(ch) assert(ch==3,'another channel read');return self.response end
   function c:SetCollisionResponseToChannel(ch,v)
-   assert(ch==3,'another channel written');self.response=v;self.writes=self.writes+1
+   assert(ch==3,'another channel written');self.writes=self.writes+1
+   if not self.stuck then self.response=v end
   end
   actor.parts[i]=c
  end
@@ -98,7 +99,22 @@ class OwnHullSightTests(unittest.TestCase):
             for i=1,5 do tick() end
             assert(writes(car)==3,'parts written again: '..writes(car))
         """)
-        self.assertEqual(self.lines(), ['VEHICLE_HULL_SIGHT|on|3'])
+        # A ride that works logs nothing: no success lines.
+        self.assertEqual(self.lines(), [])
+
+    def test_guard_a_part_that_does_not_take_the_setting_is_a_fault_once(self):
+        run = self.start(SIGHT)
+        run("""
+            car=dressed(vehicle(13,'scout_flier'))
+            car.parts[1].stuck=true
+            possess(car);tick();tick();tick()
+            for i=1,10 do tick() end
+            assert(car.parts[2].response==0,'the other parts still let the channel through')
+            possess(p);tick();tick()
+        """)
+        lines = self.lines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('VEHICLE_HULL_SIGHT|unset|'), lines)
 
     def test_guard_the_ridden_hull_of_a_passenger_lets_visibility_through(self):
         run = self.start(SIGHT)
@@ -119,7 +135,7 @@ class OwnHullSightTests(unittest.TestCase):
                 run("car=drive(13);assert(state(car)==THROUGH,state(car))")
                 run(script)
                 run("assert(state(car)==ORIGINAL,state(car));assert(car.parts[3].writes==0)")
-                self.assertIn('VEHICLE_HULL_SIGHT|off|3/3', self.lines())
+                self.assertEqual(self.lines(), [])
 
     def test_guard_a_new_hull_never_gets_the_old_ones_responses(self):
         # The vehicle spawned again: a new actor, even at the old one's address. The dead one is never written.

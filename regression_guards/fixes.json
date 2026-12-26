@@ -6610,7 +6610,7 @@
       "issues": [
         1138
       ],
-      "summary": "In the Starter only, the hull this player rides (the pawn and its model) lets the Visibility channel (ECC_Visibility, 3) through from the seat's confirmation until the ride ends: exit, wreck (host message or a hull at 0), death, another hull, the same vehicle spawned again, a stop of the vehicles, the match's end or a new map. Each part that blocked or overlapped the channel ignores it and gets back exactly the response it had, only onto the same live part of the same live actor in this world, and only while it still ignores the channel. GS01 (Dec 26): enemy markers and bars showed while riding only for targets already marked on foot; the game's enemy check from the hidden body is taken to be stopped by the rider's own hull. Other hulls, players, walls, range and angle are unchanged; no SetVisibility. One VEHICLE_HULL_SIGHT|on|<parts> and one |off|<restored>/<parts> line per hull.",
+      "summary": "In the Starter only, the hull this player rides (the pawn and its model) lets the Visibility channel (ECC_Visibility, 3) through from the seat's confirmation until the ride ends: exit, wreck (host message or a hull at 0), death, another hull, the same vehicle spawned again, a stop of the vehicles, the match's end or a new map. Each part that blocked or overlapped the channel ignores it and gets back exactly the response it had, only onto the same live part of the same live actor in this world, and only while it still ignores the channel. GS01 (Dec 26): enemy markers and bars showed while riding only for targets already marked on foot; the game's enemy check from the hidden body is taken to be stopped by the rider's own hull. Other hulls, players, walls, range and angle are unchanged; no SetVisibility. No success lines: only VEHICLE_HULL_SIGHT|error|<why> when it stops, and |unset|<part> once per hull for a live part that did not take the setting.",
       "code": [
         "runtime-fixes/vehicle_client.lua"
       ],
@@ -6629,9 +6629,10 @@
         "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_seat_change_in_the_same_hull_keeps_the_originals",
         "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_other_hulls_and_players_are_untouched",
         "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_no_host_file_carries_the_hull_sight",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_part_that_does_not_take_the_setting_is_a_fault_once",
         "test_vehicle_own_hull_sight.OwnHullSightTests.test_undo_proof_the_hull_sight_guards_fail_without_their_fix"
       ],
-      "in_game": "pending (#1138): on GS01, ride a Shrike and a Beowulf seat past enemy turrets and players never marked on foot: their markers and bars show as on foot (same range, walls still block), and the log has VEHICLE_HULL_SIGHT|on and |off lines. If no marker shows, read EnemyCheckTraceChannel's property type first."
+      "in_game": "pending (#1138): on GS01, ride a Shrike and a Beowulf seat past enemy turrets and players never marked on foot: their markers and bars show as on foot (same range, walls still block), and the log has no VEHICLE_HULL_SIGHT|error or |unset line. If no marker shows, read EnemyCheckTraceChannel's property type first."
     },
     {
       "id": "map-sounds-public-join",

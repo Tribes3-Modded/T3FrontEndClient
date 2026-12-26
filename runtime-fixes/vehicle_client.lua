@@ -1012,20 +1012,22 @@ return function(env)
   return ok and done==true
  end
  local function giveSightBack()
-  local parts,said=sight.parts,sight.said
+  local parts=sight.parts
   sight={parts={}}
-  local count=0
-  for _,r in ipairs(parts) do if giveBack(r) then count=count+1 end end
-  if said then pcall(env.report,('VEHICLE_HULL_SIGHT|off|%d/%d'):format(count,#parts)) end
+  for _,r in ipairs(parts) do giveBack(r) end
  end
  local function seeThrough(row,now)
   local hull,model=row.pawn,row.actor
-  local address,name=ident(hull)
-  assert(address~=nil and valid(hull) and same(hull:GetWorld(),world),'no live hull')
-  -- A new hull (another vehicle, or the same one spawned again): the last one gets its own back, or nothing if gone.
-  if sight.address~=nil and not (sight.address==address and sight.name==name) then giveSightBack() end
+  local okAddress,address=pcall(function() return hull:GetAddress() end)
+  assert(okAddress and address~=nil and valid(hull) and same(hull:GetWorld(),world),'no live hull')
+  -- Another hull: the last one gets its own back, or nothing if gone.
+  if sight.address~=nil and sight.address~=address then giveSightBack() end
+  if sight.address==address and sight.next and now<sight.next and now>=sight.next-.2 then return end
+  -- The full name only every 0.2 s: the same vehicle spawned again at the old address has a new name.
+  local _,name=ident(hull)
+  assert(name~=nil,'no live hull')
+  if sight.name~=nil and sight.name~=name then giveSightBack() end
   sight.address,sight.name=address,name
-  if sight.next and now<sight.next and now>=sight.next-.2 then return end
   sight.next=now+.2
   if not sightClass then
    env.signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})
@@ -1064,12 +1066,18 @@ return function(env)
        r={part=part,address=pa,name=pn,actor=x.actor,actorAddress=x.address,actorName=x.name,before=response}
        sight.parts[#sight.parts+1]=r
       end
-      if r then part:SetCollisionResponseToChannel(VISIBILITY,IGNORE) end
+      if r then
+       part:SetCollisionResponseToChannel(VISIBILITY,IGNORE)
+       -- A fault only: a live part of this hull that did not take the setting. Once per hull.
+       if part:GetCollisionResponseToChannel(VISIBILITY)~=IGNORE and not sight.unset then
+        sight.unset=true
+        pcall(env.report,'VEHICLE_HULL_SIGHT|unset|'..tostring(pn):sub(1,120))
+       end
+      end
      end
     end
    end
   end
-  if not sight.said then sight.said=true;pcall(env.report,'VEHICLE_HULL_SIGHT|on|'..#sight.parts) end
  end
  -- riding: the confirmed row of a live, unwrecked ride, or nil. A failure gives everything back and stops for good.
  local function hullSight(riding,now)
