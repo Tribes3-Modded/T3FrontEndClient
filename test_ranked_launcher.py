@@ -546,6 +546,11 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertEqual(requests.pop(), ('discord-link', {'code': 'one-time-code'}))
         panel.poll()
         self.assertEqual(requests.pop(), ('state', {}))
+        panel.ranked_invite = 'b' * 48
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {'discordReady': 'Linked Player', 'rankedInvite': 'b' * 48}))
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
         panel.state = {'discordLinked': True}
         panel.render()
         self.assertIn('!add 1', panel.status.get())

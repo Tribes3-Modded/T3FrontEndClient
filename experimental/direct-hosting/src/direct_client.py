@@ -2628,6 +2628,7 @@ class RankedPugPanel:
         self.board_sort = 'mu'
         self.queue_revision = self.poll_revision = 0
         self.discord_linked = False
+        self.ranked_invite = os.environ.pop('PHOENIX_RANKED_INVITE', None)
         self.ranked_supported = getattr(lobby, 'pug_supported', True)
         career_supported = getattr(lobby, 'career_supported', False)
         shared_ranked = career_supported and getattr(lobby, 'shared_ranked_supported', False)
@@ -3431,9 +3432,12 @@ class RankedPugPanel:
         # from a poll overtaken by a join, leave or role change.
         self.poll_revision = self.queue_revision
         discord_ready = {}
-        if self.discord_linked and self.ui.current_panel == 'pug' and self.idle_game():
+        if (self.discord_linked or getattr(self, 'ranked_invite', None)) and self.ui.current_panel == 'pug' and self.idle_game():
             try:
                 discord_ready['discordReady'] = self.ui.player_name_for_action()
+                if getattr(self, 'ranked_invite', None):
+                    discord_ready['rankedInvite'] = self.ranked_invite
+                    self.ranked_invite = None
             except (ValueError, RuntimeError):
                 pass
         self.submit('poll', lambda: self.lobby.pug('state', **discord_ready))
@@ -3627,7 +3631,9 @@ class RankedPugPanel:
                 message += f"\nQueued as {state.get('queuedRole') or 'Flex'}."
             if state.get('notice'):
                 message += '\n' + state['notice']
-            if self.discord_linked and not queued:
+            if state.get('discordInvites') and not queued:
+                message += '\nType !add 1 in Discord. At 14/14, use Launch T3 Mod in your private message.'
+            elif self.discord_linked and not queued:
                 if state.get('discordPickup'):
                     message += '\nDiscord linked. Use !add 1 even with Starter closed. Check DMs at 14/14.'
                 else:

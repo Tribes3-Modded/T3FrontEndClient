@@ -228,7 +228,7 @@ def create_start_menu_shortcuts(root, *, programs=None, run=subprocess.run):
 
 
 def ranked_command(root, server=None):
-    """Fixed local command. Never interpolate the browser URL or any browser arguments."""
+    """Build the local command with the protocol URL as one trailing argument."""
     from server_group import SERVER_ID
 
     root = Path(root).resolve()
@@ -238,7 +238,7 @@ def ranked_command(root, server=None):
         raise ValueError('Enable this from an installed Windows Starter.')
     if server is not None and not SERVER_ID.fullmatch(server):
         raise ValueError('Choose a community server first.')
-    return f'"{python}" -B "{script}" --discord-ranked' + (f' {server}' if server else '')
+    return f'"{python}" -B "{script}" --discord-ranked' + (f' {server}' if server else '') + ' "%1"'
 
 
 def enable_ranked_links(root, server=None):
@@ -257,12 +257,22 @@ def start_ranked(root, args):
     import runpy
     from release_installs import RECONNECT_SERVER_ENV, STARTER_PAGE_ENV
 
+    import re
+    ticket = None
+    if args and args[-1].startswith('phoenixranked:'):
+        match = re.fullmatch(r'phoenixranked://open(?:/([a-f0-9]{48}))?/?', args[-1])
+        if not match:
+            raise ValueError('Invalid Ranked invitation.')
+        ticket = match.group(1)
+        args = args[:-1]
     if len(args) not in (1, 2) or args[0] != '--discord-ranked':
         raise ValueError('Invalid Ranked shortcut.')
     server = args[1] if len(args) == 2 else None
     ranked_command(root, server)
     if server:
         os.environ[RECONNECT_SERVER_ENV] = server
+    if ticket:
+        os.environ['PHOENIX_RANKED_INVITE'] = ticket
     os.environ[STARTER_PAGE_ENV] = 'ranked'
     os.chdir(root)
     runpy.run_path(str(root / ENTRY), run_name='__main__')

@@ -196,13 +196,16 @@ class RankedShortcutTests(unittest.TestCase):
                 (root / name).touch()
             server = 'a' * 64
             command = ranked_command(root, server)
-            self.assertNotIn('%1', command)
+            self.assertTrue(command.endswith(' "%1"'))
             self.assertIn('--discord-ranked ' + server, command)
             with patch.dict(os.environ), patch('os.chdir'), patch('runpy.run_path') as run:
                 with self.assertRaises(ValueError):
                     start_ranked(root, ['--discord-ranked', 'https://invalid.example'])
                 run.assert_not_called()
-                start_ranked(root, ['--discord-ranked', server])
+                with self.assertRaises(ValueError):
+                    start_ranked(root, ['--discord-ranked', server, 'phoenixranked://open/bad'])
+                start_ranked(root, ['--discord-ranked', server, 'phoenixranked://open/' + 'b' * 48])
+                self.assertEqual(os.environ['PHOENIX_RANKED_INVITE'], 'b' * 48)
                 self.assertEqual(os.environ[STARTER_PAGE_ENV], 'ranked')
                 self.assertEqual(os.environ[RECONNECT_SERVER_ENV], server)
                 run.assert_called_once_with(str(root / ENTRY), run_name='__main__')
