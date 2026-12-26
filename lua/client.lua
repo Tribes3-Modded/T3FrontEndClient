@@ -4578,10 +4578,11 @@ local force_field_styles=function(env)
  local valid,report,descriptors,load=env.valid,env.report,env.descriptors,env.load
  -- force_field_style: Source Game Default is the only value; a later lobby mutator adds others (#338).
  local SETTING='source_game_default'
- -- FIX(force-field-style-ta) T3BackEndServer#1246: TA's team fields are drawn from TA's own style pack
- -- (ForceFieldStyleTA, built from TA's team blocker material); without the pack or rows they stay retail.
- -- Depends on: the Map Tool writing force_field_source='TA' and TA force_fields rows; pack_asset() falling back.
- local STYLES={T2=true,TA=true}  -- Styles with a pack. T3 is the retail shield.
+ -- FIX(force-field-style-ta) T3BackEndServer#1246: a TA map keeps the retail shield, even with a ForceFieldStyleTA
+ -- pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph'), which this frames
+ -- path can't draw. The Starter that reads material_kind adds TA; this one stays on today's drawing.
+ -- Depends on: resolve() returning nil for a style not in STYLES, before any pack asset is loaded.
+ local STYLES={T2=true}  -- Styles with a pack this Starter draws. T3 is the retail shield.
  local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
  local decided,assets,reported={},{},{}
  local nextPoll,failed

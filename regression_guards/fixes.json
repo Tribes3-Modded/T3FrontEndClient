@@ -6003,16 +6003,15 @@
       "issues": [
         1246
       ],
-      "summary": "A TA map's team fields are drawn from TA's own style pack (ForceFieldStyleTA, the Map Tool builds it from TA's team blocker material), by each row's field type, as T2 maps use theirs. Without the pack or the rows the field keeps the retail shield (T3BackEndServer#1246: Bella Omega's fields were invisible).",
+      "summary": "A TA map keeps the retail shield, even with a ForceFieldStyleTA pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph', approved on T3BackEndServer#1246), which the frames path can't draw. The Starter that reads material_kind adds TA; until then this is the fallback an older Starter must keep.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "the Map Tool writing force_field_source='TA' and TA force_fields rows",
-        "pack_asset() reporting a missing asset and falling back to the retail shield"
+        "resolve() returning nil for a style not in STYLES, before any pack asset is loaded"
       ],
       "guards": [
-        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_gate_is_drawn_from_the_ta_pack",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_map_keeps_the_retail_shield_even_with_its_pack",
         "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_map_without_its_pack_stays_retail"
       ],
       "in_game": "pending: Bella Omega on GameServer01 after the TA pack build and map rebuild (T3BackEndServer#881 plan)"
