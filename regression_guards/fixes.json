@@ -6890,6 +6890,57 @@
         "test_map_sounds.ZoneSoundTests.test_guard_bad_zone_sounds_are_refused"
       ],
       "in_game": "Not played; contract only until zone playback (T3FrontEndClient#901)."
+    },
+    {
+      "id": "map-sound-zones",
+      "issues": [
+        901
+      ],
+      "summary": "#901: the Starter plays a sounds.json zone's looping sound only while the camera is inside the zone's hull planes. The zone of highest priority decides (a zone without a sound silences a lower one), the sound fades in and out over fade_s, a loop that ends starts again, and everything stops on a map change, at match end or on leaving. The zone check runs every 0.25 s with a plane-test budget; a missing asset or a spent budget is named once and never throws. Reverb is counted as reverb_no_preset: the sound packs carry no reverb presets yet.",
+      "code": [
+        "client_entry.py",
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "map_sounds zones with hull planes and the optional sound (T3BackEndServer#1300).",
+        "The damnation_water factory calling the zone player every tick and once with no game state on leaving.",
+        "No engine object is made or kept: 2D sound components only, stopped and checked with valid() (T3BackEndServer#1248)."
+      ],
+      "guards": [
+        "test_map_sound_zones.ZoneRowsTests.test_guard_zones_are_sorted_by_priority_and_boxed",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_what_is_not_played_is_counted_by_name",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_the_selected_map_gets_its_zone_rows",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_zone_sound_plays_only_inside_its_hull",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_the_highest_priority_zone_decides",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_sounds_fade_in_and_out_over_fade_s",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_nothing_plays_after_the_map",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_loop_that_ends_starts_again",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_missing_asset_is_named_once_and_never_throws",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_the_cost_per_check_is_bounded",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_dead_fading_sound_frees_its_place",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_crossing_a_doorway_turns_the_same_fade_around"
+      ],
+      "in_game": "Not played yet; reverb waits for pack presets."
+    },
+    {
+      "id": "map-zone-sound-held",
+      "issues": [
+        901
+      ],
+      "summary": "#901 review (#1248 rule): the sound zone player keeps each spawned component as {object, full name} and calls it only while it is still valid with the same name; a reused slot counts as an ended voice, and a world change drops voices without calling them.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "Full object names being unique.",
+        "SpawnSound2D's bAutoDestroy and bPersistAcrossLevelTransition=false ending components with their level."
+      ],
+      "guards": [
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_reused_component_slot_is_never_called",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_world_change_drops_voices_without_calling_them",
+        "test_map_sound_zones.ZonePlayerTests.test_undo_proof_the_held_guard_fails_without_the_name_check"
+      ],
+      "in_game": "Not played yet."
     }
   ],
   "replaced": [
