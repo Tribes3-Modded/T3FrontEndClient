@@ -5259,7 +5259,8 @@
     {
       "id": "vehicle-fire-spacing",
       "issues": [
-        926
+        926,
+        893
       ],
       "summary": "The Starter sends fire requests at least 0.15 s apart, so two presses its reader takes in consecutive 0.1 s polls still arrive far enough apart for the host's relay (one press a tenth of a second). T3FrontEndClient#893: the relay waits again while the clock moves, so a timed wait that ends early never lets a press out before the whole gap; the guard runs on a controlled clock.",
       "code": [
@@ -6167,7 +6168,8 @@
       "id": "vehicle-sound-holder-quiet",
       "summary": "T3FrontEndClient#896: the vehicle audio's holder components never auto-activate (bAutoActivate false before their sound is set), and an event's holder is reused when its sound is held again, so the holder actor keeps one component per held sound; one whose attenuation would have to be cleared is replaced.",
       "issues": [
-        1248
+        896,
+        "T3BackEndServer#1248"
       ],
       "code": [
         "runtime-fixes/vehicle_audio.lua"
