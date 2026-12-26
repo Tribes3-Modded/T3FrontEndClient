@@ -6606,6 +6606,35 @@
       "in_game": "pending: a TA-BASE with inventory stations on the test store, joined with a Starter carrying this."
     },
     {
+      "id": "vehicle-own-hull-sight",
+      "issues": [
+        1138
+      ],
+      "summary": "In the Starter only, the hull this player rides (the pawn and its model) lets the Visibility channel (ECC_Visibility, 3) through from the seat's confirmation until the ride ends: exit, wreck (host message or a hull at 0), death, another hull, the same vehicle spawned again, a stop of the vehicles, the match's end or a new map. Each part that blocked or overlapped the channel ignores it and gets back exactly the response it had, only onto the same live part of the same live actor in this world, and only while it still ignores the channel. GS01 (Dec 26): enemy markers and bars showed while riding only for targets already marked on foot; the game's enemy check from the hidden body is taken to be stopped by the rider's own hull. Other hulls, players, walls, range and angle are unchanged; no SetVisibility. No success lines: only VEHICLE_HULL_SIGHT|error|<why> when it stops, and |unset|<part> once per hull for a live part that did not take the setting.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "Inferred, not read: the game's enemy marker check (the body's ValPingComponent enemy check) starts at the rider's body and traces EnemyCheckTraceChannel=3 as ECC_Visibility. The property's type is not read: as an ETraceTypeQuery, 3 would be another channel and the fix would change nothing.",
+        "Collision responses not replicating (UPrimitiveComponent.BodyInstance), so the host and every other player keep the hull as it is.",
+        "The host owning every hit, aim and seat: a seated Starter sends only ride ids (VEHICLE_ACTION, VEHICLE_BOUND) and the control rotation, none from a trace.",
+        "vehicle_station.lua driverRow() and passengerRow() naming the ridden hull (row.pawn) and its model (row.actor); vehicle_runtime.lua loading vehicle_client.lua only when not the host."
+      ],
+      "guards": [
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_the_driven_hull_lets_visibility_through_and_nothing_else",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_the_ridden_hull_of_a_passenger_lets_visibility_through",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_each_way_out_gives_back_exactly_what_was_there",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_new_hull_never_gets_the_old_ones_responses",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_part_that_left_or_changed_keeps_what_it_has",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_seat_change_in_the_same_hull_keeps_the_originals",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_other_hulls_and_players_are_untouched",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_no_host_file_carries_the_hull_sight",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_part_that_does_not_take_the_setting_is_a_fault_once",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_undo_proof_the_hull_sight_guards_fail_without_their_fix"
+      ],
+      "in_game": "pending (#1138): on GS01, ride a Shrike and a Beowulf seat past enemy turrets and players never marked on foot: their markers and bars show as on foot (same range, walls still block), and the log has no VEHICLE_HULL_SIGHT|error or |unset line. If no marker shows, read EnemyCheckTraceChannel's property type first."
+    },
+    {
       "id": "map-sounds-public-join",
       "issues": [
         904
