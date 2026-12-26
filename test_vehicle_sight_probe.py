@@ -2,13 +2,17 @@ import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 """FIX(vehicle-sight-probe) T3BackEndServer#1205: the Starter answers the host's ask with the probe roll for HOLD seconds,
 its stick and boost released, and keeps the host's answer.
 FIX(vehicle-sight-pack) T3BackEndServer#1205: after the host's 'on', and only then, the roll carries the stick, the boost
-and the look's yaw beside the heading (vehicle_flight.lua pack())."""
+and the look's yaw beside the heading (vehicle_flight.lua pack2()).
+FIX(vehicle-sight-pack-limits) T3BackEndServer#1205: the Starter probes PROBE2 and packs with PACK2, within the engine's
+view-roll limits, only when its own camera manager's limits hold them; otherwise it sends no probe and says so once."""
 import unittest
 
 import test_vehicle_client as client
 
 DRIVER = client.RUNTIME / 'vehicle_driver.lua'
-SETUP = client.WEAPON_FIXTURE + """env.vehicle_rules={handling='full'}
+# The camera manager's view-roll limits as this game's constructor sets them (-89.9 and 89.9).
+LIMITS = "pc.PlayerCameraManager=object();pc.PlayerCameraManager.ViewRollMin=-89.9;pc.PlayerCameraManager.ViewRollMax=89.9\n"
+SETUP = client.WEAPON_FIXTURE + LIMITS + """env.vehicle_rules={handling='full'}
 local make=modules.driver
 modules.driver=function(...)
  local d=make(...);D=d
@@ -26,7 +30,7 @@ function ride() mount(42,'grav_cycle',false);tick();for i=1,5 do tick({W=true},.
  service.stationReply(pc,'boost|42|1000|still') end
 """
 BOOSTING = ' '.join(['3.00/true'] * 4)
-PROBING = ' '.join(['12.37/false'] * 10)
+PROBING = ' '.join(['13.37/false'] * 10)
 
 
 class SightProbeTests(unittest.TestCase):
@@ -60,13 +64,14 @@ class SightProbeTests(unittest.TestCase):
 
     def test_undo_proof_no_probe_sent_fails_the_guard(self):
         source = DRIVER.read_text('utf-8')
-        old = '  if probing then s.sent,s.boosted=probing.probe,false\n'
+        old = '  if probing then s.sent,s.boosted=probing.probe2,false\n'
         self.assertIn(old, source)
         self.assertNotEqual(self.sent(source.replace(old, '  if false then\n'))[1], PROBING)
 
     def test_guard_an_old_host_never_gets_a_probe(self):
         run = self.start(SETUP)
         run('ride();seen=frames(60)')
+        self.assertNotIn('13.37', self.lua.globals().seen)
         self.assertNotIn('12.37', self.lua.globals().seen)
 
     def test_guard_only_this_rides_well_formed_word_counts(self):
@@ -75,10 +80,10 @@ class SightProbeTests(unittest.TestCase):
             with self.subTest(text=text):
                 run = self.start(SETUP)
                 run(f"ride();service.stationReply(pc,'{text}');seen=frames(10)")
-                self.assertNotIn('12.37', self.lua.globals().seen)
+                self.assertNotIn('13.37', self.lua.globals().seen)
         run = self.start(SETUP)
         run("ride();service.stationReply(object(),'sight|42|ask');seen=frames(10)")
-        self.assertNotIn('12.37', self.lua.globals().seen, 'another controller')
+        self.assertNotIn('13.37', self.lua.globals().seen, 'another controller')
 
     def test_guard_the_answer_is_kept_per_ride_and_an_ask_starts_over(self):
         run = self.start(SETUP)
@@ -87,7 +92,7 @@ class SightProbeTests(unittest.TestCase):
             service.stationReply(pc,'sight|42|ask');c=D.sighted(42);again=frames(1)
             service.stationReply(pc,'sight|42|off');frames(12);d=D.sighted(42)""")
         g = self.lua.globals()
-        self.assertEqual((g.a, g.b, g.c, g.again, g.d), (None, True, None, '12.37/false', False))
+        self.assertEqual((g.a, g.b, g.c, g.again, g.d), (None, True, None, '13.37/false', False))
 
 
 # After the probe and the host's word: the rolls sent, each unpacked ('-' for one that is not packed).
@@ -96,7 +101,7 @@ function unpacked(n,keys)
  local t={}
  for i=1,n do
   tick(keys or {W=true,LeftShift=true},.05)
-  local st,on,yaw=env.flight.unpack(pc.rotation.Roll)
+  local st,on,yaw=env.flight.unpack2(pc.rotation.Roll)
   t[#t+1]=st and ('%.1f/%s/%.2f'):format(st,tostring(on),yaw) or '-'
  end
  return table.concat(t,' ')
@@ -151,10 +156,114 @@ class SightPackTests(unittest.TestCase):
 
     def test_undo_proof_packing_without_on_fails_the_guard(self):
         source = DRIVER.read_text('utf-8')
-        old = 'elseif word and word.on and env.flight and env.flight.pack then'
+        old = 'elseif word and word.on and word.two and env.flight and env.flight.pack2 then'
         self.assertEqual(source.count(old), 1)
-        g = self.packed(';a=unpacked(10)', source.replace(old, 'elseif word and env.flight and env.flight.pack then'))
+        g = self.packed(';a=unpacked(10)', source.replace(old, 'elseif word and word.two and env.flight and env.flight.pack2 then'))
         self.assertNotEqual(g.a, ' '.join(['-'] * 10))
+
+
+
+# FIX(vehicle-sight-pack-limits): APlayerCameraManager::LimitViewRoll (FMath::ClampAngle, then ClampAxis) with this
+# game's limits, and the 16 bits a move carries.
+ENGINE = """
+function clampAxis(a) a=a%360;if a<0 then a=a+360 end;return a end
+function normalizeAxis(a) a=clampAxis(a);if a>180 then a=a-360 end;return a end
+function clampAngle(a,lo,hi)
+ local most=clampAxis(hi-lo)*.5
+ local centre=clampAxis(lo+most)
+ local d=normalizeAxis(a-centre)
+ if d>most then return normalizeAxis(centre+most) elseif d<-most then return normalizeAxis(centre-most) end
+ return normalizeAxis(a)
+end
+function short(a) local q=360/65536;return (math.floor(a/q+.5)%65536)*q end
+-- Each roll sent, as the host gets it after the limit: stick/boost/offset, or '-' for one PACK2 does not carry.
+function arrived(n,keys)
+ local t={}
+ for i=1,n do
+  tick(keys or {W=true,LeftShift=true},.05)
+  local sent=pc.rotation.Roll
+  local held=short(clampAxis(clampAngle(sent,-89.9,89.9)))
+  assert(math.abs(normalizeAxis(held-sent))<.003,'the limit moved '..sent..' to '..held)
+  local st,on,yaw=env.flight.unpack2(held)
+  t[#t+1]=st and ('%.2f/%s/%.2f'):format(st,tostring(on),yaw) or '-'
+ end
+ return table.concat(t,' ')
+end
+"""
+
+
+class SightLimitTests(unittest.TestCase):
+    """FIX(vehicle-sight-pack-limits): what the Starter sends, held by the engine's view-roll limits."""
+
+    start = client.VehicleClientTests.start
+    actions = client.VehicleClientTests.actions
+    assert_healthy = client.VehicleClientTests.assert_healthy
+    packed = SightPackTests.packed
+
+    def lines(self):
+        return [line for line in self.lua.globals().events.values() if line.startswith('VEHICLE_SIGHT_LIMIT|')]
+
+    def test_guard_every_packed_roll_passes_the_limit_unchanged(self):
+        g = self.packed(ENGINE + "service.stationReply(pc,'sight|42|on');a=arrived(3);b=arrived(2,{W=true});c=arrived(3,{})")
+        self.assertEqual(g.a, ' '.join(['-1.00/true/0.00'] * 3))
+        self.assertTrue(all(w.startswith('-1.00/') and w.endswith('/0.00') for w in g.b.split()), g.b)
+        # The throttle let go: stick 0, which PACK put beyond the limits (held at 89.9 on GS01 test .007).
+        self.assertEqual(g.c, ' '.join(['0.00/false/0.00'] * 3))
+        g = self.packed(ENGINE + "service.stationReply(pc,'sight|42|on');mx=40;a=arrived(4);mx=0;b=arrived(80)",
+                        rules="{handling='full',grav_cycle_turn_control='view'}")
+        self.assertTrue(all(abs(float(w.split('/')[2])) >= .25 for w in g.a.split()), g.a)
+        self.assertEqual(g.b.split()[-1].split('/')[2], '0.00')
+        self.assertEqual(self.lines(), [])
+
+    def test_undo_proof_the_old_packing_is_held_at_the_limit(self):
+        source = DRIVER.read_text('utf-8')
+        old = 'local packed=env.flight.pack2('
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaisesRegex(Exception, 'the limit moved'):
+            self.packed(ENGINE + "service.stationReply(pc,'sight|42|on');a=arrived(3,{})",
+                        source.replace(old, 'local packed=env.flight.pack('))
+
+    NARROW = ("pc.PlayerCameraManager.ViewRollMin=-80;pc.PlayerCameraManager.ViewRollMax=80",
+              "pc.PlayerCameraManager.ViewRollMax=nil",
+              "pc.PlayerCameraManager.ViewRollMin='-89.9'",
+              "pc.PlayerCameraManager.ViewRollMin=0;pc.PlayerCameraManager.ViewRollMax=0",
+              "pc.PlayerCameraManager.dead=true",
+              "pc.PlayerCameraManager=nil")
+    SAID = ('VEHICLE_SIGHT_LIMIT|-80.000|80.000', 'VEHICLE_SIGHT_LIMIT|-89.900|-', 'VEHICLE_SIGHT_LIMIT|-|89.900',
+            'VEHICLE_SIGHT_LIMIT|0.000|0.000', 'VEHICLE_SIGHT_LIMIT|-|-', 'VEHICLE_SIGHT_LIMIT|-|-')
+
+    def narrow(self, limits, driver=None):
+        saved = client.RUNTIME_SOURCE_OVERRIDE.get('vehicle_driver.lua')
+        if driver is not None:
+            client.RUNTIME_SOURCE_OVERRIDE['vehicle_driver.lua'] = driver
+        try:
+            run = self.start(SETUP + limits + '\n' + PACKED)
+            run("ride();service.stationReply(pc,'sight|42|ask');during=frames(10)"
+                ";service.stationReply(pc,'sight|42|on');after=unpacked(3);s=D.sighted(42)"
+                ";service.stationReply(pc,'sight|42|ask');again=frames(10)")
+            return self.lua.globals()
+        finally:
+            if saved is None:
+                client.RUNTIME_SOURCE_OVERRIDE.pop('vehicle_driver.lua', None)
+            else:
+                client.RUNTIME_SOURCE_OVERRIDE['vehicle_driver.lua'] = saved
+
+    def test_guard_limits_that_do_not_hold_pack2_send_no_probe_and_say_so_once(self):
+        for limits, said in zip(self.NARROW, self.SAID):
+            with self.subTest(limits=limits):
+                g = self.narrow(limits)
+                self.assertEqual((g.during, g.again), (BOOSTING + ' ' + ' '.join(['3.00/true'] * 6),) * 2,
+                                 'no probe: the stick and the boost go on')
+                self.assertEqual(g.after, '- - -', 'nothing packed, whatever the host says')
+                self.assertFalse(g.s)
+                self.assertEqual(self.lines(), [said])
+
+    def test_undo_proof_probing_whatever_the_limits_fails_the_guard(self):
+        source = DRIVER.read_text('utf-8')
+        old = 'env.flight.fits~=nil and env.flight.fits(lo,hi)'
+        self.assertEqual(source.count(old), 1)
+        g = self.narrow(self.NARROW[0], source.replace(old, 'true'))
+        self.assertIn('13.37', g.during)
 
 
 if __name__ == '__main__':

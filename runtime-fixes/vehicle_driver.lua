@@ -7,9 +7,26 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local session,closed,unheard
  local told={} -- the host's last word on each vehicle's boost energy
  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight words for each ride: 'ask' starts the probe (HOLD seconds
- -- of the probe roll, stick and boost released), 'on' or 'off' is its answer; after 'on' the roll is packed (below).
+ -- of the probe roll PROBE2, stick and boost released), 'on' or 'off' is its answer; after 'on' the roll is packed
+ -- (below).
  -- Depends on: vehicle_flight.lua's SIGHT; vehicle_client.lua handing on only sight|<id>|ask, on or off for its ride.
  local sights={}
+ -- FIX(vehicle-sight-pack-limits) T3BackEndServer#1205 [MUST STAY ACTIVE]: the engine's view update holds the roll
+ -- within the camera manager's ViewRollMin..ViewRollMax; most of PACK lies outside and arrived at the host as 89.9 (a
+ -- look 48 degrees aside). At an ask this Starter reads its own limits: when they hold all of PACK2 and PROBE2
+ -- (vehicle_flight.lua fits()), it probes PROBE2 and, after the host's 'on', packs with PACK2; an older host says 'off'
+ -- to PROBE2. When they don't, or can't be read, it sends no probe at all (the host says 'none' and 'off': no look,
+ -- never a wrong one) and logs VEHICLE_SIGHT_LIMIT|<min>|<max> once per match. It never sends PACK.
+ -- Depends on: vehicle_flight.lua's fits(), SIGHT.probe2 and pack2(); the host reading PACK2 only after 'fine2'.
+ local limitSaid
+ local function rollLimits(pc)
+  local ok,lo,hi=pcall(function()
+   local m=pc.PlayerCameraManager
+   if not valid(m) then return end
+   return m.ViewRollMin,m.ViewRollMax
+  end)
+  if ok then return lo,hi end
+ end
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
@@ -163,6 +180,19 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- the boost, and this drive goes as the host reads it: no stick, no boost.
   local probing=env.flight and env.flight.SIGHT
   local word=probing and sights[s.id]
+  if word and word.ask and word.from==nil then
+   -- vehicle-sight-pack-limits: once, at the first frame after the ask.
+   local lo,hi=rollLimits(pc)
+   word.two=probing.probe2~=nil and env.flight.pack2~=nil and env.flight.fits~=nil and env.flight.fits(lo,hi)
+   if not word.two then
+    word.ask=nil
+    if not limitSaid then
+     limitSaid=true
+     local function said(x) return type(x)=='number' and x==x and ('%.3f'):format(x) or '-' end
+     env.report('VEHICLE_SIGHT_LIMIT|'..said(lo)..'|'..said(hi))
+    end
+   end
+  end
   if word and word.ask then
    word.from=word.from or now
    if now>=word.from+probing.hold or now<word.from then word.ask=nil end
@@ -344,13 +374,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local on=drive and (command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or false
   s.sent=drive and drive.signal(s.stick,on) or s.stick
   s.boosted=s.sent>1
-  if probing then s.sent,s.boosted=probing.probe,false
+  if probing then s.sent,s.boosted=probing.probe2,false
   -- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on' for this ride, the roll
-  -- carries the stick, the boost and the look's yaw beside the heading together (vehicle_flight.lua pack()); the shot
-  -- goes where the camera looks.
+  -- carries the stick, the boost and the look's yaw beside the heading together (vehicle_flight.lua pack2(), within the
+  -- view-roll limits); the shot goes where the camera looks.
   -- Depends on: the host unpacking only after its 'on'; an ask (a new ride or a reseat) ending the 'on' (sight()).
-  elseif word and word.on and env.flight and env.flight.pack then
-   local packed=env.flight.pack(s.stick,s.boosted,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0)
+  -- vehicle-sight-pack-limits: with PACK2, and only after this Starter probed PROBE2 (word.two).
+  elseif word and word.on and word.two and env.flight and env.flight.pack2 then
+   local packed=env.flight.pack2(s.stick,s.boosted,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0)
    if packed then s.sent=packed end
   end
   -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
@@ -384,5 +415,5 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
  end
  return {tick=tick,current=current,told=count,energy=energy,body=body,sight=sight,
-         sighted=function(id) return sights[id] and sights[id].on end,close=function()closed=true;release() end}
+         sighted=function(id) return sights[id] and sights[id].on and sights[id].two end,close=function()closed=true;release() end}
 end

@@ -92,6 +92,41 @@ function sys:BoxTraceMultiForObjects(p,a,b,e,r,types,complex,ignore,debug,out,sk
  if mismatch then return not found end
  return found
 end
+-- vehicle-board-slope-path: the boarding path is the player's own capsule. size is its bounding box, for responses
+-- written for box queries; q.capsule marks it.
+function sys:CapsuleTraceMultiForObjects(p,a,b,radius,half,types,complex,ignore,debug,out,skip)
+ assert(self==sys and p==rider and skip and complex and debug==0)
+ assert(#ignore==2 and ignore[1]==p and ignore[2]==car and table.concat(types,',')=='0,1,2')
+ local q={start=a,finish=b,radius=radius,half=half,capsule=true,size={X=radius,Y=radius,Z=half},rotation=rot(),
+          ignore={table.unpack(ignore)}}
+ queries[#queries+1]=q
+ -- One call that throws, or whose result never reaches the hook (unconfirmed).
+ if capsuleFails then capsuleFails=false;error('capsule call failed') end
+ local quiet=capsuleSilent;capsuleSilent=false
+ local rows={}
+ for _,c in ipairs(responses and responses(q,#queries) or {}) do
+  for _,t in ipairs(types) do if (c.channel or 2)==t then rows[#rows+1]=c;break end end
+ end
+ local active=true
+ local function ref(v) return {get=function()assert(active);return v end} end
+ local hits={}
+ function hits:GetArrayNum()return #rows end
+ function hits:ForEach(fn)
+  for i,c in ipairs(rows) do
+   if not truncated then fn(i,ref({Component={Get=function()return c end},Time=c.time,Normal=c.normal,bStartPenetrating=c.inside})) end
+  end
+ end
+ local found=#rows>0
+ local function fire()
+  assert(hooks.CapsuleTraceMultiForObjects,'capsule trace not hooked')
+  hooks.CapsuleTraceMultiForObjects(ref(sys),ref(found),ref(p),nil,nil,nil,nil,nil,nil,nil,nil,ref(hits))
+ end
+ if not silent and not quiet then fire() end
+ if duplicate then fire() end
+ active=false
+ if mismatch then return not found end
+ return found
+end
 function sys:LineTraceMultiForObjects(p,a,b,types,complex,ignore,debug,out,skip)
  assert(self==sys and p==car and skip and complex and debug==0)
  assert(#ignore==1 and ignore[1]==car)
@@ -359,14 +394,16 @@ class VehicleGroundTests(unittest.TestCase):
             rider.at=vec(0,705,610)
             assert(board()==true and #queries==1)
             local q=queries[1]
-            assert(q.start==rider.at and q.finish.Z==250 and q.size.X==55 and q.size.Z>50)
-            rider.at.Y=705.01;assert(not board())
+            -- vehicle-board-slope-path: the player's capsule, 2 cm inside it, from the player to where it meets the hull.
+            assert(q.capsule and q.start==rider.at and q.radius==53 and q.half==108)
+            assert(q.finish.Z<610 and q.finish.Z>250 and math.abs(q.finish.X)<1e-6)
+            rider.at.Y=705.01;assert(board()==false and select(2,board())=='reach')
             rider.at.Y=705;rider.at.Z=610.01;assert(not board())
             rider.at=vec(520,705,250);assert(not board())
             rider.at=vec(0,1001,200);assert(not board() and #queries==1)
             boxes[2]=shape(vec(0,480,300),vec(75,75,70))
             rider.at=vec(0,630,300)
-            assert(board() and queries[2].finish.Y==480)
+            assert(board() and math.abs(queries[2].finish.Y-(480+75+53))<.01)
         """)
 
     def test_boarding_requires_a_clear_path_to_the_hull(self):
@@ -374,7 +411,8 @@ class VehicleGroundTests(unittest.TestCase):
             rider.disabled=true;assert(not board() and #queries==0);rider.disabled=false
             for _,obstacle in ipairs({wall,door,other}) do
              responses=function()return {trigger,obstacle}end
-             assert(board()==nil)
+             local open,why=board()
+             assert(open==false and why=='path')
             end
             responses=function()return {trigger}end
             assert(board() and #queries==4)
@@ -479,7 +517,7 @@ class VehicleGroundTests(unittest.TestCase):
             end
             responses=function()rider.health=0;return {}end
             assert(not board());rider.health=100;assert(not exit())
-            close();close();assert(not board() and not exit() and removed==2)
+            close();close();assert(not board() and not exit() and removed==3)
         """)
 
 
@@ -903,3 +941,263 @@ class VehicleObjectBlocksHullTests(unittest.TestCase):
                         getattr(self, guard)()
             finally:
                 self.run_lua = original
+
+
+class VehicleBoardSlopePathTests(unittest.TestCase):
+    """FIX(vehicle-board-slope-path) T3BackEndServer#1231 guard: boarding checks the way from the player to the hull
+    with the player's own body (its capsule, 2 cm inside), so a player standing on any slope up to 44 degrees, from
+    any side and with any slope direction, can board a hull hovering beside them, while a wall between them, a wall
+    they lean on or a hull out of reach still refuses. Exact geometry: the ground and walls are planes; a capsule or a
+    box swept in a straight line meets a plane first at one of its ends."""
+
+    SLOPE = """
+        S,UX,UY=0,1,0
+        function g(x,y) return S*(x*UX+y*UY) end
+        function normal() local l=math.sqrt(S*S+1);return vec(-S*UX/l,-S*UY/l,1/l) end
+        planes={}  -- solid where n.p<d
+        local function dist(w,p) return w.n.X*p.X+w.n.Y*p.Y+w.n.Z*p.Z-w.d end
+        function axes(r)
+         local p,y,ro=math.rad(r.Pitch),math.rad(r.Yaw),math.rad(r.Roll)
+         local cp,sp,cy,sy,cr,sr=math.cos(p),math.sin(p),math.cos(y),math.sin(y),math.cos(ro),math.sin(ro)
+         return vec(cp*cy,cp*sy,sp),vec(sr*sp*cy-cr*sy,sr*sp*sy+cr*cy,-sr*cp),vec(-cr*sp*cy-sr*sy,-cr*sp*sy+sr*cy,cr*cp)
+        end
+        local function corners(c,e,r)
+         local ax,ay,az=axes(r)
+         local out={}
+         for _,i in ipairs({-1,1}) do for _,j in ipairs({-1,1}) do for _,k in ipairs({-1,1}) do
+          out[#out+1]=vec(c.X+i*e.X*ax.X+j*e.Y*ay.X+k*e.Z*az.X,c.Y+i*e.X*ax.Y+j*e.Y*ay.Y+k*e.Z*az.Y,
+                          c.Z+i*e.X*ax.Z+j*e.Y*ay.Z+k*e.Z*az.Z)
+         end end end
+         return out
+        end
+        local function pointBox(x,y,z,c,e,ax,ay,az)
+         local dx,dy,dz,s=x-c.X,y-c.Y,z-c.Z,0
+         for _,a in ipairs({{ax,e.X},{ay,e.Y},{az,e.Z}}) do
+          local o=math.max(0,math.abs(dx*a[1].X+dy*a[1].Y+dz*a[1].Z)-a[2])
+          s=s+o*o
+         end
+         return math.sqrt(s)
+        end
+        -- The body's distance to the box: least over its axis (convex along it), less the radius.
+        function capsuleBox(at,radius,half,b)
+         local c,e=b.component.at,b.extent
+         local ax,ay,az=axes(b.component.rot)
+         local function f(z) return pointBox(at.X,at.Y,z,c,e,ax,ay,az) end
+         local lo,hi=at.Z-(half-radius),at.Z+(half-radius)
+         for _=1,60 do
+          local m1,m2=lo+(hi-lo)/3,hi-(hi-lo)/3
+          if f(m1)<=f(m2) then hi=m2 else lo=m1 end
+         end
+         return f((lo+hi)/2)-radius
+        end
+        solid=object{channel=0}
+        responses=function(q)
+         local out={}
+         for _,w in ipairs(planes) do
+          local m=math.huge
+          if q.capsule then
+           local l=q.half-q.radius
+           for _,c in ipairs({q.start,q.finish}) do for _,o in ipairs({-l,l}) do
+            m=math.min(m,dist(w,vec(c.X,c.Y,c.Z+o))-q.radius)
+           end end
+          elseif q.size then
+           for _,c in ipairs({q.start,q.finish}) do for _,p in ipairs(corners(c,q.size,q.rotation)) do
+            m=math.min(m,dist(w,p))
+           end end
+          end
+          if m<0 then out[#out+1]=solid end
+         end
+         return out
+        end
+        -- The ground tilted `slope` degrees, falling toward `fall` degrees; the hull's box lies on it, heading `yaw`,
+        -- its underside 100 cm over the ground (the hover keeps the lowest pack box 98.6 cm or more over it).
+        function scene(slope,fall,yaw)
+         S,UX,UY=math.tan(math.rad(slope)),-math.cos(math.rad(fall)),-math.sin(math.rad(fall))
+         planes={{n=normal(),d=0}}
+         local n=normal()
+         local h=vec(math.cos(math.rad(yaw)),math.sin(math.rad(yaw)),0)
+         local k=h.X*n.X+h.Y*n.Y+h.Z*n.Z
+         local f=vec(h.X-k*n.X,h.Y-k*n.Y,h.Z-k*n.Z)
+         local l=math.sqrt(f.X^2+f.Y^2+f.Z^2);f=vec(f.X/l,f.Y/l,f.Z/l)
+         local y=vec(n.Y*f.Z-n.Z*f.Y,n.Z*f.X-n.X*f.Z,n.X*f.Y-n.Y*f.X)
+         local r={Pitch=math.deg(math.asin(f.Z)),Yaw=math.deg(math.atan(f.Y,f.X)),Roll=math.deg(math.atan(-y.Z,n.Z))}
+         local e=vec(110,45,45)
+         car.at=vec(n.X*145,n.Y*145,n.Z*145);car.yaw=yaw
+         boxes={shape(vec(car.at.X,car.at.Y,car.at.Z),e,r)}
+        end
+        -- The player stands on the ground (2.15 cm over it, as a character floats) at horizontal angle `side` from
+        -- the hull, `gap` cm from its box.
+        function stand(side,gap)
+         local ux,uy=math.cos(math.rad(side)),math.sin(math.rad(side))
+         local c=1/math.sqrt(S*S+1)
+         local function place(d)
+          local x,y=car.at.X+ux*d,car.at.Y+uy*d
+          return vec(x,y,g(x,y)+(cap.half-cap.radius)+cap.radius/c+2.15)
+         end
+         local lo,hi=0,0
+         while capsuleBox(place(hi),cap.radius,cap.half,boxes[1])<gap do lo,hi=hi,hi+10;assert(hi<1000) end
+         for _=1,40 do
+          local m=(lo+hi)/2
+          if capsuleBox(place(m),cap.radius,cap.half,boxes[1])<gap then lo=m else hi=m end
+         end
+         rider.at=place(hi)
+         return ux,uy
+        end
+        -- A wall across the way, `ahead` cm in front of the player's body; solid on the hull's side.
+        function wall(ux,uy,ahead)
+         local wx,wy=rider.at.X-ux*(cap.radius+ahead),rider.at.Y-uy*(cap.radius+ahead)
+         planes[#planes+1]={n=vec(ux,uy,0),d=ux*wx+uy*wy}
+        end
+    """
+
+    def setUp(self, ground=None):
+        self.lua = LuaRuntime()
+        self.lua.globals().factory = self.lua.execute(ground or GROUND)
+        self.lua.execute(FIXTURE)
+        self.lua.execute(self.SLOPE)
+
+    def test_guard_boarding_works_on_every_slope_up_to_44_degrees_from_every_side(self):
+        self.lua.execute("""
+            for _,size in ipairs({{42,96},{34,88}}) do
+             cap.radius,cap.half=size[1],size[2]
+             for _,slope in ipairs({0,15,25,30,35,40,44}) do
+              for fall=0,345,15 do
+               for _,side in ipairs({0,90,180,270}) do
+                scene(slope,fall,0)
+                stand(side,20)
+                local open,why=board()
+                assert(open==true,('capsule %d/%d, slope %d falling %d, side %d: %s %s'):format(
+                       size[1],size[2],slope,fall,side,tostring(open),tostring(why)))
+               end
+              end
+             end
+            end
+        """)
+
+    def test_guard_a_wall_between_or_leaned_on_or_a_far_hull_still_refuses(self):
+        self.lua.execute("""
+            cap.radius,cap.half=42,96
+            for _,c in ipairs({{0,0},{35,45},{40,30},{44,0}}) do
+             for _,side in ipairs({90,270,180}) do
+              for _,ahead in ipairs({30,0}) do
+               scene(c[1],c[2],0)
+               local ux,uy=stand(side,60)
+               wall(ux,uy,ahead)
+               local open,why=board()
+               assert(open==false and why=='path',('wall %d cm ahead, slope %d falling %d, side %d: %s'):format(
+                      ahead,c[1],c[2],side,tostring(open)))
+              end
+              scene(c[1],c[2],0)
+              stand(side,260)
+              local open,why=board()
+              assert(open==false and why=='reach','out of reach boarded')
+             end
+            end
+        """)
+
+    def test_guard_the_probe_is_the_body_2_cm_inside_from_the_player_to_the_hull(self):
+        self.lua.execute("""
+            cap.radius,cap.half=42,96
+            scene(40,45,0)
+            stand(90,20)
+            queries={}
+            assert(board()==true and #queries==1)
+            local q=queries[1]
+            assert(q.capsule and q.start==rider.at and q.radius==40 and q.half==94)
+            assert(q.ignore[1]==rider and q.ignore[2]==car and #q.ignore==2)
+            local touch=capsuleBox(q.finish,q.radius,q.half,boxes[1])
+            assert(math.abs(touch)<.05,'the path ends where the body meets the hull: '..touch)
+        """)
+
+    def test_guard_no_capsule_trace_falls_back_to_the_box_check(self):
+        # Without the capsule hook, the box check boarding had before decides: open ground boards, a wall still
+        # refuses, and the ground says once that it fell back.
+        self.lua.execute("""
+            local register=RegisterHook
+            RegisterHook=function(name,...) if name:find('CapsuleTrace') then return nil end return register(name,...) end
+            cap.radius,cap.half=42,96
+            for _=1,2 do
+             scene(0,0,0)
+             stand(90,20)
+             queries={}
+             assert(board()==true,'open ground refused')
+             assert(#queries==1 and not queries[1].capsule and queries[1].size.X==42 and queries[1].size.Z==96*.75)
+             local ux,uy=stand(90,60)
+             wall(ux,uy,30)
+             local open,why=board()
+             assert(open==false and why=='path','a wall did not refuse')
+            end
+            local said=0
+            for _,line in ipairs(logs) do
+             assert(not line:find('^GROUND|capsule_trace_unavailable|'))
+             if line:find('^GROUND|capsule_trace_fallback|') then said=said+1 end
+            end
+            assert(said==1,'said '..said..' times')
+            planes={};assert(exit(),'leaving is unchanged')
+        """)
+
+    def test_guard_one_failed_capsule_call_takes_the_box_check(self):
+        # The hook is there; one capsule call throws or can't be read: that request alone takes the box check.
+        self.lua.execute("""
+            cap.radius,cap.half=42,96
+            for _,fail in ipairs({'capsuleFails','capsuleSilent'}) do
+             scene(0,0,0)
+             stand(90,20)
+             queries={};_G[fail]=true
+             assert(board()==true,fail..': open ground refused')
+             assert(#queries==2 and queries[1].capsule and not queries[2].capsule,fail..': no box check')
+             local ux,uy=stand(90,60)
+             wall(ux,uy,30)
+             queries={};_G[fail]=true
+             local open,why=board()
+             assert(open==false and why=='path' and #queries==2,fail..': a wall did not refuse')
+             planes={planes[1]};stand(90,20)
+             queries={}
+             assert(board()==true and #queries==1 and queries[1].capsule,fail..': the next request kept the box')
+            end
+            for _,line in ipairs(logs) do assert(not line:find('^GROUND|'),line) end
+        """)
+
+    def test_guard_a_body_already_touching_the_hull_boards_without_a_trace(self):
+        self.lua.execute("""
+            cap.radius,cap.half=42,96
+            scene(0,0,0)
+            stand(90,-3)  -- the body 3 cm into the hull box: 1 cm with the probe's 2 cm skin
+            queries={}
+            assert(board()==true and #queries==0)
+        """)
+
+    def test_guard_fails_with_the_old_box_no_path_check_or_no_refusal(self):
+        # Proof: the old upright box from the capsule centre, no path trace, a full-size probe, refusing or skipping
+        # the check without the capsule hook, no box check for one failed call, or refusing a body already touching
+        # the hull each fail a guard above.
+        start = "    if q.block then return false,'path' end\n"
+        trace = ("    local read,q=pcall(trace,capsuleTrace,original,nil,from,stop,r,h,{0,1,2},true,{original,car},0,{},"
+                 "true,clear,clear,0)\n")
+        ready = "    if not (r>0 and capsuleReady()) then return boxCheck() end\n"
+        read = "    if not read then return boxCheck() end\n"
+        skin = " local SKIN=2\n"
+        touch = "    if gap(0)<=0 then return alive() or nil end\n"
+        for text in (start, trace, ready, read, skin, touch):
+            self.assertEqual(GROUND.count(text), 1, text)
+        old_box = ("    local read,q=true,{block=not clearPath(from,target,{X=radius,Y=radius,Z=half*.75})}\n")
+        cases = ((GROUND.replace(trace, old_box),
+                  ('test_guard_boarding_works_on_every_slope_up_to_44_degrees_from_every_side',)),
+                 (GROUND.replace(start, ""),
+                  ('test_guard_a_wall_between_or_leaned_on_or_a_far_hull_still_refuses',)),
+                 (GROUND.replace(skin, " local SKIN=0\n"),
+                  ('test_guard_the_probe_is_the_body_2_cm_inside_from_the_player_to_the_hull',)),
+                 (GROUND.replace(ready, "    if not (r>0 and capsuleReady()) then return end\n"),
+                  ('test_guard_no_capsule_trace_falls_back_to_the_box_check',)),
+                 (GROUND.replace(ready, "    if not (r>0 and capsuleReady()) then return true end\n"),
+                  ('test_guard_no_capsule_trace_falls_back_to_the_box_check',)),
+                 (GROUND.replace(read, "    if not read then return end\n"),
+                  ('test_guard_one_failed_capsule_call_takes_the_box_check',)),
+                 (GROUND.replace(touch, "    if gap(0)<=0 then return end\n"),
+                  ('test_guard_a_body_already_touching_the_hull_boards_without_a_trace',)))
+        for broken, guards in cases:
+            self.assertNotEqual(broken, GROUND)
+            for guard in guards:
+                self.setUp(broken)
+                with self.subTest(guard=guard), self.assertRaises(LuaError):
+                    getattr(self, guard)()
