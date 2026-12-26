@@ -1237,6 +1237,14 @@ local function factory(env)
             local rotation = {Pitch=0, Yaw=0, Roll=0}
             local previous, next_slot, last = {}, 0, nil
             assert(valid(character_class) and (#slots==0 or valid(materials)))
+            -- FIX(sound-objects-held) #922: this world's loop keeps its game state, its world and each splash
+            -- slot's actor and material by full name. The loop stops on a new world address, but a new map's world
+            -- can take the old address, so a kept object is used only while it is still that object.
+            -- Depends on: held_objects; every slot actor and material going through keep() and every use through
+            -- held(). Class and default objects (GameplayStatics, KismetMaterialLibrary) are never collected.
+            local keep,held=held_objects(valid)
+            local kept_state,kept_world=keep(game_state),keep(world)
+            for _,slot in ipairs(slots) do slot.actor=keep(slot.actor) end
 
             local event_count=0
             local rules=descriptor and armor_rules(descriptor) or DEFAULT_ARMOR_RULES
@@ -1318,27 +1326,30 @@ local function factory(env)
                     next_slot=next_slot % #slots + 1
                     slot=slots[next_slot]
                 end
-                local actor = slot.actor
-                if not slot.material then
+                local actor = held(slot.actor)
+                if not actor then return end
+                local material = held(slot.material)
+                if not material then
                     local mesh = actor.StaticMeshComponent
-                    slot.material = materials:CreateDynamicMaterialInstance(actor, mesh:GetMaterial(0), empty_name, 0)
-                    assert(valid(slot.material), 'liquid splash material failed to initialize')
-                    mesh:SetMaterial(0, slot.material)
+                    material = materials:CreateDynamicMaterialInstance(actor, mesh:GetMaterial(0), empty_name, 0)
+                    assert(valid(material), 'liquid splash material failed to initialize')
+                    mesh:SetMaterial(0, material)
+                    slot.material,slot.original_color = keep(material),nil
                 end
                 slot.time,slot.life = now,profile.life or SPLASH_SECONDS
                 -- Map Tool cooks SplashColor. A single pool can serve several liquids.
                 if surface.tint or slot.original_color then
                     local name=FName('SplashColor')
                     if not slot.original_color then
-                        local c=slot.material:K2_GetVectorParameterValue(name)
+                        local c=material:K2_GetVectorParameterValue(name)
                         slot.original_color={R=c.R,G=c.G,B=c.B,A=c.A}
                     end
-                    slot.material:SetVectorParameterValue(name,surface.tint or slot.original_color)
+                    material:SetVectorParameterValue(name,surface.tint or slot.original_color)
                     if not surface.tint then slot.original_color=nil end
                 end
                 actor:SetActorScale3D({X=size, Y=size, Z=size})
                 actor:K2_TeleportTo({X=x, Y=y, Z=z+23}, rotation)
-                slot.material:SetScalarParameterValue(age_parameter, 0.07)
+                material:SetScalarParameterValue(age_parameter, 0.07)
                 actor:SetActorHiddenInGame(false)
             end
 
@@ -1349,11 +1360,12 @@ local function factory(env)
                 for _, slot in ipairs(slots) do
                     if slot.time then
                         local age = (now-slot.time)/slot.life
-                        if age >= 1 then
-                            slot.actor:SetActorHiddenInGame(true)
+                        local actor,material = held(slot.actor),held(slot.material)
+                        if age >= 1 or not actor or not material then
+                            if actor then actor:SetActorHiddenInGame(true) end
                             slot.time = nil
                         else
-                            slot.material:SetScalarParameterValue(age_parameter, math.max(.07, age))
+                            material:SetScalarParameterValue(age_parameter, math.max(.07, age))
                         end
                     end
                 end
@@ -1457,7 +1469,7 @@ local function factory(env)
             local function tick()
                 ExecuteInGameThreadWithDelay(INTERVAL_MS, function()
                     if current_world ~= world_address then return end
-                    if not valid(game_state) or not valid(world) then clear_underwater();return end
+                    if not held(kept_state) or not held(kept_world) then clear_underwater();return end
                     local success, reason = pcall(update)
                     if success then tick() else clear_underwater();report(error_prefix..tostring(reason)) end
                 end)
