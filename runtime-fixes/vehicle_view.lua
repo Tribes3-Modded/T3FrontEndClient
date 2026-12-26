@@ -104,9 +104,12 @@ return function(env,world,view,probe)
   -- engine sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), which drew a 16:9 picture with bars at
   -- the sides of a wider screen and changed the picture size at each boarding and exit.
   -- Depends on: the chase camera being our own CameraActor, and its CameraComponent's BlueprintReadWrite
-  -- bConstrainAspectRatio (UE 5.3 CameraComponent.h).
-  camera.CameraComponent.bConstrainAspectRatio=false
-  assert(camera.CameraComponent.bConstrainAspectRatio==false,'chase_camera_shape')
+  -- bConstrainAspectRatio (UE 5.3 CameraComponent.h). A failed write costs the bars only, never the ride view.
+  local shaped,free=pcall(function()
+   camera.CameraComponent.bConstrainAspectRatio=false
+   return camera.CameraComponent.bConstrainAspectRatio==false
+  end)
+  if not (shaped and free) then env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end
   assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and (r and current(pc,p)==r
          or not r and view.awaiting(pc,p,clockNow)==wait),'occupant_changed')
   pc:SetViewTargetWithBlend(camera,0,0,0,false)

@@ -24,6 +24,7 @@ function widget:SetText(v) self.text=v;self.writes=self.writes+1 end
 function widget:SetColorAndOpacity(v) self.color=v end
 function widget:SetBrushFromTexture(tex,match)
  assert(not match)
+ assert(tex.full~='Texture2D /Engine/Transient.Reused','a collected texture reached the engine')
  images[tex.name]=self
 end
 function widget:RemoveFromParent()
@@ -49,7 +50,7 @@ end
 
 overlay,panel=new('Overlay'),new('CanvasPanel')
 panel.size={X=1600,Y=900}
-images,imports,created={},0,0
+images,imports,created,imported={},0,0,{}
 vehicles={'cycle','tank','shrike'}
 env={pc={},directory='runtime-fixes/',valid=function(o) return o and not o.dead end}
 function env.signature(path,params)
@@ -62,7 +63,12 @@ function renderer:ImportFileAsTexture2D(pc,path)
  local name=assert(path:match('vehicle_picker_([a-z]+)%.png$'))
  assert(path==env.directory..'vehicle_picker_'..name..'.png')
  imports=imports+1
- if name~=missing then return {name=name} end
+ if name~=missing then
+  local t={name=name,full='Texture2D /Engine/Transient.Texture2D_'..imports}
+  function t:GetFullName() return self.full end
+  imported[#imported+1]=t
+  return t
+ end
 end
 function slate:GetLocalSize(geometry) return geometry end
 function layout:GetViewportSize(pc) assert(pc==env.pc);return pixels end
@@ -177,6 +183,32 @@ class VehiclePickerTests(unittest.TestCase):
             assert(show()==root and root.scale.X==1.38 and root.scale.Y==1.38)
             assert(root.scales==3 and imports==5)
         """)
+
+    COLLECTED = """
+        show(3)
+        picker.hide()
+        -- vehicle-kept-assets: with the widgets gone nothing holds the images; the collector frees them and their
+        -- slots come back as other objects that IsValid() still accepts.
+        for _,t in ipairs(imported) do t.full='Texture2D /Engine/Transient.Reused' end
+        show(3)
+        assert(imports==10,'the freed images are imported again')
+        for _,t in ipairs(imported) do if t.full~='Texture2D /Engine/Transient.Reused' then assert(images[t.name]) end end
+    """
+
+    def test_guard_a_reopened_picker_never_shows_a_collected_image(self):
+        self.run_lua(self.COLLECTED)
+
+    def test_undo_proof_the_picker_image_guard_fails_without_the_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_picker.lua').read_text(encoding='utf-8')
+        fixed = "  if not (valid(t) and t:GetFullName()==names[name]) then"
+        self.assertEqual(source.count(fixed), 1)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(FIXTURE)
+        factory = lua.execute(source.replace(fixed, "  if not valid(t) then"))
+        lua.globals().picker = factory(lua.globals().env)
+        with self.assertRaisesRegex(LuaError, 'a collected texture reached the engine'):
+            lua.execute(self.COLLECTED)
 
     def test_hide_reopen_overlay_replacement_and_permanent_close(self):
         self.run_lua("""

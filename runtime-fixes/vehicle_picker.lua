@@ -21,14 +21,20 @@ return function(env)
   if valid(child) and same(child:GetParent(),canvas) then child:RemoveFromParent() end
  end
 
+ -- FIX(vehicle-kept-assets) T3BackEndServer#1248: an imported station image is used again only while it is still
+ -- that image (valid, same full name); otherwise it is imported again. Once hide() removed the widgets nothing holds
+ -- it, and a freed slot can come back as another object that IsValid() accepts.
+ -- Depends on: the transient texture's full name being unique while it lives.
+ local names={}
  local function texture(name)
-  if not valid(textures[name]) then
+  local t=textures[name]
+  if not (valid(t) and t:GetFullName()==names[name]) then
    local lib=StaticFindObject('/Script/Engine.Default__KismetRenderingLibrary')
    assert(valid(lib),'missing image importer')
    local path=env.directory..'vehicle_picker_'..name..'.png'
    local tex=lib:ImportFileAsTexture2D(pc,path)
    assert(valid(tex),'missing station texture '..name)
-   textures[name]=tex
+   textures[name],names[name]=tex,tex:GetFullName()
   end
   return textures[name]
  end
