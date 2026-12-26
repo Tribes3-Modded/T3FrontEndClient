@@ -127,6 +127,10 @@ visible,drops,groundReleased={},0,0
 function vehicle(id,role)
  local a,v=object(),object()
  a.RootComponent=object();a.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+ -- The model's root as UE gives it: the components attached under it (a rider's capsule, #1121).
+ a.RootComponent.kids={}
+ function a.RootComponent:GetNumChildrenComponents() return #self.kids end
+ function a.RootComponent:GetChildComponent(n) return self.kids[n+1] end
  function a:GetOwner() return v end
  v.PlayerState,v.Controller,v.CharacterMovement,v.RootComponent=ps,pc,object(),object()
  v.CharacterMovement.MovementMode=5
@@ -2824,6 +2828,71 @@ class VehicleClientTests(unittest.TestCase):
                     for _,e in ipairs(events) do if e=='VEHICLE_GUN_EFFECTS_HIDDEN|3' then n=n+1 end end
                     assert(n==1,'one hidden-count line per ride')
                 """)
+
+    RIDER_BODY = """
+        function seatBody(id,body,socket)
+         local c=object()
+         function c:GetOwner() return body end
+         function c:GetAttachSocketName() return {ToString=function() return socket end} end
+         local root=visible[id].actor.RootComponent
+         root.kids[#root.kids+1]=c
+         return c
+        end
+        p.Mesh=object();p.Mesh.bHiddenInGame=false;p.Mesh.bOwnerNoSee=true
+        function p.Mesh:IsVisible() return true end
+        p.bHidden=false
+    """
+
+    def rider_lines(self):
+        return [e for e in self.lua.globals().events.values() if str(e).startswith('VEHICLE_RIDER_BODY')]
+
+    def test_guard_the_starter_reports_a_riders_body_once_and_a_driven_hull_without_one(self):
+        # FIX(vehicle-rider-body-report) #1121: the body found under the model at its seat bone, with its mesh's
+        # hidden and owner-no-see state; a driven hull with no body at Driver after two seconds; once per hull and
+        # seat; eight lines a match at most.
+        run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
+        run(self.RIDER_BODY)
+        run("mount(13,'grav_cycle');seatBody(13,p,'Driver');for _=1,10 do tick() end")
+        self.assertEqual(self.rider_lines(),
+                         ['VEHICLE_RIDER_BODY|13|Driver|own=1|actor_hidden=0|mesh_visible=1|mesh_hidden=0|owner_no_see=1'])
+        run("for i=20,31 do vehicle(i,'grav_cycle') end;for _=1,30 do tick() end")
+        lines = self.rider_lines()
+        self.assertEqual(len(lines), 8)
+        self.assertTrue(all(e.endswith('|Driver|absent') for e in lines[1:]), lines)
+        self.assertEqual(len(set(lines)), 8)
+        self.assertFalse([e for e in self.lua.globals().events.values() if 'RIDER_BODY_UNAVAILABLE' in str(e)])
+
+    def test_guard_the_rider_body_report_waits_two_seconds_and_names_a_passenger_seat(self):
+        run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
+        run(self.RIDER_BODY)
+        run("mount(13,'grav_cycle');visible[13].pawn.PlayerState=nil;vehicle(14,'grav_cycle');for _=1,7 do tick() end")
+        self.assertEqual(self.rider_lines(), [])
+        run("mate=object();env.infantry=function(b) return b==p or b==mate end;seatBody(14,mate,'Passenger')")
+        run("for _=1,15 do tick() end")
+        self.assertEqual(self.rider_lines(),
+                         ['VEHICLE_RIDER_BODY|14|Passenger|own=0|actor_hidden=?|mesh_visible=?|mesh_hidden=?|owner_no_see=?',
+                          'VEHICLE_RIDER_BODY|14|Driver|absent'])
+
+    def test_undo_proof_the_rider_body_guard_fails_without_each_part(self):
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        for name, old, new in (
+                ('no report', "     if not bodySaid[key] and bodyCount<8 then\n", "     if false then\n"),
+                ('every second', "     if not bodySaid[key] and bodyCount<8 then\n", "     if bodyCount<8 then\n"),
+                ('no bound', "bodySaid[key],bodyCount=true,bodyCount+1", "bodySaid[key]=true"),
+                ('no absent line', "    if now>=drivenSince[row.id]+2 and", "    if false and"),
+                ('no wait', "    if now>=drivenSince[row.id]+2 and", "    if true and"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(source.count(old), 2 if name == 'no bound' else 1, old)
+                real = Path.read_text
+
+                def undone(path, *args, **kwargs):
+                    text = real(path, *args, **kwargs)
+                    return text.replace(old, new) if path.name == 'vehicle_client.lua' else text
+                with unittest.mock.patch.object(Path, 'read_text', undone):
+                    with self.assertRaises(AssertionError):
+                        self.test_guard_the_starter_reports_a_riders_body_once_and_a_driven_hull_without_one()
+                        self.test_guard_the_rider_body_report_waits_two_seconds_and_names_a_passenger_seat()
 
     def test_chase_effects_stay_with_the_gun_they_were_taken_from(self):
         # FIX(vehicle-chase-disc) #748: restore only what is still under the same gun of our

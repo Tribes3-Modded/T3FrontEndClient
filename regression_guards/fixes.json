@@ -6183,6 +6183,27 @@
         "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_quiet_holder_guard_fails_without_each_part"
       ],
       "in_game": "pending: vehicle sounds play as before over a long match with many rides."
+    },
+    {
+      "id": "vehicle-rider-body-report",
+      "summary": "T3BackEndServer#1121: once a second the Starter reports a rider's body found attached under a hull's model (seat bone, own body or not, actor hidden, mesh visible, bHiddenInGame, bOwnerNoSee), and a driven hull with no body at Driver after two seconds; one line per hull and seat, eight a match at most. It only reads.",
+      "issues": [
+        "T3BackEndServer#1121"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "view.eachReplica rows carrying the model actor (row.actor).",
+        "The host attaching the rider's capsule to that actor's root at the seat bone (backend vehicle_seat.lua attach()).",
+        "env.infantry naming a player body (ValCharacter)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_starter_reports_a_riders_body_once_and_a_driven_hull_without_one",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_rider_body_report_waits_two_seconds_and_names_a_passenger_seat",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_rider_body_guard_fails_without_each_part"
+      ],
+      "in_game": "pending: one normal GS01 ride with an observer."
     }
   ],
   "replaced": [
