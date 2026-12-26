@@ -465,7 +465,8 @@ local asset_pack_runtime=function(env)
   end
  end
  local function draw_model(row,owner,roleName,placement,model,hide_retail,team)
-  local role=row.asset_pack_gameplay.roles[roleName]
+  -- flag-stand-pack-model: a role drawn without collision (the flag stand) carries its own scale and pivot.
+  local role=row.asset_pack_gameplay.roles[roleName] or type(model.frame)=='table' and model.frame or nil
   local frame=role and module().source_transform(placement)
   local look=team_look(model,team)
   local kind=look and look.mesh and look.kind or model.kind
@@ -663,6 +664,48 @@ local asset_pack_runtime=function(env)
   elseif not modelReported[roleName] then
    modelReported[roleName]=true
    report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role='..roleName..'|reason='..tostring(missing))
+  end
+ end
+ -- FIX(flag-stand-pack-model) T3BackEndServer#881: each team's own source-game stand (TA: Blood Eagle and Diamond
+ -- Sword, each its own mesh) is drawn on that team's stand: the local stand a Map Tool map gets (#756), at the pose the
+ -- map's flag_stands row gives. It is only a look: no collision (stands are no obstacle, DeadManWalking Dec 20), the
+ -- retail stand keeps capture, its icon and the Heavy Defense perk, and anything missing leaves the stand as it is.
+ -- Its own pcall: a stand that can't be drawn is reported once and never stops the pack runtime.
+ -- Depends on: client_entry.py giving editor_layout flag_stands as asset_pack_flag_stands; asset_packs.py giving a
+ -- flag_stand model with its frame (source_scale, pivot) and team looks; the local stands (map-tool-local-flag-stands)
+ -- carrying TeamNum on this client.
+ local standModels={world=nil,drawn={},stand={}}
+ local standReported={}
+ local function draw_stands(row,current,key)
+  local rows=row.asset_pack_flag_stands
+  if type(rows)~='table' or type(row.asset_pack_models)~='table' or not row.asset_pack_models.flag_stand then return end
+  if standModels.world~=key then standModels={world=key,drawn={},stand={}} end
+  -- Only look for stands while one row has no live stand drawn on (a stand a map's own stand replaces is redrawn).
+  local need=false
+  for _,entry in ipairs(rows) do
+   local held=type(entry)=='table' and standModels.stand[entry.team]
+   if not (held and valid(held)) then need=true end
+  end
+  if not need then return end
+  local ok,why=pcall(function()
+   local stands={}
+   for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+    if valid(stand) and stand:GetWorld():GetAddress()==current:GetAddress() and (stand.TeamNum==1 or stand.TeamNum==2) then
+     stands[stand.TeamNum]=stands[stand.TeamNum] or stand
+    end
+   end
+   for _,entry in ipairs(rows) do
+    local stand=type(entry)=='table' and stands[entry.team]
+    local address=stand and tostring(stand:GetAddress())
+    if address and standModels.drawn[entry.team]~=address then
+     standModels.drawn[entry.team],standModels.stand[entry.team]=address,stand
+     show_model(row,stand,entry.id,'flag_stand',entry.source_transform,false,entry.team,nil,entry.variant)
+    end
+   end
+  end)
+  if not ok and not standReported[key] then
+   standReported[key]=true
+   report('ASSET_PACK_FLAG_STAND_ERROR|'..tostring(why):gsub('[\r\n|]',' '):sub(1,200))
   end
  end
  local function tick(gs,pc)
@@ -962,6 +1005,7 @@ local asset_pack_runtime=function(env)
      end
     end
    end
+   draw_stands(row,current,key)
   end)
   if not ok then fail(why) end
  end
@@ -4534,7 +4578,11 @@ local force_field_styles=function(env)
  local valid,report,descriptors,load=env.valid,env.report,env.descriptors,env.load
  -- force_field_style: Source Game Default is the only value; a later lobby mutator adds others (#338).
  local SETTING='source_game_default'
- local STYLES={T2=true}  -- Styles with a pack. T3 is the retail shield.
+ -- FIX(force-field-style-ta) T3BackEndServer#1246: a TA map keeps the retail shield, even with a ForceFieldStyleTA
+ -- pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph'), which this frames
+ -- path can't draw. The Starter that reads material_kind adds TA; this one stays on today's drawing.
+ -- Depends on: resolve() returning nil for a style not in STYLES, before any pack asset is loaded.
+ local STYLES={T2=true}  -- Styles with a pack this Starter draws. T3 is the retail shield.
  local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
  local decided,assets,reported={},{},{}
  local nextPoll,failed
@@ -4622,12 +4670,30 @@ local force_field_styles=function(env)
   end
   return true
  end
+ -- FIX(force-field-style-tilted-inside) T3BackEndServer#1246: a tilted field's row (TA's Bella Omega fields are
+ -- rolled -39.4 degrees) carries pitch_degrees and roll_degrees; the tint inside is measured in the field's own frame,
+ -- so the tint and the hidden slab follow the tilted field. A row without them is measured on yaw as before.
+ -- Depends on: the host's powered_shields.lua posing the field as quaternion(pitch,yaw,roll) about position_cm
+ -- (client-field-full-rotation); tools/validate_force_field_style.py accepting both keys.
+ local function local_offset(gate,dx,dy,dz)
+  local p,y,r=math.rad(gate.pitch_degrees or 0)*.5,math.rad(gate.yaw_degrees)*.5,math.rad(gate.roll_degrees or 0)*.5
+  local sp,cp,sy,cy,sr,cr=math.sin(p),math.cos(p),math.sin(y),math.cos(y),math.sin(r),math.cos(r)
+  -- The conjugate of the field's rotation takes a world offset into the field's own axes.
+  local qx,qy,qz,qw=-(cr*sp*sy-sr*cp*cy),-(-cr*sp*cy-sr*cp*sy),-(cr*cp*sy-sr*sp*cy),cr*cp*cy+sr*sp*sy
+  local tx,ty,tz=2*(qy*dz-qz*dy),2*(qz*dx-qx*dz),2*(qx*dy-qy*dx)
+  return dx+qw*tx+qy*tz-qz*ty,dy+qw*ty+qz*tx-qx*tz,dz+qw*tz+qx*ty-qy*tx
+ end
  -- Whether a point is inside a field's own box, from its row: across its depth, along its width, within its height.
  local function contains(gate,p)
   local point,half=gate.position_cm,gate.half_size_cm
   if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
   local depth=gate.half_depth_cm
   depth=type(depth)=='number' and depth>0 and depth<=1000 and depth or DEPTH_CM/2
+  local pitch,roll=gate.pitch_degrees,gate.roll_degrees
+  if (type(pitch)=='number' and pitch~=0) or (type(roll)=='number' and roll~=0) then
+   local across,along,up=local_offset(gate,p.X-point[1],p.Y-point[2],p.Z-point[3])
+   return math.abs(across)<=depth and math.abs(along)<=half[1] and math.abs(up)<=half[2]
+  end
   local yaw=math.rad(gate.yaw_degrees)
   local dx,dy=p.X-point[1],p.Y-point[2]
   return math.abs(dx*math.cos(yaw)+dy*math.sin(yaw))<=depth and math.abs(-dx*math.sin(yaw)+dy*math.cos(yaw))<=half[1]
@@ -4684,7 +4750,11 @@ local force_field_styles=function(env)
    local mesh=actor.ForceFieldMesh
    if valid(mesh) then mesh:SetVisibility(true,true) end
   end)
-  if ok then report('FORCE_FIELD_RETAIL_SHOWN|actor='..actor:GetFullName():sub(1,200))
+  -- FIX(force-field-retail-scale) T3BackEndServer#1246: the line names how far the host stretched the stock field, so
+  -- an oversized retail field (Bella Omega's 63 x 23 m: x15.85 by x7.06) shows in the log.
+  -- Depends on: powered_shields.lua sizing a field by its actor scale (Y width, Z height).
+  local scaled,scale=pcall(function() local s=actor:GetActorScale3D() return ('%.2f,%.2f,%.2f'):format(s.X,s.Y,s.Z) end)
+  if ok then report('FORCE_FIELD_RETAIL_SHOWN|actor='..actor:GetFullName():sub(1,200)..'|scale='..(scaled and scale or '?'))
   else report('FORCE_FIELD_RETAIL_FAILED|'..tostring(why):sub(1,300)) end
  end
 

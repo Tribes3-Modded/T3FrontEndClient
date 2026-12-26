@@ -231,6 +231,49 @@ class ModelVersionTest(unittest.TestCase):
             'mesh': '/Game/Community/AssetPacks/TA/BASE/SM_Generator.SM_Generator', 'kind': 'static',
             'pack': 'TA-BASE', 'version': VERSION}})
 
+    def add_flag_stand(self, **change):
+        # TA-BASE 2026.12.21.002's flag_stand, trimmed: no collision, its own mesh per team (Blood Eagle, Diamond Sword).
+        root = '/Game/Community/AssetPacks/TA/BASE/FlagStand/'
+        role = {'source_classes': ['TrCTFBase_BloodEagle', 'TrCTFBase_DiamondSword'],
+                'source_mesh': 'CTF_Flags.BloodEagle.Models.SKL_BE_FlagStand', 'source_scale': 1.0,
+                'pivot': {'translation': [0.0, 0.0, -60.0]},
+                'gameplay': {'collision': [], 'blocks': {'players': False, 'shots': False}},
+                'model': {'mesh': root + 'SK_BE_FlagStand', 'mesh_kind': 'skeletal', 'materials': []},
+                'team_variants': {team: {'source_class': cls, 'source_scale': 1.0,
+                                         'pivot': {'translation': [0.0, 0.0, -60.0]},
+                                         'gameplay': {'collision': []},
+                                         'model': {'mesh': root + mesh, 'mesh_kind': 'skeletal', 'materials': []}}
+                                  for team, cls, mesh in (('1', 'TrCTFBase_BloodEagle', 'SK_BE_FlagStand'),
+                                                          ('2', 'TrCTFBase_DiamondSword', 'SK_DS_FlagStand'))}}
+        role.update(change)
+        document = json.loads(self.data)
+        document['roles']['flag_stand'] = role
+        data = json.dumps(document).encode()
+        self.row = dict(self.row, sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+        asset_packs.cache_file(self.root, self.row['sha256']).write_bytes(data)
+
+    def test_the_flag_stand_is_drawn_as_a_look_with_each_teams_own_mesh(self):
+        # FIX(flag-stand-pack-model) T3BackEndServer#881: no collision row, yet the model, its frame and team meshes.
+        self.install(VERSION)
+        self.add_flag_stand()
+        result = self.rows()
+        self.assertNotIn('flag_stand', result['gameplay']['roles'])
+        stand = result['models']['flag_stand']
+        self.assertEqual(stand['frame'], {'source_scale': 1.0, 'pivot': [0.0, 0.0, -60.0]})
+        self.assertEqual(stand['kind'], 'skeletal')
+        meshes = {look['team']: look.get('mesh') for look in stand.get('teams', [])}
+        self.assertTrue(meshes[1].endswith('SK_BE_FlagStand.SK_BE_FlagStand'), meshes)
+        self.assertTrue(meshes[2].endswith('SK_DS_FlagStand.SK_DS_FlagStand'), meshes)
+
+    def test_the_flag_stand_stays_as_it_is_without_the_model_or_its_frame(self):
+        # FIX(flag-stand-pack-model): another model version, or a stand with no pivot, draws nothing over the stand.
+        self.add_flag_stand()
+        self.install('2026.12.18.001')
+        self.assertNotIn('flag_stand', self.rows()['models'])
+        self.install(VERSION)
+        self.add_flag_stand(pivot={})
+        self.assertNotIn('flag_stand', self.rows()['models'])
+
     def set_model(self, model):
         document = json.loads(self.data)
         document['roles']['generator']['model'] = model
@@ -413,7 +456,8 @@ class DefinitionsTest(unittest.TestCase):
 RUNTIME_FAKES = '''
 local log={}
 RADARS=RADARS or {}
-function FindAllOf(name) if name=='BP_Objective_RadarSensor_C' then return RADARS end return {} end
+function FindAllOf(name) if name=='BP_Objective_RadarSensor_C' then return RADARS end
+ if name=='TopFlagStand' then return STANDS or {} end return {} end
 -- A replicated retail radar as the client sees it (T3BackEndServer#947: a station's hidden health radar).
 function radar(team,x,y,z)
  local self={team=team,collision=true,hidden=false}
@@ -489,6 +533,14 @@ local function component(kind,enabled)
  return self
 end
 local world={GetAddress=function() return 1 end}
+-- A Map Tool map's local flag stand (map-tool-local-flag-stands): team set on this client, no mesh of its own.
+function stand(team,x)
+ local self={TeamNum=team,added={}}
+ function self:GetAddress() return 9000+x end
+ function self:GetWorld() return world end
+ function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
+ return self
+end
 local function generator(team,x,y,z)
  local retail=component('mesh',3)
  -- The retail weapon hit box: query only, object 16, ignores the Pawn.
@@ -558,7 +610,7 @@ class ClientLuaTest(unittest.TestCase):
     """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
 
     def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil',
-                ticks=4, pose='ref', flag='ok', radars='{}', overlay=False, bounds='ok'):
+                ticks=4, pose='ref', flag='ok', radars='{}', overlay=False, bounds='ok', stands='{}', flag_stands='nil'):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
@@ -571,7 +623,7 @@ class ClientLuaTest(unittest.TestCase):
         self.lua = lua
         return lua.execute(RUNTIME_FAKES + factory + f'''
 local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
-                       asset_pack_models={models},asset_pack_actors={actors}}}}}
+                       asset_pack_models={models},asset_pack_actors={actors},asset_pack_flag_stands={flag_stands}}}}}
 spawned={{}}
 local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descriptors,shapes_path=shapes_file,
  load_asset=function(path) if path:find('Missing',1,true) then return nil end
@@ -586,6 +638,7 @@ local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descrip
 runtime.check()
 local generators={generators}
 RADARS={radars}
+STANDS={stands}
 for _=1,{ticks} do runtime.tick(state(generators)) end
 return log,generators
 ''')
@@ -595,6 +648,59 @@ return log,generators
 
     LAYOUT = ('{{id="g1",role="generator",team=1,anchor_position_cm={1000.5,2000,300},source_transform=' + PLACEMENT
               + '},{id="r1",role="radar",team=1,anchor_position_cm={0,0,0}}}')
+
+    STAND_MODEL = ('{flag_stand={mesh="/Game/Community/AssetPacks/TA/BASE/FlagStand/SM_BE.SM_BE",kind="static",'
+                   'pack="TA-BASE",version="' + VERSION + '",frame={source_scale=1,pivot={0,0,-60}},'
+                   'teams={{team=2,mesh="/Game/Community/AssetPacks/TA/BASE/FlagStand/SM_DS.SM_DS",kind="static",'
+                   'materials={}}}}}')
+    STAND_ROWS = ('{{id="s1",team=1,source_transform=' + PLACEMENT + '},'
+                  '{id="s2",team=2,source_transform={position_cm={-1000,2000,300},rotation_xyzw={0,0,1,0}}}}')
+
+    def test_each_team_stand_gets_its_own_model_once_and_no_collision(self):
+        # FIX(flag-stand-pack-model) T3BackEndServer#881: drawn on the local stand of the row's team, that team's mesh.
+        log, _ = self.run_lua(self.rows(), self.LAYOUT, models=self.STAND_MODEL, stands='{stand(1,1),stand(2,2)}',
+                              flag_stands=self.STAND_ROWS, ticks=4)
+        stands = self.lua.globals().STANDS
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_FLAG_STAND_ERROR'))],
+                         lines)
+        for team, mesh in ((1, 'SM_BE'), (2, 'SM_DS')):
+            added = list(stands[team].added.values())
+            self.assertEqual(len(added), 1, team)  # once, though the runtime ticked four times
+            self.assertTrue(added[0].mesh.path.endswith(mesh + '.' + mesh))
+            self.assertEqual(added[0].enabled, 0)  # a look only: stands are no obstacle
+        self.assertEqual(sum(line.startswith('ASSET_PACK_MODEL|id=s') for line in lines), 2)
+
+    def test_a_stand_stays_as_it_is_without_rows_model_or_its_stand(self):
+        # FIX(flag-stand-pack-model): no rows (an older map), no model (no installed pack) or no local stand yet.
+        for name, options in {'no rows': dict(models=self.STAND_MODEL),
+                              'no model': dict(flag_stands=self.STAND_ROWS),
+                              'no stand': dict(models=self.STAND_MODEL, flag_stands=self.STAND_ROWS, stands='{}')}.items():
+            with self.subTest(name):
+                options.setdefault('stands', '{stand(1,1),stand(2,2)}')
+                log, _ = self.run_lua(self.rows(), self.LAYOUT, **options)
+                stands = self.lua.globals().STANDS
+                lines = list(log.values())
+                self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL|id=s',
+                                                                             'ASSET_PACK_FLAG_STAND_ERROR'))], lines)
+                for index in range(1, len(stands) + 1):
+                    self.assertEqual(len(stands[index].added), 0)
+
+    def test_the_maps_stand_rows_reach_client_lua(self):
+        # FIX(flag-stand-pack-model): the export's editor_layout flag_stands become the row client.lua draws from.
+        source = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
+        self.assertIn("if type(layout.flag_stands)=='table' then row.asset_pack_flag_stands=layout.flag_stands end",
+                      source)
+
+    def test_a_stand_that_cannot_be_drawn_never_stops_the_match(self):
+        # FIX(flag-stand-pack-model): a broken stand is reported once; the pack runtime and its collision go on.
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=self.STAND_MODEL,
+                                          stands='{setmetatable({TeamNum=1},{__index=function() error("broken") end})}',
+                                          flag_stands=self.STAND_ROWS)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertEqual(sum(line.startswith('ASSET_PACK_FLAG_STAND_ERROR|') for line in lines), 1)
+        self.assertEqual(len(generators[1].added), 17)
 
     def test_the_generator_gets_the_hosts_shapes(self):
         log, generators = self.run_lua(self.rows(), self.LAYOUT)

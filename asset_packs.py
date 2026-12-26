@@ -45,6 +45,8 @@ TIMEOUT = 15
 # Depends on: asset_pack_contract building sensor rows (CYLINDER_ROLES, OWN_RECEIVER_ROLES) and lua/client.lua's radar
 # pass placing them on BP_Objective_RadarSensor_C.
 CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor'}) | apc.NO_RETAIL_ROLES
+# Roles drawn as a look only, on the actor the game already has (flag-stand-pack-model, T3BackEndServer#881).
+DRAWN_ONLY_ROLES = frozenset({'flag_stand'})
 MAX_OBJECTIVES = 8 * 1024 * 1024
 MODEL_RECORD = 1024 * 1024
 ASSET_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}\.[A-Za-z0-9_]{1,128}')
@@ -842,6 +844,39 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
             state = 'retail_look'
         emit(f'ASSET_PACK_ROLE|id={pack["id"]}|version={pack["version"]}|role={role}|look={state}'
              f'|installed_model={installed or "none"}')
+    # FIX(flag-stand-pack-model) T3BackEndServer#881: a role drawn as a look only (the flag stand: no collision, so no
+    # gameplay row) gets its model too, with the frame draw_model places it by (source_scale, pivot), from the first
+    # pack in the map's order that carries it, only at the announced version.
+    # Depends on: the pack's role source_scale and pivot.translation (the backend validator checks both);
+    # lua/client.lua draw_model reading model.frame when the role has no gameplay row.
+    for role in sorted(DRAWN_ONLY_ROLES - set(models)):
+        for pack in announcement['packs']:
+            document = documents[pack['id']]
+            entry = document.get('roles', {}).get(role)
+            if not isinstance(entry, dict):
+                continue
+            frame = _frame(entry)
+            model = _model(document, role, document.get('asset_root'))
+            installed = staged.get(pack['id']) if staged is not None else installed_model(workspace, pack['id'])
+            if installed == pack['version'] and model is not None and frame is not None:
+                models[role] = dict(model, pack=pack['id'], version=pack['version'], frame=frame)
+                state = 'model'
+            else:
+                state = 'retail_look'
+            emit(f'ASSET_PACK_ROLE|id={pack["id"]}|version={pack["version"]}|role={role}|look={state}'
+                 f'|installed_model={installed or "none"}')
+            break
     for role, reason in sorted(gameplay['retail'].items()):
         emit(f'ASSET_PACK_RETAIL|role={role}|reason={reason}')
     return {'gameplay': gameplay, 'models': models}
+
+
+def _frame(entry):
+    """{source_scale, pivot} of a drawn-only role, from its pack entry, else None."""
+    scale, pivot = entry.get('source_scale'), entry.get('pivot')
+    point = pivot.get('translation') if isinstance(pivot, dict) else None
+    if (not isinstance(scale, (int, float)) or isinstance(scale, bool) or not 0 < scale < 1e3
+            or not isinstance(point, list) or len(point) != 3
+            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e6 for v in point)):
+        return None
+    return {'source_scale': float(scale), 'pivot': [float(v) for v in point]}

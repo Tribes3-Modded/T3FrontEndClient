@@ -444,7 +444,12 @@ class FlagStandClientTest(unittest.TestCase):
         self.assertNotIn('flag_stand', list(api.LAYOUT_ROLES.values()))
         self.assertNotIn('flag_stand', list(api.ACTOR_ROLES.keys()))
         text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        self.assertNotIn("'flag_stand'", text)  # no pack role by that name; retail stand code is separate
+        # Since T3BackEndServer#881 (flag-stand-pack-model) the stand's model is drawn as a look only: the one line that
+        # names the role is that show_model call, never a collision path (pack_made, placement_shapes, apply).
+        named = [line.strip() for line in text.splitlines() if "'flag_stand'" in line]
+        self.assertEqual(named, ["show_model(row,stand,entry.id,'flag_stand',entry.source_transform,false,entry.team,nil,"
+                                 "entry.variant)"])
+        self.assertNotRegex(text, r"(pack_made|placement_shapes)\([^)]*'flag_stand'")
 
 
 class PadShotsOnlyClientTest(unittest.TestCase):
