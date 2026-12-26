@@ -813,7 +813,9 @@ local function map_zone_player(env,load)
         for index,voice in pairs(voices) do
             fade(voice,dt)
             local playing=valid(voice.component) and voice.component:IsPlaying()
-            if voice.target==0 and voice.level<=0 then
+            -- A sound fading out whose component ended or went invalid is dropped at once, so it never holds one
+            -- of the MAX_FADING places for the rest of its fade.
+            if voice.target==0 and (voice.level<=0 or not playing) then
                 stop(voice);voices[index]=nil
                 for i=#fading,1,-1 do if fading[i]==index then table.remove(fading,i) end end
             elseif playing then

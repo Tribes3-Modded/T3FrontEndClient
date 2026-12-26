@@ -235,6 +235,38 @@ class ZonePlayerTests(unittest.TestCase):
         self.assertEqual(g.n, 0)
 
 
+    def test_guard_a_dead_fading_sound_frees_its_place(self):
+        # Four sounds fading out whose components die are dropped at once; a fifth zone's sound then fades out
+        # normally instead of being cut to make room.
+        zones = [zone(f'z{i}', i * 1000, i * 1000 + 500, fade=600) for i in range(6)]
+        lua = self.run_lua(zones, r'''
+        for i=0,4 do x=i*1000+250; step(0.5) end
+        for i=1,4 do spawned[i]:Stop() end
+        step(0.5)
+        x=5250; step(0.5)
+        fifth=spawned[5].playing
+        ''')
+        self.assertTrue(lua.globals().fifth)
+
+    def test_guard_crossing_a_doorway_turns_the_same_fade_around(self):
+        lua = self.run_lua([zone('hum', 0, 500, fade=2)], r'''
+        x=250; step(3); _,voice=playing(); full=voice.volume
+        x=-1000; step(1); out=voice.volume
+        x=250; step(0.25); back=voice.volume
+        step(0.5); rising=voice.volume
+        count=#spawned; same=(select(2,playing())==voice)
+        ''')
+        g = lua.globals()
+        self.assertAlmostEqual(g.full, 1.0)
+        self.assertLess(g.out, 0.8)
+        self.assertGreater(g.out, 0.2)
+        # No jump: the fade turns around from where it was.
+        self.assertLess(abs(g.back - g.out), 0.2)
+        self.assertGreater(g.rising, g.back)
+        self.assertEqual(g.count, 1)
+        self.assertTrue(g.same)
+
+
 class ZoneShippingTests(unittest.TestCase):
     def test_the_factory_plays_and_clears_zones_with_the_other_map_sounds(self):
         factory = SOURCE[SOURCE.index('local function factory(env)'):]

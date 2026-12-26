@@ -6916,7 +6916,9 @@
         "test_map_sound_zones.ZonePlayerTests.test_guard_nothing_plays_after_the_map",
         "test_map_sound_zones.ZonePlayerTests.test_guard_a_loop_that_ends_starts_again",
         "test_map_sound_zones.ZonePlayerTests.test_guard_a_missing_asset_is_named_once_and_never_throws",
-        "test_map_sound_zones.ZonePlayerTests.test_guard_the_cost_per_check_is_bounded"
+        "test_map_sound_zones.ZonePlayerTests.test_guard_the_cost_per_check_is_bounded",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_dead_fading_sound_frees_its_place",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_crossing_a_doorway_turns_the_same_fade_around"
       ],
       "in_game": "Not played yet; reverb waits for pack presets."
     }
