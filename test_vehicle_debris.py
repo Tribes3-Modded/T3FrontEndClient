@@ -11,10 +11,12 @@ local spec={role=role,scale=1.92,paints={'body'}}
 if role=='assault_tank' then spec.paints[2]='top' end
 env.rows.vehicles.choices={{spec=spec}}
 local find=StaticFindObject
+local reloaded={}
 local lampClass,poseClass=object(),object()
 lampClass.name='Class /Script/Engine.PointLightComponent'
 poseClass.name='Class /Script/Engine.PoseableMeshComponent'
 function StaticFindObject(k)
+ if reloaded[k] then return reloaded[k] end
  if k=='/Script/Engine.PointLightComponent' then return lampClass end
  if k=='/Script/Engine.PoseableMeshComponent' then return poseClass end
  return find(k)
@@ -22,6 +24,20 @@ end
 local count=({grav_cycle=14,scout_flier=24,assault_tank=104})[role]
 local crew=vehicle(37,role)
 local mesh,body,gun=object(),object(),object()
+mesh.name='SkeletalMesh /Game/Packs/SK_Craft.SK_Craft'
+body.name='MaterialInstanceConstant /Game/Packs/MI_Body.MI_Body'
+gun.name='MaterialInstanceConstant /Game/Packs/MI_Top.MI_Top'
+-- vehicle-kept-assets: the model is gone, the collector frees its mesh and paint, their slots come back as other
+-- objects that IsValid() still accepts, and the next find of each path is a new object.
+function collect()
+ local fresh={}
+ for _,o in ipairs({mesh,body,gun}) do
+  local f=object();f.name=o.name;reloaded[o.name:match('^%S+ (.+)$')]=f;fresh[#fresh+1]=f
+  o.name='Texture2D /Engine/Transient.Reused'
+ end
+ mesh,body,gun=fresh[1],fresh[2],fresh[3]
+ found=fresh
+end
 local root=visible[37].actor.RootComponent
 local loc={X=5100,Y=-4210,Z=60}
 function root:GetSkeletalMeshAsset() return mesh end
@@ -156,6 +172,35 @@ class VehicleDebrisTests(unittest.TestCase):
                     for i=1,14 do tick(nil,.04);assert(not pose.visible)end
                     assert(cleared==2)
                 """)
+
+    COLLECTED = """death();vanish();collect()
+        tick(nil,.04);tick(nil,.04);tick(nil,.04)
+        assert(pose and pose.visible,'the wreck did not show')
+        assert(pose.mesh==found[1] and pose.materials[0]==found[2],'the wreck is not the found assets')
+        assert(role~='assault_tank' or pose.materials[1]==found[3],'the wreck is not the found assets')
+        tick(nil,.72)"""
+
+    def test_guard_a_wreck_never_draws_a_collected_mesh_or_paint(self):
+        for role in ('grav_cycle', 'assault_tank'):
+            with self.subTest(role=role):
+                self.boot(role)(self.COLLECTED)
+
+    def test_undo_proof_the_wreck_asset_guard_fails_without_the_fix(self):
+        from lupa.lua54 import LuaError
+        source = (client.RUNTIME / 'vehicle_debris.lua').read_text('utf8')
+        fixed = ("  t.mesh=assert(kept(t.mesh,t.meshName),'debris_mesh_gone')\n"
+                 "  for i,m in ipairs(t.materials) do t.materials[i]=assert(kept(m,t.materialNames[i]),'debris_material_gone') end\n")
+        self.assertEqual(source.count(fixed), 1)
+        client.RUNTIME_SOURCE_OVERRIDE['vehicle_debris.lua'] = source.replace(fixed, '')
+        try:
+            case = client.VehicleClientTests()
+            run = case.start("version='local';role='grav_cycle'\n" + SETUP)
+            run('tick()')
+            with self.assertRaisesRegex(LuaError, 'the wreck did not show'):
+                run(self.COLLECTED)
+        finally:
+            client.RUNTIME_SOURCE_OVERRIDE.pop('vehicle_debris.lua', None)
+            case.doCleanups()
 
     def test_no_local_components_on_a_replicated_pad(self):
         run = self.boot()

@@ -60,15 +60,17 @@ return function(env,view)
   if not spec or active[id] or not localOwner(owners[r.team]) then return end
   local c=r.actor.RootComponent
   local t=latest[id]
-  if not t or t.spec~=spec or t.owner~=owners[r.team] then
-   t={spec=spec,owner=owners[r.team],mesh=c:GetSkeletalMeshAsset(),materials={}}
-   if not valid(t.mesh) then return end
-   for i=1,#spec.paints do
-    local m=c:GetMaterial(i-1)
-    if not valid(m) then return end
-    t.materials[i]=m
-   end
+  if not t or t.spec~=spec or t.owner~=owners[r.team] then t={spec=spec,owner=owners[r.team]} end
+  -- vehicle-kept-assets: read from the shown model at every sample, with the full names prepare() checks.
+  local mesh=c:GetSkeletalMeshAsset()
+  if not valid(mesh) then return end
+  local materials,names={},{}
+  for i=1,#spec.paints do
+   local m=c:GetMaterial(i-1)
+   if not valid(m) then return end
+   materials[i],names[i]=m,m:GetFullName()
   end
+  t.mesh,t.meshName,t.materials,t.materialNames=mesh,mesh:GetFullName(),materials,names
   local rot=c:K2_GetComponentRotation()
   t.pos=xyz(c:K2_GetComponentLocation())
   t.rotation=shapes.rotator_quat({rot.Pitch,rot.Yaw,rot.Roll})
@@ -95,7 +97,20 @@ return function(env,view)
   lamp:K2_SetWorldLocation(t.pos,false,{},true)
   lamp:SetIntensity(1900)
  end
+ -- FIX(vehicle-kept-assets) T3BackEndServer#1248: the wreck is drawn only from the model's mesh and materials as
+ -- they still are: valid with the same full name, or found again by that path. The model that held them is gone by
+ -- now, and a freed slot can come back as another object that IsValid() accepts.
+ -- Depends on: sample() reading them with their full names; StaticFindObject never returning an object the collector
+ -- has marked (UE 5.3 UObjectHash.cpp 712); a failed prepare() only skipping this wreck (tick()'s pcall).
+ local function kept(o,name)
+  if valid(o) and o:GetFullName()==name then return o end
+  local path=type(name)=='string' and name:match('^%S+ (.+)$')
+  local found=path and StaticFindObject(path)
+  if valid(found) and found:GetFullName()==name then return found end
+ end
  local function prepare(t)
+  t.mesh=assert(kept(t.mesh,t.meshName),'debris_mesh_gone')
+  for i,m in ipairs(t.materials) do t.materials[i]=assert(kept(m,t.materialNames[i]),'debris_material_gone') end
   local scale=t.spec.scale
   local p=component(t,'PoseableMeshComponent')
   t.pose=p

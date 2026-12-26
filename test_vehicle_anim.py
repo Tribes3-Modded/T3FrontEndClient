@@ -408,6 +408,35 @@ class VehicleAnimationTests(unittest.TestCase):
             assert(glows==#swaps,'every swap reaches the emissive binding too')
         """, setup)
 
+    FLIPBOOK_COLLECTED = """
+        ready();step()
+        assert(table.concat(swaps,',')=='Diffuse:T_a',table.concat(swaps,','))
+        -- vehicle-kept-assets: the material holds only the frame it shows, so the collector frees T_b; its slot comes
+        -- back as another object that IsValid() still accepts, and the next find of its path is a new T_b.
+        local full=folder..'T_b.T_b'
+        assets[full].name='Texture2D /Engine/Transient.Reused'
+        assets[full]=object('Texture2D '..full)
+        player(1,1000+120+42-1,0,20+96);step(.2);step(.03);step(.03)
+        assert(swaps[2]=='Diffuse:T_b','a collected texture reached the engine: '..table.concat(swaps,','))
+    """
+
+    def test_guard_a_flipbook_never_shows_a_collected_frame(self):
+        # FIX(vehicle-kept-assets) guard (T3BackEndServer#1248).
+        self.run_lua(self.FLIPBOOK_COLLECTED, self.FLIPBOOK)
+
+    def test_undo_proof_the_flipbook_frame_guard_fails_without_the_fix(self):
+        from lupa.lua54 import LuaError
+        source = MODULE.read_text(encoding='utf-8')
+        fixed = "    local t=frameTexture(f,f.frames[entry])\n"
+        self.assertEqual(source.count(fixed), 1)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(FIXTURE)
+        lua.execute(self.FLIPBOOK)
+        undone = source.replace(fixed, "    local t=f.textures[f.frames[entry]]\n")
+        lua.globals().service = lua.execute(undone)(lua.globals().env)
+        with self.assertRaisesRegex(LuaError, 'a collected texture reached the engine'):
+            lua.execute(self.FLIPBOOK_COLLECTED)
+
     def test_a_clip_without_a_thread_ends_on_the_last_entry_despite_6_decimal_rounding(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): T2's plasma barrel Fire carries no thread (the
         # weapon image's own thread has no script name) and its flipbook follows the clip. start + duration is

@@ -158,7 +158,7 @@ return function(env)
   return #f.ends
  end
  local function flipbook(row,c)
-   local f={slot=row.slot,parameters={},ends=row.ends,frames=row.frames,total=row.total,textures={}}
+   local f={slot=row.slot,parameters={},ends=row.ends,frames=row.frames,total=row.total,textures={},paths={}}
    for i,name in ipairs(row.parameters) do f.parameters[i]=FName(name) end
    assert(#f.parameters>0,'flipbook_parameters')
    for i,path in ipairs(row.textures) do
@@ -166,7 +166,7 @@ return function(env)
     local t=StaticFindObject(full)
     if not valid(t) then t=env.load(full) end
     assert(valid(t) and t:GetFullName()=='Texture2D '..full,'flipbook_texture='..path)
-    f.textures[i]=t
+    f.textures[i],f.paths[i]=t,full
    end
    f.mid=c:CreateDynamicMaterialInstance(row.slot,nil,FName('None'))
    assert(valid(f.mid),'flipbook_material='..tostring(row.slot))
@@ -188,6 +188,18 @@ return function(env)
  local function before(a,b)
   return a[1]<b[1] or (a[1]==b[1] and (a[2]<b[2] or (a[2]==b[2] and a[3]<b[3])))
  end
+ -- FIX(vehicle-kept-assets) T3BackEndServer#1248: a frame's texture is used again only while it is still that
+ -- texture (valid, same full name); otherwise it is found by its path again. The material holds only the frame it
+ -- shows, so the garbage collector can free the others between flips, and a freed slot can come back as another
+ -- object that IsValid() accepts.
+ -- Depends on: StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712).
+ local function frameTexture(f,k)
+  local full,t=f.paths[k],f.textures[k]
+  if valid(t) and t:GetFullName()=='Texture2D '..full then return t end
+  t=StaticFindObject(full)
+  if not valid(t) then t=env.load(full) end
+  if valid(t) and t:GetFullName()=='Texture2D '..full then f.textures[k]=t;return t end
+ end
  local function flip(item,now)
   for _,f in ipairs(item.flips) do
    local best,rank,start
@@ -207,7 +219,8 @@ return function(env)
    end
    local entry=best and entryAt(f,clock(best,now)+start) or 1
    if entry~=f.entry then
-    for _,name in ipairs(f.parameters) do f.mid:SetTextureParameterValue(name,f.textures[f.frames[entry]]) end
+    local t=frameTexture(f,f.frames[entry])
+    if t then for _,name in ipairs(f.parameters) do f.mid:SetTextureParameterValue(name,t) end end
     f.entry=entry
    end
   end

@@ -6101,7 +6101,7 @@
     },
     {
       "id": "vehicle-sound-held",
-      "summary": "Likely cause of the re-boarding crash (T3BackEndServer#1248), not proven: the Starter cached the sound pack's vehicle sounds as Lua references, which keep nothing alive. After an exit stopped the loops, a garbage collection could free a cached sound, its slot could come back as another object that IsValid() accepts, and the next ride passed it to the engine; the audio thread then crashed in FAudioDevice::AddNewActiveSoundInternal (Sound->CurrentPlayCount, AudioDevice.cpp 5207). Now every sound the vehicle audio plays, and its attenuation, is held for the match by a silent AudioComponent's Sound/AttenuationSettings UPROPERTYs on the module's own local actor, and every engine object the module keeps across frames (sounds, attenuations, playing components) is used only while it is valid and has the same full name as when it was kept.",
+      "summary": "Likely cause of the re-boarding crash (T3BackEndServer#1248), not proven: the Starter cached the sound pack's vehicle sounds as Lua references, which keep nothing alive. After an exit stopped the loops, a garbage collection could free a cached sound, its slot could come back as another object that IsValid() accepts, and the next ride passed it to the engine. Now every sound the vehicle audio plays, and its attenuation, is held for the match by a silent AudioComponent's Sound/AttenuationSettings UPROPERTYs on the module's own local actor, and every engine object the module keeps across frames (sounds, attenuations, playing components) is used only while it is valid and has the same full name as when it was kept.",
       "issues": [
         1248
       ],
@@ -6136,6 +6136,31 @@
         "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_log_guard_fails_without_its_line"
       ],
       "in_game": "pending (T3BackEndServer#1248): the Starter log shows VEHICLE_SOUND lines when riding on a map with a sound pack."
+    },
+    {
+      "id": "vehicle-kept-assets",
+      "summary": "Same pattern as vehicle-sound-held (T3BackEndServer#1248), for the other vehicle assets the Starter kept as Lua references, which keep nothing alive: flipbook frames (the material holds only the frame it shows), a wreck's mesh and paint (taken from a model that is gone when the wreck is drawn) and the station picker's imported images (nothing holds them once the picker is hidden). Each is now used again only while it is valid and has the same full name as when it was kept; otherwise it is found by its path again (or imported again), and a wreck that cannot find them is skipped.",
+      "issues": [
+        1248
+      ],
+      "code": [
+        "runtime-fixes/vehicle_anim.lua",
+        "runtime-fixes/vehicle_debris.lua",
+        "runtime-fixes/vehicle_picker.lua"
+      ],
+      "depends_on": [
+        "StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712).",
+        "UE object full names being unique while an object lives; a failed wreck prepare() only skipping that wreck (vehicle_debris tick()'s pcall)."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_guard_a_flipbook_never_shows_a_collected_frame",
+        "test_vehicle_anim.VehicleAnimationTests.test_undo_proof_the_flipbook_frame_guard_fails_without_the_fix",
+        "test_vehicle_debris.VehicleDebrisTests.test_guard_a_wreck_never_draws_a_collected_mesh_or_paint",
+        "test_vehicle_debris.VehicleDebrisTests.test_undo_proof_the_wreck_asset_guard_fails_without_the_fix",
+        "test_vehicle_picker.VehiclePickerTests.test_guard_a_reopened_picker_never_shows_a_collected_image",
+        "test_vehicle_picker.VehiclePickerTests.test_undo_proof_the_picker_image_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1248): flipbook stations, vehicle wrecks and the station picker look as before over a long match with many rides."
     }
   ],
   "replaced": [
