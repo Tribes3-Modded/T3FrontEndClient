@@ -112,7 +112,11 @@ return function(env)
   local profile=mounts[role]
   return not passenger and type(profile)=='table' and profile.sight==true
  end
- local function sight(role,car,look,pitch)
+ -- FIX(vehicle-camera-pivot) T3BackEndServer#1289: drawn, the hull's attitude as drawn on its root, turns the pivot
+ -- with the hull (env.boomPivot), as the Starter's vehicle_view.lua place() does with the attitude it shows.
+ -- Depends on: env.boomPivot (vehicle_runtime.lua); the host passing only the attitude it worked out itself
+ -- (vehicle_weapon.lua: vehicle_pose.lua's h.drawn), never one the Starter claims.
+ local function sight(role,car,look,pitch,drawn)
   local boom=env.boomFor and env.boomFor[role]
   if not sighted(role) or not boom or not finite(look) or not finite(pitch) then return end
   local pos,angle=car:K2_GetActorLocation(),car:K2_GetActorRotation()
@@ -121,7 +125,7 @@ return function(env)
   local q=shapes.rotator_quat({pitch0,angle.Yaw,roll})
   local p,l=math.rad(pitch),math.rad(look)
   local bx,bz=env.boomArm(boom,pitch)
-  local pv=boom.pivot or {X=0,Y=0,Z=0}
+  local pv=env.boomPivot(boom,drawn)
   local eye=add(pos,shapes.rotate(q,{pv.X+bx*math.cos(l),pv.Y+bx*math.sin(l),pv.Z+bz}),1)
   local ahead=shapes.rotate(q,shapes.rotate(shapes.rotator_quat({boom.pitch+pitch,look,0}),{1,0,0}))
   if point(eye) then return eye,{X=ahead[1],Y=ahead[2],Z=ahead[3]} end

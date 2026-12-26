@@ -427,8 +427,10 @@ modules.ground=function(ctx)
  local floor,remove,sweep=ground(ctx)
  local function probe(car,from,to)
   assert(car==visible[13].pawn)
-  -- vehicle-camera-ta: the probe starts at the seat's pivot on the hull.
-  local p,pv=car:K2_GetActorLocation(),env.boomFor[visible[13].role].pivot
+  -- vehicle-camera-ta: the probe starts at the seat's pivot on the hull, vehicle-camera-pivot: turned with the hull
+  -- as drawn (the actor's root).
+  local p=car:K2_GetActorLocation()
+  local pv=env.boomPivot(env.boomFor[visible[13].role],visible[13].actor.RootComponent.RelativeRotation)
   local w=math.rad(car:K2_GetActorRotation().Yaw)
   p={X=p.X+pv.X*math.cos(w)-pv.Y*math.sin(w),Y=p.Y+pv.X*math.sin(w)+pv.Y*math.cos(w),Z=p.Z+pv.Z}
   assert(math.abs(from.X-p.X)<1e-6 and math.abs(from.Y-p.Y)<1e-6 and math.abs(from.Z-p.Z)<1e-6)
@@ -2162,7 +2164,8 @@ class VehicleClientTests(unittest.TestCase):
              local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
              local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
              local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
-             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch)
+             -- vehicle-camera-pivot: the host passes the attitude it draws the hull with; here the one this player sees.
+             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch,visible[42].actor.RootComponent.RelativeRotation)
              for _,k in ipairs({'X','Y','Z'}) do
               assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
               assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
@@ -2174,6 +2177,79 @@ class VehicleClientTests(unittest.TestCase):
             run(f'mx,my={mx},{my};for i=1,8 do tick({{}},.02) end;mx,my=0,0;tick({{}},.02);check()')
         looked = list(self.lua.globals().looked.values())
         self.assertEqual(len(set(looked)), 5, looked)  # five different looks, beside and up and down
+        # FIX(vehicle-camera-pivot) T3BackEndServer#1289: the hull drawn nose up, nose down and banked (the host's
+        # model on the actor's root): the camera's pivot goes with it, on the host and here alike.
+        for pitch, roll in ((0, -20), (0, 20), (15, -8), (-12, 6)):
+            run(f"""visible[42].actor.RootComponent.RelativeRotation={{Pitch={pitch},Yaw=-90,Roll={roll}}}
+                    mx,my=10,-5;for i=1,4 do tick({{}},.02) end;mx,my=0,0;tick({{}},.02);check()
+                    local l,pv=camera.RootComponent.loc,env.boomFor.grav_cycle.pivot
+                    local moved=env.boomPivot(env.boomFor.grav_cycle,{{Pitch={pitch},Yaw=-90,Roll={roll}}})
+                    assert(math.abs(moved.X-pv.X)+math.abs(moved.Z-pv.Z)>1,'the attitude moves the pivot')""")
+
+    def shrike_sight(self, view=None, mounts=None):
+        """A Shrike pilot dives, turns and climbs; at each check the host's sight() with the attitude the hull is drawn
+        with is this camera's place and centre (the camera's roll moves neither)."""
+        saved = {k: RUNTIME_SOURCE_OVERRIDE.get(k) for k in ('vehicle_view.lua', 'vehicle_mounts.lua')}
+        for name, source in (('vehicle_view.lua', view), ('vehicle_mounts.lua', mounts)):
+            if source is not None:
+                RUNTIME_SOURCE_OVERRIDE[name] = source
+        try:
+            run = self.sighted()
+            run("""
+                local v=vehicle(84,'scout_flier');possess(v);car=v
+                local row=visible[84]
+                -- A local pilot's drawn hull: pilotPose turns the actor's root (vehicle_model.lua).
+                row.pilotPose=function(pawn,rot) assert(pawn==v);row.actor.RootComponent.RelativeRotation=rot end
+                local _,_,s=modules.mounts(env)
+                sight=s
+                seen={down=false,up=false,banked=false}
+                function check()
+                 local root,at,y=camera.RootComponent,car:K2_GetActorLocation(),math.rad(car:K2_GetActorRotation().Yaw)
+                 local l,r,d=root.loc,root.rot,row.actor.RootComponent.RelativeRotation
+                 local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
+                 local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
+                 local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
+                 local e,c=sight('scout_flier',car,r.Yaw,r.Pitch,d)
+                 for _,k in ipairs({'X','Y','Z'}) do
+                  assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
+                  assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
+                 end
+                 -- The drawn rotator's Roll is the nose (positive: down), its Pitch the bank (vehicle_driver.lua).
+                 if d.Roll>2 then seen.down=true end
+                 if d.Roll<-2 then seen.up=true end
+                 if math.abs(d.Pitch)>2 then seen.banked=true end
+                end
+                tick();tick()
+            """)
+            for mx, my, frames in ((10, -18, 10), (0, 0, 2), (0, 22, 40), (-12, 0, 10)):
+                run(f'mx,my={mx},{my};for i=1,{frames} do tick({{W=true}},.02);check() end')
+            seen = self.lua.globals().seen
+            self.assertTrue(seen.down and seen.up and seen.banked, dict(seen.items()))
+        finally:
+            for name, source in saved.items():
+                RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                if source is not None:
+                    RUNTIME_SOURCE_OVERRIDE[name] = source
+
+    def test_guard_the_shrikes_camera_pivot_turns_with_the_hull_as_the_host_aims(self):
+        """FIX(vehicle-camera-pivot) T3BackEndServer#1289: nose down, nose up and banked, the Shrike's camera turns its
+        pivot with the hull it shows (TA's GetCameraFocus), and the host's sight() with the same attitude is this camera,
+        so the shots still go to the screen's centre."""
+        self.shrike_sight()
+
+    def test_undo_proof_the_pivot_guards_fail_without_the_turn(self):
+        from lupa.lua54 import LuaError
+        view = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        mounts = (RUNTIME / 'vehicle_mounts.lua').read_text('utf8')
+        old_view = '  local pv=env.boomPivot(env.boomFor[s.role],s.drawn)\n'
+        old_mounts = '  local pv=env.boomPivot(boom,drawn)\n'
+        self.assertEqual(view.count(old_view), 1)
+        self.assertEqual(mounts.count(old_mounts), 1)
+        for changed in ({'view': view.replace(old_view, '  local pv=env.boomFor[s.role].pivot\n')},
+                        {'mounts': mounts.replace(old_mounts, '  local pv=boom.pivot\n')}):
+            with self.subTest(undo=list(changed)):
+                with self.assertRaises(LuaError):
+                    self.shrike_sight(**changed)
 
     def held_seats(self, mounts=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_mounts.lua')
@@ -2634,6 +2710,182 @@ class VehicleClientTests(unittest.TestCase):
             service.stop()
             assert(pose.dead and not pose.visible and source.visible)
         """)
+
+    # FIX(vehicle-nozzles-local-visual) T3BackEndServer#944: this player's own model is spawned here (authority, not
+    # replicated, no collision) and its row carries the fleet's pilotPose, as vehicle_fleet.lua localPilot gives it.
+    LOCAL_SHRIKE = NOZZLE_FIXTURE + """
+        a.authority,a.bReplicates=true,false
+        function a:GetActorEnableCollision() return false end
+        visible[4].pilotPose=function() end
+    """
+
+    # Every copy the module adds, and how many Shrikes show: the source mesh and each live copy that is visible.
+    ONE_COPY = LOCAL_SHRIKE + """
+        copies={}
+        local add=a.AddComponentByClass
+        function a:AddComponentByClass(...) local q=add(self,...);copies[#copies+1]=q;return q end
+        function one(when)
+         local shown=source.visible and 1 or 0
+         for _,q in ipairs(copies) do if q.visible and not q.dead then shown=shown+1 end end
+         assert(shown==1,'Shrikes shown '..when..': '..shown)
+        end
+        firstRow=visible[4]
+        function again()
+         local row={}
+         for k,v in pairs(firstRow) do row[k]=v end
+         visible[4]=row
+        end
+    """
+
+    OBSERVED_SHRIKE = NOZZLE_FIXTURE + """
+        shrikeActor=a
+        visible[4]=nil
+        a.authority,a.bReplicates=true,false
+        function a:GetActorEnableCollision() return false end
+    """
+
+    def nozzles_undone(self, old, new):
+        """Load vehicle_nozzles.lua with one change undone, for this test only."""
+        source = (RUNTIME / 'vehicle_nozzles.lua').read_text('utf-8')
+        self.assertEqual(source.count(old), 1, old)
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_nozzles.lua')
+        RUNTIME_SOURCE_OVERRIDE['vehicle_nozzles.lua'] = source.replace(old, new)
+
+        def restore():
+            if saved is None:
+                RUNTIME_SOURCE_OVERRIDE.pop('vehicle_nozzles.lua', None)
+            else:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_nozzles.lua'] = saved
+        self.addCleanup(restore)
+
+    OWN_SHRIKE_MOVES = """
+            for i=1,3 do tick() end
+            assert(ready()==1,'own local shrike never ready')
+            assert(pose.visible and not source.visible)
+            vertical=5200
+            for i=1,12 do tick() end
+            near(angle('L_rearEngine'),16);near(angle('R_rearEngine'),16)
+            visible[4]=nil;tick()
+            assert(pose.dead and source.visible and not pose.visible)
+    """
+
+    def test_guard_own_local_shrike_moves_its_rear_engines(self):
+        """FIX(vehicle-nozzles-local-visual) T3BackEndServer#944: (a) the Shrike this player flies is its local
+        model."""
+        self.start(self.LOCAL_SHRIKE)(self.OWN_SHRIKE_MOVES)
+
+    def test_undo_proof_a_tank_only_local_model_fails_the_own_shrike_guard(self):
+        from lupa.lua54 import LuaError
+        self.nozzles_undone("return not a:HasAuthority() or (a.bReplicates==false",
+                            "return not a:HasAuthority() or (row.role=='assault_tank' and a.bReplicates==false")
+        with self.assertRaisesRegex(LuaError, 'own local shrike never ready'):
+            self.start(self.LOCAL_SHRIKE)(self.OWN_SHRIKE_MOVES)
+
+    OBSERVED_SHRIKE_MOVES = """
+            env.fleet.observer=function(role,id)
+             assert(role=='scout_flier' and id==4)
+             return {observer=function() return shrikeActor end,release=function() end}
+            end
+            local z=300
+            local function send() service.spawned(pc,'4|scout_flier|2|100|200|'..z..'|0|-90|0','t3vehicleposev1') end
+            for i=1,5 do send();tick() end
+            assert(ready()==1,'observed shrike never ready')
+            assert(pose.visible and not source.visible)
+            for i=1,12 do z=z+1040;send();tick() end
+            near(angle('L_rearEngine'),16);near(angle('R_rearEngine'),16)
+            for i=1,10 do send();tick() end
+            near(angle('L_rearEngine'),0);near(angle('R_rearEngine'),0)
+            service.stop()
+            assert(pose.dead and source.visible and not pose.visible)
+    """
+
+    def test_guard_observed_shrike_moves_by_its_drawn_climb(self):
+        """FIX(vehicle-nozzles-local-visual) T3BackEndServer#944: (b) a Shrike drawn from the host's poses has no hull
+        here; its rear engines follow the climb of its drawn place."""
+        self.start(self.OBSERVED_SHRIKE)(self.OBSERVED_SHRIKE_MOVES)
+
+    def test_undo_proof_tank_only_pose_rows_fail_the_observed_shrike_guard(self):
+        from lupa.lua54 import LuaError
+        self.nozzles_undone("   if row.actor and not view.replica(id) then visit(row,now,aims) end",
+                            "   if row.role=='assault_tank' and row.actor and not view.replica(id) then "
+                            "visit(row,now,aims) end")
+        with self.assertRaisesRegex(LuaError, 'observed shrike never ready'):
+            self.start(self.OBSERVED_SHRIKE)(self.OBSERVED_SHRIKE_MOVES)
+
+    # (setup, the reason said for vehicle 4 after 3 s, or None when nothing may be said)
+    SKIPS = (("tank=true\n" + NOZZLE_FIXTURE, 'no_aim'),
+             ("tank=true\n" + NOZZLE_FIXTURE + "srv.PlayerState=nil", None),
+             (NOZZLE_FIXTURE + "source.visible=false", 'hidden'),
+             (NOZZLE_FIXTURE + "a.authority=true", 'not_admitted'))
+
+    SKIP_SAID = """
+            function said(reason)
+             local n=0
+             for _,m in ipairs(events) do
+              local mine=m:find('^VEHICLE_NOZZLES_SKIP|id=4|')
+              if mine and (not reason or m=='VEHICLE_NOZZLES_SKIP|id=4|'..reason) then n=n+1 end
+             end
+             return n
+            end
+            for i=1,10 do tick() end
+            assert(said(nil)==0,'said within 3 s: '..said(nil))
+            for i=1,20 do tick() end
+            if REASON then
+             assert(said(REASON)==1,'not said once after 3 s: '..said(REASON))
+            end
+            assert(said(nil)==(REASON and 1 or 0),'other lines: '..said(nil))
+    """
+
+    def check_skips(self):
+        # No subTest here: an undo proof needs the first failure raised to it.
+        for setup, reason in self.SKIPS:
+            self.start(setup)(self.SKIP_SAID.replace('REASON', repr(reason) if reason else 'nil'))
+
+    def test_guard_a_crewed_vehicle_that_stays_still_says_why_once(self):
+        """FIX(vehicle-nozzles-local-visual) T3BackEndServer#944: (c) each lasting reason, once per row; an empty tank
+        and the first 2 s write nothing."""
+        self.check_skips()
+
+    def test_undo_proof_a_silent_or_early_skip_fails_the_guard(self):
+        from lupa.lua54 import LuaError
+        for old, new, says in (
+                ("then skip(row,now,'no_aim') return end", "then return end", 'not said once after 3 s: 0'),
+                ("    if why then skip(row,now,why) return end", "    if why then return end",
+                 'not said once after 3 s: 0'),
+                ("local SKIP_AFTER,SKIP_CAP=3,32", "local SKIP_AFTER,SKIP_CAP=0,32", 'said within 3 s: 1')):
+            with self.subTest(undo=old):
+                self.nozzles_undone(old, new)
+                with self.assertRaisesRegex(LuaError, says):
+                    self.check_skips()
+
+    ONE_COPY_RIDES = """
+            for i=1,4 do tick();one('while the copy comes up') end
+            assert(ready()==1 and copies[1].visible,'the copy never came up')
+            visible[4]=nil;tick();one('after the exit')
+            again();for i=1,4 do tick();one('on re-entry') end
+            assert(ready()==2,'the re-entry never moved')
+            source:SetVisibility(true,false);tick();one('after the source was shown elsewhere')
+            again();for i=1,4 do tick();one('on another re-entry') end
+            assert(ready()==3,'the second re-entry never moved')
+            wrongMesh=true;tick();one('after the model was replaced')
+    """
+
+    def test_guard_exactly_one_shrike_shows_in_every_ride_state(self):
+        """FIX(vehicle-nozzles-local-visual) T3BackEndServer#944: the source mesh or the moving copy, never both and
+        never neither: coming up, exit, re-entry, a source shown elsewhere, a replaced model."""
+        self.start(self.ONE_COPY)(self.ONE_COPY_RIDES)
+
+    def test_undo_proof_two_or_no_shrikes_fail_the_one_copy_guard(self):
+        from lupa.lua54 import LuaError
+        for old, new, says in (
+                ("   assert(not c:IsVisible(),'source_shown')\n", "", 'shown elsewhere: 2'),
+                ("then t.source:SetVisibility(true,false) end",
+                 "and same(t.source:GetSkeletalMeshAsset(),t.mesh) then t.source:SetVisibility(true,false) end",
+                 'model was replaced: 0')):
+            with self.subTest(undo=old):
+                self.nozzles_undone(old, new)
+                with self.assertRaisesRegex(LuaError, says):
+                    self.start(self.ONE_COPY)(self.ONE_COPY_RIDES)
 
     def start_with_spawn_effect(self):
         run = self.start()

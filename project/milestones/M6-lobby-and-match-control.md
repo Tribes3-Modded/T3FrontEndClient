@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-25
+- Updated: 2026-12-26
 - Target: not set
 - Repos: client, backend
 
@@ -296,3 +296,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-24: Refs #833, #848 on a local branch from test (not pushed). The flag marker placement hook is kept per match runtime, so a second join registers it again. The shared begin-play hook isolates a failing handler and reports it once. The guards now join, leave and join again with the real marker, flag handoff and shot picture code. Unit tests only; nothing checked in game.
 - 2026-12-25: Added first-time ranked invitation handoff (#888). Live Windows verification pending.
 - 2026-12-25: Confirm Discord ranked invitations in Starter, keep them across retries and support pasting a DM launch link (#888).
+- 2026-12-26: Refs Tribes3-Modded/T3BackEndServer#1283. Tribes 2 storm maps get lightning you can see and hear: the Starter draws the bolts and plays the strike and thunder sounds. Unit tests only; not checked in game.

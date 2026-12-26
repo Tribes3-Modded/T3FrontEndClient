@@ -223,6 +223,33 @@
       "in_game": "pending: verify both Beowulf seats, observer and impact positions with paired builds."
     },
     {
+      "id": "vehicle-nozzles-local-visual",
+      "issues": [
+        "T3BackEndServer#944"
+      ],
+      "summary": "Every vehicle model the Starter draws moves its parts, for every role alike: the host's replicated model, the player's own local model (pilot or passenger) and a model drawn from the host's poses, whose climb comes from the change of its drawn place. A crewed vehicle whose parts stay still for 3 s writes VEHICLE_NOZZLES_SKIP|id=<id>|<reason> once per row and reason (no_aim, no_actor, other_world, not_admitted, no_root, hidden); an empty hull and the first moments of a ride write nothing. Exactly one copy shows: the source mesh is hidden only while the moving copy is up, a source shown by anything else ends the copy, and every end of the copy shows the source again while it is still the actor's root, a replaced mesh included. T3BackEndServer#944.",
+      "code": [
+        "runtime-fixes/vehicle_nozzles.lua"
+      ],
+      "depends_on": [
+        "vehicle_model.lua spawnVisual() and observer() giving a local model bReplicates false and collision off; vehicle_fleet.lua giving this player's own row a pilotPose; vehicle_client.lua giving a pose row observer=true and its drawn place in row.at.",
+        "vehicle_client.lua calling nozzles('tick',now,aims,poses) every tick and nozzles('close') in its clean-up (vehicle-close-each-step)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_own_local_shrike_moves_its_rear_engines",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_tank_only_local_model_fails_the_own_shrike_guard",
+        "test_vehicle_client.VehicleClientTests.test_guard_observed_shrike_moves_by_its_drawn_climb",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_tank_only_pose_rows_fail_the_observed_shrike_guard",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_crewed_vehicle_that_stays_still_says_why_once",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_silent_or_early_skip_fails_the_guard",
+        "test_vehicle_client.VehicleClientTests.test_guard_exactly_one_shrike_shows_in_every_ride_state",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_two_or_no_shrikes_fail_the_one_copy_guard",
+        "test_vehicle_model.VehicleModelTests.test_guard_the_own_model_is_what_the_moving_parts_admit",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_a_row_without_pilot_pose_fails_the_own_model_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#944): a Shrike flight writes VEHICLE_NOZZLES_READY for its id and the rear engines tilt with the climb; a crewed Beowulf writes READY or a SKIP line with its reason; no ride shows two Shrikes or none."
+    },
+    {
       "id": "inheritance-state-handoff",
       "issues": [
         551
@@ -5448,6 +5475,29 @@
       "in_game": "pending (T3FrontEndClient#873): on a test server, the hull no longer hides the target, and shots still go to the crosshair."
     },
     {
+      "id": "vehicle-camera-pivot",
+      "summary": "Each seat's camera pivot turns with the hull as this player sees it drawn, nose up, nose down and banked, as TA's TrVehicle.GetCameraFocus turns the ViewSocket and CameraBaseOffset by the hull's whole rotation for every vehicle; the hull keeps its place on the screen. The attitude is row.actor's root rotation (the host's model, or pilotPose for a local pilot); vehicle_view.lua's adjust() places the camera again when it changes, and clearance() probes from the turned pivot. The host's sight() turns the pivot the same way (shared vehicle_runtime.lua env.boomPivot) by the attitude it draws, so the shots still go to the screen's centre. Before, the pivot followed only the hull's heading.",
+      "issues": [
+        "T3BackEndServer#1289"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "row.actor.RootComponent carrying the drawn attitude in the frame the camera hangs in (vehicle_client.lua drawn()).",
+        "The body on the hull's root at zero; boomFor's pivots in the hull's frame (vehicle-camera-ta).",
+        "T3BackEndServer vehicle-camera-pivot: the host's vehicle_weapon.lua passing vehicle_pose.lua's drawn attitude to sight()."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_shrikes_camera_pivot_turns_with_the_hull_as_the_host_aims",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_pivot_guards_fail_without_the_turn"
+      ],
+      "in_game": "pending (T3BackEndServer#1289): on a test server, a Shrike diving 20 degrees and banking keeps its hull under the crosshair as in level flight; a Grav Cycle and a Beowulf on a slope keep theirs too."
+    },
+    {
       "id": "scout-flier-gun",
       "issues": [
         927
@@ -6582,6 +6632,142 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_capsule_crew_guard_fails_without_its_fix"
       ],
       "in_game": "pending (T3BackEndServer#1288): on GS01, drive a Grav Cycle with a passenger and turn hard beside a wall; the turn is never stopped by your own crew."
+    },
+    {
+      "id": "asset-pack-inventory-station-client",
+      "issues": [
+        905
+      ],
+      "summary": "The Starter accepts the inventory_station role and skips the next TA-BASE's InventoryStation/ and Effects/ folders in the station cook. That pack gives every match that names it an inventory_station row, so without this every TA-BASE map would refuse the join. TA-BASE 2026.12.21.002 loads and mounts unchanged; the repair station and repair tool stay refused until a release reads them.",
+      "code": [
+        "asset_packs.py",
+        "vehicle_assets.py"
+      ],
+      "depends_on": [
+        "lua/asset_pack_shapes.lua PLAIN_ROLES placing a neutral inventory_station as a plain actor (#1112).",
+        "The station cook's own folders staying VehiclePad and VehicleStation.",
+        "T3BackEndServer starter_features keeping repair_station and repair_tool unreleased."
+      ],
+      "guards": [
+        "test_asset_packs.ClientRolesTest.test_guard_an_inventory_station_row_does_not_refuse_the_join",
+        "test_asset_packs.ClientRolesTest.test_guard_inventory_station_is_a_plain_role_the_lua_places",
+        "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join",
+        "test_vehicle_assets.VehicleVersionTests.test_guard_new_ta_base_folders_are_skipped_and_the_published_cook_is_unchanged",
+        "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook"
+      ],
+      "in_game": "pending: a TA-BASE with inventory stations on the test store, joined with a Starter carrying this."
+    },
+    {
+      "id": "vehicle-own-hull-sight",
+      "issues": [
+        1138
+      ],
+      "summary": "In the Starter only, the hull this player rides (the pawn and its model) lets the Visibility channel (ECC_Visibility, 3) through from the seat's confirmation until the ride ends: exit, wreck (host message or a hull at 0), death, another hull, the same vehicle spawned again, a stop of the vehicles, the match's end or a new map. Each part that blocked or overlapped the channel ignores it and gets back exactly the response it had, only onto the same live part of the same live actor in this world, and only while it still ignores the channel. GS01 (Dec 26): enemy markers and bars showed while riding only for targets already marked on foot; the game's enemy check from the hidden body is taken to be stopped by the rider's own hull. Other hulls, players, walls, range and angle are unchanged; no SetVisibility. No success lines: only VEHICLE_HULL_SIGHT|error|<why> when it stops, and |unset|<part> once per hull for a live part that did not take the setting.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "Inferred, not read: the game's enemy marker check (the body's ValPingComponent enemy check) starts at the rider's body and traces EnemyCheckTraceChannel=3 as ECC_Visibility. The property's type is not read: as an ETraceTypeQuery, 3 would be another channel and the fix would change nothing.",
+        "Collision responses not replicating (UPrimitiveComponent.BodyInstance), so the host and every other player keep the hull as it is.",
+        "The host owning every hit, aim and seat: a seated Starter sends only ride ids (VEHICLE_ACTION, VEHICLE_BOUND) and the control rotation, none from a trace.",
+        "vehicle_station.lua driverRow() and passengerRow() naming the ridden hull (row.pawn) and its model (row.actor); vehicle_runtime.lua loading vehicle_client.lua only when not the host."
+      ],
+      "guards": [
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_the_driven_hull_lets_visibility_through_and_nothing_else",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_the_ridden_hull_of_a_passenger_lets_visibility_through",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_each_way_out_gives_back_exactly_what_was_there",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_new_hull_never_gets_the_old_ones_responses",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_part_that_left_or_changed_keeps_what_it_has",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_seat_change_in_the_same_hull_keeps_the_originals",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_other_hulls_and_players_are_untouched",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_no_host_file_carries_the_hull_sight",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_guard_a_part_that_does_not_take_the_setting_is_a_fault_once",
+        "test_vehicle_own_hull_sight.OwnHullSightTests.test_undo_proof_the_hull_sight_guards_fail_without_their_fix"
+      ],
+      "in_game": "pending (#1138): on GS01, ride a Shrike and a Beowulf seat past enemy turrets and players never marked on foot: their markers and bars show as on foot (same range, walls still block), and the log has no VEHICLE_HULL_SIGHT|error or |unset line. If no marker shows, read EnemyCheckTraceChannel's property type first."
+    },
+    {
+      "id": "map-sounds-public-join",
+      "issues": [
+        904
+      ],
+      "summary": "A public join plays its own map's staged sounds.json, as a private match does; public sessions used to drop it, so placed sounds were silent on every map in every public match. The rows go on the joined map only: a map the match rotates to keeps today's sounds until each catalog map's sounds.json is fetched.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "community_game passing --expected-map for a prepared public join.",
+        "client_preparation staging the single session map's sounds.json (map-sounds-staged-apart).",
+        "lua/damnation_water.lua starting a map's map_sounds rows when its world loads."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundRowsTests.test_guard_a_public_join_gives_its_map_the_staged_sounds"
+      ],
+      "in_game": "pending: a public match on GameServer01 with a map that has sounds.json; its placed sounds play for the first map."
+    },
+    {
+      "id": "t2-lightning-client",
+      "issues": [
+        "T3BackEndServer#1283"
+      ],
+      "summary": "Starter half of Tribes 2 lightning storms: client_entry.py copies top-level lightning from objectives.lua and resolves sounds.json cues[] into row.lightning_cues; runtime-fixes/mission_boundary_warning.lua routes T3LightningStrikeV1 as a visual notice for both players and spectators; runtime-fixes/lightning_client.lua draws 33 ms flickering camera-facing bolts on a non-replicated, non-colliding, shadowless local actor (one InstancedStaticMeshComponent per bolt, 512 strip cap, 18 live-strike cap, quiet once-only fallback on unverified calls, zero engine objects kept between strikes) and plays 3D strike and distance-delayed 2D thunder cues. Known difference: use_fog is not applied separately.",
+      "code": [
+        "runtime-fixes/lightning_client.lua",
+        "runtime-fixes/mission_boundary_warning.lua",
+        "lua/client.lua",
+        "client_entry.py",
+        "tools/match_runtime_files.py"
+      ],
+      "depends_on": [
+        "client_entry.py copying row.lightning from objectives.lua, resolving sounds.json cues[] into row.lightning_cues, and staging @@LIGHTNING_CLIENT@@.",
+        "runtime-fixes/mission_boundary_warning.lua routing t3lightningstrikev1 as a visual notice (copied byte for byte into lua/client.lua).",
+        "lua/client.lua calling lightning_client.observe for players and spectators and installing the shared hook for spectators on storm maps.",
+        "tools/match_runtime_files.RELEASE_ONLY naming runtime-fixes/lightning_client.lua so release kits carry it without breaking older Starters' signed update index."
+      ],
+      "guards": [
+        "test_lightning_client.LightningClientLuaTests.test_map_without_lightning_does_nothing",
+        "test_lightning_client.LightningClientLuaTests.test_bad_storm_table_disables_only_lightning_once",
+        "test_lightning_client.LightningClientLuaTests.test_cue_id_up_to_128_chars_accepted",
+        "test_lightning_client.LightningClientLuaTests.test_bad_repeated_and_unknown_storm_messages_dropped",
+        "test_lightning_client.LightningClientLuaTests.test_storm_without_bolt_draws_nothing_but_plays_sounds",
+        "test_lightning_client.LightningClientLuaTests.test_bolt_ends_at_message_point_and_local_actor_is_noncolliding_shadowless",
+        "test_lightning_client.LightningClientLuaTests.test_flicker_rerolls_until_fade_then_stops_and_expires_cleanly",
+        "test_lightning_client.LightningClientLuaTests.test_unverified_calls_fail_quietly_once_and_keep_sounds_running",
+        "test_lightning_client.LightningClientLuaTests.test_map_change_clears_strikes_thunder_and_seq",
+        "test_lightning_client.LightningClientLuaTests.test_strip_and_live_strike_caps",
+        "test_lightning_client.LightningClientLuaTests.test_a_failed_step_removes_the_bolts_and_the_next_strike_works",
+        "test_lightning_client.LightningClientLuaTests.test_a_bolt_that_cannot_be_spawned_leaves_the_sounds",
+        "test_lightning_client.LightningClientLuaTests.test_many_strikes_share_one_strikes_updates_per_step",
+        "test_lightning_client.LightningClientLuaTests.test_the_controller_is_looked_up_once_and_not_kept",
+        "test_lightning_client.LightningClientLuaTests.test_missing_cue_leaves_bolt_and_reports_once",
+        "test_lightning_client.LightningClientLuaTests.test_mission_boundary_warning_routes_lightning_to_spectators_too",
+        "test_lightning_client.LightningClientEntryTests.test_map_sound_cues_resolves_strike_and_thunder_cues",
+        "test_lightning_client.LightningClientEntryTests.test_release_packaging_includes_lightning_client_in_release_only"
+      ],
+      "in_game": "pending (T3BackEndServer#1283): first storm match on Stonehenge_nef/TWL_Minotaur/TWL_Reversion to verify InstancedStaticMeshComponent, /Engine/BasicShapes/Plane.Plane, AddInstance, UpdateInstanceTransform, bolt visibility/flicker/fade, and strike/thunder cues."
+    },
+    {
+      "id": "t2-lightning-sound-distance",
+      "issues": [
+        "T3BackEndServer#1283"
+      ],
+      "summary": "Lightning sound follow-up: client_entry.py map_sound_cues carries a non-linear distance.model on the cue row, and runtime-fixes/lightning_client.lua names it once in the strike path (MAP_SOUNDS_MODEL_LINEAR), as placed sounds do. Thunder is played 2D at the cue volume wherever the strike was, as Tribes 2 plays thunder with no position; a thunder cue that carries a distance is still played that way and named once (LIGHTNING_THUNDER_DISTANCE). The Map Tool cue export writes distance null for thunder cues.",
+      "code": [
+        "runtime-fixes/lightning_client.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "client_entry.py map_sound_cues carrying a non-linear distance.model on the cue row.",
+        "runtime-fixes/lightning_client.lua reporting MAP_SOUNDS_MODEL_LINEAR once for cue.model and LIGHTNING_THUNDER_DISTANCE once for a 2D thunder cue with a distance."
+      ],
+      "guards": [
+        "test_lightning_client.LightningClientLuaTests.test_strike_cue_non_linear_model_named_once",
+        "test_lightning_client.LightningClientLuaTests.test_strike_cue_linear_model_not_named",
+        "test_lightning_client.LightningClientLuaTests.test_thunder_heard_at_cue_volume_at_any_distance",
+        "test_lightning_client.LightningClientLuaTests.test_thunder_cue_with_distance_still_2d_and_named_once",
+        "test_lightning_client.LightningClientEntryTests.test_map_sound_cues_carry_non_linear_distance_model"
+      ],
+      "in_game": "pending (T3BackEndServer#1283): first storm match, a strike cue exported with a non-linear model logs MAP_SOUNDS_MODEL_LINEAR once, and thunder is heard at the same volume near and far from the strike."
     }
   ],
   "replaced": [

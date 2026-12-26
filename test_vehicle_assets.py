@@ -65,7 +65,26 @@ class VehicleVersionTests(unittest.TestCase):
     def test_ta_base_role_folders_outside_the_station_are_skipped_by_name(self):
         # Guard for ta-base-station-repin: only the named other roles are skipped; an unknown folder still refuses.
         self.assertEqual(vehicles.BASE_OTHER_ROLES,
-                         ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/'))
+                         ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/', 'InventoryStation/',
+                          'Effects/'))
+
+    def test_guard_new_ta_base_folders_are_skipped_and_the_published_cook_is_unchanged(self):
+        # Guard for asset-pack-inventory-station-client (#905): the 2026.12.21.002 manifest with the next TA-BASE's
+        # InventoryStation/ and Effects/ files added still gives the same 72 station files; an unknown folder refuses.
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.21.002-manifest.json').read_bytes()
+        published = vehicles._inventory(raw, vehicles.STATION)
+        document = json.loads(raw)
+        root = 'content/' + vehicles.STATION.namespace + '/'
+        extra = [dict(path=root + name, bytes=4, sha256='a' * 64) for name in (
+            'InventoryStation/SK_STN_Inventory.uasset', 'Effects/Textures/T_Glow.ubulk')]
+        grown = json.dumps(dict(document, files=document['files'] + extra)).encode()
+        cook = replace(vehicles.STATION, manifest={'bytes': len(grown), 'sha256': hashlib.sha256(grown).hexdigest()})
+        self.assertEqual(vehicles._inventory(grown, cook), published)
+        unknown = json.dumps(dict(document, files=document['files'] + [
+            dict(path=root + 'RepairStation/SK_STN_Repair.uasset', bytes=4, sha256='a' * 64)])).encode()
+        cook = replace(vehicles.STATION, manifest={'bytes': len(unknown), 'sha256': hashlib.sha256(unknown).hexdigest()})
+        with self.assertRaises(vehicles.AssetPackRefused):
+            vehicles._inventory(unknown, cook)
 
     def test_published_cook_and_gameplay_descriptors_use_the_same_release(self):
         for cook, gameplay in ((vehicles.VEHICLE, asset_pack_contract.TA_VEHICLE_PACK),
