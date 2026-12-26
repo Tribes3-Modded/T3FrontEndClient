@@ -4727,15 +4727,35 @@ local force_field_styles=function(env)
  -- from the local player's team on each local spawn, as TA's ClientRestart does: own team's field own_team, the
  -- other's other_team. A field drawn later takes the value of the last spawn; before the first spawn, and for a
  -- spectator who never had a pawn, every field keeps the default. A team switch shows from the next spawn.
- -- Depends on: the PlayerController's Pawn changing on each spawn, and PlayerState.r_TeamId giving the local team.
+ -- FIX(force-field-viewer-late-team) T3BackEndServer#1246: a spawned pawn counts once its team is known: one that
+ -- arrives before PlayerState.r_TeamId is 1 or 2 is looked at again on the next tick, so the fields never keep the
+ -- default for that life.
+ -- FIX(force-field-viewer-no-kept-material) T3BackEndServer#1248: no engine object is kept between ticks. A field's
+ -- entry holds its actor's full name and address, its viewer and team, and the full name of the material drawn on
+ -- it; at a spawn the live field is found again and its mesh's current material set only while it is still that
+ -- material. Everything is forgotten on a world change, before the spawn is looked at, so a reused address in the
+ -- next map is never written.
+ -- Depends on: the PlayerController's Pawn changing on each spawn, and PlayerState.r_TeamId giving the local team;
+ -- env.find('BP_Deployed_ForceField_C') and ForceFieldMesh:GetMaterial(0) returning the drawn dynamic material.
  local viewers,spawn={},{pawn=nil,team=nil}
  local function viewer_value(viewer,team)
   local at=spawn.team
   if at~=1 and at~=2 then return viewer.default end
   return at==team and viewer.own_team or viewer.other_team
  end
- local function set_viewer(entry)
-  entry.clone:SetScalarParameterValue(FName(entry.viewer.name),viewer_value(entry.viewer,entry.team))
+ local function set_viewer(material,entry)
+  material:SetScalarParameterValue(FName(entry.viewer.name),viewer_value(entry.viewer,entry.team))
+ end
+ local function apply_viewers()
+  if next(viewers)==nil then return end
+  for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
+   local entry=valid(actor) and viewers[actor:GetFullName()..'|'..tostring(actor:GetAddress())]
+   if entry then
+    local mesh=actor.ForceFieldMesh
+    local material=valid(mesh) and mesh:GetMaterial(0) or nil
+    if valid(material) and material:GetFullName()==entry.material then set_viewer(material,entry) end
+   end
+  end
  end
  local function local_spawn(pc)
   if not valid(pc) then return end
@@ -4746,12 +4766,10 @@ local force_field_styles=function(env)
   if not ok then return end
   local address=valid(pawn) and tostring(pawn:GetAddress()) or nil
   if address==spawn.pawn then return end
-  spawn.pawn=address
-  if address==nil or (team~=1 and team~=2) then return end  -- no pawn, or a spectator: keep the last value
-  spawn.team=team
-  for key,entry in pairs(viewers) do
-   if valid(entry.clone) then set_viewer(entry) else viewers[key]=nil end
-  end
+  if address==nil then spawn.pawn=nil return end  -- no pawn: keep the last value
+  if team~=1 and team~=2 then return end  -- a team not known yet (or a spectator): look again next tick
+  spawn.pawn,spawn.team=address,team
+  apply_viewers()
  end
  -- A map whose own material stands in for Unreal's tonemapper (an Ascend map: it draws TA's picture) never shows
  -- the camera's fade, because Unreal mixes that in inside the colour table such a map does not use. Those maps
@@ -4837,8 +4855,8 @@ local force_field_styles=function(env)
    clone:SetScalarParameterValue(FName('FieldWidthM'),2*extent.Y/100)
    clone:SetScalarParameterValue(FName('FieldHeightM'),2*extent.Z/100)
   elseif viewer then  -- graph, unit UV: the slab face's own 0..1 runs across the field, so nothing is sized
-   local entry={clone=clone,viewer=viewer,team=gate.team}
-   set_viewer(entry)
+   local entry={viewer=viewer,team=gate.team,material=clone:GetFullName()}
+   set_viewer(clone,entry)
    viewers[actor:GetFullName()..'|'..tostring(actor:GetAddress())]=entry
   end
   mesh:SetStaticMesh(slab)
@@ -4947,8 +4965,16 @@ local force_field_styles=function(env)
   else report('FORCE_FIELD_RETAIL_FAILED|'..tostring(why):sub(1,300)) end
  end
 
+ local worldKey
  return function(gs,pc)
   if failed or not valid(gs) then return end
+  -- force-field-viewer-no-kept-material: a new map (a new game state) forgets every field of the last one.
+  local key=gs:GetFullName()..'|'..tostring(gs:GetAddress())
+  if key~=worldKey then
+   worldKey=key
+   viewers,styled,decided,spawn={},{},{},{pawn=nil,team=nil}
+   inside_of,fadedMap,nextPoll=nil,nil,nil
+  end
   local spawned,why=pcall(local_spawn,pc)
   if not spawned and not spawn.failed then spawn.failed=true;report('FORCE_FIELD_VIEWER_FAILED|'..tostring(why):sub(1,300)) end
   tint(pc)

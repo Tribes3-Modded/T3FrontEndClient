@@ -6267,6 +6267,44 @@
         "test_asset_packs.ClientLuaTest.test_the_stand_player_only_reads_the_flags"
       ],
       "in_game": "pending: TA-BASE rebuilt with #659, then a TA CTF map on GameServer01"
+    },
+    {
+      "id": "force-field-viewer-late-team",
+      "issues": [
+        1246
+      ],
+      "summary": "A spawned pawn counts for the TA field team look only once its PlayerState team is 1 or 2; a pawn that arrives before its team is looked at again on the next tick, so an enemy field never keeps the default (own-team) look for that whole life.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "PlayerState.r_TeamId reaching this client after the pawn at worst a few ticks later"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_pawn_whose_team_comes_late_still_sets_the_fields",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_the_viewer_parameter_follows_each_local_spawn"
+      ],
+      "in_game": "pending: TA map with the TA style pack on GameServer01"
+    },
+    {
+      "id": "force-field-viewer-no-kept-material",
+      "issues": [
+        1246,
+        1248
+      ],
+      "summary": "The field team look keeps no engine object between ticks (the T3BackEndServer#1248 lesson): an entry holds the field actor's full name and address, its viewer and team, and the drawn material's full name. At a spawn the live field is found again and its mesh's current material is set only while it is still that material. Every field of the last map is forgotten on a world change, before the spawn is looked at, so a reused address in the next map is never written.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "a new map having a new game state (its full name and address)",
+        "ForceFieldMesh:GetMaterial(0) returning the drawn dynamic material"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_no_material_is_kept_across_a_map_or_a_replaced_one",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_field_drawn_after_a_spawn_takes_that_spawns_value"
+      ],
+      "in_game": "pending: TA map with the TA style pack on GameServer01"
     }
   ],
   "replaced": [

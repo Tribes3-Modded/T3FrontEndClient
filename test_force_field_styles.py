@@ -40,7 +40,8 @@ end
 local function field(x,y,owner)
  local mesh=object({SetStaticMesh=function(self,m) log[#log+1]='mesh '..m.name end,
   SetVisibility=function(self,v) log[#log+1]='visible '..tostring(v) end,
-  SetMaterial=function(self,i,m) log[#log+1]='material '..m.parent.name end,
+  SetMaterial=function(self,i,m) log[#log+1]='material '..m.parent.name;self.material=m end,
+  GetMaterial=function(self,i) return self.material end,
   K2_SetWorldLocationAndRotation=function(self,l) log[#log+1]=('place %g %g'):format(l.X,l.Y) end,
   SetWorldScale3D=function(self,s) log[#log+1]=('scale %.2f %.2f %.2f'):format(s.X,s.Y,s.Z) end})
  local box=object({GetScaledBoxExtent=function() return {X=10,Y=935.2,Z=321.2} end,
@@ -57,10 +58,13 @@ local actors={}
 local clock=0
 local translucency=0.3
 local collections={}
+local made=0
 local library=object({SetVectorParameterValue=function(self,context,collection,name,c)
  log[#log+1]=('map fade %s %s %.2f %.2f %.2f %.2f'):format(collection.name,name,c.R,c.G,c.B,c.A) end,
 CreateDynamicMaterialInstance=function(self,mesh,parent)
- return object({parent=parent,SetScalarParameterValue=function(self,name,value)
+ made=made+1
+ local own='MaterialInstanceDynamic /x.MID_'..made
+ return object({parent=parent,GetFullName=function() return own end,SetScalarParameterValue=function(self,name,value)
   log[#log+1]=('param %s %.3f'):format(name,value) end,
   K2_GetScalarParameterValue=function(self,name) assert(name=='Translucency') return translucency end,
   K2_GetVectorParameterValue=function(self,name) assert(name=='Colour') return {R=1,G=0.4,B=0,A=1} end})
@@ -80,7 +84,8 @@ return {log=log,assets=assets,actors=actors,field=field,tick=function() clock=cl
   find=function(name) assert(name=='BP_Deployed_ForceField_C') return actors end,
   object=function(path) return collections[path] end,
   now=function() return clock end,library=function() return library end} end,
- gs=object({GetFullName=function() return 'GameState /Game/Maps/Community/'..'@WORLD@' end}),
+ gs=object({GetFullName=function() return 'GameState /Game/Maps/Community/'..'@WORLD@' end,
+  GetAddress=function() return 'gs1' end}),
  object=object}
 '''
 
@@ -214,6 +219,44 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
         self.assertEqual([line for line in self.lines() if line.startswith('param bBlocker')],
                          ['param bBlocker 1.000', 'param bBlocker 1.000'])
+
+    def test_a_pawn_whose_team_comes_late_still_sets_the_fields(self):
+        # FIX(force-field-viewer-late-team): the pawn arrives before its team; the team a tick later still counts.
+        tick = self.ta_tick()
+        self.spawn('pawn1', 0)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.fakes.pc.PlayerState = self.fakes.object(self.lua.table(r_TeamId=2))
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual([line for line in self.lines() if line.startswith('param bBlocker')],
+                         ['param bBlocker 0.000', 'param bBlocker 1.000'])
+
+    def test_no_material_is_kept_across_a_map_or_a_replaced_one(self):
+        # FIX(force-field-viewer-no-kept-material) T3BackEndServer#1248: in the next map, an object at the same
+        # address and name as an old field is never written, and a field whose material is no longer the drawn one
+        # (another object in its place) is left alone.
+        tick = self.ta_tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        stranger = self.lua.execute('''
+          local log=...
+          return {IsValid=function() return true end,GetFullName=function() return 'MaterialInstanceDynamic /x.MID_1' end,
+                  SetScalarParameterValue=function(self,n,v) log[#log+1]='stranger '..n end}''', self.log)
+        self.fakes.actors[1].ForceFieldMesh.material = stranger  # the same name, now another object: stand-in
+        new_gs = self.fakes.object(self.lua.table(GetFullName=self.fakes.gs.GetFullName,
+                                                  GetAddress=self.lua.eval('function() return "gs2" end')))
+        self.spawn('pawn1', 2)
+        self.fakes.tick(); tick(new_gs, self.fakes.pc)  # the spawn in the next map, before its first poll
+        self.assertFalse([line for line in self.lines() if line.startswith('stranger')], self.lines())
+        # Within a map: the field's mesh now carries a material other than the one drawn: never written.
+        tick = self.ta_tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        other = self.lua.execute('''
+          local log=...
+          return {IsValid=function() return true end,GetFullName=function() return 'MaterialInstanceDynamic /x.Other' end,
+                  SetScalarParameterValue=function(self,n,v) log[#log+1]='other '..n end}''', self.log)
+        self.fakes.actors[1].ForceFieldMesh.material = other
+        self.spawn('pawn9', 2)
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertFalse([line for line in self.lines() if line.startswith('other')], self.lines())
 
     def test_a_kind_this_starter_does_not_know_keeps_the_retail_shield(self):
         # FIX(force-field-graph-kind): an unknown kind, uv or viewer key, or a type with no entry: retail, nothing loaded.
