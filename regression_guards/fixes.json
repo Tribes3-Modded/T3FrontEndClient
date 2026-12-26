@@ -6580,6 +6580,30 @@
         "test_vehicle_seat_heading.StarterHeadingScanTests.test_undo_proof_writing_it_while_held_fails_the_guard"
       ],
       "in_game": "pending (T3BackEndServer#1279): on GS01, buy each vehicle while looking away from the pad's direction: the hull leaves the pad the way the pad points, and steers at once after seating; the Starter's events log has no VEHICLE_SEAT line."
+    },
+    {
+      "id": "asset-pack-inventory-station-client",
+      "issues": [
+        905
+      ],
+      "summary": "The Starter accepts the inventory_station role and skips the next TA-BASE's InventoryStation/ and Effects/ folders in the station cook. That pack gives every match that names it an inventory_station row, so without this every TA-BASE map would refuse the join. TA-BASE 2026.12.21.002 loads and mounts unchanged; the repair station and repair tool stay refused until a release reads them.",
+      "code": [
+        "asset_packs.py",
+        "vehicle_assets.py"
+      ],
+      "depends_on": [
+        "lua/asset_pack_shapes.lua PLAIN_ROLES placing a neutral inventory_station as a plain actor (#1112).",
+        "The station cook's own folders staying VehiclePad and VehicleStation.",
+        "T3BackEndServer starter_features keeping repair_station and repair_tool unreleased."
+      ],
+      "guards": [
+        "test_asset_packs.ClientRolesTest.test_guard_an_inventory_station_row_does_not_refuse_the_join",
+        "test_asset_packs.ClientRolesTest.test_guard_inventory_station_is_a_plain_role_the_lua_places",
+        "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join",
+        "test_vehicle_assets.VehicleVersionTests.test_guard_new_ta_base_folders_are_skipped_and_the_published_cook_is_unchanged",
+        "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook"
+      ],
+      "in_game": "pending: a TA-BASE with inventory stations on the test store, joined with a Starter carrying this."
     }
   ],
   "replaced": [
