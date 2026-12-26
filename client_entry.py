@@ -718,7 +718,11 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
                 output.write(raw)
         adapters.append((definition.id, source))
 
-    waves = {} if map_sounds is not None and selected is not None and not public else None
+    # FIX(map-sounds-public-join) #904: a public join plays its own map's staged sounds.json like a private match. Rows
+    # go on that map only; a map the match rotates to keeps today's sounds until each catalog map's file is fetched.
+    # Depends on: community_game passing --expected-map for a prepared public join; client_preparation staging the
+    # single session map's sounds.json (map-sounds-staged-apart); the player starting a map's rows when its world loads.
+    waves = {} if map_sounds is not None and selected is not None else None
     sound_catalog = verified_sound_packs(root, files, selected_maps, sound_packs, run, wave_index=waves)
     for name, kinds in sorted(sound_catalog['packs'].items()):
         print(f'SOUND_SET_AVAILABLE|set={name}|packs={",".join(sorted(kinds))}', flush=True)
