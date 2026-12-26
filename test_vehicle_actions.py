@@ -389,21 +389,50 @@ class VehicleEventsTest(unittest.TestCase):
         self.assertEqual(self.send.call_args_list[-1], call('stop', 12))
 
     # FIX(vehicle-fire-spacing) backend #926: two presses the reader takes 0.1 s apart still leave 0.15 s apart.
-    def test_guard_fire_requests_leave_at_least_the_gap_apart(self):
-        import time as clock
+    # T3FrontEndClient#893: on a controlled clock whose every timed wait ends early, so the gap is exact.
+    def fire_gap(self):
+        clock = SimpleNamespace(now=100.0)
+        clock.monotonic = lambda: clock.now
+        self.enterContext(patch('vehicle_actions.time', clock))
+        # A timed wait that ends 1 ms early, as a timer may; a wait of 2 ms or less is exact.
+        self.enterContext(patch('vehicle_actions._pause', lambda seconds: setattr(
+            clock, 'now', clock.now + (seconds - .001 if seconds > .002 else seconds))))
         self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
         sent = []
-        self.send.side_effect = lambda action, instance: sent.append((action, clock.monotonic())) or True
+        self.send.side_effect = lambda action, instance: sent.append((action, clock.now)) or True
         relay = VehicleActions(self.run_dir, self.send)
         self.append(READY + b'VEHICLE_BOUND|12\nVEHICLE_ACTION|fire|12\nVEHICLE_ACTION|stop|12\n')
         relay.poll(lambda: True)
         relay.shot.join(2)
+        clock.now += .1  # the reader's next batch, 0.1 s later
         self.append(b'VEHICLE_ACTION|fire|12\n')
         relay.poll(lambda: True)
         relay.shot.join(2)
         fires = [at for action, at in sent if action == 'fire']
         self.assertEqual([action for action, _ in sent], ['bound', 'fire', 'stop', 'fire'])
-        self.assertGreaterEqual(fires[1] - fires[0], .149, 'two presses left closer than the gap')
+        return fires[1] - fires[0]
+
+    def test_guard_fire_requests_leave_at_least_the_gap_apart(self):
+        gap = self.fire_gap()
+        self.assertGreaterEqual(gap, .15, 'two presses left closer than the gap')
+        self.assertLess(gap, .16, 'the second press waited far longer than the gap')
+
+    def test_undo_proof_the_fire_gap_guard_fails_with_one_early_wait(self):
+        import vehicle_actions
+        source = Path(vehicle_actions.__file__).read_text('utf8')
+        fixed = "            while (wait := self.fired + _FIRE_GAP - time.monotonic()) > 0 and wait != last:\n"
+        self.assertEqual(source.count(fixed), 1)
+        # The undone module runs in the module's own namespace, so the guard's clock patches reach it.
+        self.addCleanup(exec, compile(source, vehicle_actions.__file__, 'exec'), vehicle_actions.__dict__)
+        undone = source.replace(fixed, "            if (wait := self.fired + _FIRE_GAP - time.monotonic()) > 0:\n")
+        exec(compile(undone, vehicle_actions.__file__, 'exec'),
+             vehicle_actions.__dict__)
+        global VehicleActions
+        saved = VehicleActions
+        self.addCleanup(lambda: globals().__setitem__('VehicleActions', saved))
+        VehicleActions = vehicle_actions.VehicleActions
+        with self.assertRaisesRegex(AssertionError, 'closer than the gap'):
+            self.assertGreaterEqual(self.fire_gap(), .15, 'two presses left closer than the gap')
 
     def test_guard_a_release_belongs_to_its_ride_and_a_new_press_replaces_it(self):
         self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))

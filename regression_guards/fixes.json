@@ -5261,7 +5261,7 @@
       "issues": [
         926
       ],
-      "summary": "The Starter sends fire requests at least 0.15 s apart, so two presses its reader takes in consecutive 0.1 s polls still arrive far enough apart for the host's relay (one press a tenth of a second).",
+      "summary": "The Starter sends fire requests at least 0.15 s apart, so two presses its reader takes in consecutive 0.1 s polls still arrive far enough apart for the host's relay (one press a tenth of a second). T3FrontEndClient#893: the relay waits again while the clock moves, so a timed wait that ends early never lets a press out before the whole gap; the guard runs on a controlled clock.",
       "code": [
         "vehicle_actions.py"
       ],
@@ -5269,7 +5269,8 @@
         "vehicle_client.lua's GAP (0.15 s); the host relay's FIRE_INTERVAL (0.1 s)."
       ],
       "guards": [
-        "test_vehicle_actions.VehicleEventsTest.test_guard_fire_requests_leave_at_least_the_gap_apart"
+        "test_vehicle_actions.VehicleEventsTest.test_guard_fire_requests_leave_at_least_the_gap_apart",
+        "test_vehicle_actions.VehicleEventsTest.test_undo_proof_the_fire_gap_guard_fails_with_one_early_wait"
       ],
       "in_game": "Pending on GameServer01: tapping fire on the Grav Cycle fires one shot a tap, none refused."
     },
