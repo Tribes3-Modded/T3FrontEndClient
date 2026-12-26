@@ -5448,6 +5448,29 @@
       "in_game": "pending (T3FrontEndClient#873): on a test server, the hull no longer hides the target, and shots still go to the crosshair."
     },
     {
+      "id": "vehicle-camera-pivot",
+      "summary": "Each seat's camera pivot turns with the hull as this player sees it drawn, nose up, nose down and banked, as TA's TrVehicle.GetCameraFocus turns the ViewSocket and CameraBaseOffset by the hull's whole rotation for every vehicle; the hull keeps its place on the screen. The attitude is row.actor's root rotation (the host's model, or pilotPose for a local pilot); vehicle_view.lua's adjust() places the camera again when it changes, and clearance() probes from the turned pivot. The host's sight() turns the pivot the same way (shared vehicle_runtime.lua env.boomPivot) by the attitude it draws, so the shots still go to the screen's centre. Before, the pivot followed only the hull's heading.",
+      "issues": [
+        "T3BackEndServer#1289"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "row.actor.RootComponent carrying the drawn attitude in the frame the camera hangs in (vehicle_client.lua drawn()).",
+        "The body on the hull's root at zero; boomFor's pivots in the hull's frame (vehicle-camera-ta).",
+        "T3BackEndServer vehicle-camera-pivot: the host's vehicle_weapon.lua passing vehicle_pose.lua's drawn attitude to sight()."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_shrikes_camera_pivot_turns_with_the_hull_as_the_host_aims",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_pivot_guards_fail_without_the_turn"
+      ],
+      "in_game": "pending (T3BackEndServer#1289): on a test server, a Shrike diving 20 degrees and banking keeps its hull under the crosshair as in level flight; a Grav Cycle and a Beowulf on a slope keep theirs too."
+    },
+    {
       "id": "scout-flier-gun",
       "issues": [
         927
@@ -6581,6 +6604,25 @@
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook"
       ],
       "in_game": "pending: a TA-BASE with inventory stations on the test store, joined with a Starter carrying this."
+    },
+    {
+      "id": "map-sounds-public-join",
+      "issues": [
+        904
+      ],
+      "summary": "A public join plays its own map's staged sounds.json, as a private match does; public sessions used to drop it, so placed sounds were silent on every map in every public match. The rows go on the joined map only: a map the match rotates to keeps today's sounds until each catalog map's sounds.json is fetched.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "community_game passing --expected-map for a prepared public join.",
+        "client_preparation staging the single session map's sounds.json (map-sounds-staged-apart).",
+        "lua/damnation_water.lua starting a map's map_sounds rows when its world loads."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundRowsTests.test_guard_a_public_join_gives_its_map_the_staged_sounds"
+      ],
+      "in_game": "pending: a public match on GameServer01 with a map that has sounds.json; its placed sounds play for the first map."
     },
     {
       "id": "t2-lightning-client",
