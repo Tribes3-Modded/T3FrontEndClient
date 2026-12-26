@@ -4578,17 +4578,53 @@ local force_field_styles=function(env)
  local valid,report,descriptors,load=env.valid,env.report,env.descriptors,env.load
  -- force_field_style: Source Game Default is the only value; a later lobby mutator adds others (#338).
  local SETTING='source_game_default'
- -- FIX(force-field-style-ta) T3BackEndServer#1246: a TA map keeps the retail shield, even with a ForceFieldStyleTA
- -- pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph'), which this frames
- -- path can't draw. The Starter that reads material_kind adds TA; this one stays on today's drawing.
- -- Depends on: resolve() returning nil for a style not in STYLES, before any pack asset is loaded.
- local STYLES={T2=true}  -- Styles with a pack this Starter draws. T3 is the retail shield.
+ -- FIX(force-field-style-ta) T3BackEndServer#1246: a TA map is drawn only through its force_field_types (TA's look
+ -- is a material graph with a viewer parameter, material_kind 'graph'); a TA map without them keeps the retail
+ -- shield, as an older Starter does for every TA map.
+ -- FIX(force-field-graph-kind) T3BackEndServer#1246: each field is drawn by its type's kind from the map's
+ -- force_field_types: 'frames' is T2's flipbook, 'graph' the source game's own material on the slab with unit UV.
+ -- An unknown kind, uv or viewer parameter keeps the retail shield, so no Starter draws what it doesn't know.
+ -- Depends on: client_entry.py passing force_field_types; the Map Tool copying each type's kind from its pack
+ -- (validate_force_field_style.py check_map_fields); resolve() returning nil for a style not in STYLES.
+ -- untyped: the kind a map with no force_field_types is drawn with. Only T2's exports predate the table.
+ local STYLES={T2={untyped='frames'},TA={}}  -- Styles with a pack this Starter draws. T3 is the retail shield.
+ local VIEWER_KEYS={name=true,own_team=true,other_team=true,default=true,set_on=true}
  local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
  local decided,assets,reported={},{},{}
  local nextPoll,failed
  -- Inside a field, T2 washed the whole view in the field's colour. The slab's faces can't: its ends and floor sit
  -- behind walls ("inside is still not filled", DeadManWalking, Dec 8), so the camera fade tints the screen instead.
  local styled,inside_of,tintFailed={},nil,false
+ -- FIX(force-field-viewer-parameter) T3BackEndServer#1246: a graph field's viewer parameter (TA's bBlocker) is set
+ -- from the local player's team on each local spawn, as TA's ClientRestart does: own team's field own_team, the
+ -- other's other_team. A field drawn later takes the value of the last spawn; before the first spawn, and for a
+ -- spectator who never had a pawn, every field keeps the default. A team switch shows from the next spawn.
+ -- Depends on: the PlayerController's Pawn changing on each spawn, and PlayerState.r_TeamId giving the local team.
+ local viewers,spawn={},{pawn=nil,team=nil}
+ local function viewer_value(viewer,team)
+  local at=spawn.team
+  if at~=1 and at~=2 then return viewer.default end
+  return at==team and viewer.own_team or viewer.other_team
+ end
+ local function set_viewer(entry)
+  entry.clone:SetScalarParameterValue(FName(entry.viewer.name),viewer_value(entry.viewer,entry.team))
+ end
+ local function local_spawn(pc)
+  if not valid(pc) then return end
+  local ok,pawn,team=pcall(function()
+   local ps=pc.PlayerState
+   return pc.Pawn,valid(ps) and ps.r_TeamId or nil
+  end)
+  if not ok then return end
+  local address=valid(pawn) and tostring(pawn:GetAddress()) or nil
+  if address==spawn.pawn then return end
+  spawn.pawn=address
+  if address==nil or (team~=1 and team~=2) then return end  -- no pawn, or a spectator: keep the last value
+  spawn.team=team
+  for key,entry in pairs(viewers) do
+   if valid(entry.clone) then set_viewer(entry) else viewers[key]=nil end
+  end
+ end
  -- A map whose own material stands in for Unreal's tonemapper (an Ascend map: it draws TA's picture) never shows
  -- the camera's fade, because Unreal mixes that in inside the colour table such a map does not use. Those maps
  -- carry a parameter collection their material reads (Tribes3MapTool environment_ue5.py, MPC_ViewFade), so the
@@ -4617,6 +4653,25 @@ local force_field_styles=function(env)
   if type(style)~='string' or not STYLES[style] or type(row.force_fields)~='table' then return nil end
   return style
  end
+ -- How a field type is drawn: 'frames', or 'graph' with its viewer parameter; nil keeps the retail shield.
+ local function kind_of(row,style,gate)
+  local types=row.force_field_types
+  if types==nil then return STYLES[style].untyped end
+  local entry=type(types)=='table' and types[gate.field_type]
+  if type(entry)~='table' then return nil end
+  if entry.material_kind=='frames' then return 'frames' end
+  if entry.material_kind~='graph' or entry.uv~='unit' then return nil end
+  local viewer=entry.viewer_parameter
+  if viewer==nil then return 'graph' end
+  if type(viewer)~='table' or viewer.set_on~='local_spawn' or type(viewer.name)~='string'
+     or not viewer.name:match('^[A-Za-z][A-Za-z0-9_]*$') then return nil end
+  for key in pairs(viewer) do if not VIEWER_KEYS[key] then return nil end end
+  for _,key in ipairs({'own_team','other_team','default'}) do
+   local v=viewer[key]
+   if type(v)~='number' or v~=v or math.abs(v)>1000 then return nil end
+  end
+  return 'graph',viewer
+ end
  local function pack_asset(style,name)
   local path='/Game/Community/ForceFieldStyle'..style..'/'..name..'.'..name
   if assets[path]==nil then
@@ -4641,17 +4696,23 @@ local force_field_styles=function(env)
   end
   return best
  end
- local function draw(style,actor,gate)
+ local function draw(style,actor,gate,kind,viewer)
   local box,mesh=actor.Box,actor.ForceFieldMesh
-  if not valid(box) or not valid(mesh) then return false end
+  if not valid(box) or not valid(mesh) or (kind~='frames' and kind~='graph') then return false end
   local parent=pack_asset(style,'MI_'..gate.field_type)
   local slab=parent and pack_asset(style,'SM_ForceFieldSlab')
   if not slab then return false end
   local clone=env.library():CreateDynamicMaterialInstance(mesh,parent,FName('None'),0)
   if not valid(clone) then return false end
   local extent=box:GetScaledBoxExtent()
-  clone:SetScalarParameterValue(FName('FieldWidthM'),2*extent.Y/100)
-  clone:SetScalarParameterValue(FName('FieldHeightM'),2*extent.Z/100)
+  if kind=='frames' then
+   clone:SetScalarParameterValue(FName('FieldWidthM'),2*extent.Y/100)
+   clone:SetScalarParameterValue(FName('FieldHeightM'),2*extent.Z/100)
+  elseif viewer then  -- graph, unit UV: the slab face's own 0..1 runs across the field, so nothing is sized
+   local entry={clone=clone,viewer=viewer,team=gate.team}
+   set_viewer(entry)
+   viewers[actor:GetFullName()..'|'..tostring(actor:GetAddress())]=entry
+  end
   mesh:SetStaticMesh(slab)
   mesh:SetMaterial(0,clone)
   -- The slab is a 100 cm cube centred on its origin: fill the field's own box, whatever the mesh's parent.
@@ -4760,6 +4821,8 @@ local force_field_styles=function(env)
 
  return function(gs,pc)
   if failed or not valid(gs) then return end
+  local spawned,why=pcall(local_spawn,pc)
+  if not spawned and not spawn.failed then spawn.failed=true;report('FORCE_FIELD_VIEWER_FAILED|'..tostring(why):sub(1,300)) end
   tint(pc)
   local now=env.now()
   if nextPoll and now<nextPoll then return end
@@ -4775,8 +4838,10 @@ local force_field_styles=function(env)
      if not decided[key] then
       decided[key]=true  -- Styled or shown retail, each actor is decided once.
       local gate=style and gate_for(row.force_fields,actor:K2_GetActorLocation())
-      if gate and draw(style,actor,gate) then
-       report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type)
+      local kind,viewer
+      if gate then kind,viewer=kind_of(row,style,gate) end
+      if gate and kind and draw(style,actor,gate,kind,viewer) then
+       report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type..'|kind='..kind)
       else
        show_retail(actor)
       end
@@ -4784,6 +4849,7 @@ local force_field_styles=function(env)
     end
    end
    for key in pairs(decided) do if not present[key] then decided[key]=nil end end
+   for key in pairs(viewers) do if not present[key] then viewers[key]=nil end end
    for key,entry in pairs(styled) do
     if not present[key] then
      if inside_of==entry then leave(valid(pc) and pc.PlayerCameraManager or nil) end

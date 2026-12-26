@@ -6022,12 +6022,12 @@
       "issues": [
         1246
       ],
-      "summary": "A TA map keeps the retail shield, even with a ForceFieldStyleTA pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph', approved on T3BackEndServer#1246), which the frames path can't draw. The Starter that reads material_kind adds TA; until then this is the fallback an older Starter must keep.",
+      "summary": "A TA map is drawn only through its force_field_types (TA's look is a material graph with a viewer parameter, material_kind 'graph'); a TA map without them keeps the retail shield, as an older Starter does for every TA map, and loads nothing from ForceFieldStyleTA.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "resolve() returning nil for a style not in STYLES, before any pack asset is loaded"
+        "resolve() returning nil for a style not in STYLES, and kind_of() giving no kind for a TA map without force_field_types (STYLES.TA has no untyped kind)"
       ],
       "guards": [
         "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_map_keeps_the_retail_shield_even_with_its_pack",
@@ -6096,6 +6096,48 @@
         "test_force_field_styles.ForceFieldStyleRuntimeTest.test_inside_a_field_the_whole_view_takes_its_tint"
       ],
       "in_game": "pending: Bella Omega on GameServer01 after the map rebuild with TA field rows (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "force-field-graph-kind",
+      "issues": [
+        1246
+      ],
+      "summary": "Each styled field is drawn by its type's kind from the map's force_field_types: 'frames' is T2's flipbook (also a T2 map with no table, unchanged), 'graph' the source game's own material on the slab with unit UV (no FieldWidthM/FieldHeightM). An unknown kind, uv or viewer parameter, or a type with no entry, keeps the retail shield and loads nothing.",
+      "code": [
+        "lua/client.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "the Map Tool export writing force_field_types beside force_fields, copied from the style pack (T3BackEndServer validate_force_field_style.py check_map_fields)",
+        "client_entry.py passing force_field_types, also from a draft wrapper"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_graph_field_is_drawn_with_unit_uv_and_the_viewer_default",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_kind_this_starter_does_not_know_keeps_the_retail_shield",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_t2_map_with_types_draws_frames_as_before",
+        "test_force_field_styles.ForceFieldStyleCatalogTest.test_the_map_field_types_reach_the_client"
+      ],
+      "in_game": "pending: Bella Omega on GameServer01 after the TA style pack build and the map rebuild (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "force-field-viewer-parameter",
+      "issues": [
+        1246
+      ],
+      "summary": "A graph field's viewer parameter (TA's bBlocker) is set from the local player's team on each local spawn, as TA's ClientRestart does: the own team's field own_team (cyan), the other's other_team (red). A field drawn later takes the last spawn's value; before the first spawn, and for a spectator who never had a pawn, the default. A team switch shows from the next spawn; dying, spectating or a pawn with no team keeps the last value.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the PlayerController's Pawn changing on each spawn",
+        "PlayerState.r_TeamId giving the local team (1 or 2)"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_the_viewer_parameter_follows_each_local_spawn",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_field_drawn_after_a_spawn_takes_that_spawns_value",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_graph_field_is_drawn_with_unit_uv_and_the_viewer_default"
+      ],
+      "in_game": "pending: look check from both teams and as a spectator on GameServer01"
     }
   ],
   "replaced": [
