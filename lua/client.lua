@@ -4669,12 +4669,30 @@ local force_field_styles=function(env)
   end
   return true
  end
+ -- FIX(force-field-style-tilted-inside) T3BackEndServer#1246: a tilted field's row (TA's Bella Omega fields are
+ -- rolled -39.4 degrees) carries pitch_degrees and roll_degrees; the tint inside is measured in the field's own frame,
+ -- so the tint and the hidden slab follow the tilted field. A row without them is measured on yaw as before.
+ -- Depends on: the host's powered_shields.lua posing the field as quaternion(pitch,yaw,roll) about position_cm
+ -- (client-field-full-rotation); tools/validate_force_field_style.py accepting both keys.
+ local function local_offset(gate,dx,dy,dz)
+  local p,y,r=math.rad(gate.pitch_degrees or 0)*.5,math.rad(gate.yaw_degrees)*.5,math.rad(gate.roll_degrees or 0)*.5
+  local sp,cp,sy,cy,sr,cr=math.sin(p),math.cos(p),math.sin(y),math.cos(y),math.sin(r),math.cos(r)
+  -- The conjugate of the field's rotation takes a world offset into the field's own axes.
+  local qx,qy,qz,qw=-(cr*sp*sy-sr*cp*cy),-(-cr*sp*cy-sr*cp*sy),-(cr*cp*sy-sr*sp*cy),cr*cp*cy+sr*sp*sy
+  local tx,ty,tz=2*(qy*dz-qz*dy),2*(qz*dx-qx*dz),2*(qx*dy-qy*dx)
+  return dx+qw*tx+qy*tz-qz*ty,dy+qw*ty+qz*tx-qx*tz,dz+qw*tz+qx*ty-qy*tx
+ end
  -- Whether a point is inside a field's own box, from its row: across its depth, along its width, within its height.
  local function contains(gate,p)
   local point,half=gate.position_cm,gate.half_size_cm
   if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
   local depth=gate.half_depth_cm
   depth=type(depth)=='number' and depth>0 and depth<=1000 and depth or DEPTH_CM/2
+  local pitch,roll=gate.pitch_degrees,gate.roll_degrees
+  if (type(pitch)=='number' and pitch~=0) or (type(roll)=='number' and roll~=0) then
+   local across,along,up=local_offset(gate,p.X-point[1],p.Y-point[2],p.Z-point[3])
+   return math.abs(across)<=depth and math.abs(along)<=half[1] and math.abs(up)<=half[2]
+  end
   local yaw=math.rad(gate.yaw_degrees)
   local dx,dy=p.X-point[1],p.Y-point[2]
   return math.abs(dx*math.cos(yaw)+dy*math.sin(yaw))<=depth and math.abs(-dx*math.sin(yaw)+dy*math.cos(yaw))<=half[1]

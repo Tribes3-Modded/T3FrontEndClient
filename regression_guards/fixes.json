@@ -6059,6 +6059,25 @@
         "test_asset_packs.ClientLuaTest.test_the_maps_stand_rows_reach_client_lua"
       ],
       "in_game": "pending: Bella Omega on GameServer01 after the map rebuild with flag_stands rows (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "force-field-style-tilted-inside",
+      "issues": [
+        1246
+      ],
+      "summary": "A tilted field's row (TA's Bella Omega fields are rolled -39.4 degrees) carries pitch_degrees and roll_degrees; the Starter measures whether the view is inside the field in the field's own frame, so the tint and the hidden slab follow the tilted field. A row without them is measured on yaw as before. The slab itself already takes the host box's full rotation.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the host's powered_shields.lua posing the field as quaternion(pitch,yaw,roll) about position_cm (client-field-full-rotation)",
+        "T3BackEndServer tools/validate_force_field_style.py accepting optional pitch_degrees and roll_degrees"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_inside_a_tilted_field_is_measured_in_its_own_frame",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_inside_a_field_the_whole_view_takes_its_tint"
+      ],
+      "in_game": "pending: Bella Omega on GameServer01 after the map rebuild with TA field rows (T3BackEndServer#881 plan)"
     }
   ],
   "replaced": [
