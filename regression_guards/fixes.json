@@ -6622,6 +6622,29 @@
         "test_lightning_client.LightningClientEntryTests.test_release_packaging_includes_lightning_client_in_release_only"
       ],
       "in_game": "pending (T3BackEndServer#1283): first storm match on Stonehenge_nef/TWL_Minotaur/TWL_Reversion to verify InstancedStaticMeshComponent, /Engine/BasicShapes/Plane.Plane, AddInstance, UpdateInstanceTransform, bolt visibility/flicker/fade, and strike/thunder cues."
+    },
+    {
+      "id": "t2-lightning-sound-distance",
+      "issues": [
+        "T3BackEndServer#1283"
+      ],
+      "summary": "Lightning sound follow-up: client_entry.py map_sound_cues carries a non-linear distance.model on the cue row, and runtime-fixes/lightning_client.lua names it once in the strike path (MAP_SOUNDS_MODEL_LINEAR), as placed sounds do. Thunder is played 2D at the cue volume wherever the strike was, as Tribes 2 plays thunder with no position; a thunder cue that carries a distance is still played that way and named once (LIGHTNING_THUNDER_DISTANCE). The Map Tool cue export writes distance null for thunder cues.",
+      "code": [
+        "runtime-fixes/lightning_client.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "client_entry.py map_sound_cues carrying a non-linear distance.model on the cue row.",
+        "runtime-fixes/lightning_client.lua reporting MAP_SOUNDS_MODEL_LINEAR once for cue.model and LIGHTNING_THUNDER_DISTANCE once for a 2D thunder cue with a distance."
+      ],
+      "guards": [
+        "test_lightning_client.LightningClientLuaTests.test_strike_cue_non_linear_model_named_once",
+        "test_lightning_client.LightningClientLuaTests.test_strike_cue_linear_model_not_named",
+        "test_lightning_client.LightningClientLuaTests.test_thunder_heard_at_cue_volume_at_any_distance",
+        "test_lightning_client.LightningClientLuaTests.test_thunder_cue_with_distance_still_2d_and_named_once",
+        "test_lightning_client.LightningClientEntryTests.test_map_sound_cues_carry_non_linear_distance_model"
+      ],
+      "in_game": "pending (T3BackEndServer#1283): first storm match, a strike cue exported with a non-linear model logs MAP_SOUNDS_MODEL_LINEAR once, and thunder is heard at the same volume near and far from the strike."
     }
   ],
   "replaced": [

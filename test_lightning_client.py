@@ -564,6 +564,81 @@ class LightningClientLuaTests(unittest.TestCase):
             assert(#h.reports == 1 and h.reports[1]:find('LIGHTNING_SOUND_UNAVAILABLE|cue=lightning_strike', 1, true))
         ''')
 
+
+    def test_strike_cue_non_linear_model_named_once(self):
+        self.run_lua(r'''
+            local h = make_env({cam = {X = 0, Y = 0, Z = 0}})
+            local svc = LIGHTNING(h.env)
+            local d = sample_descriptor({no_bolt = true})
+            d.lightning_cues.lightning_strike.model = 'logarithmic'
+            assert(svc.sync(h.gs(), h.pc(), d) == true)
+            -- Two strikes within the outer distance: played linear, the model named once.
+            assert(svc.receive(h.pc(), '1|1|162|500|0|500|none|0|0') == true)
+            assert(svc.receive(h.pc(), '1|2|162|600|0|500|none|0|0') == true)
+            assert(#h.sounds_3d == 2 and h.sounds_3d[1].volume == 1.0)
+            local named = 0
+            for _, line in ipairs(h.reports) do
+                if line == 'MAP_SOUNDS_MODEL_LINEAR|model=logarithmic' then named = named + 1 end
+            end
+            assert(named == 1, 'model named ' .. named .. ' times')
+        ''')
+
+    def test_strike_cue_linear_model_not_named(self):
+        self.run_lua(r'''
+            local h = make_env({cam = {X = 0, Y = 0, Z = 0}})
+            local svc = LIGHTNING(h.env)
+            assert(svc.sync(h.gs(), h.pc(), sample_descriptor({no_bolt = true})) == true)
+            assert(svc.receive(h.pc(), '1|1|162|500|0|500|none|0|0') == true)
+            assert(#h.sounds_3d == 1)
+            for _, line in ipairs(h.reports) do
+                assert(not line:find('MAP_SOUNDS_MODEL_LINEAR', 1, true), line)
+            end
+        ''')
+
+    def test_thunder_heard_at_cue_volume_at_any_distance(self):
+        self.run_lua(r'''
+            -- T2 thunder has no position, so a far strike and a near strike give the same thunder volume.
+            local h = make_env({cam = {X = 0, Y = 0, Z = 0}})
+            local svc = LIGHTNING(h.env)
+            assert(svc.sync(h.gs(), h.pc(), sample_descriptor({no_bolt = true})) == true)
+            assert(svc.receive(h.pc(), '1|1|162|500|0|500|none|0|0') == true)
+            assert(#h.sounds_2d == 1)
+            assert(svc.receive(h.pc(), '1|2|162|300000|0|0|none|0|0') == true)
+            for _ = 1, 40 do h.step(0.5) end
+            assert(#h.sounds_2d == 2, 'thunder played ' .. #h.sounds_2d)
+            assert(h.sounds_2d[1].volume == h.sounds_2d[2].volume and h.sounds_2d[2].volume == 1.0)
+            assert(#h.sounds_3d == 1, 'only the near strike sound is 3D')
+            for _, line in ipairs(h.reports) do
+                assert(not line:find('LIGHTNING_THUNDER_DISTANCE', 1, true), line)
+            end
+        ''')
+
+    def test_thunder_cue_with_distance_still_2d_and_named_once(self):
+        self.run_lua(r'''
+            local h = make_env({cam = {X = 0, Y = 0, Z = 0}})
+            local svc = LIGHTNING(h.env)
+            local d = sample_descriptor({no_bolt = true})
+            local t = d.lightning_cues.lightning_thunder
+            t.everywhere = nil
+            t.inner, t.outer = 10000, 640000
+            assert(svc.sync(h.gs(), h.pc(), d) == true)
+            -- Far strike: thunder waits for the delay, then plays 2D at the cue volume, not faded.
+            assert(svc.receive(h.pc(), '1|1|162|300000|0|0|none|0|0') == true)
+            assert(#h.sounds_2d == 0)
+            for _ = 1, 40 do h.step(0.5) end
+            assert(#h.sounds_2d == 1 and h.sounds_2d[1].volume == 1.0)
+            assert(#h.sounds_3d == 0)
+            -- Near strike: thunder at once, still one line.
+            assert(svc.receive(h.pc(), '1|2|162|500|0|500|none|0|0') == true)
+            assert(#h.sounds_2d == 2 and h.sounds_2d[2].volume == 1.0)
+            local named = 0
+            for _, line in ipairs(h.reports) do
+                if line == 'LIGHTNING_THUNDER_DISTANCE|cue=lightning_thunder|played=2d' then named = named + 1 end
+            end
+            assert(named == 1, 'thunder distance named ' .. named .. ' times')
+            assert(#h.actors == 0)
+        ''')
+
     def test_mission_boundary_warning_routes_lightning_to_spectators_too(self):
         lua = LuaRuntime()
         lua.execute(r'''
@@ -667,6 +742,43 @@ class LightningClientEntryTests(unittest.TestCase):
             self.assertEqual(len(lines), 1)
             self.assertIn('row.lightning_cues=', lines[0])
             self.assertNotIn('row.ambient_sounds=nil', lines[0])
+
+
+    def test_map_sound_cues_carry_non_linear_distance_model(self):
+        def cue(cue_id, model):
+            return {
+                'id': cue_id,
+                'sound': {'clip': 'fx/misc/lightning_impact.wav'},
+                'volume': [1.0, 1.0], 'pitch': [1.0, 1.0],
+                'distance': {'attenuate': True, 'spatial': True, 'model': model,
+                             'inner_cm': 2100.0, 'outer_cm': 15750.0, 'lpf': None},
+            }
+        doc = {
+            'format': 1, 'set': 'T2', 'source_game': 'tribes2',
+            'emitters': [], 'zones': [], 'triggers': [], 'not_carried': [],
+            'cues': [
+                cue('linear_strike', 'linear'),
+                cue('log_strike', 'logarithmic'),
+                {
+                    'id': 'lightning_thunder',
+                    'sound': {'clip': 'fx/environment/ctmelody1.wav'},
+                    'volume': [1.0, 1.0], 'pitch': [1.0, 1.0], 'distance': None,
+                    'delay': {'speed_m_s': 346.5, 'horizontal': True},
+                },
+            ],
+        }
+        waves = {
+            'audio/fx/misc/lightning_impact.wav': '/Game/Community/SoundPacks/T2/ENV/SW_lightning_impact.SW_lightning_impact',
+            'audio/fx/environment/ctmelody1.wav': '/Game/Community/SoundPacks/T2/ENV/SW_ctmelody1.SW_ctmelody1',
+        }
+        cues, skipped = client_entry.map_sound_cues(doc, waves)
+        self.assertEqual(skipped, {})
+        self.assertNotIn('model', cues['linear_strike'])
+        self.assertEqual(cues['log_strike']['model'], 'logarithmic')
+        self.assertEqual(cues['log_strike']['outer'], 15750.0)
+        self.assertTrue(cues['lightning_thunder']['everywhere'])
+        self.assertNotIn('model', cues['lightning_thunder'])
+        self.assertNotIn('outer', cues['lightning_thunder'])
 
     def test_release_packaging_includes_lightning_client_in_release_only(self):
         self.assertIn('runtime-fixes/lightning_client.lua', RELEASE_ONLY)

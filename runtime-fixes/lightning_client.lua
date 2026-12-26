@@ -9,6 +9,11 @@
 -- runtime-fixes/mission_boundary_warning.lua dispatching t3lightningstrikev1 as a visual notice;
 -- lua/client.lua wiring observe_lightning for players and spectators; tools/match_runtime_files.py
 -- listing runtime-fixes/lightning_client.lua in RELEASE_ONLY.
+-- FIX(t2-lightning-sound-distance) T3BackEndServer#1283: a strike cue with a non-linear distance.model is played
+-- linear and named once (MAP_SOUNDS_MODEL_LINEAR), as placed sounds do; thunder is played 2D at the cue volume
+-- wherever the strike was, as T2 plays it with no position, and a thunder cue that carries a distance is named
+-- once (LIGHTNING_THUNDER_DISTANCE).
+-- Depends on: client_entry.py map_sound_cues carrying a non-linear distance.model on the cue row.
 
 local M = {}
 
@@ -631,6 +636,12 @@ local function create_service(env)
   local volume = pick_range(cue.volume, rng) * (choice.volume or 1)
   local pitch = math.max(0.1, math.min(4.0, pick_range(cue.pitch, rng) * (choice.pitch or 1)))
   if is_2d then
+   -- T2 thunder is played with no position (game/fx/lightning.cc:551, :618), so it is heard at the cue
+   -- volume wherever the strike was. A thunder cue that carries a distance is still played that way,
+   -- and named once so the export can be corrected to distance null.
+   if cue.outer ~= nil and not cue.everywhere then
+    report_once('thunder_distance:' .. cue_id, 'LIGHTNING_THUNDER_DISTANCE|cue=' .. cue_id .. '|played=2d')
+   end
    local ok, err = pcall(gameplay.SpawnSound2D, gameplay, world, sound, volume, pitch, 0, nil, false, true)
    if not ok then
     report_once('cue_2d:' .. cue_id, 'LIGHTNING_SOUND_UNAVAILABLE|cue=' .. cue_id .. '|reason=' .. tostring(err):sub(1, 140))
@@ -640,6 +651,10 @@ local function create_service(env)
    local level, audible = 1, true
    if cam then level, audible = M.strike_distance_gain(cue, cam, at_pt) end
    if not audible or level <= 0 then return end
+   -- Played linear, as placed sounds do; a non-linear model is named once (MAP_SOUNDS_MODEL_LINEAR).
+   if cam and cue.model and cue.outer and not cue.flat then
+    report_once('model:' .. tostring(cue.model), 'MAP_SOUNDS_MODEL_LINEAR|model=' .. tostring(cue.model))
+   end
    local loc = {X = at_pt[1], Y = at_pt[2], Z = at_pt[3]}
    local ok, err = pcall(gameplay.SpawnSoundAtLocation, gameplay, world, sound, loc, ZERO_ROT, volume * level, pitch, 0, nil, nil, true)
    if not ok then

@@ -481,6 +481,11 @@ def map_sound_cues(document, waves):
                'volume': list(cue['volume']), 'pitch': list(cue['pitch'])}
         distance = cue.get('distance')
         if distance is not None:
+            # FIX(t2-lightning-sound-distance) T3BackEndServer#1283: a cue whose distance.model is not linear keeps the
+            # model name on its row, as placed sound rows do, so the lightning player can name it once.
+            # Depends on: runtime-fixes/lightning_client.lua reporting MAP_SOUNDS_MODEL_LINEAR once for cue.model.
+            if distance['model'] != 'linear':
+                row['model'] = distance['model']
             row['inner'], row['outer'] = distance['inner_cm'], distance['outer_cm']
             if not distance['attenuate']:
                 row['flat'] = True
