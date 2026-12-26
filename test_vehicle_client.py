@@ -427,8 +427,10 @@ modules.ground=function(ctx)
  local floor,remove,sweep=ground(ctx)
  local function probe(car,from,to)
   assert(car==visible[13].pawn)
-  -- vehicle-camera-ta: the probe starts at the seat's pivot on the hull.
-  local p,pv=car:K2_GetActorLocation(),env.boomFor[visible[13].role].pivot
+  -- vehicle-camera-ta: the probe starts at the seat's pivot on the hull, vehicle-camera-pivot: turned with the hull
+  -- as drawn (the actor's root).
+  local p=car:K2_GetActorLocation()
+  local pv=env.boomPivot(env.boomFor[visible[13].role],visible[13].actor.RootComponent.RelativeRotation)
   local w=math.rad(car:K2_GetActorRotation().Yaw)
   p={X=p.X+pv.X*math.cos(w)-pv.Y*math.sin(w),Y=p.Y+pv.X*math.sin(w)+pv.Y*math.cos(w),Z=p.Z+pv.Z}
   assert(math.abs(from.X-p.X)<1e-6 and math.abs(from.Y-p.Y)<1e-6 and math.abs(from.Z-p.Z)<1e-6)
@@ -2162,7 +2164,8 @@ class VehicleClientTests(unittest.TestCase):
              local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
              local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
              local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
-             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch)
+             -- vehicle-camera-pivot: the host passes the attitude it draws the hull with; here the one this player sees.
+             local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch,visible[42].actor.RootComponent.RelativeRotation)
              for _,k in ipairs({'X','Y','Z'}) do
               assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
               assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
@@ -2174,6 +2177,79 @@ class VehicleClientTests(unittest.TestCase):
             run(f'mx,my={mx},{my};for i=1,8 do tick({{}},.02) end;mx,my=0,0;tick({{}},.02);check()')
         looked = list(self.lua.globals().looked.values())
         self.assertEqual(len(set(looked)), 5, looked)  # five different looks, beside and up and down
+        # FIX(vehicle-camera-pivot) T3BackEndServer#1289: the hull drawn nose up, nose down and banked (the host's
+        # model on the actor's root): the camera's pivot goes with it, on the host and here alike.
+        for pitch, roll in ((0, -20), (0, 20), (15, -8), (-12, 6)):
+            run(f"""visible[42].actor.RootComponent.RelativeRotation={{Pitch={pitch},Yaw=-90,Roll={roll}}}
+                    mx,my=10,-5;for i=1,4 do tick({{}},.02) end;mx,my=0,0;tick({{}},.02);check()
+                    local l,pv=camera.RootComponent.loc,env.boomFor.grav_cycle.pivot
+                    local moved=env.boomPivot(env.boomFor.grav_cycle,{{Pitch={pitch},Yaw=-90,Roll={roll}}})
+                    assert(math.abs(moved.X-pv.X)+math.abs(moved.Z-pv.Z)>1,'the attitude moves the pivot')""")
+
+    def shrike_sight(self, view=None, mounts=None):
+        """A Shrike pilot dives, turns and climbs; at each check the host's sight() with the attitude the hull is drawn
+        with is this camera's place and centre (the camera's roll moves neither)."""
+        saved = {k: RUNTIME_SOURCE_OVERRIDE.get(k) for k in ('vehicle_view.lua', 'vehicle_mounts.lua')}
+        for name, source in (('vehicle_view.lua', view), ('vehicle_mounts.lua', mounts)):
+            if source is not None:
+                RUNTIME_SOURCE_OVERRIDE[name] = source
+        try:
+            run = self.sighted()
+            run("""
+                local v=vehicle(84,'scout_flier');possess(v);car=v
+                local row=visible[84]
+                -- A local pilot's drawn hull: pilotPose turns the actor's root (vehicle_model.lua).
+                row.pilotPose=function(pawn,rot) assert(pawn==v);row.actor.RootComponent.RelativeRotation=rot end
+                local _,_,s=modules.mounts(env)
+                sight=s
+                seen={down=false,up=false,banked=false}
+                function check()
+                 local root,at,y=camera.RootComponent,car:K2_GetActorLocation(),math.rad(car:K2_GetActorRotation().Yaw)
+                 local l,r,d=root.loc,root.rot,row.actor.RootComponent.RelativeRotation
+                 local eye={X=at.X+l.X*math.cos(y)-l.Y*math.sin(y),Y=at.Y+l.X*math.sin(y)+l.Y*math.cos(y),Z=at.Z+l.Z}
+                 local p,w=math.rad(r.Pitch),y+math.rad(r.Yaw)
+                 local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
+                 local e,c=sight('scout_flier',car,r.Yaw,r.Pitch,d)
+                 for _,k in ipairs({'X','Y','Z'}) do
+                  assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
+                  assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
+                 end
+                 -- The drawn rotator's Roll is the nose (positive: down), its Pitch the bank (vehicle_driver.lua).
+                 if d.Roll>2 then seen.down=true end
+                 if d.Roll<-2 then seen.up=true end
+                 if math.abs(d.Pitch)>2 then seen.banked=true end
+                end
+                tick();tick()
+            """)
+            for mx, my, frames in ((10, -18, 10), (0, 0, 2), (0, 22, 40), (-12, 0, 10)):
+                run(f'mx,my={mx},{my};for i=1,{frames} do tick({{W=true}},.02);check() end')
+            seen = self.lua.globals().seen
+            self.assertTrue(seen.down and seen.up and seen.banked, dict(seen.items()))
+        finally:
+            for name, source in saved.items():
+                RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                if source is not None:
+                    RUNTIME_SOURCE_OVERRIDE[name] = source
+
+    def test_guard_the_shrikes_camera_pivot_turns_with_the_hull_as_the_host_aims(self):
+        """FIX(vehicle-camera-pivot) T3BackEndServer#1289: nose down, nose up and banked, the Shrike's camera turns its
+        pivot with the hull it shows (TA's GetCameraFocus), and the host's sight() with the same attitude is this camera,
+        so the shots still go to the screen's centre."""
+        self.shrike_sight()
+
+    def test_undo_proof_the_pivot_guards_fail_without_the_turn(self):
+        from lupa.lua54 import LuaError
+        view = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        mounts = (RUNTIME / 'vehicle_mounts.lua').read_text('utf8')
+        old_view = '  local pv=env.boomPivot(env.boomFor[s.role],s.drawn)\n'
+        old_mounts = '  local pv=env.boomPivot(boom,drawn)\n'
+        self.assertEqual(view.count(old_view), 1)
+        self.assertEqual(mounts.count(old_mounts), 1)
+        for changed in ({'view': view.replace(old_view, '  local pv=env.boomFor[s.role].pivot\n')},
+                        {'mounts': mounts.replace(old_mounts, '  local pv=boom.pivot\n')}):
+            with self.subTest(undo=list(changed)):
+                with self.assertRaises(LuaError):
+                    self.shrike_sight(**changed)
 
     def held_seats(self, mounts=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_mounts.lua')
