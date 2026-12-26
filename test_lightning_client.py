@@ -732,7 +732,7 @@ class LightningClientEntryTests(unittest.TestCase):
         self.assertEqual(cues['lightning_thunder']['delay'], {'speed_m_s': 346.5, 'horizontal': True})
 
         with tempfile.TemporaryDirectory() as tmp:
-            run = Path(tmp)
+            run = Path(tmp).resolve()
             raw = json.dumps(doc).encode('utf-8')
             (run / MAP_SOUNDS_STAGED).write_bytes(raw)
             row = {'path': 'lua/Stonehenge/sounds.json', 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
