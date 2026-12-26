@@ -148,15 +148,16 @@ class MatchRowsTest(unittest.TestCase):
 
     def test_a_role_the_client_cannot_build_refuses_the_join(self):
         document = json.loads(DATA)
-        # inventory_station: a role whose rows the contract builds but no client places (the sensor became one, #877).
-        document['roles']['inventory_station'] = document['roles']['generator']
+        # repair_station: a role whose rows the contract builds but no released client builds (the sensor and the
+        # inventory station became ones it does, #877, #905).
+        document['roles']['repair_station'] = document['roles']['generator']
         data = json.dumps(document).encode()
         sha = hashlib.sha256(data).hexdigest()
         path = asset_packs.cache_file(self.root, sha)
         path.write_bytes(data)
         announcement = {'style': 'source_game_default',
                         'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
-        with self.assertRaisesRegex(AssetPackRefused, 'inventory_station'):
+        with self.assertRaisesRegex(AssetPackRefused, 'repair_station'):
             self.rows(announcement=announcement)
 
 
@@ -181,6 +182,29 @@ class ClientRolesTest(unittest.TestCase):
                         'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
         result = asset_packs.match_rows(announcement, OBJECTIVES, self.root, emit=lambda line: None)
         self.assertTrue({'vehicle_station', 'vehicle_pad'} <= set(result['gameplay']['roles']))
+
+    def test_guard_an_inventory_station_row_does_not_refuse_the_join(self):
+        # Guard for asset-pack-inventory-station-client (#905): the next TA-BASE gives every match an inventory_station
+        # row; the join goes on and the row reaches the Lua, which places it as a plain neutral actor.
+        document = json.loads(DATA)
+        document['roles']['inventory_station'] = json.loads(json.dumps(document['roles']['generator']))
+        data = json.dumps(document).encode()
+        sha = hashlib.sha256(data).hexdigest()
+        asset_packs.cache_file(self.root, sha).write_bytes(data)
+        announcement = {'style': 'source_game_default',
+                        'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
+        result = asset_packs.match_rows(announcement, OBJECTIVES, self.root, emit=lambda line: None)
+        self.assertIn('inventory_station', result['gameplay']['roles'])
+
+    def test_guard_inventory_station_is_a_plain_role_the_lua_places(self):
+        # Guard for asset-pack-inventory-station-client: the accepted role is one asset_pack_shapes.lua builds, and the
+        # repair station stays refused until a release reads it.
+        lua = (ROOT / 'lua/asset_pack_shapes.lua').read_text(encoding='utf-8')
+        plain = set(re.findall(r'(\w+)=', re.search(r'local PLAIN_ROLES=\{([^}]*)\}', lua).group(1)))
+        self.assertIn('inventory_station', plain)
+        self.assertIn('inventory_station', asset_packs.CLIENT_ROLES)
+        self.assertNotIn('repair_station', asset_packs.CLIENT_ROLES)
+        self.assertNotIn('repair_tool', asset_packs.CLIENT_ROLES)
 
     def test_every_role_the_client_lua_places_is_accepted(self):
         self.assertTrue(apc.NO_RETAIL_ROLES <= asset_packs.CLIENT_ROLES)

@@ -35,7 +35,11 @@ BASE_MANIFEST = {'bytes': 59984, 'sha256': '0f7fcb1747b046127d89d88a88dbf010b690
 # FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.21.002 as published; its other
 # role folders are skipped by name, and an unknown folder still refuses the cook.
 # Depends on: the backend's TA_STATION_PACK naming the same version and pack.json sha256.
-BASE_OTHER_ROLES = ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/')
+# FIX(asset-pack-inventory-station-client) #905: the next TA-BASE adds InventoryStation/ and Effects/ folders; they
+# are skipped by name like the other roles, so 2026.12.21.002's station cook is unchanged.
+# Depends on: the station cook's own folders staying VehiclePad and VehicleStation.
+BASE_OTHER_ROLES = ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/', 'InventoryStation/',
+                    'Effects/')
 COOKED = re.compile(r'([A-Za-z0-9_]+)/(Textures/)?[A-Za-z0-9_]+\.(uasset|uexp|ubulk)')
 
 

@@ -44,7 +44,12 @@ TIMEOUT = 15
 # FIX(asset-pack-sensor-client) T3BackEndServer#877: the client builds the TA sensor on each retail radar, as the host.
 # Depends on: asset_pack_contract building sensor rows (CYLINDER_ROLES, OWN_RECEIVER_ROLES) and lua/client.lua's radar
 # pass placing them on BP_Objective_RadarSensor_C.
-CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor'}) | apc.NO_RETAIL_ROLES
+# FIX(asset-pack-inventory-station-client) #905: the inventory station joins them. The next TA-BASE gives every match
+# that names it an inventory_station row, placed or not, so without it every TA-BASE map would refuse the join. Its
+# collision is the plain actor lua/asset_pack_shapes.lua already places for a neutral station (#1112).
+# Depends on: asset_pack_shapes.lua PLAIN_ROLES naming inventory_station; repair_station staying out until a
+# release reads it (T3BackEndServer starter_features).
+CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor', 'inventory_station'}) | apc.NO_RETAIL_ROLES
 # Roles drawn as a look only, on the actor the game already has (flag-stand-pack-model, T3BackEndServer#881).
 DRAWN_ONLY_ROLES = frozenset({'flag_stand'})
 MAX_OBJECTIVES = 8 * 1024 * 1024
