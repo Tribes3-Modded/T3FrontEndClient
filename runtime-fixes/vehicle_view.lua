@@ -100,6 +100,13 @@ return function(env,world,view,probe)
   root:K2_SetRelativeLocation({X=pv.X+boom.position.X,Y=pv.Y,Z=pv.Z+boom.position.Z},false,{},true)
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
   camera.CameraComponent:SetFieldOfView(84)
+  -- FIX(vehicle-camera-screen-shape) T3FrontEndClient#891: a ride's view keeps the screen's own shape, as on foot; the
+  -- engine sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), which drew a 16:9 picture with bars at
+  -- the sides of a wider screen and changed the picture size at each boarding and exit.
+  -- Depends on: the chase camera being our own CameraActor, and its CameraComponent's BlueprintReadWrite
+  -- bConstrainAspectRatio (UE 5.3 CameraComponent.h).
+  camera.CameraComponent.bConstrainAspectRatio=false
+  assert(camera.CameraComponent.bConstrainAspectRatio==false,'chase_camera_shape')
   assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and (r and current(pc,p)==r
          or not r and view.awaiting(pc,p,clockNow)==wait),'occupant_changed')
   pc:SetViewTargetWithBlend(camera,0,0,0,false)
