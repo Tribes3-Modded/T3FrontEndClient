@@ -6581,6 +6581,25 @@
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook"
       ],
       "in_game": "pending: a TA-BASE with inventory stations on the test store, joined with a Starter carrying this."
+    },
+    {
+      "id": "map-sounds-public-join",
+      "issues": [
+        904
+      ],
+      "summary": "A public join plays its own map's staged sounds.json, as a private match does; public sessions used to drop it, so placed sounds were silent on every map in every public match. The rows go on the joined map only: a map the match rotates to keeps today's sounds until each catalog map's sounds.json is fetched.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "community_game passing --expected-map for a prepared public join.",
+        "client_preparation staging the single session map's sounds.json (map-sounds-staged-apart).",
+        "lua/damnation_water.lua starting a map's map_sounds rows when its world loads."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundRowsTests.test_guard_a_public_join_gives_its_map_the_staged_sounds"
+      ],
+      "in_game": "pending: a public match on GameServer01 with a map that has sounds.json; its placed sounds play for the first map."
     }
   ],
   "replaced": [
