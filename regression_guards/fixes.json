@@ -6016,6 +6016,26 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix"
       ],
       "in_game": "pending (T3FrontEndClient#891): on a screen wider than 16:9, a ride shows no bars at the sides and the picture keeps its size when getting on and off."
+    },
+    {
+      "id": "vehicle-sound-held",
+      "summary": "Likely cause of the re-boarding crash (T3BackEndServer#1248), not proven: the Starter cached the sound pack's vehicle sounds as Lua references, which keep nothing alive. After an exit stopped the loops, a garbage collection could free a cached sound, its slot could come back as another object that IsValid() accepts, and the next ride passed it to the engine; the audio thread then crashed in FAudioDevice::AddNewActiveSoundInternal (Sound->CurrentPlayCount, AudioDevice.cpp 5207). Now every sound the vehicle audio plays, and its attenuation, is held for the match by a silent AudioComponent's Sound/AttenuationSettings UPROPERTYs on the module's own local actor, and every engine object the module keeps across frames (sounds, attenuations, playing components) is used only while it is valid and has the same full name as when it was kept.",
+      "issues": [
+        1248
+      ],
+      "code": [
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "depends_on": [
+        "AudioComponent Sound and AttenuationSettings being BlueprintReadWrite UPROPERTYs, and a component without a sound not playing (UE 5.3 AudioComponent.cpp 667).",
+        "The holder actor living until close(); UE object full names being unique while an object lives."
+      ],
+      "guards": [
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_an_engine_loop_after_an_exit_is_never_a_collected_sound",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_a_one_shot_on_the_next_ride_is_never_a_collected_sound",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_held_sound_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1248): rides with repeated exits and re-boardings on a map whose pack binds vehicle sounds play without a crash; VEHICLE_SOUND lines show the pack sounds."
     }
   ],
   "replaced": [
