@@ -8,26 +8,52 @@ from test_vehicle_client import FIXTURE, MODULES, RUNTIME
 
 SOUND = r"""
 local audio,att,find=object(),object(),StaticFindObject
+actorClass,audioComponentClass=object(),object()
 function StaticFindObject(name)
  if name=='/Script/Engine.SoundBase' then return audio end
  if name=='/Script/Engine.SoundAttenuation' then return att end
+ if name=='/Script/Engine.Actor' then return actorClass end
+ if name=='/Script/Engine.AudioComponent' then return audioComponentClass end
  return find(name)
+end
+-- The holder: our own local actor whose silent AudioComponents hold each chosen sound (UPROPERTY Sound).
+holders={}
+local spawnActor=world.SpawnActor
+function world:SpawnActor(cls,...)
+ if cls~=actorClass then return spawnActor(self,cls,...) end
+ local a=object();a.parts={};holders[#holders+1]=a
+ a.name='Actor /Game/Fixture.Fixture:PersistentLevel.Actor_'..#holders
+ function a:AddComponentByClass(k,manual,tr,defer)
+  assert(k==audioComponentClass and manual==true and defer==false and tr.Scale3D.X==1)
+  local c=object();self.parts[#self.parts+1]=c
+  c.name='AudioComponent '..self.name:match(' (.+)$')..'.AudioComponent_'..#self.parts
+  function c:GetOwner() return a end
+  return c
+ end
+ function a:K2_DestroyActor() assert(not self.dead);self.dead=true end
+ return a
 end
 pc.PlayerCameraManager=object()
 function pc.PlayerCameraManager:GetCameraLocation() return {X=dist or 0,Y=0,Z=0} end
 function env.resolveSound(event)
  return {{asset='missing'},{asset='wrong'},{asset=event,pitch=.8,volume=.5}}
 end
+loaded={}
 function env.load(path)
  if path=='missing' then error('no local wave') end
- local o=object()
+ local o=object();loaded[#loaded+1]=o
  function o:IsA(cls) return cls==audio and path~='wrong' end
  o.name,o.event='SoundWave '..path,path
  return o
 end
 voices={}
+local voiceCount=0
 local function play(wave,gain,pitch)
+ assert(type(wave)=='table' and not wave.dead and wave.collected==nil,'a collected sound reached the engine')
  local c=object()
+ voiceCount=voiceCount+1
+ c.wave=wave
+ c.name='AudioComponent /Engine/Transient.AudioComponent_'..voiceCount
  c.gain,c.pitch=gain,pitch
  function c:IsPlaying() return not self.stopped end
  function c:Stop() self.stopped=true end
@@ -36,6 +62,21 @@ local function play(wave,gain,pitch)
  local list=voices[wave.event] or {}
  voices[wave.event]=list;list[#list+1]=c
  return c
+end
+-- The engine's collector: a loaded sound that no UPROPERTY holds (a live holder's Sound, or a voice still playing)
+-- is freed, and its slot comes back as another object that IsValid() still accepts.
+function collect()
+ local kept={}
+ for _,a in ipairs(holders) do
+  if not a.dead then for _,c in ipairs(a.parts) do if c.Sound then kept[c.Sound]=true end end end
+ end
+ for _,list in pairs(voices) do for _,c in ipairs(list) do if not c.stopped then kept[c.wave]=true end end end
+ for _,o in ipairs(loaded) do
+  if not kept[o] and not o.collected then
+   o.collected=true;o.name='SoundWave /Game/Reused.Reused'
+   function o:IsA() return false end
+  end
+ end
 end
 function clock:SpawnSoundAttached(wave,root,name,pos,rot,relative,owner,gain,pitch,at,atten,conc,destroy)
  assert(name=='None' and rot.Yaw==0 and owner and destroy)
@@ -80,14 +121,16 @@ end
 
 
 class VehicleAudioTests(unittest.TestCase):
-    def start(self, setup=''):
+    def start(self, setup='', audio=None):
         lua = LuaRuntime()
         lua.globals().modules = lua.table()
         for name in MODULES:
-            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+            source = audio if name == 'audio' and audio is not None else (RUNTIME / f'vehicle_{name}.lua').read_text('utf-8')
+            lua.globals().modules[name] = lua.execute(source)
         lua.execute(FIXTURE + SOUND + setup)
         lua.execute('service=modules.runtime(env)')
         self.addCleanup(self.check_events, lua)
+        self.last = lua
         return lua.execute
 
     def check_events(self, lua):
@@ -239,3 +282,91 @@ class VehicleAudioTests(unittest.TestCase):
             assert(not next(voices) and car.input.X>0 and delay==1)
             service.stop()
         """)
+
+
+class VehicleSoundHeldTests(unittest.TestCase):
+    """FIX(vehicle-sound-held) T3BackEndServer#1248: a sound kept between rides can't reach the engine after a collection."""
+    LOOP = """
+        local car=vehicle(3,'grav_cycle');possess(car);tick()
+        local first=voices['vehicle.grav_cycle.engine'][1]
+        assert(first and not first.stopped)
+        possess(p);tick()
+        dist=20000;tick({},1.1)
+        assert(first.stopped,'the loop did not stop out of hearing')
+        collect()
+        dist=0;possess(car);tick({},1.1);tick()
+        local list=voices['vehicle.grav_cycle.engine']
+        assert(#list==2 and not list[2].stopped and not list[2].wave.collected,'no fresh engine loop after the exit')
+        service.stop()
+    """
+    ONESHOT = """
+        local car=vehicle(3,'grav_cycle');possess(car);tick()
+        local enter=voices['ui.vehicle.enter'][1]
+        assert(enter)
+        enter.stopped=true;enter.dead=true  -- a one-shot ends and destroys itself
+        possess(p);tick();dist=20000;tick({},1.1)
+        for _,list in pairs(voices) do for _,c in ipairs(list) do c.stopped=true;c.dead=true end end
+        collect()
+        dist=0;possess(car);tick()
+        local list=voices['ui.vehicle.enter']
+        assert(#list==2 and not list[2].wave.collected,'no fresh enter cue on the second ride')
+        service.stop()
+    """
+    LOG = """
+        local car=vehicle(3,'grav_cycle');possess(car);tick();tick()
+        possess(p);tick();possess(car);tick();tick()
+        local said={}
+        for _,line in ipairs(events) do
+         if line:find('VEHICLE_SOUND|',1,true)==1 then said[line]=(said[line] or 0)+1 end
+        end
+        assert(said['VEHICLE_SOUND|ui.vehicle.enter|pack']==2,'the enter cue is not named once per ride')
+        assert(said['VEHICLE_SOUND|vehicle.grav_cycle.engine|pack']==1,'the engine loop is not named before it starts')
+        service.stop()
+    """
+
+    def test_guard_an_engine_loop_after_an_exit_is_never_a_collected_sound(self):
+        self.start()(self.LOOP)
+
+    def test_guard_a_one_shot_on_the_next_ride_is_never_a_collected_sound(self):
+        self.start()(self.ONESHOT)
+
+    def test_guard_each_sound_is_named_before_it_starts(self):
+        self.start()(self.LOG)
+
+    UNDO = (
+        # the identity check: a kept object is used whenever IsValid() accepts it
+        ("  if type(k)=='table' and valid(k.o) and named(k.o)==k.name then return k.o end",
+         "  if type(k)=='table' and valid(k.o) then return k.o end"),
+        # the engine reference: the holder keeps the sound in a plain field, not its Sound UPROPERTY
+        ("  c.Sound=sound\n", "  c.Kept=sound\n"),
+        ("  assert(same(c.Sound,sound) and", "  assert(same(c.Kept,sound) and"),
+        ("  if not (sound and same(c.Sound,sound))", "  if not (sound and same(c.Kept,sound))"),
+    )
+
+    def test_undo_proof_the_held_sound_guards_fail_without_the_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_audio.lua').read_text('utf-8')
+        for old, new in self.UNDO:
+            self.assertEqual(source.count(old), 1, old)
+            source = source.replace(old, new)
+        for script in (self.LOOP, self.ONESHOT):
+            with self.subTest(script=script.split('\n')[1].strip()):
+                with self.assertRaises(LuaError):
+                    self.start('', source)(script)
+                self.assertTrue(any('a collected sound reached the engine' in line for line in self.lua_events()),
+                                'the guard failed for another reason')
+                self._cleanups.clear()
+
+    def test_undo_proof_the_log_guard_fails_without_its_line(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_audio.lua').read_text('utf-8')
+        line = "   env.report('VEHICLE_SOUND|'..s.event..'|'..tostring(s.from))\n"
+        self.assertEqual(source.count(line), 1)
+        with self.assertRaisesRegex(LuaError, 'not named'):
+            self.start('', source.replace(line, ''))(self.LOG)
+
+    start = VehicleAudioTests.start
+    check_events = VehicleAudioTests.check_events
+
+    def lua_events(self):
+        return list(self.last.globals().events.values())

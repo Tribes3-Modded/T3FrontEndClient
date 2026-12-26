@@ -6000,7 +6000,7 @@
     },
     {
       "id": "vehicle-camera-screen-shape",
-      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit.",
+      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. A failed write or read-back is reported once (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
       "issues": [
         891
       ],
@@ -6013,7 +6013,9 @@
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_a_ride_keeps_the_screens_own_shape",
-        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix"
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_camera_that_refuses_the_shape_keeps_the_ride_view",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_refused_shape_guard_fails_with_a_fatal_shape"
       ],
       "in_game": "pending (T3FrontEndClient#891): on a screen wider than 16:9, a ride shows no bars at the sides and the picture keeps its size when getting on and off."
     },
@@ -6096,6 +6098,69 @@
         "test_force_field_styles.ForceFieldStyleRuntimeTest.test_inside_a_field_the_whole_view_takes_its_tint"
       ],
       "in_game": "pending: Bella Omega on GameServer01 after the map rebuild with TA field rows (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "vehicle-sound-held",
+      "summary": "Likely cause of the re-boarding crash (T3BackEndServer#1248), not proven: the Starter cached the sound pack's vehicle sounds as Lua references, which keep nothing alive. After an exit stopped the loops, a garbage collection could free a cached sound, its slot could come back as another object that IsValid() accepts, and the next ride passed it to the engine. Now every sound the vehicle audio plays, and its attenuation, is held for the match by a silent AudioComponent's Sound/AttenuationSettings UPROPERTYs on the module's own local actor, and every engine object the module keeps across frames (sounds, attenuations, playing components) is used only while it is valid and has the same full name as when it was kept.",
+      "issues": [
+        1248
+      ],
+      "code": [
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "depends_on": [
+        "AudioComponent Sound and AttenuationSettings being BlueprintReadWrite UPROPERTYs, and a component without a sound not playing (UE 5.3 AudioComponent.cpp 667).",
+        "The holder actor living until close(); UE object full names being unique while an object lives."
+      ],
+      "guards": [
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_an_engine_loop_after_an_exit_is_never_a_collected_sound",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_a_one_shot_on_the_next_ride_is_never_a_collected_sound",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_held_sound_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1248): rides with repeated exits and re-boardings on a map whose pack binds vehicle sounds play without a crash; VEHICLE_SOUND lines show the pack sounds."
+    },
+    {
+      "id": "vehicle-sound-named",
+      "summary": "Each vehicle sound's first start after a seat change is reported (VEHICLE_SOUND|<event>|pack or resident) before it runs, at most once per sound per seat change, so a crash in the audio code names the last sound the Starter started.",
+      "issues": [
+        1248
+      ],
+      "code": [
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "depends_on": [
+        "ui('enter'/'exit') resetting the record at each seat change; every play going through starting()."
+      ],
+      "guards": [
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_each_sound_is_named_before_it_starts",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_log_guard_fails_without_its_line"
+      ],
+      "in_game": "pending (T3BackEndServer#1248): the Starter log shows VEHICLE_SOUND lines when riding on a map with a sound pack."
+    },
+    {
+      "id": "vehicle-kept-assets",
+      "summary": "Same pattern as vehicle-sound-held (T3BackEndServer#1248), for the other vehicle assets the Starter kept as Lua references, which keep nothing alive: flipbook frames (the material holds only the frame it shows), a wreck's mesh and paint (taken from a model that is gone when the wreck is drawn) and the station picker's imported images (nothing holds them once the picker is hidden). Each is now used again only while it is valid and has the same full name as when it was kept; otherwise it is found by its path again (or imported again), and a wreck that cannot find them is skipped.",
+      "issues": [
+        1248
+      ],
+      "code": [
+        "runtime-fixes/vehicle_anim.lua",
+        "runtime-fixes/vehicle_debris.lua",
+        "runtime-fixes/vehicle_picker.lua"
+      ],
+      "depends_on": [
+        "StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712).",
+        "UE object full names being unique while an object lives; a failed wreck prepare() only skipping that wreck (vehicle_debris tick()'s pcall)."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_guard_a_flipbook_never_shows_a_collected_frame",
+        "test_vehicle_anim.VehicleAnimationTests.test_undo_proof_the_flipbook_frame_guard_fails_without_the_fix",
+        "test_vehicle_debris.VehicleDebrisTests.test_guard_a_wreck_never_draws_a_collected_mesh_or_paint",
+        "test_vehicle_debris.VehicleDebrisTests.test_undo_proof_the_wreck_asset_guard_fails_without_the_fix",
+        "test_vehicle_picker.VehiclePickerTests.test_guard_a_reopened_picker_never_shows_a_collected_image",
+        "test_vehicle_picker.VehiclePickerTests.test_undo_proof_the_picker_image_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1248): flipbook stations, vehicle wrecks and the station picker look as before over a long match with many rides."
     }
   ],
   "replaced": [

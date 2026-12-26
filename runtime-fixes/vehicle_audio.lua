@@ -8,10 +8,32 @@ return function(env,view)
  local attenuation=StaticFindObject('/Script/Engine.SoundAttenuation')
  local speeds={grav_cycle=3400,assault_tank=2100,scout_flier=5200}
  local zero,rotation={X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0}
- local tracks,shots,cache={},{},{}
+ local tracks,shots,cache,retail,said={},{},{},{},{}
  local due,last,closed=0,0,false
- local function stop(c)
-  pcall(function() if valid(c) then c:Stop() end end)
+ -- FIX(vehicle-sound-held) T3BackEndServer#1248 (likely cause of the re-boarding crash, not proven): an engine object
+ -- kept from one frame to a later one is used only while it is still that object: valid and with the same full name.
+ -- A collected object's slot can come back as another object that IsValid() accepts. Every sound this module plays,
+ -- and its attenuation, is held for the match by a silent AudioComponent's Sound and AttenuationSettings (UPROPERTYs)
+ -- on our own local actor. A Lua variable holds nothing, so before this an exit (the loops stopped) let a collection
+ -- free a cached sound, and the next ride passed it to the engine; the audio thread then added it in
+ -- FAudioDevice::AddNewActiveSoundInternal (Sound->CurrentPlayCount, AudioDevice.cpp 5207).
+ -- Depends on: AudioComponent Sound/AttenuationSettings being BlueprintReadWrite UPROPERTYs; a component without a
+ -- sound not playing (AudioComponent.cpp 667); the holder actor living until close(); full names being unique.
+ local function named(o)
+  local ok,n=pcall(function() return o:GetFullName() end)
+  return ok and type(n)=='string' and n or nil
+ end
+ local function keep(o)
+  local n=valid(o) and named(o)
+  if n then return {o=o,name=n} end
+ end
+ local function held(k)
+  if type(k)=='table' and valid(k.o) and named(k.o)==k.name then return k.o end
+ end
+ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ local function stop(k)
+  local c=held(k)
+  if c then pcall(function() c:Stop() end) end
  end
  local function silence(t)
   stop(t.idle);stop(t.fast);stop(t.boost)
@@ -21,6 +43,51 @@ return function(env,view)
   for _,t in pairs(tracks) do silence(t) end
   for _,c in ipairs(shots) do stop(c) end
   tracks,shots={},{}
+ end
+ local actorClass=StaticFindObject('/Script/Engine.Actor')
+ local componentClass=StaticFindObject('/Script/Engine.AudioComponent')
+ local holder
+ local function hold(sound,att)
+  if not held(holder) then
+   assert(valid(actorClass) and valid(componentClass),'sound_holder_class')
+   holder=keep(world:SpawnActor(actorClass,zero,rotation))
+  end
+  local a=assert(held(holder),'sound_holder')
+  local c=a:AddComponentByClass(componentClass,true,{Translation=zero,Rotation={X=0,Y=0,Z=0,W=1},
+      Scale3D={X=1,Y=1,Z=1}},false)
+  assert(valid(c) and same(c:GetOwner(),a),'sound_holder')
+  c.Sound=sound
+  if att then c.AttenuationSettings=att end
+  assert(same(c.Sound,sound) and (not att or same(c.AttenuationSettings,att)),'sound_holder')
+  return keep(c)
+ end
+ -- What a play may use now: the held sound and attenuation, only while the holder still holds exactly them.
+ local function current(hit)
+  local c=held(hit.holder)
+  local sound=c and held(hit.sound)
+  local att=c and hit.att and held(hit.att)
+  if not (sound and same(c.Sound,sound)) or (hit.att and not (att and same(c.AttenuationSettings,att))) then return end
+  return {sound=sound,att=att,volume=hit.volume,pitch=hit.pitch,start=hit.start,event=hit.event,from=hit.from}
+ end
+ local function adopt(store,event,choice,from)
+  local ok,h=pcall(hold,choice.sound,choice.att)
+  if not (ok and h) then
+   env.report('VEHICLE_SOUND|'..event..'|unheld')
+   return
+  end
+  local hit={holder=h,sound=keep(choice.sound),att=choice.att and keep(choice.att),volume=choice.volume,
+             pitch=choice.pitch,start=choice.start,event=event,from=from}
+  store[event]=hit
+  return current(hit)
+ end
+ -- FIX(vehicle-sound-named) T3BackEndServer#1248: each sound's first start after a seat change is reported
+ -- (VEHICLE_SOUND|<event>|pack or resident) before it runs, so a crash in the audio code names the last one.
+ -- Depends on: ui('enter'/'exit') resetting the record at each seat change; every play going through starting().
+ local function starting(s)
+  if s.event and not said[s.event] then
+   said[s.event]=true
+   env.report('VEHICLE_SOUND|'..s.event..'|'..tostring(s.from))
+  end
  end
  local function load(path,cls)
   if path and valid(cls) then
@@ -51,15 +118,15 @@ return function(env,view)
  end
  local function resolve(event)
   local hit=cache[event]
-  if hit==false or (hit and valid(hit.sound) and (not hit.att or valid(hit.att))) then return hit end
+  if hit==false then return false end
+  local s=hit and current(hit)
+  if s then return s end
   cache[event]=false
   for _,spec in ipairs(env.resolveSound and env.resolveSound(event) or {}) do
    local wave=load(spec.asset,base)
    if wave then
-    hit={sound=wave,volume=spec.volume or 1,pitch=spec.pitch or 1,start=spec.start_time or 0,
-         att=load(spec.attenuation,attenuation)}
-    cache[event]=hit
-    return hit
+    return adopt(cache,event,{sound=wave,volume=spec.volume or 1,pitch=spec.pitch or 1,start=spec.start_time or 0,
+                 att=load(spec.attenuation,attenuation)},'pack') or false
    end
   end
   return false
@@ -67,8 +134,10 @@ return function(env,view)
  local function cue(event)
   local choice=resolve(event)
   if choice then return choice end
-  local ok,s=pcall(resident,event)
-  if ok then return s end
+  local s=retail[event] and current(retail[event])
+  if s then return s end
+  local ok,found=pcall(resident,event)
+  if ok and found then return adopt(retail,event,found,'resident') end
  end
  local function hear(pos)
   local camera=pc.PlayerCameraManager
@@ -78,9 +147,10 @@ return function(env,view)
   return math.min(1,math.max(0,(14000-d)/12500))^2
  end
  local function remember(c)
-  if valid(c) then
+  local k=keep(c)
+  if k then
    if #shots>=16 then stop(table.remove(shots,1)) end
-   shots[#shots+1]=c
+   shots[#shots+1]=k
   end
  end
  local function effect(event,pos,volume,row)
@@ -89,6 +159,7 @@ return function(env,view)
   local s=cue(event)
   if not s then return end
   local level=volume*s.volume*(s.att and 1 or gain)
+  starting(s)
   if row then
    -- The reported muzzle is a world position. KeepWorldPosition (1)
    -- follows the firing hull from there, even on a passing Shrike.
@@ -104,8 +175,9 @@ return function(env,view)
  end
  local function ui(name)
   if closed then return end
+  if name=='enter' or name=='exit' then said={} end
   local s=cue('ui.vehicle.'..name)
-  if s then remember(game:SpawnSound2D(world,s.sound,s.volume,s.pitch,s.start,nil,false,true)) end
+  if s then starting(s);remember(game:SpawnSound2D(world,s.sound,s.volume,s.pitch,s.start,nil,false,true)) end
  end
  local function station(code)
   ui(code=='deploy' and 'request' or 'denied')
@@ -135,19 +207,21 @@ return function(env,view)
       true,volume,pitch,s.start,s.att,nil,true)
  end
  local function engine(t,key,root,s,gain,mix,pitch,now)
-  local c=t[key]
+  local k=t[key]
   if not s or mix<=.01 then
-   if c then stop(c);t[key]=nil end
+   if k then stop(k);t[key]=nil end
    return
   end
   local volume=.35*mix*s.volume*(s.att and 1 or gain)
-  if valid(c) and c:IsPlaying() then
+  local c=held(k)
+  if c and c:IsPlaying() then
    c:SetVolumeMultiplier(volume)
    c:SetPitchMultiplier(s.pitch*pitch)
   elseif now>=(t[key..'Retry'] or 0) then
-   stop(c)
+   stop(k)
    t[key..'Retry']=now+1
-   t[key]=attach(root,s,volume,s.pitch*pitch)
+   starting(s)
+   t[key]=keep(attach(root,s,volume,s.pitch*pitch))
   end
  end
  local function sample(row,now,boost)
@@ -176,7 +250,8 @@ return function(env,view)
    local s=resolve(t.prefix..'boost')
    if s then
     stop(t.boost)
-    t.boost=attach(root,s,.55*s.volume*(s.att and 1 or gain),s.pitch)
+    starting(s)
+    t.boost=keep(attach(root,s,.55*s.volume*(s.att and 1 or gain),s.pitch))
     t.cooldown=now+1
    end
   elseif not boost and t.held then stop(t.boost);t.boost=nil end
@@ -190,7 +265,7 @@ return function(env,view)
   last=now
   if now<due then return end
   due=now+.1
-  for i=#shots,1,-1 do if not valid(shots[i]) then table.remove(shots,i) end end
+  for i=#shots,1,-1 do if not held(shots[i]) then table.remove(shots,i) end end
   if not env.resolveSound then return end
   view.eachReplica(function(row)
    if not wrecked[row.id] then sample(row,now,boosting==row) end
@@ -204,5 +279,10 @@ return function(env,view)
    end
   end
  end
- return {tick=tick,station=station,seat=ui,shot=shot,wake=wake,wreck=wreck,close=function()closed=true;clear() end}
+ return {tick=tick,station=station,seat=ui,shot=shot,wake=wake,wreck=wreck,close=function()
+  closed=true;clear()
+  local a=held(holder)
+  holder=nil
+  if a then pcall(function() a:K2_DestroyActor() end) end
+ end}
 end

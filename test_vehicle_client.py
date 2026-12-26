@@ -2343,11 +2343,60 @@ class VehicleClientTests(unittest.TestCase):
     def test_undo_proof_the_screen_shape_guard_fails_without_its_fix(self):
         from lupa.lua54 import LuaError
         source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
-        fix = ("  camera.CameraComponent.bConstrainAspectRatio=false\n"
-               "  assert(camera.CameraComponent.bConstrainAspectRatio==false,'chase_camera_shape')\n")
+        fix = "   camera.CameraComponent.bConstrainAspectRatio=false\n"
         self.assertEqual(source.count(fix), 1)
         with self.assertRaisesRegex(LuaError, 'held to 16:9'):
             self.ride_shape(source.replace(fix, ''))
+
+    def refused_shape(self, view=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
+        if view is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view
+        try:
+            run = self.start(WEAPON_FIXTURE + """
+                local spawn=world.SpawnActor
+                function world:SpawnActor(cls,...)
+                 local c=spawn(self,cls,...)
+                 local inner=c.CameraComponent
+                 local function refuse(k) if k=='bConstrainAspectRatio' then error('no such property') end end
+                 c.CameraComponent=setmetatable({},{__index=function(_,k) refuse(k);return inner[k] end,
+                                                    __newindex=function(_,k,v) refuse(k);inner[k]=v end})
+                 return c
+                end
+            """)
+            run("""
+                mount(13,'grav_cycle',false)
+                assert(camera and not camera.dead and pc:GetViewTarget()==camera,'the ride view was lost')
+                local said=0
+                for _,line in ipairs(events) do if line=='VEHICLE_VIEW_SHAPE|kept_16_9' then said=said+1 end end
+                assert(said==1,'the kept 16:9 picture is not reported once')
+                service.stop()
+            """)
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = saved
+
+    def test_guard_a_camera_that_refuses_the_shape_keeps_the_ride_view(self):
+        """vehicle-camera-screen-shape: a failed aspect write or read-back costs the bars only (Bots, #892 review)."""
+        self.refused_shape()
+
+    def test_undo_proof_the_refused_shape_guard_fails_with_a_fatal_shape(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        guarded = ("  local shaped,free=pcall(function()\n"
+                   "   camera.CameraComponent.bConstrainAspectRatio=false\n"
+                   "   return camera.CameraComponent.bConstrainAspectRatio==false\n"
+                   "  end)\n"
+                   "  if not (shaped and free) then env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end\n")
+        fatal = ("  camera.CameraComponent.bConstrainAspectRatio=false\n"
+                 "  assert(camera.CameraComponent.bConstrainAspectRatio==false,'chase_camera_shape')\n")
+        self.assertEqual(source.count(guarded), 1)
+        with self.assertRaisesRegex(LuaError, 'ride view was lost|not reported'):
+            self.refused_shape(source.replace(guarded, fatal))
+        errors = [line for line in self.lua.globals().events.values() if line.startswith('VEHICLE_VIEW_ERROR|')]
+        self.assertTrue(errors and 'no such property' in errors[0], 'lost for another reason')
+        self._cleanups.clear()  # the expected VEHICLE_VIEW_ERROR would fail the health check
 
     def test_missing_camera_probe_and_reentrant_view_change_leave_controls_available(self):
         for fault in ('missing', 'reentrant'):
