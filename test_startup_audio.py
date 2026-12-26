@@ -113,6 +113,7 @@ end
 local function FName(text) return {ToString=function() return text end} end
 local function noop() end
 local observe_lift_zones, observe_launchers = noop, noop
+local lightning_client={observe=noop}
 local configure_geometry, configure_community_lighting, configure_stock_clouds = noop, noop, noop
 local keep_view_settings = noop
 local configure_weather, configure_base_lighting, configure_water = noop, noop, noop

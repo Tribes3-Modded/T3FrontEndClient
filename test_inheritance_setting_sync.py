@@ -243,6 +243,7 @@ local joined,externalTravel,SPECTATOR_ROLE=true,true,'player'
 local assetPacks={vehicles=function() return false end,reset=noop}
 local scoreBars,nativeSpectatorPresentation={},false
 local observe_lift_zones,observe_launchers,apply_saved_sound_settings=noop,noop,noop
+local lightning_client={observe=noop}
 local configure_geometry,configure_community_lighting,configure_stock_clouds=noop,noop,noop
 local keep_view_settings=noop
 local configure_weather,configure_base_lighting,configure_water=noop,noop,noop
