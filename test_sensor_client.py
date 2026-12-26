@@ -35,7 +35,8 @@ class SensorRoleTest(unittest.TestCase):
         self.assertIn("if type(packRoles)=='table' and packRoles.sensor then", CLIENT)
         self.assertIn("local slot=entry_for(row,radar,'radar',team)", CLIENT)
         self.assertIn("local made=pack_made(row,entry,'radar',radar)", CLIENT)
-        self.assertIn("show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)", CLIENT)
+        self.assertIn("show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team,nil,"
+                      "entry.variant)", CLIENT)
         self.assertIn("if team~=1 and team~=2 then pcall(function() team=radar.r_TeamId end) end", CLIENT)
 
     def test_the_sensor_row_carries_its_loop_on_alive_and_powered(self):

@@ -69,7 +69,28 @@ DRESSING_ROLES = frozenset({'vehicle_pad'})
 def dressing_pad(row):
     """Whether a pack actor row is a valid dressing pad (vehicle_pad, team 255, dressing true, no linked)."""
     return (row.get('dressing') is True and row.get('role') in DRESSING_ROLES and type(row.get('team')) is int
-            and row['team'] == NEUTRAL_TEAM and 'linked' not in row)
+            and row['team'] == NEUTRAL_TEAM and 'linked' not in row and 'variant' not in row)
+
+
+# FIX(asset-pack-model-variants) #1124: a role may carry model variants (T2's SolarPanel on generator,
+# SensorMediumPulse on sensor), each with its own model, collision and team looks, and a placement names one with
+# `variant`. No variant means the role's own model, as before. The pose of every packed placement is its
+# source_transform (full rotation); the upright roles refuse tilt at export.
+# Depends on: asset_pack_shapes.lua role_row choosing the variant's shapes, the Map Tool writing `variant` only for a
+# listed id, and tools/validate_asset_pack.py checking model.variants.
+MAX_VARIANTS = 8
+VARIANT_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
+DEFAULT_VARIANT = 'default'  # names the role's own model; never a variant id
+UPRIGHT_ROLES = frozenset({'flag_stand', 'vehicle_station', 'vehicle_pad'})
+UPRIGHT_TILT_DEGREES = 0.5
+# The vehicle station and pad take no variant yet: station health and the pad's spawn boxes read the role's own
+# shapes (network.lua station health, vehicle_pad.lua). A map that names one is refused, on old and new hosts alike.
+NO_VARIANT_ACTOR_ROLES = frozenset(LINKED_ACTOR_ROLES)
+
+
+def variant_id(value):
+    """Whether value may name a model variant."""
+    return isinstance(value, str) and VARIANT_ID.fullmatch(value) is not None and value != DEFAULT_VARIANT
 
 
 def team_keys(role):
@@ -192,16 +213,53 @@ _STATION_FIELD = re.compile(r'\s*\["([a-z_]+)"\]\s*=\s*')
 _STATION_VALUE = re.compile(r'"[A-Za-z0-9_:-]{1,64}"|(?:255|[12])(?![.\d])|true(?![\w])|\{[-+.,eE0-9\s]{1,160}\}')
 
 
+# FIX(station-pairs-nested-table) #1189: a pack actor row may carry a nested table (a placement's starting parts,
+# `["parts"] = {["barrel"] = "barrel_elf"}`, #1070); one such table must never make the map lose every pack actor.
+# A flat string table is read; any other nested value is skipped, string-aware, and its field ignored.
+# Depends on: the Map Tool writing each row on one line with double-quoted strings; asset_pack_shapes.pack_actors
+# ignoring fields it doesn't read.
+MAX_ACTOR_FIELDS = 12
+MAX_NESTED_BYTES = 4096
+_NESTED_TOKENS = re.compile(r'"(?:[^"\\\r\n]|\\.)*"|[{}"\r\n]')
+_STRING_TABLE = re.compile(r'\{\s*(?:\["[a-z_]{1,32}"\]\s*=\s*"[A-Za-z0-9_:-]{1,64}"\s*'
+                           r'(?:,\s*\["[a-z_]{1,32}"\]\s*=\s*"[A-Za-z0-9_:-]{1,64}"\s*){0,7},?\s*)?\}')
+_STRING_PAIR = re.compile(r'\["([a-z_]{1,32})"\]\s*=\s*"([A-Za-z0-9_:-]{1,64})"')
+
+
+def _skip_table(text, start):
+    """The end of the balanced table at start (string-aware, one line, at most MAX_NESTED_BYTES), or ValueError."""
+    depth, limit = 0, min(len(text), start + MAX_NESTED_BYTES)
+    for token in _NESTED_TOKENS.finditer(text, start, limit):
+        if token.start() != start and depth == 0:
+            break
+        if token[0] == '{':
+            depth += 1
+        elif token[0] == '}':
+            depth -= 1
+            if depth == 0:
+                return token.end()
+        elif not token[0].startswith('"') or len(token[0]) == 1:
+            break  # a line break or an unclosed string
+    raise ValueError
+
+
 def _station_fields(text, start, transform=False):
     if not text.startswith('{', start):
         raise ValueError
-    at, fields = start + 1, {}
-    for _ in range(3 if transform else 5):
+    at, fields, seen = start + 1, {}, set()
+    for _ in range(3 if transform else MAX_ACTOR_FIELDS):
         key = _STATION_FIELD.match(text, at)
-        if not key or key[1] in fields:
+        if not key or key[1] in seen:
             raise ValueError
+        seen.add(key[1])
         if key[1] == 'source_transform' and not transform:
             value, at = _station_fields(text, key.end(), True)
+        elif not transform and text.startswith('{', key.end()) and not _STATION_VALUE.match(text, key.end()):
+            table = _STRING_TABLE.match(text, key.end())
+            at = table.end() if table else _skip_table(text, key.end())
+            value = dict(_STRING_PAIR.findall(table[0])) if table else None
+            if table and len(value) != table[0].count('='):
+                value = None  # a group named twice
         else:
             literal = _STATION_VALUE.match(text, key.end())
             if not literal:
@@ -209,7 +267,8 @@ def _station_fields(text, start, transform=False):
             at = literal.end()
             raw = literal[0]
             value = json.loads('[' + raw[1:-1] + ']' if raw.startswith('{') else raw)
-        fields[key[1]] = value
+        if value is not None:
+            fields[key[1]] = value
         if text.startswith('}', at):
             return fields, at + 1
         if not text.startswith(',', at):
@@ -256,6 +315,9 @@ def station_pairs(text):
             if 'dressing' in row and not dressing_pad(row):
                 return False
             linked = row['role'] in LINKED_ACTOR_ROLES and 'dressing' not in row
+            # asset-pack-model-variants: a vehicle station or pad takes no variant (NO_VARIANT_ACTOR_ROLES).
+            if 'variant' in row and row['role'] in NO_VARIANT_ACTOR_ROLES:
+                return False
             # FIX(asset-pack-plain-actor-skip) #1117: a bad plain actor is skipped by host and Starter, so it never
             # refuses the vehicles opt-in either; a bad station or pad, or an unknown role, still does.
             # Depends on: asset_pack_shapes.pack_actors skipping the same plain rows.
@@ -472,6 +534,31 @@ def role_gameplay(role, entry):
         row['players'] = False
     if role in OWN_RECEIVER_ROLES:
         row['receiver'] = 'template'
+    # asset-pack-model-variants: each variant's own shapes (the role's scale and pivot). A variant that can't be
+    # built is left out, so a placement naming it is refused rather than given the role's shapes.
+    model = entry.get('model')
+    listed = model.get('variants') if isinstance(model, dict) else None
+    if isinstance(listed, list) and 0 < len(listed) <= MAX_VARIANTS:
+        variants = {}
+        for variant in listed:
+            if not isinstance(variant, dict) or not variant_id(variant.get('id')) or variant['id'] in variants:
+                continue
+            gameplay = variant.get('gameplay')
+            shapes = gameplay.get('collision') if isinstance(gameplay, dict) else None
+            if not isinstance(shapes, list) or not 1 <= len(shapes) <= MAX_SHAPES_PER_ROLE:
+                continue
+            if role in NO_RETAIL_ROLES:
+                shapes = [shape for shape in shapes if not (isinstance(shape, dict) and shape.get('kind') == 'cylinder')]
+            built = [_shape(shape, role) for shape in shapes]
+            if not built or any(item is None for item in built):
+                continue
+            own = {'shapes': built}
+            blocks = gameplay.get('blocks')
+            if isinstance(blocks, dict) and blocks.get('players') is False:
+                own['players'] = False
+            variants[variant['id']] = own
+        if variants:
+            row['variants'] = variants
     return row, None
 
 

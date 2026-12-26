@@ -244,6 +244,7 @@ local assetPacks={vehicles=function() return false end,reset=noop}
 local scoreBars,nativeSpectatorPresentation={},false
 local observe_lift_zones,observe_launchers,apply_saved_sound_settings=noop,noop,noop
 local configure_geometry,configure_community_lighting,configure_stock_clouds=noop,noop,noop
+local keep_view_settings=noop
 local configure_weather,configure_base_lighting,configure_water=noop,noop,noop
 local configure_draft_interior_lighting,configure_force_field_colors=noop,noop
 local configurePerimeter,thirdPersonSki,configure_enemy_ping=noop,noop,noop

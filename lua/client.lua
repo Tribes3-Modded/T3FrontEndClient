@@ -342,7 +342,8 @@ local asset_pack_runtime=function(env)
       -- actor is read per actor below (pack_made), and the anchor may be the T3 prop's corrected place.
       local source=entry.source_transform
       local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,source,
-                                                  type(source)=='table' and source.position_cm or nil)
+                                                  type(source)=='table' and source.position_cm or nil,
+                                                  entry.variant)
       if made then
        assert(CLIENT_LAYOUT_ROLES[entry.role],'role_unsupported='..tostring(entry.role))
       else
@@ -403,7 +404,7 @@ local asset_pack_runtime=function(env)
     return nil
    end
   end
-  local made,reason=module().placement_shapes(row.asset_pack_gameplay,kind,source,here)
+  local made,reason=module().placement_shapes(row.asset_pack_gameplay,kind,source,here,entry.variant)
   assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
   return made
  end
@@ -630,9 +631,27 @@ local asset_pack_runtime=function(env)
  end
  local modelReported={}
  -- Draw a role's model, reporting it per actor, or the retail fallback once per pack and role.
- local function show_model(row,owner,id,roleName,placement,hide_retail,team,parts)
+ -- FIX(asset-pack-model-variants) T3BackEndServer#1124: a placement naming a model variant draws that variant's
+ -- model, never the role's: a variant this Starter has no model for keeps the retail look, reported once.
+ -- Depends on: asset_packs.py writing model.variants[id]; the same variant passed to placement_shapes, as on the host.
+ local function show_model(row,owner,id,roleName,placement,hide_retail,team,parts,variant)
   local model=type(row.asset_pack_models)=='table' and row.asset_pack_models[roleName]
   if not model then return end
+  if variant~=nil then
+   local own=type(model.variants)=='table' and type(variant)=='string' and model.variants[variant]
+   if not own then
+    local key=roleName..':'..tostring(variant)
+    if not modelReported[key] then
+     modelReported[key]=true
+     report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role='..roleName..'|variant='..tostring(variant)..'|reason=variant_missing')
+    end
+    return
+   end
+   local drawn={}
+   for key,value in pairs(own) do drawn[key]=value end
+   drawn.pack,drawn.version=model.pack,model.version
+   model=drawn
+  end
   local drawn,missing,retail,kind=draw_model(row,owner,roleName,placement,model,hide_retail,team)
   if drawn then
    if kind=='skeletal' then
@@ -688,7 +707,7 @@ local asset_pack_runtime=function(env)
       local frame=module().source_transform(packActor.source_transform)
       local p=frame and frame.position
       local bare=p and ue.spawn({Rotation=frame.rotation,Translation={X=p[1],Y=p[2],Z=p[3]},Scale3D={X=1,Y=1,Z=1}})
-      if valid(bare) then show_model(row,bare,packActor.id,packActor.role,packActor.source_transform,false,packActor.team) end
+      if valid(bare) then show_model(row,bare,packActor.id,packActor.role,packActor.source_transform,false,packActor.team,nil,packActor.variant) end
       goto next_actor
      end
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
@@ -719,7 +738,7 @@ local asset_pack_runtime=function(env)
      -- Depends on: the host's apply_asset_pack_collision placing the same plain actors without gameplay.vehicles
      -- (asset-pack-plain-actors), and asset_pack_shapes.pack_actors never reading gameplay.vehicles.
      if not row.asset_pack_gameplay.vehicles or not vehicleScenery then
-      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team)
+      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team,nil,packActor.variant)
      end
      ::next_actor::
     end
@@ -829,7 +848,7 @@ local asset_pack_runtime=function(env)
       used[slot],built[address]=true,true
       if components then
        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
-       show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team)
+       show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team,nil,entry.variant)
        objective_bars().bind(entry.id,'generator',generator,components,module().source_transform(entry.source_transform),
                              row.asset_pack_gameplay.cm_per_unit)
       elseif made then
@@ -872,7 +891,7 @@ local asset_pack_runtime=function(env)
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
-        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts)
+        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team,entry.parts,entry.variant)
         objective_bars().bind(entry.id,'base_turret',turret,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
        elseif made then
@@ -931,7 +950,7 @@ local asset_pack_runtime=function(env)
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
-        show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)
+        show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team,nil,entry.variant)
         objective_bars().bind(entry.id,'sensor',radar,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
        elseif made then
@@ -2866,6 +2885,48 @@ local ctfFlagHud=(function()
         local ok,bot=pcall(function() return state.bIsABot end)
         return ok and bot==true and 1 or 0
     end
+    -- FIX(team-lines-no-turrets) T3BackEndServer#1138: a base turret is the game's own bot pawn with a PlayerState on
+    -- a team, so it is in the player list; its marker is the turret's own (BP_OverlayWidget_Turret_C), never a
+    -- player's. The team lines leave it out, so a line with bot=1 is always a player bot.
+    -- Depends on: the retail base turret's class BP_Topaz_BaseTurret_C (/Game/Topaz/Game/AI/BotPawns).
+    local function is_base_turret(pawn)
+        local ok,name=pcall(function() return pawn:GetClass():GetFName():ToString() end)
+        return ok and name=='BP_Topaz_BaseTurret_C'
+    end
+    -- FIX(team-hidden-lines) T3BackEndServer#1138: an enemy whose marker holds the right relation, in the viewer's clear
+    -- sight, but whose marker or bar may not be drawn (GS01 .004: "I still don't see enemy IFF or heath bars"). Once
+    -- a second per enemy, the marker's state is one line, once per distinct line: path (overhead component or screen
+    -- marker), the component's visibility and hidden flag, the widget's visibility and opacity, how far, and the
+    -- viewer's pawn kind (body or hull). Line of sight is the viewer's own (PlayerController.LineOfSightTo).
+    -- Depends on: team_line's cap; refresh_chevron reaching every enemy marker with the roster's pc.
+    local hiddenNext={}
+    local function state_of(read)
+        local ok,value=pcall(read)
+        if not ok or value==nil then return '?' end
+        if value==true then return 1 elseif value==false then return 0 end
+        if type(value)=='number' then return value==math.floor(value) and value or ('%.1f'):format(value) end
+        return '?'
+    end
+    local function hidden_line(icon,component,row,roster)
+        local pc,now=roster.pc,os.clock()
+        if not valid(pc) or (hiddenNext[row.state] or 0)>now then return end
+        hiddenNext[row.state]=now+1
+        local ok,sight=pcall(function() return pc:LineOfSightTo(row.actor,{X=0,Y=0,Z=0},false) end)
+        if not ok or sight~=true then return end
+        local band='?'
+        pcall(function()
+            local eye,at=pc.PlayerCameraManager:GetCameraLocation(),row.actor:K2_GetActorLocation()
+            local m=math.sqrt((eye.X-at.X)^2+(eye.Y-at.Y)^2+(eye.Z-at.Z)^2)/100
+            band=m<25 and 'near' or m<75 and 'mid' or 'far'
+        end)
+        team_line('HUD_TEAM_HIDDEN|bot='..row.bot..'|team='..row.team..'|kind='..tostring(roster.kind)
+            ..'|path='..(component and 'overhead' or 'screen')
+            ..'|component_visible='..(component and state_of(function() return component:IsVisible() end) or '-')
+            ..'|hidden_in_game='..(component and state_of(function() return component.bHiddenInGame end) or '-')
+            ..'|widget_visibility='..state_of(function() return icon:GetVisibility() end)
+            ..'|opacity='..state_of(function() return icon:GetRenderOpacity() end)
+            ..'|distance='..band)
+    end
     local overlayClass='WidgetBlueprintGeneratedClass '..directory..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C'
     local characterClass,characterConfig
     local scanDelay=0
@@ -3007,6 +3068,7 @@ local ctfFlagHud=(function()
             controllerIdentity,worldIdentity=pc,world
             previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
             teamLines,teamLineCount={},0
+            hiddenNext={}
             characterClass,characterConfig=nil,nil
             retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
         end
@@ -3059,13 +3121,15 @@ local ctfFlagHud=(function()
             if not same_object(pawn.PlayerState,state) or not same_object(pawn:GetWorld(),world)
                 or pawnTeam~=team then
                 settled=false
+                if is_base_turret(pawn) then return end
                 team_line('HUD_TEAM_SKIP|reason='..(pawnTeam~=team and 'pawn_team' or 'pawn_state')..'|bot='..is_bot(state)
                           ..'|team='..team..'|pawn_team='..tostring(pawnTeam)..'|kind='..tostring(kind)
                           ..'|viewer='..tostring(viewer))
                 return
             end
             local key=state:GetAddress()
-            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn,bot=is_bot(state)}
+            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn,bot=is_bot(state),
+                          turret=is_base_turret(pawn)}
             count=count+1
         end)
         return {members=members,count=count,viewer=viewer,settled=settled}
@@ -3118,7 +3182,7 @@ local ctfFlagHud=(function()
     -- team, pawn or state changes (lost in the Nov 25 rollback, archived dd2becf and 7950208).
     -- Depends on: the replicated PlayerState team and PawnPrivate; the native overlay widget keeping
     -- CachedTeamRelation; reconcile_score_bar running each tick.
-    local function refresh_chevron(icon,row,roster,bindings,config)
+    local function refresh_chevron(icon,row,roster,bindings,config,component)
         local viewer=roster.viewer
         local key=icon:GetAddress()
         if bindings[key] then return end
@@ -3155,6 +3219,8 @@ local ctfFlagHud=(function()
             end
         end
         bindings[key]={viewer=viewer,team=row.team,pawn=row.pawn,state=row.state,wrong=stuck}
+        -- team-hidden-lines: an enemy player's marker, now holding Enemy, is checked for being drawn.
+        if expected==2 and not row.turret then hidden_line(icon,component,row,roster) end
     end
 
     local function refresh_overlays(roster,pc)
@@ -3169,7 +3235,7 @@ local ctfFlagHud=(function()
                 if valid(component) and same_object(component:GetOwner(),row.actor) then
                     local icon,config=component.OverlayWidget,component.OverlayConfig
                     if valid(config) and valid(icon) and icon:IsA(characterClass) then
-                        refresh_chevron(icon,row,roster,bindings,config)
+                        refresh_chevron(icon,row,roster,bindings,config,component)
                     elseif not valid(icon) then skip='no_widget'
                     elseif not valid(config) then skip='no_config'
                     else
@@ -3179,7 +3245,8 @@ local ctfFlagHud=(function()
                 else
                     skip=valid(component) and 'component_owner' or 'no_component'
                 end
-                skipped[key]=skip
+                -- team-lines-no-turrets: a base turret's own marker is no player's.
+                if not row.turret then skipped[key]=skip end
             end
         end
         -- Some HUD layouts reattach a screen-space widget by PlayerState.
@@ -3227,7 +3294,7 @@ local ctfFlagHud=(function()
             return
         end
         local roster=player_snapshot(gs,world,viewer)
-        roster.kind=kind
+        roster.kind,roster.pc=kind,pc
         for _,widget in ipairs(mapWidgets) do
             if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
                 reconcile_score_bar('minimap_players',function() refresh_players(widget,roster) end)
@@ -7878,6 +7945,51 @@ local function configure_shield_wall_preview()
  end)
  if not ok then report('SHIELD_WALL_PREVIEW_ERROR|'..tostring(why)) end
 end
+-- FIX(post-materials-stay-on) T3BackEndServer#1220 [MUST STAY ACTIVE]: fog and liquid screens stay on.
+-- FIX(fog-and-sky-stay-on) T3BackEndServer#1220 [MUST STAY ACTIVE]: fog and sky stay on.
+-- A short list of view settings is kept at the engine's own default: r.PostProcessing.DisableMaterials 0, r.Fog 1
+-- and r.SkyAtmosphere 1 (UE 5.3 defaults; the engine's quality presets never set them). In each new world every
+-- setting is written through the console even when it reads right, so it holds console priority and lower-priority
+-- sources (ini, scalability) are refused from then on; once a second each is read and any other value is set back and
+-- logged. Each setting has its own state and its own pcall, so a failure on one never blocks the others; a failed call
+-- is logged and the setting is written again the next second. Log lines are bounded per setting. It never stops the
+-- client script. The engine Fog show flag needs nothing here: our shipping build refuses it.
+-- Depends on: KismetSystemLibrary ExecuteConsoleCommand and GetConsoleVariableIntValue working in the shipping client
+-- (b570975 set and read back render settings the same way); client_tick running for players and spectators.
+local keep_view_settings=(function()
+    local LIMIT=20 -- log lines per setting per client run
+    local kept={
+        {name='r.PostProcessing.DisableMaterials',value=0,tag='POST_MATERIALS'},
+        {name='r.Fog',value=1,tag='FOG'},
+        {name='r.SkyAtmosphere',value=1,tag='SKY_ATMOSPHERE'},
+    }
+    for _,setting in ipairs(kept) do setting.lines=0;setting.failing=false end
+    local function note(setting,text)
+        if setting.lines<LIMIT then setting.lines=setting.lines+1;report(setting.tag..text) end
+    end
+    local function keep(sys,gs,setting)
+        local value=sys:GetConsoleVariableIntValue(setting.name)
+        local current=gs:GetWorld()
+        local fresh=not same_object(current,setting.world)
+        if fresh then setting.world=current end
+        if value~=setting.value or fresh then
+            sys:ExecuteConsoleCommand(gs,setting.name..' '..setting.value,nil)
+            local after=sys:GetConsoleVariableIntValue(setting.name)
+            if value~=setting.value then note(setting,'_RESET|was='..tostring(value)..'|now='..tostring(after))
+            else note(setting,'_ON|now='..tostring(after)) end
+        end
+    end
+    return function(sys,gs)
+        for _,setting in ipairs(kept) do
+            local ok,why=pcall(keep,sys,gs,setting)
+            if ok then setting.failing=false
+            else
+                setting.world=nil -- the next second writes again, as in a new world
+                if not setting.failing then setting.failing=true;note(setting,'_ERROR|'..tostring(why):sub(1,200)) end
+            end
+        end
+    end
+end)()
 local configure_community_lighting=(function()
     -- Preserve the tuned properties when a newer cook supplies its own values.
     local profiles={
@@ -8756,6 +8868,7 @@ local function client_tick(sys)
         return
     end
     local gs=state();if not gs or gs:HasAuthority() then return suspend_match_services() end
+    keep_view_settings(sys,gs) -- fog, sky and liquid screens stay on (#1220); first, for players and spectators
     configure_geometry(gs)
     configure_community_lighting(gs)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end

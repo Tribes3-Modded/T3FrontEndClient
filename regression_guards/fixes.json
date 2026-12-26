@@ -4566,6 +4566,33 @@
       "in_game": "Not checked in game; needs Whiteout exported with the dressing row."
     },
     {
+      "id": "asset-pack-model-variants",
+      "issues": [
+        824
+      ],
+      "summary": "T3BackEndServer#1124: a placement naming one of its role's model variants (T2's SolarPanel on generator) builds that variant's collision through the shared placement_shapes and pack_actors, as the host does, and draws the variant's own model with its own team looks, never the role's. A variant this Starter has no model for keeps the retail look, reported once.",
+      "code": [
+        "lua/client.lua",
+        "asset_packs.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The shared asset_pack_shapes.placement_shapes and variant_row (byte for byte the host's) answering variant_missing, never the role's shapes.",
+        "T3BackEndServer's validator checking model.variants and network.lua passing the same variant."
+      ],
+      "guards": [
+        "test_asset_pack_model_variants.VariantModelRowsTest.test_each_variant_is_drawn_as_its_own_model",
+        "test_asset_pack_model_variants.VariantModelRowsTest.test_a_variant_never_inherits_the_roles_team_looks",
+        "test_asset_pack_model_variants.VariantModelRowsTest.test_a_variant_out_of_shape_is_left_out",
+        "test_asset_pack_model_variants.VariantClientTest.test_every_placement_builds_the_variants_collision",
+        "test_asset_pack_model_variants.VariantClientTest.test_every_model_draws_the_placements_variant",
+        "test_asset_pack_model_variants.VariantClientTest.test_a_missing_variant_keeps_the_retail_look"
+      ],
+      "in_game": "Not checked in game; needs a T2 pack with model.variants and a map exported with `variant`."
+    },
+    {
       "id": "vehicle-held-prediction",
       "issues": [
         775
@@ -5278,7 +5305,7 @@
         "T3BackEndServer validate_asset_pack checking gameplay.turns and gameplay.parts (#1071)",
         "TA turrets keeping model.aim, so they never take the turns path",
         "the model's reference pose showing each turn at its rest angle",
-        "the turret's layout entry carrying its parts choice (T2 initialBarrel), read through the shared station_pairs reader unchanged; a pack_actors row cannot carry it",
+        "the turret's layout entry carrying its parts choice (T2 initialBarrel); a pack_actors row's parts are read by station_pairs (T3BackEndServer#1189) but never choose the barrel",
         "GameplayCue.Shoot.Fire reaching the client per shot"
       ],
       "guards": [
@@ -5670,6 +5697,44 @@
       "in_game": "pending (T3BackEndServer#1138): a match with bots on GS01, on foot and riding; the client log shows which line explains the neutral look."
     },
     {
+      "id": "team-hidden-lines",
+      "issues": [
+        1138
+      ],
+      "summary": "An enemy player's marker that holds Enemy and is in the viewer's clear sight (PlayerController.LineOfSightTo) is checked once a second: one line, once per distinct line, gives the path (overhead component or screen marker), the component's visibility and hidden flag, the widget's visibility and opacity, the distance band and the viewer's pawn kind. GS01 .004: enemy bots showed no marker or health bar although every marker held the right relation; this names why. Bounded by the team lines' cap.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "team-answer-lines' cap and reset",
+        "refresh_chevron reaching every enemy marker with roster.pc"
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_guard_an_enemy_in_sight_logs_its_marker_state",
+        "test_restored_hud.FlagHudTest.test_guard_an_enemy_out_of_sight_logs_nothing",
+        "test_restored_hud.FlagHudTest.test_undo_proof_the_hidden_and_turret_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending: next test release, a match with enemy bots, on foot and riding: HUD_TEAM_HIDDEN lines appear for enemies in sight."
+    },
+    {
+      "id": "team-lines-no-turrets",
+      "issues": [
+        1138
+      ],
+      "summary": "A base turret is the game's own bot pawn (BP_Topaz_BaseTurret_C) with a PlayerState on a team, so it is in the player list with its own turret marker. The team lines leave it out, so bot=1 always means a player bot (GS01 .004's widget_class_BP_OverlayWidget_Turret_C lines were the turrets).",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The retail base turret's class name BP_Topaz_BaseTurret_C."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_guard_base_turrets_are_left_out_of_the_team_lines",
+        "test_restored_hud.FlagHudTest.test_undo_proof_the_hidden_and_turret_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending: next test release on Katabatic: no team line names a turret."
+    },
+    {
       "id": "objective-bars-game-overlay-roles",
       "issues": [
         780
@@ -5784,6 +5849,72 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_observed_board_guards_fail_without_their_fixes"
       ],
       "in_game": "pending (T3BackEndServer#1205): the next GS01 vehicle match's Starter log has VEHICLE_AIM_SEEN lines that pair with the host's."
+    },
+    {
+      "id": "station-pairs-nested-table",
+      "issues": [
+        "T3BackEndServer#1189"
+      ],
+      "summary": "asset_pack_contract.station_pairs reads a pack actor row that carries a nested table: a placement's starting parts (#1070, a flat string table) is read into the row, and any other nested value is skipped string-aware and its field ignored, so one such table never makes host or Starter lose every pack actor on the map (and with them the vehicles). A station or pad still needs its own fields, a broken table still refuses the map, and the Lua pack_actors already ignores the field.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the host's copy (shared-contracts.json).",
+        "The Map Tool writing each pack actor row on one line with double-quoted strings."
+      ],
+      "guards": [
+        "test_station_pairs_nested.NestedTableTest.test_a_nested_table_never_loses_the_maps_pack_actors"
+      ],
+      "in_game": "Not checked in game: no map writes parts on a pack actor yet. Source tests only."
+    },
+    {
+      "id": "post-materials-stay-on",
+      "issues": [
+        "T3BackEndServer#1220"
+      ],
+      "summary": "Fog and liquid screens stay on. keep_view_settings, first in the client tick after the game state check for players and spectators, keeps r.PostProcessing.DisableMaterials at 0: written through the console in each new world even when it reads 0, so it holds console priority and lower-priority sources are refused; read once a second and any other value set back and logged (POST_MATERIALS_RESET, at most 20 lines per setting a run). A failed call is logged and the setting is written again the next second; it never stops the client script. The engine Fog show flag needs no change in the shipping build.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "KismetSystemLibrary ExecuteConsoleCommand and GetConsoleVariableIntValue working in the shipping client, as b570975 used them for render settings.",
+        "client_tick calling keep_view_settings(sys,gs) right after the game state check, before any return for players or spectators.",
+        "A console write taking priority over the value's other sources (console is the higher set-by priority)."
+      ],
+      "guards": [
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_tick_sets_a_changed_value_back_to_zero",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_a_failed_call_never_stops_the_client",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_each_new_world_is_written_at_console_priority",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_check_runs_first_for_players_and_spectators",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_guards_fail_without_the_fix"
+      ],
+      "must_stay_active": true,
+      "in_game": "Not checked in game yet. The GS01 check is recorded on T3BackEndServer#1220."
+    },
+    {
+      "id": "fog-and-sky-stay-on",
+      "issues": [
+        "T3BackEndServer#1220"
+      ],
+      "summary": "Fog and sky stay on. The same keep_view_settings keeper holds r.Fog at 1 and r.SkyAtmosphere at 1, their UE 5.3 defaults, the same way as post-materials-stay-on: written through the console in each new world, read once a second, set back and logged (FOG_*, SKY_ATMOSPHERE_*). Each setting has its own state, pcall and log bound, so a failure on one never blocks the others. A player who changed nothing sees no change: the write puts back the value already there.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "KismetSystemLibrary ExecuteConsoleCommand and GetConsoleVariableIntValue working in the shipping client, as b570975 used them for render settings.",
+        "client_tick calling keep_view_settings(sys,gs) right after the game state check, before any return for players or spectators.",
+        "UE 5.3's defaults r.Fog=1 and r.SkyAtmosphere=1, which the engine's quality presets (BaseScalability.ini) never change."
+      ],
+      "guards": [
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_fog_and_sky_are_set_back_to_one",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_a_failure_on_one_setting_never_blocks_the_others",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_each_new_world_is_written_at_console_priority",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_each_setting_keeps_the_ue_default",
+        "test_post_materials_stay_on.FogAndLiquidScreensStayOnTest.test_the_guards_fail_without_the_fix"
+      ],
+      "must_stay_active": true,
+      "in_game": "Not checked in game yet. The GS01 check is recorded on T3BackEndServer#1220."
     },
     {
       "id": "vehicle-board-receipt",

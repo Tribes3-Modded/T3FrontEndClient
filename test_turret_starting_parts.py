@@ -68,12 +68,15 @@ class StartingPartsTest(unittest.TestCase):
         self.assertEqual(apc.station_pairs(chosen), apc.station_pairs(plain))
         self.assertTrue(apc.station_pairs(chosen))
 
-    def test_a_pack_actors_row_cannot_carry_parts(self):
-        # The other path is closed: station_pairs reads at most five scalar fields per pack_actors row, so the
-        # starting part stays on the turret's layout entry.
+    def test_a_pack_actors_row_with_parts_keeps_the_pair(self):
+        # Since T3BackEndServer#1189 (station-pairs-nested-table) station_pairs reads a pack_actors row's parts
+        # table instead of refusing the map; the turret's starting part is still taken from its layout entry.
         text = objectives(None).replace('["linked"]="pad_1"', '["linked"]="pad_1",["parts"]={["barrel"]="barrel_aa"}')
         self.assertIn('["parts"]', text)
-        self.assertFalse(apc.station_pairs(text))
+        self.assertEqual(apc.station_pairs(text), apc.station_pairs(objectives(None)))
+        # Parts on the pack_actors row never choose the barrel: the Starter reads them only from the layout entry.
+        entries, _ = self.starter_entries(text)
+        self.assertIsNone(entries[1].parts)
 
     def test_the_starter_keeps_the_entrys_parts(self):
         entries, actors = self.starter_entries(objectives({'barrel': 'barrel_aa'}))
