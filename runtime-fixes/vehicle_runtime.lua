@@ -148,6 +148,26 @@ return function(env)
   end
   return dx-b.eye*math.sin(p),dz+b.eye*math.cos(p)
  end
+ -- FIX(vehicle-camera-pivot) T3BackEndServer#1289: the pivot turns with the hull as it is drawn. TA's GetCameraFocus
+ -- (UTGame.u) takes the ViewSocket and CameraBaseOffset >> Rotation, the hull's whole rotation, for every vehicle, so a
+ -- hull nose down, nose up or banked carries its pivot along and keeps its place on the screen. drawn is the model's
+ -- rotation on the hull's root (+Y ahead, yaw -90 when level): vehicle_pose.lua's h.drawn on the host, row.actor's
+ -- root in the Starter (vehicle_view.lua). Without one, or with one that isn't three numbers, the level hull's pivot.
+ -- Depends on: the body on the root at zero; the pivot in the hull's frame (x ahead, y right, z up); Unreal's rotator
+ -- axes, as asset_pack_shapes.lua's rotator_quat turns.
+ function env.boomPivot(b,drawn)
+  local v=b.pivot or {X=0,Y=0,Z=0}
+  if not drawn then return v end
+  local P,Y,R=drawn.Pitch,drawn.Yaw,drawn.Roll
+  local function real(n) return type(n)=='number' and n==n and math.abs(n)<=720 end
+  if not (real(P) and real(Y) and real(R)) then return v end
+  local sp,cp,sy,cy=math.sin(math.rad(P)),math.cos(math.rad(P)),math.sin(math.rad(Y)),math.cos(math.rad(Y))
+  local sr,cr=math.sin(math.rad(R)),math.cos(math.rad(R))
+  local x,y,z=-v.Y,v.X,v.Z -- in the model's frame: +Y ahead, +X to the left
+  return {X=x*cp*cy+y*(sr*sp*cy-cr*sy)-z*(cr*sp*cy+sr*sy),
+          Y=x*cp*sy+y*(sr*sp*sy+cr*cy)+z*(cy*sr-cr*sp*sy),
+          Z=x*sp-y*sr*cp+z*cr*cp}
+ end
  env.station=module('station')(env)
  local service=module(env.host and 'host' or 'client')(env)
  local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
