@@ -12,8 +12,13 @@ Compatibility:
 * The file is optional. A map without it is valid, and ``load_optional`` returns None for it.
 * Hosts serve ``lua/<id>/*.json`` as owned map files and play nothing. A Starter that does not know the file never
   opens it, so maps with the file stay playable on every released host and Starter.
-* ``validate`` rejects unknown fields. A new field means a new contract on both sides first, and the Map Tool
-  writes it only after that.
+* An unknown field leaves out only its row (#1300): a row of ``emitters``, ``zones``, ``triggers``, ``cues`` or
+  ``not_carried`` with a key this contract does not know, in the row or in any block inside it, is skipped and the
+  rest of the file plays. A trigger naming a skipped emitter is skipped too, and unknown top-level keys are ignored.
+  Every other bad value, and a ``format`` other than 1, still refuses the whole file. ``strict=True`` (the Map Tool
+  and the tests) refuses unknown fields as well, so a writer's typo is never skipped quietly.
+* Test releases from test-v2026.12.25.006 up to the one carrying #1300 refuse the whole file on any unknown field, so
+  the Map Tool writes a new field only once a release that reads it is on the test servers.
 
 Shared by the host and the client (shared-contracts.json); the Map Tool writes the file to these rules.
 """
@@ -41,7 +46,7 @@ DISTANCE_MODELS = ('linear', 'logarithmic', 'inverse', 'log_reverse', 'natural_s
 PLAY_MODES = ('continuous', 'repeat', 'once', 'event')
 STARTS = ('on', 'off')
 ACTIONS = ('play', 'stop', 'toggle', 'one_shot')
-ZONE_KINDS = ('reverb',)
+ZONE_KINDS = ('reverb', 'sound')
 INTERIOR = ('exterior_volume', 'exterior_time_s', 'exterior_lpf', 'exterior_lpf_time_s',
             'interior_volume', 'interior_time_s', 'interior_lpf', 'interior_lpf_time_s')
 SOURCE_ID = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.:/ -]{0,255}')
@@ -56,14 +61,42 @@ EMITTER_OPTIONAL = {'kind', 'level', 'rotation', 'sound_class', 'high_frequency_
                     'relative_cm', 'relative_rotation', 'cone', 'outside_only', 'with_weather', 'in_level'}
 PLACED_ONLY = ('rotation', 'attached_to', 'relative_cm', 'relative_rotation', 'cone')
 DISTANCE_KEYS = {'attenuate', 'spatial', 'model', 'inner_cm', 'outer_cm', 'lpf'}
-ZONE_KEYS = {'id', 'kind', 'enabled', 'priority', 'hull', 'reverb'}
-ZONE_OPTIONAL = {'interior'}
+ZONE_KEYS = {'id', 'kind', 'enabled', 'priority', 'hull'}
+ZONE_OPTIONAL = {'interior', 'reverb', 'sound'}
+ZONE_SOUND_KEYS = {'sound', 'volume', 'pitch', 'fade_s'}
+SOUND_KINDS = ('event', 'choices', 'clip')
+ROW_LISTS = ('emitters', 'zones', 'triggers', 'cues', 'not_carried')
 CUE_REQUIRED = {'id', 'sound', 'volume', 'pitch', 'distance'}
 CUE_OPTIONAL = {'delay'}
 
 
 class MapSoundsError(ValueError):
     pass
+
+
+class MapSoundsUnknownField(MapSoundsError):
+    """A row names a key this contract does not know: a reader skips that row, a strict check refuses the file."""
+
+
+# A skipped row is named in the log by keys the file wrote, so they are cleaned and cut: letters, digits, '_', '.'
+# and '-' only, 40 characters at most, 3 keys per row, and 8 rows per log line (#1300).
+UNKNOWN_KEY_CHARS = 40
+UNKNOWN_KEYS_PER_ROW = 3
+SKIPPED_IN_LOG = 8
+CLEAN_KEY = re.compile(r'[^A-Za-z0-9_.-]')
+
+
+def key_names(names):
+    """The unknown keys of one row as a short, log-safe text."""
+    cleaned = sorted(CLEAN_KEY.sub('?', str(name))[:UNKNOWN_KEY_CHARS] or '?' for name in names)
+    shown = ', '.join(cleaned[:UNKNOWN_KEYS_PER_ROW])
+    return shown + (f' (+{len(cleaned) - UNKNOWN_KEYS_PER_ROW} more)' if len(cleaned) > UNKNOWN_KEYS_PER_ROW else '')
+
+
+def skipped_summary(skipped):
+    """One log-safe line for a map's skipped rows: the first SKIPPED_IN_LOG notes and how many more."""
+    shown = '; '.join(skipped[:SKIPPED_IN_LOG])
+    return shown + (f'; +{len(skipped) - SKIPPED_IN_LOG} more' if len(skipped) > SKIPPED_IN_LOG else '')
 
 
 def fail(where, what):
@@ -97,13 +130,15 @@ def keys(where, value, required, optional=frozenset()):
     if not isinstance(value, dict):
         fail(where, 'must be an object')
     missing, unknown = required - value.keys(), value.keys() - required - optional
+    if unknown:  # first, so a newer row that also drops a field is skipped rather than refusing the file
+        raise MapSoundsUnknownField(f'{where}: unknown ' + key_names(unknown))
     if missing:
         fail(where, 'missing ' + ', '.join(sorted(missing)))
-    if unknown:
-        fail(where, 'unknown ' + ', '.join(sorted(unknown)))
 
 
 def check_sound(where, sound):
+    if isinstance(sound, dict) and sound.keys() - set(SOUND_KINDS):
+        raise MapSoundsUnknownField(f'{where}: unknown sound ' + key_names(sound.keys() - set(SOUND_KINDS)))
     if not isinstance(sound, dict) or len(sound) != 1:
         fail(where, 'sound names exactly one of event, choices or clip')
     (kind, value), = sound.items()
@@ -246,11 +281,26 @@ def check_zone(row, index):
         for piece, faces in zip(pieces, planes):
             if any(nx * x + ny * y + nz * z > d + 1 for x, y, z in piece for nx, ny, nz, d in faces):
                 fail(where, 'hull planes leave out a corner of their piece')
-    reverb = row['reverb']
-    keys(where + ' reverb', reverb, {'apply', 'preset', 'volume', 'fade_s'})
-    if type(reverb['apply']) is not bool or not text(reverb['preset'], PRESET) \
-            or not number(reverb['volume'], 0, 16) or not number(reverb['fade_s'], 0, 600):
-        fail(where, 'invalid reverb')
+    # FIX(map-sounds-zone-sound) #1300 A zone may carry a looping sound heard only inside its hull; a sound zone
+    # needs no reverb, a reverb zone may add a sound.
+    # Depends on: playback testing the hull's planes for the camera (T3FrontEndClient#901), as for reverb.
+    if 'reverb' in row:
+        reverb = row['reverb']
+        keys(where + ' reverb', reverb, {'apply', 'preset', 'volume', 'fade_s'})
+        if type(reverb['apply']) is not bool or not text(reverb['preset'], PRESET) \
+                or not number(reverb['volume'], 0, 16) or not number(reverb['fade_s'], 0, 600):
+            fail(where, 'invalid reverb')
+    elif row['kind'] == 'reverb':
+        fail(where, 'a reverb zone needs reverb')
+    if 'sound' in row:
+        sound = row['sound']
+        keys(where + ' sound', sound, ZONE_SOUND_KEYS)
+        check_sound(where + ' sound', sound['sound'])
+        if not span(sound['volume'], 0, 16) or not span(sound['pitch'], 0.01, 16) \
+                or not number(sound['fade_s'], 0, 600):
+            fail(where, 'invalid zone sound')
+    elif row['kind'] == 'sound':
+        fail(where, 'a sound zone needs sound')
     if 'interior' in row:
         keys(where + ' interior', row['interior'], set(INTERIOR))
         if not all(number(row['interior'][name], 0, 600) for name in INTERIOR):
@@ -279,7 +329,7 @@ def check_cue(row, index):
             fail(where, 'invalid delay')
 
 
-def check_trigger(row, index, emitters):
+def check_trigger(row, index, emitters, skipped=frozenset()):
     where = f'triggers[{index}]'
     keys(where, row, {'id', 'on', 'action', 'targets'})
     if not source_id(row['id']) or row['action'] not in ACTIONS:
@@ -309,62 +359,105 @@ def check_trigger(row, index, emitters):
                 fail(where, 'a one-shot plays at exactly one of position_cm or emitter')
             if 'position_cm' in target and not vector(target['position_cm']):
                 fail(where, 'invalid one-shot position')
+            if 'emitter' in target and source_id(target['emitter']) and target['emitter'] in skipped:
+                raise MapSoundsUnknownField(f'{where}: names a skipped emitter')
             if 'emitter' in target and (not source_id(target['emitter']) or target['emitter'] not in emitters):
                 fail(where, 'one-shot names an unknown emitter')
+        elif source_id(target) and target in skipped and target not in emitters:
+            raise MapSoundsUnknownField(f'{where}: names a skipped emitter')
         elif not source_id(target) or target not in emitters:  # an object or list target is refused, not hashed
             fail(where, 'targets name an unknown emitter')
 
 
-def validate(doc):
-    """Return doc after checking every rule; raise MapSoundsError otherwise."""
+def validate(doc, strict=False, skipped=None):
+    """Return doc after checking every rule; raise MapSoundsError otherwise.
+
+    A row with an unknown field is left out of the returned document and described in ``skipped`` (a list, when
+    given); with ``strict`` it refuses the file instead.
+    """
+    # FIX(map-sounds-skip-unknown-row) #1300 An unknown field leaves out only its row, so a newer Map Tool's file
+    # never silences a whole map on an older Starter or host again.
+    # Depends on: keys() and check_sound raising MapSoundsUnknownField for an unknown key before any other check.
     if not isinstance(doc, dict) or type(doc.get('format')) is not int or doc['format'] != FORMAT:
         raise MapSoundsError('Map sounds need "format": 1.')
-    keys('map sounds', doc, TOP, TOP_OPTIONAL)
+    if strict:
+        keys('map sounds', doc, TOP, TOP_OPTIONAL)
+    else:
+        missing = TOP - doc.keys()
+        if missing:
+            fail('map sounds', 'missing ' + ', '.join(sorted(missing)))
     if SETS.get(doc['set']) != doc['source_game']:
         fail('map sounds', 'set and source_game do not match')
     for name, cap in (('emitters', MAX_EMITTERS), ('zones', MAX_ZONES), ('triggers', MAX_TRIGGERS),
                       ('not_carried', MAX_NOT_CARRIED)):
         if not isinstance(doc[name], list) or len(doc[name]) > cap:
             fail('map sounds', f'{name} must be a list of at most {cap}')
+    if 'cues' in doc and (not isinstance(doc['cues'], list) or len(doc['cues']) > MAX_CUES):
+        fail('map sounds', f'cues must be a list of at most {MAX_CUES}')
+    notes = [] if skipped is None else skipped
+    left_out = {name: [] for name in ROW_LISTS}
+
+    def rows(name, check):
+        kept = []
+        for index, row in enumerate(doc.get(name) or ()):
+            try:
+                check(row, index)
+            except MapSoundsUnknownField as error:
+                if strict:
+                    raise
+                notes.append(str(error))
+                left_out[name].append(row)
+                continue
+            kept.append(row)
+        return kept
+
+    emitters = rows('emitters', check_emitter)
     ids = set()
-    for index, row in enumerate(doc['emitters']):
-        check_emitter(row, index)
+    for index, row in enumerate(emitters):
         if row['id'] in ids:
             fail(f'emitters[{index}]', 'duplicate id')
         ids.add(row['id'])
+    skipped_ids = {row.get('id') for row in left_out['emitters'] if isinstance(row, dict)
+                   and isinstance(row.get('id'), str) and source_id(row['id'])} - ids
+    zones = rows('zones', check_zone)
     zone_ids = set()
-    for index, row in enumerate(doc['zones']):
-        check_zone(row, index)
+    for index, row in enumerate(zones):
         if row['id'] in zone_ids:
             fail(f'zones[{index}]', 'duplicate id')
         zone_ids.add(row['id'])
+    triggers = rows('triggers', lambda row, index: check_trigger(row, index, ids, skipped_ids))
     trigger_ids = set()
-    for index, row in enumerate(doc['triggers']):
-        check_trigger(row, index, ids)
+    for index, row in enumerate(triggers):
         if row['id'] in trigger_ids:
             fail(f'triggers[{index}]', 'duplicate id')
         trigger_ids.add(row['id'])
-    if 'cues' in doc:
-        if not isinstance(doc['cues'], list) or len(doc['cues']) > MAX_CUES:
-            fail('map sounds', f'cues must be a list of at most {MAX_CUES}')
-        cue_ids = set()
-        for index, row in enumerate(doc['cues']):
-            check_cue(row, index)
-            if row['id'] in cue_ids:
-                fail(f'cues[{index}]', 'duplicate id')
-            cue_ids.add(row['id'])
-    for index, row in enumerate(doc['not_carried']):
+    cues = rows('cues', check_cue) if 'cues' in doc else None
+    cue_ids = set()
+    for index, row in enumerate(cues or ()):
+        if row['id'] in cue_ids:
+            fail(f'cues[{index}]', 'duplicate id')
+        cue_ids.add(row['id'])
+
+    def check_note(row, index):
         keys(f'not_carried[{index}]', row, {'object', 'property', 'reason'})
         if not all(text(row[name]) for name in ('object', 'property', 'reason')):
             fail(f'not_carried[{index}]', 'invalid text')
-    return doc
+
+    not_carried = rows('not_carried', check_note)
+    if not any(left_out.values()) and (strict or not doc.keys() - TOP - TOP_OPTIONAL):
+        return doc
+    result = {name: doc[name] for name in TOP | TOP_OPTIONAL if name in doc}
+    result.update(emitters=emitters, zones=zones, triggers=triggers, not_carried=not_carried)
+    if cues is not None:
+        result['cues'] = cues
+    return result
 
 
 # FIX(map-sounds-refuse-by-name) #657 A malformed file raises MapSoundsError only: huge integers, deep nesting and
 # object or list trigger targets are refused by name, never crash the caller.
 # Depends on: number() comparing bounds before math.isfinite, and source_id() before any set membership test.
-def load(raw):
-    """Parse and validate the bytes of a sounds.json."""
+def load(raw, strict=False, skipped=None):
+    """Parse and validate the bytes of a sounds.json (see ``validate`` for ``strict`` and ``skipped``)."""
     if not isinstance(raw, (bytes, bytearray)) or not raw or len(raw) > MAX_BYTES:
         raise MapSoundsError('Map sounds are empty or larger than 4 MiB.')
 
@@ -384,7 +477,7 @@ def load(raw):
         raise MapSoundsError('Map sounds are not valid UTF-8 JSON.') from exc
     except RecursionError as exc:  # deeply nested arrays well under the size limit
         raise MapSoundsError('Map sounds are nested too deeply.') from exc
-    return validate(doc)
+    return validate(doc, strict, skipped)
 
 
 def map_path(map_id):

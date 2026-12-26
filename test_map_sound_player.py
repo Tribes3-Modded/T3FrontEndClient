@@ -215,6 +215,18 @@ class MapSoundRowsTests(unittest.TestCase):
                 self.assertEqual(lines, [])
                 self.assertIn('MAP_SOUNDS_SKIPPED|map=KataTA|reason=', out)
 
+    def test_guard_a_row_with_an_unknown_field_drops_only_that_row(self):
+        # Guard for map-sounds-skip-unknown-row (T3BackEndServer#1300): a newer file's unknown field leaves out its row
+        # and is named; the map's other sounds still play.
+        newer = emitter('hum')
+        newer['loudness'] = 1
+        document = {'format': 1, 'set': 'TA', 'source_game': 'ascend', 'emitters': [emitter('wind'), newer],
+                    'zones': [], 'triggers': [], 'not_carried': [], 'future_block': {}}
+        lines, out = self.calls(json.dumps(document).encode())
+        self.assertEqual(len(lines), 1)
+        self.assertIn('MAP_SOUNDS_UNKNOWN_ROWS|map=KataTA|count=1|rows=emitters[1]: unknown loudness', out)
+        self.assertIn('MAP_SOUNDS_ROWS|map=KataTA|played=1|left_out=none', out)
+
     def test_guard_a_public_join_gives_its_map_the_staged_sounds(self):
         # Guard for map-sounds-public-join (#904): public sessions used to drop the staged sounds.json.
         from unittest.mock import patch

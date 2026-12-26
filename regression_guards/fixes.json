@@ -6845,6 +6845,51 @@
         "test_lightning_client.LightningClientEntryTests.test_map_sound_cues_carry_non_linear_distance_model"
       ],
       "in_game": "pending (T3BackEndServer#1283): first storm match, a strike cue exported with a non-linear model logs MAP_SOUNDS_MODEL_LINEAR once, and thunder is heard at the same volume near and far from the strike."
+    },
+    {
+      "id": "map-sounds-skip-unknown-row",
+      "issues": [
+        1300
+      ],
+      "summary": "T3BackEndServer#1300: an unknown field in sounds.json leaves out only its row (a nested block or sound kind included); a trigger naming a skipped emitter is skipped too and unknown top-level keys are ignored, so a newer Map Tool's file never silences a whole map. The Starter names the left-out rows once (MAP_SOUNDS_UNKNOWN_ROWS) and plays the rest. strict=True (the Map Tool, tests) refuses unknown fields; every other bad value still refuses the file.",
+      "code": [
+        "map_sounds.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "keys() and check_sound raising MapSoundsUnknownField for an unknown key before any other check.",
+        "map_sounds.py identical in T3BackEndServer (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_map_sounds.UnknownFieldTests.test_guard_an_unknown_field_skips_only_its_row",
+        "test_map_sounds.UnknownFieldTests.test_guard_unknown_top_level_keys_and_sound_kinds_are_ignored",
+        "test_map_sounds.UnknownFieldTests.test_guard_a_trigger_naming_a_skipped_emitter_is_skipped_too",
+        "test_map_sounds.UnknownFieldTests.test_guard_other_bad_values_still_refuse_the_file",
+        "test_map_sounds.UnknownFieldTests.test_guard_caps_count_skipped_rows_and_run_first",
+        "test_map_sounds.UnknownFieldTests.test_guard_a_trigger_with_any_target_not_kept_goes_too",
+        "test_map_sounds.UnknownFieldTests.test_guard_skipped_notes_are_cleaned_cut_and_bounded",
+        "test_map_sound_player.MapSoundRowsTests.test_guard_a_row_with_an_unknown_field_drops_only_that_row"
+      ],
+      "in_game": "Not played; contract and Starter loading only."
+    },
+    {
+      "id": "map-sounds-zone-sound",
+      "issues": [
+        1300
+      ],
+      "summary": "T3BackEndServer#1300: a sounds.json zone may carry a looping sound heard only inside its hull (kind sound, or added to a reverb zone); a sound zone needs no reverb.",
+      "code": [
+        "map_sounds.py"
+      ],
+      "depends_on": [
+        "Playback testing the hull's planes for the camera (T3FrontEndClient#901), as for reverb."
+      ],
+      "guards": [
+        "test_map_sounds.ZoneSoundTests.test_guard_a_zone_carries_a_sound_and_reverb_is_optional",
+        "test_map_sounds.ZoneSoundTests.test_guard_each_kind_needs_its_own_block",
+        "test_map_sounds.ZoneSoundTests.test_guard_bad_zone_sounds_are_refused"
+      ],
+      "in_game": "Not played; contract only until zone playback (T3FrontEndClient#901)."
     }
   ],
   "replaced": [

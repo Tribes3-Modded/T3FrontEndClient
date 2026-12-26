@@ -834,7 +834,7 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     from client_preparation import MAP_SOUNDS_STAGED
     from map_sync_contract import sounds_row
 
-    from map_sounds import MapSoundsError, load as load_map_sounds
+    from map_sounds import MapSoundsError, load as load_map_sounds, skipped_summary
 
     try:
         row = sounds_row(map_id, row)
@@ -845,7 +845,8 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
             raw = stream.read(row['bytes'] + 1)
         if len(raw) != row['bytes'] or sha256(raw).hexdigest() != row['sha256']:
             raise ValueError('changed')
-        document = load_map_sounds(raw)
+        unknown = []
+        document = load_map_sounds(raw, skipped=unknown)
         pack = waves.get(document['set'], {})
         wave_map = {**pack, **waves.get('map:' + map_id, {})}
         rows, skipped = map_sound_rows(document, wave_map, weather_off)
@@ -853,6 +854,11 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     except (OSError, ValueError, MapSoundsError) as exc:
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason={type(exc).__name__}', flush=True)
         return []
+    # FIX(map-sounds-skip-unknown-row) T3BackEndServer#1300: a row with a field this Starter does not know is left out
+    # and named once; the rest of the map's sounds play.
+    # Depends on: map_sounds.load leaving out only that row and listing it in skipped.
+    if unknown:
+        print(f'MAP_SOUNDS_UNKNOWN_ROWS|map={map_id}|count={len(unknown)}|rows={skipped_summary(unknown)}', flush=True)
     summary = ','.join(f'{reason}={count}' for reason, count in sorted(skipped.items()))
     lines = []
     target = json.dumps(map_id)
