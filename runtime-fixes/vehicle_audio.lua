@@ -8,7 +8,7 @@ return function(env,view)
  local attenuation=StaticFindObject('/Script/Engine.SoundAttenuation')
  local speeds={grav_cycle=3400,assault_tank=2100,scout_flier=5200}
  local zero,rotation={X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0}
- local tracks,shots,cache,retail={},{},{},{}
+ local tracks,shots,cache,retail,said={},{},{},{},{}
  local due,last,closed=0,0,false
  -- FIX(vehicle-sound-held) T3BackEndServer#1248 (likely cause of the re-boarding crash, not proven): an engine object
  -- kept from one frame to a later one is used only while it is still that object: valid and with the same full name.
@@ -80,6 +80,15 @@ return function(env,view)
   store[event]=hit
   return current(hit)
  end
+ -- FIX(vehicle-sound-named) T3BackEndServer#1248: each sound's first start after a seat change is reported
+ -- (VEHICLE_SOUND|<event>|pack or resident) before it runs, so a crash in the audio code names the last one.
+ -- Depends on: ui('enter'/'exit') resetting the record at each seat change; every play going through starting().
+ local function starting(s)
+  if s.event and not said[s.event] then
+   said[s.event]=true
+   env.report('VEHICLE_SOUND|'..s.event..'|'..tostring(s.from))
+  end
+ end
  local function load(path,cls)
   if path and valid(cls) then
    local ok,obj=pcall(env.load,path)
@@ -150,6 +159,7 @@ return function(env,view)
   local s=cue(event)
   if not s then return end
   local level=volume*s.volume*(s.att and 1 or gain)
+  starting(s)
   if row then
    -- The reported muzzle is a world position. KeepWorldPosition (1)
    -- follows the firing hull from there, even on a passing Shrike.
@@ -165,8 +175,9 @@ return function(env,view)
  end
  local function ui(name)
   if closed then return end
+  if name=='enter' or name=='exit' then said={} end
   local s=cue('ui.vehicle.'..name)
-  if s then remember(game:SpawnSound2D(world,s.sound,s.volume,s.pitch,s.start,nil,false,true)) end
+  if s then starting(s);remember(game:SpawnSound2D(world,s.sound,s.volume,s.pitch,s.start,nil,false,true)) end
  end
  local function station(code)
   ui(code=='deploy' and 'request' or 'denied')
@@ -209,6 +220,7 @@ return function(env,view)
   elseif now>=(t[key..'Retry'] or 0) then
    stop(k)
    t[key..'Retry']=now+1
+   starting(s)
    t[key]=keep(attach(root,s,volume,s.pitch*pitch))
   end
  end
@@ -238,6 +250,7 @@ return function(env,view)
    local s=resolve(t.prefix..'boost')
    if s then
     stop(t.boost)
+    starting(s)
     t.boost=keep(attach(root,s,.55*s.volume*(s.att and 1 or gain),s.pitch))
     t.cooldown=now+1
    end

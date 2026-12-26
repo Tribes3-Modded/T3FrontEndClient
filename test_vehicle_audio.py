@@ -312,11 +312,26 @@ class VehicleSoundHeldTests(unittest.TestCase):
         assert(#list==2 and not list[2].wave.collected,'no fresh enter cue on the second ride')
         service.stop()
     """
+    LOG = """
+        local car=vehicle(3,'grav_cycle');possess(car);tick();tick()
+        possess(p);tick();possess(car);tick();tick()
+        local said={}
+        for _,line in ipairs(events) do
+         if line:find('VEHICLE_SOUND|',1,true)==1 then said[line]=(said[line] or 0)+1 end
+        end
+        assert(said['VEHICLE_SOUND|ui.vehicle.enter|pack']==2,'the enter cue is not named once per ride')
+        assert(said['VEHICLE_SOUND|vehicle.grav_cycle.engine|pack']==1,'the engine loop is not named before it starts')
+        service.stop()
+    """
+
     def test_guard_an_engine_loop_after_an_exit_is_never_a_collected_sound(self):
         self.start()(self.LOOP)
 
     def test_guard_a_one_shot_on_the_next_ride_is_never_a_collected_sound(self):
         self.start()(self.ONESHOT)
+
+    def test_guard_each_sound_is_named_before_it_starts(self):
+        self.start()(self.LOG)
 
     UNDO = (
         # the identity check: a kept object is used whenever IsValid() accepts it
@@ -341,6 +356,14 @@ class VehicleSoundHeldTests(unittest.TestCase):
                 self.assertTrue(any('a collected sound reached the engine' in line for line in self.lua_events()),
                                 'the guard failed for another reason')
                 self._cleanups.clear()
+
+    def test_undo_proof_the_log_guard_fails_without_its_line(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_audio.lua').read_text('utf-8')
+        line = "   env.report('VEHICLE_SOUND|'..s.event..'|'..tostring(s.from))\n"
+        self.assertEqual(source.count(line), 1)
+        with self.assertRaisesRegex(LuaError, 'not named'):
+            self.start('', source.replace(line, ''))(self.LOG)
 
     start = VehicleAudioTests.start
     check_events = VehicleAudioTests.check_events

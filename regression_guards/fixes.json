@@ -6036,6 +6036,24 @@
         "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_held_sound_guards_fail_without_the_fix"
       ],
       "in_game": "pending (T3BackEndServer#1248): rides with repeated exits and re-boardings on a map whose pack binds vehicle sounds play without a crash; VEHICLE_SOUND lines show the pack sounds."
+    },
+    {
+      "id": "vehicle-sound-named",
+      "summary": "Each vehicle sound's first start after a seat change is reported (VEHICLE_SOUND|<event>|pack or resident) before it runs, at most once per sound per seat change, so a crash in the audio code names the last sound the Starter started.",
+      "issues": [
+        1248
+      ],
+      "code": [
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "depends_on": [
+        "ui('enter'/'exit') resetting the record at each seat change; every play going through starting()."
+      ],
+      "guards": [
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_each_sound_is_named_before_it_starts",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_log_guard_fails_without_its_line"
+      ],
+      "in_game": "pending (T3BackEndServer#1248): the Starter log shows VEHICLE_SOUND lines when riding on a map with a sound pack."
     }
   ],
   "replaced": [
