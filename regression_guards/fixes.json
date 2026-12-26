@@ -2380,13 +2380,13 @@
       "issues": [
         648
       ],
-      "summary": "The client's station cook is TA-BASE 2026.12.21.002 exactly as published (pack.json 179cb0f6, store manifest 0f7fcb17, 72 station files), paired with TA-VEH 2026.12.21.001 (pack.json 4bd12a0a, store manifest ab7d5680, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
+      "summary": "The client's station cook is TA-BASE 2026.12.26.002 exactly as published (pack.json c1978433, store manifest 40b58312, 72 station files; earlier 2026.12.21.002, pack.json 179cb0f6), paired with TA-VEH 2026.12.21.001 (pack.json 4bd12a0a, store manifest ab7d5680, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
       "code": [
         "vehicle_assets.py",
         "runtime-fixes/vehicle_mounts.lua"
       ],
       "depends_on": [
-        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.21.002 and TA-VEH 2026.12.21.001 with the same pack.json sha256.",
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.26.002 and TA-VEH 2026.12.21.001 with the same pack.json sha256.",
         "Tribes3MapTool fbx-bind-equals-time-0 (#460): the packs' FBX bind equal to each bone's time-0 transform, so Unreal cooks the meshes as TA drew them (checked by asset_pack_skin_probe on both builds)."
       ],
       "guards": [

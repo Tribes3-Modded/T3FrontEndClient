@@ -37,9 +37,9 @@ class VehicleVersionTests(unittest.TestCase):
             self.assertFalse(hasattr(vehicles, name), name)
 
     def test_the_published_ta_base_manifest_is_the_pinned_station_cook(self):
-        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.21.002 (T3BackEndServer#872)
+        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.26.002 (T3BackEndServer#872)
         # passes the station inventory, and its terminal and pad are the rebuilt meshes.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.21.002-manifest.json').read_bytes()
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.26.002-manifest.json').read_bytes()
         self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
                          (vehicles.STATION.manifest['bytes'], vehicles.STATION.manifest['sha256']))
         rows = vehicles._inventory(raw, vehicles.STATION)
@@ -69,9 +69,10 @@ class VehicleVersionTests(unittest.TestCase):
                           'Effects/'))
 
     def test_guard_new_ta_base_folders_are_skipped_and_the_published_cook_is_unchanged(self):
-        # Guard for asset-pack-inventory-station-client (#905): the 2026.12.21.002 manifest with the next TA-BASE's
-        # InventoryStation/ and Effects/ files added still gives the same 72 station files; an unknown folder refuses.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.21.002-manifest.json').read_bytes()
+        # Guard for asset-pack-inventory-station-client (#905): the published 2026.12.26.002 manifest, which carries
+        # InventoryStation/ and Effects/, with more such files added still gives the same 72 station files; an
+        # unknown folder refuses.
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.26.002-manifest.json').read_bytes()
         published = vehicles._inventory(raw, vehicles.STATION)
         document = json.loads(raw)
         root = 'content/' + vehicles.STATION.namespace + '/'
