@@ -5259,9 +5259,10 @@
     {
       "id": "vehicle-fire-spacing",
       "issues": [
-        926
+        926,
+        893
       ],
-      "summary": "The Starter sends fire requests at least 0.15 s apart, so two presses its reader takes in consecutive 0.1 s polls still arrive far enough apart for the host's relay (one press a tenth of a second).",
+      "summary": "The Starter sends fire requests at least 0.15 s apart, so two presses its reader takes in consecutive 0.1 s polls still arrive far enough apart for the host's relay (one press a tenth of a second). T3FrontEndClient#893: the relay waits again while the clock moves, so a timed wait that ends early never lets a press out before the whole gap; the guard runs on a controlled clock.",
       "code": [
         "vehicle_actions.py"
       ],
@@ -5269,7 +5270,8 @@
         "vehicle_client.lua's GAP (0.15 s); the host relay's FIRE_INTERVAL (0.1 s)."
       ],
       "guards": [
-        "test_vehicle_actions.VehicleEventsTest.test_guard_fire_requests_leave_at_least_the_gap_apart"
+        "test_vehicle_actions.VehicleEventsTest.test_guard_fire_requests_leave_at_least_the_gap_apart",
+        "test_vehicle_actions.VehicleEventsTest.test_undo_proof_the_fire_gap_guard_fails_with_one_early_wait"
       ],
       "in_game": "Pending on GameServer01: tapping fire on the Grav Cycle fires one shot a tap, none refused."
     },
@@ -6000,7 +6002,7 @@
     },
     {
       "id": "vehicle-camera-screen-shape",
-      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. A failed write or read-back is reported once (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
+      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. A failed write or read-back is reported once a match (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
       "issues": [
         891
       ],
@@ -6305,6 +6307,26 @@
         "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_field_drawn_after_a_spawn_takes_that_spawns_value"
       ],
       "in_game": "pending: TA map with the TA style pack on GameServer01"
+    },
+    {
+      "id": "vehicle-sound-holder-quiet",
+      "summary": "T3FrontEndClient#896: the vehicle audio's holder components never auto-activate (bAutoActivate false before their sound is set), and an event's holder is reused when its sound is held again, so the holder actor keeps one component per held sound; one whose attenuation would have to be cleared is replaced.",
+      "issues": [
+        896,
+        "T3BackEndServer#1248"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "depends_on": [
+        "AudioComponent bAutoActivate being a BlueprintReadWrite UPROPERTY (UE 5.3 ActorComponent.h).",
+        "resolve() and cue() handing adopt() the event's old holder."
+      ],
+      "guards": [
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_a_holder_is_quiet_and_reused_on_a_re_hold",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_quiet_holder_guard_fails_without_each_part"
+      ],
+      "in_game": "pending: vehicle sounds play as before over a long match with many rides."
     }
   ],
   "replaced": [

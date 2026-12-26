@@ -47,15 +47,29 @@ return function(env,view)
  local actorClass=StaticFindObject('/Script/Engine.Actor')
  local componentClass=StaticFindObject('/Script/Engine.AudioComponent')
  local holder
- local function hold(sound,att)
+ -- FIX(vehicle-sound-holder-quiet) T3FrontEndClient#896: a holder never auto-activates, and an event's holder is reused
+ -- when its sound is held again, so the holder actor keeps one component per event. A reused component whose
+ -- attenuation would have to be cleared is replaced instead (an object property is never written nil).
+ -- Depends on: AudioComponent bAutoActivate being a BlueprintReadWrite UPROPERTY; adopt() passing the event's old holder.
+ local function hold(sound,att,old)
   if not held(holder) then
    assert(valid(actorClass) and valid(componentClass),'sound_holder_class')
    holder=keep(world:SpawnActor(actorClass,zero,rotation))
   end
   local a=assert(held(holder),'sound_holder')
-  local c=a:AddComponentByClass(componentClass,true,{Translation=zero,Rotation={X=0,Y=0,Z=0,W=1},
-      Scale3D={X=1,Y=1,Z=1}},false)
-  assert(valid(c) and same(c:GetOwner(),a),'sound_holder')
+  local c=held(old)
+  if c and not same(c:GetOwner(),a) then c=nil end
+  if c and not att and valid(c.AttenuationSettings) then
+   pcall(function() c:K2_DestroyComponent(c) end)
+   c=nil
+  end
+  if not c then
+   c=a:AddComponentByClass(componentClass,true,{Translation=zero,Rotation={X=0,Y=0,Z=0,W=1},
+       Scale3D={X=1,Y=1,Z=1}},false)
+   assert(valid(c) and same(c:GetOwner(),a),'sound_holder')
+   c.bAutoActivate=false
+   assert(c.bAutoActivate==false,'sound_holder_quiet')
+  end
   c.Sound=sound
   if att then c.AttenuationSettings=att end
   assert(same(c.Sound,sound) and (not att or same(c.AttenuationSettings,att)),'sound_holder')
@@ -69,8 +83,9 @@ return function(env,view)
   if not (sound and same(c.Sound,sound)) or (hit.att and not (att and same(c.AttenuationSettings,att))) then return end
   return {sound=sound,att=att,volume=hit.volume,pitch=hit.pitch,start=hit.start,event=hit.event,from=hit.from}
  end
- local function adopt(store,event,choice,from)
-  local ok,h=pcall(hold,choice.sound,choice.att)
+ local function adopt(store,event,choice,from,old)
+  old=old or store[event] and store[event].holder
+  local ok,h=pcall(hold,choice.sound,choice.att,old)
   if not (ok and h) then
    env.report('VEHICLE_SOUND|'..event..'|unheld')
    return
@@ -121,12 +136,13 @@ return function(env,view)
   if hit==false then return false end
   local s=hit and current(hit)
   if s then return s end
+  local old=hit and hit.holder
   cache[event]=false
   for _,spec in ipairs(env.resolveSound and env.resolveSound(event) or {}) do
    local wave=load(spec.asset,base)
    if wave then
     return adopt(cache,event,{sound=wave,volume=spec.volume or 1,pitch=spec.pitch or 1,start=spec.start_time or 0,
-                 att=load(spec.attenuation,attenuation)},'pack') or false
+                 att=load(spec.attenuation,attenuation)},'pack',old) or false
    end
   end
   return false

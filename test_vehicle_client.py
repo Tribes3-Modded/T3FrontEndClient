@@ -2365,11 +2365,19 @@ class VehicleClientTests(unittest.TestCase):
                 end
             """)
             run("""
+                local function said()
+                 local n=0
+                 for _,line in ipairs(events) do if line=='VEHICLE_VIEW_SHAPE|kept_16_9' then n=n+1 end end
+                 return n
+                end
                 mount(13,'grav_cycle',false)
                 assert(camera and not camera.dead and pc:GetViewTarget()==camera,'the ride view was lost')
-                local said=0
-                for _,line in ipairs(events) do if line=='VEHICLE_VIEW_SHAPE|kept_16_9' then said=said+1 end end
-                assert(said==1,'the kept 16:9 picture is not reported once')
+                assert(said()==1,'the kept 16:9 picture is not reported once')
+                -- A second ride in the same match: the view again, and no second line.
+                possess(p);tick();tick()
+                mount(14,'grav_cycle',false)
+                assert(camera and not camera.dead and pc:GetViewTarget()==camera,'the ride view was lost')
+                assert(said()==1,'the kept 16:9 picture is not reported once a match')
                 service.stop()
             """)
         finally:
@@ -2388,7 +2396,7 @@ class VehicleClientTests(unittest.TestCase):
                    "   camera.CameraComponent.bConstrainAspectRatio=false\n"
                    "   return camera.CameraComponent.bConstrainAspectRatio==false\n"
                    "  end)\n"
-                   "  if not (shaped and free) then env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end\n")
+                   "  if not (shaped and free) and not shapeSaid then shapeSaid=true;env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end\n")
         fatal = ("  camera.CameraComponent.bConstrainAspectRatio=false\n"
                  "  assert(camera.CameraComponent.bConstrainAspectRatio==false,'chase_camera_shape')\n")
         self.assertEqual(source.count(guarded), 1)
@@ -2397,6 +2405,11 @@ class VehicleClientTests(unittest.TestCase):
         errors = [line for line in self.lua.globals().events.values() if line.startswith('VEHICLE_VIEW_ERROR|')]
         self.assertTrue(errors and 'no such property' in errors[0], 'lost for another reason')
         self._cleanups.clear()  # the expected VEHICLE_VIEW_ERROR would fail the health check
+        once = " and not shapeSaid then shapeSaid=true;env.report("
+        self.assertEqual(source.count(once), 1)
+        with self.assertRaisesRegex(LuaError, 'not reported once a match'):
+            self.refused_shape(source.replace(once, " then env.report("))
+        self._cleanups.clear()
 
     def test_missing_camera_probe_and_reentrant_view_change_leave_controls_available(self):
         for fault in ('missing', 'reentrant'):

@@ -28,7 +28,11 @@ function world:SpawnActor(cls,...)
   local c=object();self.parts[#self.parts+1]=c
   c.name='AudioComponent '..self.name:match(' (.+)$')..'.AudioComponent_'..#self.parts
   function c:GetOwner() return a end
-  return c
+  function c:K2_DestroyComponent(o) assert(o==self and not self.dead);self.dead=true;rawset(self,'Sound',nil) end
+  -- Every property write is logged in order, so a test can see what came first.
+  local fields,writes={},{}
+  c.writes=writes
+  return setmetatable(c,{__index=fields,__newindex=function(_,k,v) writes[#writes+1]=k;fields[k]=v end})
  end
  function a:K2_DestroyActor() assert(not self.dead);self.dead=true end
  return a
@@ -68,7 +72,7 @@ end
 function collect()
  local kept={}
  for _,a in ipairs(holders) do
-  if not a.dead then for _,c in ipairs(a.parts) do if c.Sound then kept[c.Sound]=true end end end
+  if not a.dead then for _,c in ipairs(a.parts) do if c.Sound and not c.dead then kept[c.Sound]=true end end end
  end
  for _,list in pairs(voices) do for _,c in ipairs(list) do if not c.stopped then kept[c.wave]=true end end end
  for _,o in ipairs(loaded) do
@@ -342,6 +346,46 @@ class VehicleSoundHeldTests(unittest.TestCase):
         ("  assert(same(c.Sound,sound) and", "  assert(same(c.Kept,sound) and"),
         ("  if not (sound and same(c.Sound,sound))", "  if not (sound and same(c.Kept,sound))"),
     )
+
+    QUIET = """
+        local car=vehicle(3,'grav_cycle');possess(car);tick();tick()
+        -- Live holder components, and how many different sounds they hold (a renamed one counts as itself).
+        local function parts()
+         local n,sounds,distinct=0,{},0
+         for _,a in ipairs(holders) do for _,c in ipairs(a.parts) do
+          if not c.dead then
+           n=n+1
+           assert(c.writes[1]=='bAutoActivate' and c.bAutoActivate==false,'a holder may auto-activate')
+           local key=c.Sound and c.Sound.name:gsub('_moved$','') or c
+           if not sounds[key] then sounds[key]=true;distinct=distinct+1 end
+          end
+         end end
+         return n,distinct
+        end
+        assert(parts()>0)
+        -- Each held sound is renamed (a held() miss): every one is held again, by its own component.
+        for _,a in ipairs(holders) do for _,c in ipairs(a.parts) do if c.Sound then c.Sound.name=c.Sound.name..'_moved' end end end
+        possess(p);tick();possess(car);tick();tick()
+        local n,distinct=parts()
+        assert(n==distinct,'a re-hold added a holder component: '..n..' for '..distinct..' sounds')
+        service.stop()
+    """
+
+    def test_guard_a_holder_is_quiet_and_reused_on_a_re_hold(self):
+        """FIX(vehicle-sound-holder-quiet) T3FrontEndClient#896."""
+        self.start()(self.QUIET)
+
+    def test_undo_proof_the_quiet_holder_guard_fails_without_each_part(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_audio.lua').read_text('utf8')
+        for fixed, undone, reason in (
+                ("  local c=held(old)\n", "  local c=nil\n", 'a re-hold added a holder component'),
+                ("   c.bAutoActivate=false\n   assert(c.bAutoActivate==false,'sound_holder_quiet')\n", "",
+                 'a holder may auto-activate')):
+            with self.subTest(reason=reason):
+                self.assertEqual(source.count(fixed), 1)
+                with self.assertRaisesRegex(LuaError, reason):
+                    self.start(audio=source.replace(fixed, undone))(self.QUIET)
 
     def test_undo_proof_the_held_sound_guards_fail_without_the_fix(self):
         from lupa.lua54 import LuaError

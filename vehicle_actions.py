@@ -20,6 +20,12 @@ _LIMIT = 1048576  # same bound as CommunityGame and the game adapter
 # presses 0.1 s together; the host's relay refuses a press less than 0.1 s after the last one it took.
 # Depends on: vehicle_client.lua's GAP (0.15 s); the host relay's FIRE_INTERVAL (0.1 s).
 _FIRE_GAP = .15
+
+
+def _pause(seconds):
+    threading.Event().wait(seconds)
+
+
 # FIX(vehicle-seat-renewal-once) #856 [MUST STAY ACTIVE]: one request per confirmation. Confirmations of the same seat
 # within one read are one request; a seat the host has confirmed is renewed at most every RENEW_SECONDS, one it has not
 # (a refused or unanswered request) is asked again at most every RETRY_SECONDS. A confirmation that comes too soon is
@@ -193,9 +199,12 @@ class VehicleActions:
                 return self._outcome('unbound')
             if time.monotonic() > deadline:
                 return self._outcome('expired')
-            wait = self.fired + _FIRE_GAP - time.monotonic()
-            if wait > 0:
-                threading.Event().wait(min(wait, _FIRE_GAP))
+            # vehicle-fire-spacing, T3FrontEndClient#893: a timed wait may end a little early, so it waits again
+            # until the whole gap has passed. A clock that hasn't moved since the last wait ends it.
+            last = None
+            while (wait := self.fired + _FIRE_GAP - time.monotonic()) > 0 and wait != last:
+                last = wait
+                _pause(min(wait, _FIRE_GAP))
                 if self.bound != instance or self.ride != ride:
                     return self._outcome('unbound')
             self.fired = time.monotonic()
