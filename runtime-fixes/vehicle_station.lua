@@ -34,7 +34,7 @@ return function(env)
    env.motion.limits(m)
   end
   if env.host then
-   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard,reveal=env.seatFactory(env,world,paired,active)
+   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard=env.seatFactory(env,world,paired,active)
    local pose=env.poseFactory(env,world,paired,active,ctx)
    local function board(pc,pawn,id)
     local car=valid(pawn) and active[pawn:GetAddress()]
@@ -84,18 +84,7 @@ return function(env)
     local row=valid(pawn) and active[pawn:GetAddress()]
     if row and same(row.pawn,pawn) then row.drift=on and {} or nil end
    end
-   -- vehicle-rider-seat-shown (vehicle_seat.lua, T3BackEndServer#1288): every tenth of a second the host's seat shows
-   -- any body it hid that is no longer exactly on its seat, whatever ended the ride. vehicle_host.lua calls
-   -- service.tick(now) every frame; vehicle_seat.lua returns reveal last.
-   local nextReveal=0
-   local function tick(now)
-    if reveal and not (type(now)=='number' and now<nextReveal) then
-     nextReveal=type(now)=='number' and now+.1 or 0
-     reveal()
-    end
-    return pose.tick(now)
-   end
-   return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=tick,
+   return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=pose.tick,
        boardPassenger=boardPassenger,passenger=passenger,unboard=unboard,
        occupied=occupied,abandon=abandon,lost=lost,close=function()
     for key,r in pairs(active) do
@@ -152,6 +141,123 @@ return function(env)
     end
    end
   end
+  -- FIX(vehicle-rider-seat-hidden) T3BackEndServer#1288, #1121: a rider whose seat the pack doesn't draw (TA's
+  -- bSeatVisible false, or no row saying true) is not drawn on this Starter. The host only seats the body; here its
+  -- mesh components, and those of the actors hanging from it (its weapon), are set invisible, locally. The actor is
+  -- never hidden: a hidden actor with its collision off is relevant to nobody (AActor::IsNetRelevantFor), and its other
+  -- components (the ValPingComponent enemy check #1138 relies on) are left alone. Only a component that was visible is
+  -- hidden, and only what was hidden here is shown again.
+  -- Depends on: vehicle_seat.lua reserve() seating the body on the hull's capsule at Driver or Passenger; the shared
+  -- rows' visible flag per seat (vehicle_model.lua seatPlace()); view.tick() running look() with each scan.
+  -- FIX(vehicle-rider-seat-shown) T3BackEndServer#1288 [MUST STAY ACTIVE]: what this Starter hid is shown again as soon
+  -- as the body is not parked at a hidden seat of a hull it knows: an exit, a wreck, a death, a disconnect, a new body,
+  -- another controller, the ride or hull gone, a round or match end, the vehicles stopping, or an error here. Showing
+  -- wins: a body, hull or seat that can't be read is shown. The player's own body is shown the moment it is theirs again.
+  -- Depends on: view.tick() calling look() every scan and own() every frame; close() calling showAll().
+  local looks,meshClass,lookFault={},nil,false
+  local function meshes(body)
+   if not valid(meshClass) then meshClass=StaticFindObject('/Script/Engine.MeshComponent') end
+   assert(valid(meshClass),'mesh_class_required')
+   local found,count={},0
+   local function walk(c,owner,depth,nested)
+    if c:IsA(meshClass) then found[#found+1]=c end
+    local children=c.AttachChildren
+    local n=children and children:GetArrayNum() or 0
+    assert(n>=0 and n<=64,'attached_count')
+    for i=1,n do
+     count=count+1
+     assert(count<=256,'attached_count')
+     local child=children[i]
+     if valid(child) and same(child:GetAttachParent(),c) then
+      local o=child:GetOwner()
+      if same(o,owner) then
+       if depth<6 then walk(child,owner,depth+1,nested) end
+      elseif not nested and valid(o) and same(o.RootComponent,child) then
+       walk(child,o,0,true) -- an actor hanging from the body: one level
+      end
+     end
+    end
+   end
+   walk(body.RootComponent,body,0,false)
+   return found
+  end
+  -- The parked bodies at a seat the rows don't draw, by address. A hull that can't be read hides nobody.
+  local function hiddenSeats()
+   local want={}
+   for _,r in pairs(active) do
+    pcall(function()
+     local car=r.pawn
+     assert(valid(car) and same(car:GetWorld(),world),'hull_gone')
+     local root=car.RootComponent
+     local children=root.AttachChildren
+     local n=children and children:GetArrayNum() or 0
+     assert(n>=0 and n<=16,'crew_count')
+     for i=1,n do
+      local c=children[i]
+      if valid(c) and same(c:GetAttachParent(),root) then
+       local seat=c:GetAttachSocketName():ToString():lower()
+       local body=c:GetOwner()
+       if (seat=='driver' or seat=='passenger') and valid(body) and not body:HasAuthority()
+          and same(body.RootComponent,c) and same(body:GetAttachParentActor(),car) and env.infantry(body)
+          and not valid(body.Controller) and not valid(body.PlayerState)
+          and r.model.seatPlace(seat=='passenger').visible==false then
+        want[body:GetAddress()]=body
+       end
+      end
+     end
+    end)
+   end
+   return want
+  end
+  local function restore(key)
+   local l=looks[key]
+   looks[key]=nil
+   for _,c in ipairs(l.parts) do
+    pcall(function() if valid(c) then c:SetVisibility(true,false) end end)
+   end
+  end
+  local function showAll()
+   for key in pairs(looks) do restore(key) end
+  end
+  local function look()
+   local ok,why=pcall(function()
+    env.signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
+    env.signature('/Script/Engine.SceneComponent:SetVisibility',{{'bNewVisibility','BoolProperty',0},{'bPropagateToChildren','BoolProperty',1}})
+    local want=hiddenSeats()
+    for key,l in pairs(looks) do
+     if not (valid(l.body) and want[key]==l.body) then restore(key) end
+    end
+    for key,body in pairs(want) do
+     local l=looks[key] or {body=body,parts={},had={}}
+     looks[key]=l
+     local done=pcall(function()
+      for _,c in ipairs(meshes(body)) do
+       local a=c:GetAddress()
+       if c:IsVisible() then
+        if not l.had[a] then l.had[a]=true;l.parts[#l.parts+1]=c end
+        c:SetVisibility(false,false)
+       end
+      end
+     end)
+     if not done then restore(key) end
+    end
+   end)
+   if not ok then
+    showAll()
+    if not lookFault then
+     lookFault=true
+     env.report('VEHICLE_RIDER_LOOK|error|'..tostring(why):gsub('[%c|]',' '):sub(1,120))
+    end
+   end
+  end
+  -- The player's own body is theirs again: shown now, not at the next scan.
+  local function own(pc)
+   pcall(function()
+    local p=valid(pc) and pc.Pawn
+    local key=valid(p) and p:GetAddress()
+    if key and looks[key] then restore(key) end
+   end)
+  end
   local function lookup(p)
    assert(paired(world),'station world changed')
    local row,c=env.fleet.lookup(p)
@@ -159,6 +265,7 @@ return function(env)
   end
   local function close()
    if closed then return end
+   showAll() -- vehicle-rider-seat-shown: the vehicles stop or the map ends
    if driver then driver.close() end
    if camera then camera.close() end
    if removeGround then removeGround();removeGround=nil end
@@ -349,7 +456,9 @@ return function(env)
      env.report('VEHICLE_RESTART_UNAVAILABLE|'..tostring(why):sub(1,120))
     end
     nextScan=now+.1
+    look() -- vehicle-rider-seat-hidden, vehicle-rider-seat-shown
    end
+   own(pc) -- vehicle-rider-seat-shown
    if not driver then
     -- FIX(vehicle-ride-wait-view) T3BackEndServer#1231: or a seat the host gave whose model is not bound yet.
     -- Depends on: view.awaiting (vehicle_client.lua; nil on the host and in other clients).
