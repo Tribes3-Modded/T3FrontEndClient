@@ -74,6 +74,55 @@ return function(env,choices,factory)
   receipt,highWater=r,math.max(highWater,id)
   return true
  end
+ -- FIX(vehicle-passenger-receipt) T3BackEndServer#1231: the host's passenger receipt (<role>|passenger|<id>|<team>)
+ -- for the vehicle this player asked to board. The seat is the possessed stand-in the host attached to that hull's own
+ -- capsule at 'Passenger'; that attachment, never a distance, names the hull, and the local model is drawn on it as for
+ -- a driver (GS01 .005: the host's model never arrived, so a passenger had nothing to bind to).
+ -- Depends on: vehicle_seat.lua attaching the stand-in to the hull's capsule; vehicle_client.lua passing asked only for
+ -- its own board request of that id; vehicle_model.lua localPilot(pawn,team,'passenger') rechecking the same seat.
+ local function rides(r)
+  local pc,p,ps,hull=env.pc,r.proxy,r.state,r.pawn
+  return r.seat=='passenger' and env.player==true and valid(pc) and valid(ps) and valid(p) and valid(hull)
+      and same(pc.PlayerState,ps) and ps.r_TeamId==r.team and ps.r_bDead==false
+      and not ps.bIsSpectator and not ps.bOnlySpectator
+      and same(pc:GetWorld(),world) and pc:IsLocalPlayerController() and not pc:HasAuthority()
+      and same(pc.Pawn,p) and same(pc.AcknowledgedPawn,p) and same(ps.PawnPrivate,p)
+      and same(p.Controller,pc) and same(p.PlayerState,ps) and same(p:GetWorld(),world)
+      and p.bReplicates==true and not p:HasAuthority()
+      and p:GetClass():GetFullName()=='Class /Script/Engine.Character'
+      and same(p.RootComponent,p.CapsuleComponent) and same(p:GetAttachParentActor(),hull)
+      and same(p.RootComponent:GetAttachParent(),hull.RootComponent)
+      and p.RootComponent:GetAttachSocketName():ToString():lower()=='passenger'
+      and same(hull:GetWorld(),world) and hull.bReplicates==true and not hull:HasAuthority()
+      and hull:GetClass():GetFullName()=='Class /Script/Engine.Character' and hull:GetLocalRole()==1
+      and same(hull.RootComponent,hull.CapsuleComponent) and not valid(hull.RootComponent:GetAttachParent())
+ end
+ local function holds(r)
+  if r.seat then return rides(r) end
+  return owns(r)
+ end
+ local function passenger(pc,p,id,team,role,deadline,asked)
+  scope()
+  if not same(pc,env.pc) or (role~='grav_cycle' and role~='assault_tank') or not byRole[role]
+     or (team~=1 and team~=2) or math.type(id)~='integer' or id~=asked or id>99999999 then return end
+  local hull=valid(p) and p:GetAttachParentActor()
+  local r={pawn=hull,proxy=p,state=pc.PlayerState,id=id,team=team,role=role,deadline=deadline,seat='passenger'}
+  if not rides(r) then return end
+  receipt=r
+  return true
+ end
+ -- Another model on the hull's capsule (the host's, arriving late) wins: never draw a second one over it.
+ local function bare(hull)
+  local children=hull.RootComponent.AttachChildren
+  local n=children and children:GetArrayNum() or 0
+  if n<0 or n>64 then return false end
+  for i=1,n do
+   local a=valid(children[i]) and children[i]:GetOwner()
+   if valid(a) and not (localRow and same(a,localRow.actor))
+      and a:GetClass():GetFullName()=='Class /Script/Engine.SkeletalMeshActor' then return false end
+  end
+  return true
+ end
  local function discard()
   if localRow then
    assert(localRow.model.release(),'local_vehicle_cleanup')
@@ -210,19 +259,21 @@ return function(env,choices,factory)
    -- transient failure must not spend the only receipt. Retry only for
    -- this exact live seat, within its original order's binding window.
    local retry=not localRow and r.deadline and now and now<r.deadline and valid(env.pc)
-      and same(env.pc.Pawn,r.pawn) and same(env.pc.PlayerState,r.state)
+      and same(env.pc.Pawn,r.seat and r.proxy or r.pawn) and same(env.pc.PlayerState,r.state)
       and r.state.r_TeamId==r.team and r.state.r_bDead==false
       and not r.state.bIsSpectator and not r.state.bOnlySpectator
-   if (not retry and not owns(r)) or records[r.id] or ids[r.id] or pawns[r.pawn:GetAddress()]
+   if not valid(r.pawn) or (not retry and not holds(r)) or records[r.id] or ids[r.id] or pawns[r.pawn:GetAddress()]
       or (not localRow and r.deadline and (not now or now>=r.deadline)) then
     receipt,r=nil,nil
    end
   end
-  if localRow and (localRow~=r or reason~='no_visual' or not valid(localRow.actor)) then discard() end
-  if r and same(pilot,r.pawn) and reason=='no_visual' then
-   if not localRow and owns(r) and (not r.retryAt or now>=r.retryAt) then
+  local free=r and r.seat and valid(r.pawn) and bare(r.pawn)
+  if localRow and (localRow~=r or (r.seat and not free) or (not r.seat and reason~='no_visual')
+     or not valid(localRow.actor)) then discard() end
+  if r and (free or (not r.seat and same(pilot,r.pawn) and reason=='no_visual')) then
+   if not localRow and holds(r) and (not r.retryAt or now>=r.retryAt) then
     r.model=make(byRole[r.role],r.id)
-    local actor,why=r.model.localPilot(r.pawn,r.team)
+    local actor,why=r.model.localPilot(r.pawn,r.team,r.seat)
     if valid(actor) then
      r.actor,r.pilotPose,localRow=actor,r.model.pilotPose,r
     else
@@ -230,9 +281,9 @@ return function(env,choices,factory)
      if r.deadline and now then r.retryAt=now+.5 else receipt=nil end
     end
    end
-   if localRow then visible[r.id],byPawn[pilot:GetAddress()]=r,r end
+   if localRow then visible[r.id],byPawn[r.pawn:GetAddress()]=r,r end
   end
-  if pilot and byPawn[pilot:GetAddress()] then reason=nil end
+  if pilot and (byPawn[pilot:GetAddress()] or (r and r.seat and localRow==r)) then reason=nil end
   local key=pilot and pilot:GetAddress()
   if reason and (lastPilot~=key or lastReason~=reason) then
    env.report('VEHICLE_BIND_WAIT|'..reason)
@@ -251,7 +302,7 @@ return function(env,choices,factory)
   local why='stale_row'
   if same(r.pawn,p) and same(p:GetWorld(),world) and valid(r.actor)
       and p.bReplicates==true and ((r~=localRow and r.actor.bReplicates==true)
-        or (r==localRow and r.actor.bReplicates==false and owns(r))) then
+        or (r==localRow and r.actor.bReplicates==false and holds(r))) then
    local ok,c=pcall(r.model.find,p,r.actor)
    if ok and same(c,r.actor.RootComponent) and r.model.team()==r.team then return r,c end
    why=not ok and tostring(c) or not valid(c) and 'no_visual' or 'other_visual_or_team'
@@ -268,6 +319,6 @@ return function(env,choices,factory)
  local function observer(role,id)
   if byRole[role] then return make(byRole[role],id) end
  end
- return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,observer=observer,why=why,
+ return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,passenger=passenger,observer=observer,why=why,
          close=function() receipt=nil;discard();visible,byPawn={},{} end}
 end

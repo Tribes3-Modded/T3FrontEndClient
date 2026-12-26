@@ -82,7 +82,9 @@ return function(env,world,view,probe)
   local cls=StaticFindObject('/Script/Engine.CameraActor')
   assert(valid(cls) and cls:GetFullName()=='Class /Script/Engine.CameraActor','no_chase_camera')
   local seat=r or wait
-  local car=r and r.pawn or p
+  -- FIX(vehicle-passenger-receipt) T3BackEndServer#1231: a passenger waits behind the hull its seat is attached to.
+  -- Depends on: vehicle_client.lua putting that hull in the wait (seatWait.hull) from the host's passenger receipt.
+  local car=r and r.pawn or (wait.hull and same(p:GetAttachParentActor(),wait.hull) and wait.hull) or p
   local boom=assert(env.boomFor[seat.role],'no_chase_boom')
   active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r and r.actor,id=seat.id,team=seat.team,role=seat.role,
           car=car,root=car.RootComponent,waiting=not r,
