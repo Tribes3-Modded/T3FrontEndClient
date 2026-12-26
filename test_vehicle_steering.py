@@ -244,9 +244,10 @@ class VehicleOwnMouseControlsTests(unittest.TestCase):
     def vm(self, scale):
         vm = LuaRuntime(unpack_returned_tuples=True)
         vm.globals().controls = vm.execute(CONTROLS.read_text(encoding='utf-8'))
+        vm.globals().motion = vm.execute(CONTROLS.with_name('vehicle_motion.lua').read_text(encoding='utf-8'))
         vm.execute(f"""function FName(s) return s end
             pc={{IsInputKeyDown=function() return false end}}
-            read,step,mouse,accelerate,degrees=controls(pc,{{}},{scale})""")
+            read,step,mouse,accelerate,degrees=controls(pc,motion,{scale})""")
         return vm
 
     def test_guard_every_axis_takes_the_learnt_degrees_or_the_fixed_ones(self):

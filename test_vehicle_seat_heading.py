@@ -1,0 +1,235 @@
+"""vehicle-seat-heading, T3BackEndServer#1279 (must stay active): seating never turns the hull, on the Starter too.
+
+The ride starts at the heading the host gave the hull before the player sat in it (vehicle_station.lua's row.heading),
+never at the view the Starter had on foot. A hull already turned away (the host's view turn hadn't reached the
+Starter yet, or a flick faster than the vehicle turns) is turned back through the drive's own swept turn, without a
+line: only the host, which holds, names an odd hold (vehicle_driver.lua). Driven through
+the Starter's own driver, as test_vehicle_steering.py does.
+"""
+from pathlib import Path
+import unittest
+
+from lupa.lua54 import LuaError, LuaRuntime
+
+import test_vehicle_motion as motion
+
+RUNTIME = Path(__file__).resolve().parent / 'runtime-fixes'
+DRIVER = RUNTIME / 'vehicle_driver.lua'
+STATION = RUNTIME / 'vehicle_station.lua'
+VIEW = "handling='full',grav_cycle_turn_control='view'"
+FULL = "handling='full'"
+
+# The moment of seating, as the Starter sees it: the station's scan left the host's heading on the row (`heading`), and
+# by the first frame of the ride the hull already faces `look`, the view the Starter had on foot.
+SEATED = """
+reports={}
+turns={}
+local make=driverFactory
+driverFactory=function(env,world,view,floor,sweep,...)
+ local real=view.lookup
+ view.lookup=function(p)
+  local row,root=real(p)
+  if seat and not seat.done then seat.done=true;row.heading=seat.heading;yaw=seat.look end
+  return row,root
+ end
+ -- Every turn the driver asks the sweep about.
+ local function counted(a,b,c,d,...)
+  if type(d)=='table' and d.yaw and d.yaw~=0 then turns[#turns+1]=d.yaw end
+  return sweep(a,b,c,d,...)
+ end
+ return make(env,world,view,floor,counted,...)
+end
+function faults()
+ local n=0
+ for _,s in ipairs(reports) do if s:find('VEHICLE_SEAT_HELD|',1,true)==1 then n=n+1 end end
+ return n
+end
+function off(a) return math.abs((yaw-a+180)%360-180) end
+"""
+
+
+def ride(role, height, rules, heading, look, driver=None, extra=''):
+    before = '' if driver is None else 'driverFactory=load([=====[' + driver + ']=====])()\n'
+    before += SEATED + f'\nseat={{heading={heading},look={look}}}\n' + extra
+    return motion.VehicleMotionTests().start(role, height, '', rules and f'{{{rules}}}', before)
+
+
+def undone():
+    text = DRIVER.read_text('utf-8')
+    old = '  local before=row.heading\n'
+    assert text.count(old) == 1
+    return text.replace(old, '  local before=nil\n')
+
+
+class StarterSeatHeadingTests(unittest.TestCase):
+
+    # Without subTest: a failure inside subTest is recorded, not raised, and the undo proof needs it raised.
+    def turned_back(self, driver=None):
+        for role, height, _, _ in motion.ROLES:
+            for rules in (None, VIEW):
+                if rules and role != 'grav_cycle':
+                    continue
+                for look in (90, 180, -90):
+                    at = f'{role}, {rules}, view {look} away'
+                    vm = ride(role, height, rules, 0, look, driver)
+                    self.assertLess(vm.eval('off(0)'), 1e-6, at + ': the ride kept the view on foot')
+                    self.assertEqual(vm.eval('faults()'), 0, at + ': a line for an ordinary boarding')
+                    # The turn back was asked of the sweep, as any turn: from the view to the heading, the short way.
+                    back = (-look + 180) % 360 - 180
+                    asked = [t for t in vm.eval('turns').values() if abs((t - back + 180) % 360 - 180) < 1]
+                    self.assertTrue(asked, at + ': the turn back was not swept')
+
+    def test_guard_a_hull_turned_to_the_view_on_foot_turns_back_through_the_sweep(self):
+        self.turned_back()
+
+    def test_guard_a_turn_back_without_room_keeps_where_the_hull_is(self):
+        # Beside a wall: every turn of the hull would put a box inside something.
+        vm = ride('grav_cycle', 95, None, 0, 90, extra='boxIn=function(d) return d.yaw~=nil and d.yaw~=0 end\n')
+        self.assertLess(vm.eval('off(90)'), 1e-6)
+        self.assertEqual(vm.eval('faults()'), 0)
+        self.assertGreater(vm.eval('#turns'), 0, 'a turn not asked of the sweep')
+
+    def test_guard_within_the_replicated_step_no_line_and_no_turn(self):
+        vm = ride('grav_cycle', 95, None, 0, 1)
+        self.assertEqual(vm.eval('faults()'), 0)
+        self.assertLess(vm.eval('off(1)'), 1e-6)
+
+    def test_guard_a_ride_that_starts_again_takes_no_old_heading(self):
+        vm = ride('grav_cycle', 95, None, 0, 90)
+        vm.execute('yaw=50;now=now-1;run(.1,60)')  # a new session (the clock went back), the hull driven to 50
+        self.assertEqual(vm.eval('faults()'), 0)
+        self.assertLess(vm.eval('off(50)'), 1e-6)
+
+    def test_undo_proof_without_the_heading_the_guards_fail(self):
+        with self.assertRaises(AssertionError):
+            self.turned_back(undone())
+
+    # An honest mouse turn while being seated: the engine turned the hull 5 degrees with the player's view before the
+    # ride began, less than any of these hulls turns in SEAT_SLACK (the tank's 58 degrees a second gives 8.7; the
+    # simple flyer's, vehicle_motion.lua simpleTurn, 27).
+    def honest(self, driver=None):
+        for role, height, _, _ in motion.ROLES:
+            for rules in (None, VIEW, FULL):
+                if rules == VIEW and role != 'grav_cycle' or rules == FULL and role != 'scout_flier':
+                    continue
+                at = f'{role}, {rules}, a 5 degree mouse turn'
+                vm = ride(role, height, rules, 0, 5, driver)
+                self.assertLess(vm.eval('off(5)'), 1e-9, at + ': snapped back')
+                self.assertEqual(vm.eval('faults()'), 0, at + ': a line for an honest turn')
+                self.assertEqual(vm.eval('#turns'), 0, at + ': a turn asked of the sweep')
+
+    def test_guard_an_honest_mouse_turn_while_seated_is_kept_without_a_line(self):
+        self.honest()
+
+    def test_undo_proof_a_check_without_the_vehicles_turn_fails_the_honest_guard(self):
+        text = DRIVER.read_text('utf-8')
+        old = '   local room=math.max(SEAT_DEG,(finite(rate) and rate or 0)*(since+SEAT_SLACK))\n'
+        self.assertEqual(text.count(old), 1)
+        with self.assertRaises(AssertionError):
+            self.honest(text.replace(old, '   local room=SEAT_DEG\n'))
+
+    def test_undo_proof_a_simple_flyer_without_its_turn_rate_fails_the_honest_guard(self):
+        text = DRIVER.read_text('utf-8')
+        old = 'hover and hover.turn or env.motion.simpleTurn\n'
+        self.assertEqual(text.count(old), 1)
+        with self.assertRaises(AssertionError):
+            self.honest(text.replace(old, 'hover and hover.turn or 0\n'))
+
+    # A big honest flick at seating (the view 180 degrees off), then the driver steers hard right with the keys and
+    # the mouse for 1.5 s. From its first frame, every heading this Starter sends is within what the vehicle could have
+    # turned since it saw itself seated (its rate times the time since, plus SEAT_SLACK): the host's room
+    # (vehicle_host.lua seatLook(): the same rate, or 1.05 times it, over a longer time) takes each of them, so the
+    # host's hold ends at the first look it reads from this ride. And the ride steers as any other: at least 60% of
+    # the vehicle's rate.
+    FLICK = """
+    function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseX' and 40 or 0 end
+    local rate=rules and flight.of('scout_flier',rules)
+    rate=rate and rate.rate or ROLE~='scout_flier' and hover(ROLE,nil,1.92).turn or motion.simpleTurn
+    local t0,last,total,worst=1/60,yaw,0,-math.huge
+    for i=1,90 do
+     run(1/60,60,{D=true})
+     total=total+(yaw-last+180)%360-180;last=yaw
+     worst=math.max(worst,math.abs(total)-rate*(now-t0+.15))
+    end
+    result={worst=worst,total=total,rate=rate,seconds=90/60}
+    """
+
+    def flicked(self, driver=None):
+        for role, height, _, _ in motion.ROLES:
+            for rules in (None, FULL):
+                if rules and role != 'scout_flier':
+                    continue
+                at = f'{role}, {rules}, a 180 degree flick then steering'
+                vm = ride(role, height, rules, 0, 180, driver)
+                self.assertLess(vm.eval('off(0)'), 1e-6, at + ': not put back')
+                vm.execute(f"ROLE='{role}'\n" + self.FLICK)
+                got = vm.eval('result')
+                self.assertLessEqual(got['worst'], 1e-6, at + ': a heading beyond the host\'s room')
+                self.assertGreater(got['total'], .6 * got['rate'] * got['seconds'], at + ': did not steer')
+                self.assertEqual(vm.eval('faults()'), 0, at + ': a line from the Starter')
+
+    def test_guard_a_big_flick_at_seating_then_steering_stays_within_the_hosts_room(self):
+        self.flicked()
+
+    def test_undo_proof_without_the_put_back_the_flick_guard_fails(self):
+        text = DRIVER.read_text('utf-8')
+        old = ' then yaw=before end\n'
+        self.assertEqual(text.count(old), 1)
+        with self.assertRaises(AssertionError):
+            self.flicked(text.replace(old, ' then end\n'))
+
+
+# The Starter's scan (vehicle_station.lua refresh()), with one replicated hull. The same file as the host's.
+STATION_FIXTURE = r"""
+local function object(t) t=t or {};function t:GetAddress() return self end;return t end
+world=object()
+local sys={IsStandalone=function() return false end,IsServer=function() return false end}
+yaw,readable=40,true
+pawn=object({CharacterMovement={}})
+function pawn:K2_GetActorRotation() if not readable then error('no rotation') end return {Pitch=0,Yaw=yaw,Roll=0} end
+local body=object();function body:K2_SetRelativeRotation() end
+row=object({pawn=pawn,role='grav_cycle',team=1,actor=object({RootComponent={RelativeRotation={Pitch=0,Yaw=0,Roll=0}}})})
+local env={valid=function(o) return o~=nil and not o.dead end,scope=function() return sys end,host=false,
+  worldMatches=function() return true end,shapes={},rows={},signature=function() end,report=function() end,
+  motion={limits=function() end},
+  fleet={prepare=function() end,refresh=function() return {[row.id or 1]=row} end,lookup=function() end},
+  spawnFactory=function() return {bind_replica=function() return {body=body,boxes={{}}} end,
+                                  unbind_replica=function() return true end} end}
+view=station(env)(world)
+"""
+
+
+def scan(source=None):
+    vm = LuaRuntime()
+    vm.globals().station = vm.execute(source or STATION.read_text('utf-8'))
+    vm.execute(STATION_FIXTURE)
+    return vm
+
+
+class StarterHeadingScanTests(unittest.TestCase):
+    """The heading a Starter seats its player at is the one the host gave the hull while nobody here held it."""
+
+    def held(self, source=None):
+        scan(source).execute("""
+            view.refresh(0);assert(row.heading==40,'no heading for an empty hull')
+            yaw=130;view.refresh(.2);assert(row.heading==130,'the host turned the empty hull')
+            pawn.Controller={}  -- this player's own controller holds it now
+            yaw=290;view.refresh(.4);assert(row.heading==130,'the view on foot taken for the heading')
+            row.heading=nil;view.refresh(.6);assert(row.heading==nil,'a heading written while held')
+            pawn.Controller=nil;yaw=10;view.refresh(.8);assert(row.heading==10,'none after the ride')
+            readable=false;view.refresh(1);assert(row.heading==nil,'an unreadable rotation kept a heading')
+        """)
+
+    def test_guard_the_heading_is_written_only_while_no_controller_here_holds_the_hull(self):
+        self.held()
+
+    def test_undo_proof_writing_it_while_held_fails_the_guard(self):
+        text = STATION.read_text('utf-8')
+        old = '    if not valid(r.pawn.Controller) then\n'
+        self.assertEqual(text.count(old), 1)
+        with self.assertRaises(LuaError):
+            self.held(text.replace(old, '    if true then\n'))
+
+
+if __name__ == '__main__':
+    unittest.main()
