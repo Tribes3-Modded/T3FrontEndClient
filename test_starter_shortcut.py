@@ -181,6 +181,15 @@ if __name__ == '__main__':
 
 
 class RankedShortcutTests(unittest.TestCase):
+    def test_ranked_shortcut_requires_complete_link(self):
+        from starter_shortcut import start_ranked
+        with mock.patch.object(sc, 'ranked_command'), mock.patch.dict(os.environ), \
+                mock.patch('os.chdir'), mock.patch('runpy.run_path') as run:
+            for suffix in ('?other', '/path', '#more'):
+                with self.assertRaises(ValueError):
+                    start_ranked(Path.cwd(), ['--discord-ranked', 'phoenixranked://open/' + 'c' * 48 + suffix])
+            run.assert_not_called()
+
     def test_fixed_command_and_ranked_handoff(self):
         import os
         import tempfile
@@ -196,13 +205,16 @@ class RankedShortcutTests(unittest.TestCase):
                 (root / name).touch()
             server = 'a' * 64
             command = ranked_command(root, server)
-            self.assertNotIn('%1', command)
+            self.assertTrue(command.endswith(' "%1"'))
             self.assertIn('--discord-ranked ' + server, command)
             with patch.dict(os.environ), patch('os.chdir'), patch('runpy.run_path') as run:
                 with self.assertRaises(ValueError):
                     start_ranked(root, ['--discord-ranked', 'https://invalid.example'])
                 run.assert_not_called()
-                start_ranked(root, ['--discord-ranked', server])
+                with self.assertRaises(ValueError):
+                    start_ranked(root, ['--discord-ranked', server, 'phoenixranked://open/bad'])
+                start_ranked(root, ['--discord-ranked', server, 'phoenixranked://open/' + 'b' * 48])
+                self.assertEqual(os.environ['PHOENIX_RANKED_INVITE'], 'b' * 48)
                 self.assertEqual(os.environ[STARTER_PAGE_ENV], 'ranked')
                 self.assertEqual(os.environ[RECONNECT_SERVER_ENV], server)
                 run.assert_called_once_with(str(root / ENTRY), run_name='__main__')

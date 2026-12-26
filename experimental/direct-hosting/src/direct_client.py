@@ -2628,6 +2628,7 @@ class RankedPugPanel:
         self.board_sort = 'mu'
         self.queue_revision = self.poll_revision = 0
         self.discord_linked = False
+        self.ranked_invite = os.environ.pop('PHOENIX_RANKED_INVITE', None)
         self.ranked_supported = getattr(lobby, 'pug_supported', True)
         career_supported = getattr(lobby, 'career_supported', False)
         shared_ranked = career_supported and getattr(lobby, 'shared_ranked_supported', False)
@@ -2657,8 +2658,12 @@ class RankedPugPanel:
         if getattr(lobby, 'pug_discord_supported', False):
             self.discord_link = desktop.button(controls, 'Link Discord', self.link_discord, False)
             self.discord_link.pack(side='left')
+            invitations = tk.Frame(panel, bg=BG)
+            invitations.pack(fill='x', pady=(0, 6))
+            desktop.button(invitations, 'Paste invitation', self.paste_invitation, False).pack(side='left')
             if os.name == 'nt':
-                desktop.button(controls, 'Enable DM launch', self.enable_dm_launch, False).pack(side='left', padx=6)
+                desktop.button(invitations, 'Enable DM launch', self.enable_dm_launch, False).pack(side='left', padx=6)
+                desktop.label(invitations, 'Older shortcut? Enable again once.', 10, color=MUTED).pack(side='left')
 
         self.role_row = tk.Frame(panel, bg=BG)
         desktop.label(self.role_row, 'Queue role', 11, color=MUTED).pack(side='left', padx=(0, 8))
@@ -3424,16 +3429,69 @@ class RankedPugPanel:
             self.submit('queue', lambda: self.lobby.pug(action, **data))
             self.render()
 
+    def paste_invitation(self):
+        from desktop_launcher import ask_text
+        link = ask_text('Paste invitation', 'Paste the private launch link from your Discord DM.', parent=self.ui.root)
+        if not link:
+            return
+        match = re.fullmatch(r'(?:https://[^\s#]+#|phoenixranked://open/)([a-f0-9]{48})', link.strip())
+        if not match:
+            self.status.set('Copy the full launch link from your Discord invitation.')
+            return
+        self.ranked_invite = match.group(1)
+        self.approved_invite = None
+
+    def finish_invite_poll(self, error):
+        sent = getattr(self, 'sent_invite', None)
+        self.sent_invite = None
+        if sent and sent == self.ranked_invite:
+            if not error:
+                self.ranked_invite = self.approved_invite = None
+            elif self.invite_attempts >= 3:
+                self.approved_invite = None
+
+    # FIX(ranked-invitation-confirmation) #888 [MUST STAY ACTIVE]
+    # Depends on: idle Ranked panel, same server and one outstanding poll.
+    def confirm_invitation(self):
+        from tkinter import messagebox
+        if getattr(self, 'approved_invite', None) == self.ranked_invite:
+            return True
+        self.confirming_invite = True
+        try:
+            accepted = messagebox.askyesno(
+                'Ranked 7v7 invitation',
+                f'Join Ranked 7v7 on {self.lobby.hostname}?\n\n'
+                'Check in within 3 minutes of the Discord invitation. Teams are assigned '
+                'when 14 players qualify. Keep Ranked PUG open while you wait.',
+                default='no', parent=self.ui.root)
+        finally:
+            self.confirming_invite = False
+        if not accepted:
+            self.ranked_invite = None
+            return False
+        self.approved_invite = self.ranked_invite
+        self.invite_attempts = 0
+        return True
+
     def poll(self):
-        if 'queue' in self.pending or 'poll' in self.pending:
+        if getattr(self, 'confirming_invite', False) or 'queue' in self.pending or 'poll' in self.pending:
             return
         # Only one poll can be pending. Discard both successes and failures
         # from a poll overtaken by a join, leave or role change.
         self.poll_revision = self.queue_revision
         discord_ready = {}
-        if self.discord_linked and self.ui.current_panel == 'pug' and self.idle_game():
+        invite = getattr(self, 'ranked_invite', None)
+        if (self.discord_linked or invite) and self.ui.current_panel == 'pug' and self.idle_game():
+            if invite and not self.confirm_invitation():
+                self.submit('poll', lambda: self.lobby.pug('state'))
+                return
+            if self.ui.current_panel != 'pug' or not self.idle_game() or 'queue' in self.pending:
+                return
             try:
                 discord_ready['discordReady'] = self.ui.player_name_for_action()
+                if invite:
+                    discord_ready['rankedInvite'] = self.sent_invite = invite
+                    self.invite_attempts += 1
             except (ValueError, RuntimeError):
                 pass
         self.submit('poll', lambda: self.lobby.pug('state', **discord_ready))
@@ -3627,7 +3685,9 @@ class RankedPugPanel:
                 message += f"\nQueued as {state.get('queuedRole') or 'Flex'}."
             if state.get('notice'):
                 message += '\n' + state['notice']
-            if self.discord_linked and not queued:
+            if state.get('discordInvites') and not queued:
+                message += '\nType !add 1 in Discord. At 14/14, use Launch T3 Mod in your private message.'
+            elif self.discord_linked and not queued:
                 if state.get('discordPickup'):
                     message += '\nDiscord linked. Use !add 1 even with Starter closed. Check DMs at 14/14.'
                 else:
@@ -3748,6 +3808,8 @@ class RankedPugPanel:
                     else:
                         self.render_shared_ranked(*value)
                 else:
+                    if kind == 'poll':
+                        self.finish_invite_poll(error)
                     if kind == 'poll' and self.poll_revision != self.queue_revision:
                         continue
                     if kind in ('queue', 'poll'):

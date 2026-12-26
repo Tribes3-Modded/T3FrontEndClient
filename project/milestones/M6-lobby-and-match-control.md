@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-24
+- Updated: 2026-12-25
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #888 First-time ranked invitations from Discord
 - [ ] #837 Open Ranked PUG from a Discord match invitation
 - [x] #718 Refresh team cooldown tips during public lobby polling
 - [ ] #588 Create and save weapon and armor designs and download official skins in Starter (host + client)
@@ -293,3 +294,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-24: Dec 24: T3BackEndServer#1181 point 4 (local commit, dev/aoakeley): the lobby line shows the server's reason for a stopped, ended or failed match, so players read 'The server couldn't start this match...' when a host script does not load; without a reason the line is unchanged, so older servers look the same. Registry lobby-finished-match-error, 3 guards; unit tests only, not checked in game.
 - 2026-12-24: Refs #833 on a local branch from test (not pushed). The retail home now gates each match's per-frame callbacks and begin-play handlers by match, like its timers and hooks, so a finished match's callbacks stop before the next join. Lupa fixture joins, leaves and joins again; the native exit code 3 is not reproduced and its cause is not proven.
 - 2026-12-24: Refs #833, #848 on a local branch from test (not pushed). The flag marker placement hook is kept per match runtime, so a second join registers it again. The shared begin-play hook isolates a failing handler and reports it once. The guards now join, leave and join again with the real marker, flag handoff and shot picture code. Unit tests only; nothing checked in game.
+- 2026-12-25: Added first-time ranked invitation handoff (#888). Live Windows verification pending.
+- 2026-12-25: Confirm Discord ranked invitations in Starter, keep them across retries and support pasting a DM launch link (#888).

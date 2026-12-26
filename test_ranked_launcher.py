@@ -524,7 +524,7 @@ class RankedLauncherTests(unittest.TestCase):
 
         self.assertIsNone(panel.discord_link)
 
-    def test_discord_join_uses_an_idle_linked_ranked_panel(self):
+    def discord_panel(self):
         root = tk.Tk()
         cleanup_tk_root(self, root)
         root.withdraw()
@@ -536,14 +536,55 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         requests = []
-        lobby = SimpleNamespace(pug_discord_supported=True, map_label=lambda key: key,
+        lobby = SimpleNamespace(hostname='ranked.example', pug_discord_supported=True, map_label=lambda key: key,
                                 pug=lambda action, **data: requests.append((action, data)))
         panel = RankedPugPanel(tk, desktop, lobby)
         panel.submit = lambda kind, job: job()
         panel.action = lambda action, **data: requests.append((action, data))
+        return panel, desktop, requests
+
+    def test_declining_ranked_invitation_keeps_panel_idle(self):
+        panel, desktop, requests = self.discord_panel()
+        panel.ranked_invite = 'b' * 48
+        desktop.current_panel = 'stats'
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
+        desktop.current_panel = 'pug'
+        with patch('tkinter.messagebox.askyesno', return_value=False) as ask:
+            panel.poll()
+            self.assertIn('ranked.example', ask.call_args.args[1])
+        self.assertEqual(requests.pop(), ('state', {}))
+        self.assertIsNone(panel.ranked_invite)
+
+    def test_pasted_invitation_retries_until_acknowledged(self):
+        panel, _, requests = self.discord_panel()
+        link = 'https://example.org/play#' + 'a' * 48
+        with patch('desktop_launcher.ask_text', return_value=link + 'extra'):
+            panel.paste_invitation()
+        self.assertFalse(panel.ranked_invite)
+        with patch('desktop_launcher.ask_text', return_value=link):
+            panel.paste_invitation()
+        with patch('tkinter.messagebox.askyesno', return_value=True) as ask:
+            for error in ('Try again', None):
+                panel.poll()
+                self.assertEqual(requests.pop()[1]['rankedInvite'], 'a' * 48)
+                panel.finish_invite_poll(error)
+            ask.assert_called_once()
+        self.assertIsNone(panel.ranked_invite)
+
+    def test_discord_join_uses_an_idle_linked_ranked_panel(self):
+        panel, desktop, requests = self.discord_panel()
         with patch('desktop_launcher.ask_text', return_value=' one-time-code '):
             panel.discord_link.invoke()
         self.assertEqual(requests.pop(), ('discord-link', {'code': 'one-time-code'}))
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
+        panel.ranked_invite = 'b' * 48
+        with patch('tkinter.messagebox.askyesno', return_value=True) as ask:
+            panel.poll()
+            ask.assert_called_once()
+        panel.finish_invite_poll(None)
+        self.assertEqual(requests.pop(), ('state', {'discordReady': 'Linked Player', 'rankedInvite': 'b' * 48}))
         panel.poll()
         self.assertEqual(requests.pop(), ('state', {}))
         panel.state = {'discordLinked': True}
