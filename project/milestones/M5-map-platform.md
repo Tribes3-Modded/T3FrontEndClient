@@ -49,6 +49,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #807 Map sounds join the map objectives at preparation and would stop the map (backend #657)
 - [ ] #918 Map sounds: read zone sounds, skip only the row with an unknown field (backend #1300)
 - [ ] #901 Play a map's sound zones from sounds.json (room echo, underwater, the sound inside a zone)
+- [ ] #920 Play a map's reverb zones from preset numbers in the sound packs (design)
 - [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
 - [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
 - [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
