@@ -215,6 +215,36 @@ class MapSoundRowsTests(unittest.TestCase):
                 self.assertEqual(lines, [])
                 self.assertIn('MAP_SOUNDS_SKIPPED|map=KataTA|reason=', out)
 
+    def test_guard_a_public_join_gives_its_map_the_staged_sounds(self):
+        # Guard for map-sounds-public-join (#904): public sessions used to drop the staged sounds.json.
+        from unittest.mock import patch
+        from community_maps import MapDefinition
+        selected = MapDefinition('KataTA', 'Kata', 'KatabaticTA', 'Arena_KatabaticTA_P')
+        other = MapDefinition('OtherTA', 'Other', 'OtherTA', 'Arena_OtherTA_P')
+        row = {'path': 'lua/KataTA/sounds.json', 'bytes': 2, 'sha256': '0' * 64}
+        seen, indexes = [], []
+
+        def packs(root, files, definitions, downloaded=None, downloaded_root=None, wave_index=None):
+            indexes.append(wave_index)
+            return {'packs': {}, 'maps': []}
+
+        def sounds(map_id, run, staged, waves, weather_off):
+            seen.append((map_id, staged))
+            return ['-- sounds']
+
+        for public in (False, True):
+            with self.subTest(public=public), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder).resolve()
+                seen.clear(); indexes.clear()
+                with patch.object(client_entry, 'verified_sound_packs', packs), \
+                     patch.object(client_entry, '_map_sound_calls', sounds), \
+                     patch('community_maps.lua_map_definitions', lambda root, run, chosen: run / 'maps.lua'):
+                    result = client_entry.write_map_definitions(
+                        root, root, {selected.id: selected, other.id: other}, selected, {'files': []},
+                        public=public, map_sounds=row)
+                self.assertEqual(seen, [('KataTA', row)])  # the joined map only, never the rotation's others
+                self.assertEqual(indexes, [{}])
+                self.assertIn('-- sounds', result.read_text(encoding='utf-8'))
 
 
 class MapSoundsShippingTests(unittest.TestCase):
