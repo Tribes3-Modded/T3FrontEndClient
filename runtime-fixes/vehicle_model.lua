@@ -100,7 +100,7 @@ return function(env)
   actor.RootComponent:K2_SetRelativeRotation(r,false,{},true)
   assert(ready(actor),'vehicle_tilt_failed')
  end
- local function spawnVisual(pawn,t)
+ local function spawnVisual(pawn,t,seat)
   local cls=StaticFindObject('/Script/Engine.SkeletalMeshActor')
   assert(valid(cls) and cls:GetFullName()==className,'vehicle_visual_class')
   local a=world:SpawnActor(cls,pawn:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
@@ -108,7 +108,7 @@ return function(env)
   if not env.host then
    assert(a.bReplicates==false and a.bReplicateMovement==false
           and a:GetClass():GetFullName()==className,'vehicle_local_spawn')
-   localVisual={pawn=pawn,address=a:GetAddress(),name=a:GetFullName(),root=a.RootComponent}
+   localVisual={pawn=pawn,address=a:GetAddress(),name=a:GetFullName(),root=a.RootComponent,seat=seat}
   end
   actor,team=a,t
   a:SetActorEnableCollision(false)
@@ -182,6 +182,33 @@ return function(env)
   return valid(ps) and same(ps:GetWorld(),world) and same(ps,pawn.PlayerState) and same(ps.PawnPrivate,pawn)
       and ps.r_TeamId==t and ps.r_bDead==false and not ps.bIsSpectator and not ps.bOnlySpectator
  end
+ -- FIX(vehicle-passenger-receipt) T3BackEndServer#1231: the passenger's own vehicle, drawn here as the driver's is:
+ -- the host's model never reached GS01 (.005: none_near), so a passenger had nothing to bind to. The seat is the
+ -- player's possessed stand-in attached by the host to this hull's own capsule at 'Passenger': that exact
+ -- attachment, never a distance, names the hull. The hull is another player's, so here it is a simulated proxy.
+ -- Depends on: vehicle_seat.lua attaching the stand-in to the hull's capsule; the fleet asking only with the host's
+ -- passenger receipt for the vehicle this player asked to board (vehicle_fleet.lua passenger()).
+ local function rider(sys,pawn,t)
+  local pc=env.pc
+  if not (env.host==false and env.player==true and valid(pc) and same(pc:GetWorld(),world)
+      and sys:IsStandalone(pc)==false and sys:IsServer(pc)==false
+      and pc:IsLocalPlayerController() and not pc:HasAuthority()
+      and (t==1 or t==2) and math.type(env.id)=='integer' and env.id>0 and env.id<=99999999
+      and craft(pawn) and pawn.bReplicates==true and not pawn:HasAuthority() and pawn:GetLocalRole()==1
+      and same(pawn.RootComponent,pawn.CapsuleComponent) and same(pawn.RootComponent:GetOwner(),pawn)
+      and not valid(pawn.RootComponent:GetAttachParent())) then return false end
+  local p,ps=pc.Pawn,pc.PlayerState
+  return craft(p) and not same(p,pawn) and p.bReplicates==true and not p:HasAuthority()
+      and same(pc.AcknowledgedPawn,p) and same(p.Controller,pc) and same(p.RootComponent,p.CapsuleComponent)
+      and same(p.RootComponent:GetAttachParent(),pawn.RootComponent) and same(p:GetAttachParentActor(),pawn)
+      and p.RootComponent:GetAttachSocketName():ToString():lower()=='passenger'
+      and valid(ps) and same(ps:GetWorld(),world) and same(ps,p.PlayerState) and same(ps.PawnPrivate,p)
+      and ps.r_TeamId==t and ps.r_bDead==false and not ps.bIsSpectator and not ps.bOnlySpectator
+ end
+ local function seated(sys,pawn,t)
+  if localVisual and localVisual.seat=='passenger' then return rider(sys,pawn,t) end
+  return pilot(sys,pawn,t)
+ end
  local function ownedVisual()
   return localVisual and valid(actor) and actor:GetAddress()==localVisual.address
      and actor:GetFullName()==localVisual.name and same(actor:GetWorld(),world)
@@ -193,7 +220,7 @@ return function(env)
   assert(not env.host and craft(pawn) and not pawn:HasAuthority() and valid(asset),'bad_vehicle_observer')
   if actor then
    if localVisual then
-    if not (ownedVisual() and same(pawn,localVisual.pawn) and pilot(sys,pawn,team)) then return end
+    if not (ownedVisual() and same(pawn,localVisual.pawn) and seated(sys,pawn,team)) then return end
    else
     assert(valid(actor) and not actor:HasAuthority(),'vehicle_visual_lost')
    end
@@ -274,14 +301,15 @@ return function(env)
  -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
   return actor
  end
- local function localPilot(pawn,t)
+ local function localPilot(pawn,t,seat)
   if env.host or actor then return end
   local ok,why=pcall(function()
    local sys=scope()
    if not world and valid(env.pc) then world=env.pc:GetWorld() end
-   assert(pilot(sys,pawn,t),'invalid_vehicle_pilot')
+   if seat=='passenger' then assert(rider(sys,pawn,t),'invalid_vehicle_rider')
+   else assert(pilot(sys,pawn,t),'invalid_vehicle_pilot') end
    prepare(world)
-   local a,c=spawnVisual(pawn,t)
+   local a,c=spawnVisual(pawn,t,seat=='passenger' and seat or nil)
    fit(a)
    assert(same(find(pawn,a),c),'vehicle_local_fit')
   end)
@@ -292,7 +320,7 @@ return function(env)
   return actor
  end
  local function pilotPose(pawn,rot)
-  if not localVisual or not aligned(rot) then return end
+  if not localVisual or localVisual.seat or not aligned(rot) then return end
   local c=find(pawn,actor)
   if c then c:K2_SetRelativeRotation(rot,false,{},true) end
  end

@@ -168,7 +168,25 @@ return function(env)
      and type(now)=='number' and now<w.untilTime then return w end
  end
  local function orderReply(controller,text)
-  if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  if closed or type(text)~='string' or #text>40 or not same(controller,pc) then return end
+  -- FIX(vehicle-passenger-receipt) T3BackEndServer#1231: the host's receipt for a passenger seat, taken for the vehicle
+  -- this player asked to board only; the fleet then draws that hull's model from the seat's exact attachment, and the
+  -- view waits behind the hull until it binds (GS01 .005: the passenger had nothing to bind to).
+  -- Depends on: vehicle_host.lua notifyPilot() sending <role>|passenger|<id>|<team> to a seated passenger;
+  -- vehicle_fleet.lua passenger().
+  local prole,pid,pteam=text:match('^([a-z_]+)|passenger|([1-9]%d*)|([12])$')
+  if prole then
+   if request and request.id and prole==request.role and #pid<=8 and tonumber(pid)==request.id
+      and tonumber(pteam)==request.team and lastTick<request.untilTime and admitted()
+      and same(request.state,pc.PlayerState) and pc.PlayerState.r_TeamId==request.team
+      and not same(request.pawn,pc.Pawn) and not env.infantry(pc.Pawn) and env.fleet and env.fleet.passenger
+      and env.fleet.passenger(pc,pc.Pawn,request.id,request.team,prole,request.untilTime,request.id) then
+    seatWait={pawn=pc.Pawn,state=pc.PlayerState,id=request.id,role=prole,team=request.team,
+              untilTime=request.untilTime,hull=pc.Pawn:GetAttachParentActor()}
+    request=nil
+   end
+   return
+  end
   -- Keep the order identity across the change of pawn. Only a recent
   -- local request followed by real possession can accept this notice.
   local role,id,team=text:match('^([a-z_]+)|driver|([1-9]%d*)|([12])$')

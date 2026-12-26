@@ -696,6 +696,117 @@ class VehicleClientTests(unittest.TestCase):
         self.assertEqual(self.gs01_005(), ['VEHICLE_VIEW|waiting|1', 'VEHICLE_VIEW|bound|1',
                                            'VEHICLE_VIEW|waiting|1', 'VEHICLE_VIEW|bound|1'])
 
+    # FIX(vehicle-passenger-receipt), FIX(vehicle-passenger-hull-seat) T3BackEndServer#1231: a passenger in GS01 .005's
+    # world: another player drives Grav Cycle 1, which this Starter knows only from the host's poses (the host's model
+    # never arrives). G boards it; the host seats the player's stand-in on the hull's own capsule and sends the
+    # passenger receipt. The receipt goes to the real vehicle_fleet.lua; its local model is a stand-in.
+    GS01_005_PASSENGER = """
+        local find=FindAllOf
+        function FindAllOf(name) if name=='SkeletalMeshActor' then return {} end;return find(name) end
+        made,madeSeat=0,nil
+        local function factory(ctx)
+         local m={}
+         function m.localPilot(pawn,t,seat)
+          made,madeSeat=made+1,seat
+          local a=object();a.bReplicates=false;a.RootComponent=object()
+          m.actor,m.t=a,t
+          return a
+         end
+         function m.pilotPose() end
+         function m.find(pawn,a) return a and a.RootComponent end
+         function m.team() return m.t end
+         function m.release() if m.actor then m.actor.dead=true end;return true end
+         return m
+        end
+        real=fleetSource({rows={packs={{id='TA-VEH',sha256=string.rep('a',64)}}},valid=env.valid,scope=env.scope,
+                          host=false,player=true,pc=pc,report=report},{{spec={role='grav_cycle'}}},factory)
+        real.prepare(world)
+        accepted=0
+        env.fleet.passenger=function(...) local ok=real.passenger(...);if ok then accepted=accepted+1 end;return ok end
+        -- Another player's hull: a simulated proxy here, its model never arrived.
+        p.pos={X=0,Y=0,Z=0}
+        car=crewVehicle(1,'grav_cycle');local row=visible[1];visible[1]=nil
+        car.bReplicates,car.CapsuleComponent=true,car.RootComponent
+        function car:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+        function car:GetLocalRole() return 1 end
+        function car.RootComponent:GetAttachParent() return nil end
+        car.RootComponent.AttachChildren={GetArrayNum=function(self)return #self end}
+        -- 1. Drawn from the host's poses, then boarded with G.
+        for _=1,3 do pose(1,200,0);tick() end
+        assert(draws>0,'not drawn')
+        pose(1,200,0);tick({G=true})
+        assert(actions[#actions]=='VEHICLE_ACTION|board|1','no board request')
+        -- 2. The host seats the stand-in on the hull's own capsule; poses stop for the crew.
+        local seat,root=object(),object()
+        seat.PlayerState,seat.Controller,seat.bReplicates=ps,pc,true
+        seat.RootComponent,seat.CapsuleComponent,seat.CharacterMovement=root,root,object()
+        seat.CharacterMovement.MovementMode=0
+        function seat:GetClass() return {GetFullName=function()return 'Class /Script/Engine.Character' end} end
+        function seat:GetAttachParentActor() return car end
+        function seat:K2_GetActorLocation() return car:K2_GetActorLocation() end
+        function seat:K2_GetActorRotation() return car:K2_GetActorRotation() end
+        root.parent,root.socket=car.RootComponent,'Passenger'
+        function root:GetAttachParent() return self.parent end
+        function root:GetAttachSocketName() return {ToString=function()return self.socket end} end
+        function root:GetOwner() return seat end
+        car.RootComponent.AttachChildren[1]=root
+        possess(seat);pc.AcknowledgedPawn,ps.PawnPrivate=seat,seat
+        -- 3. The receipts: another vehicle's is refused, this one's taken; the model is drawn on this hull.
+        service.stationReply(pc,'grav_cycle|passenger|2|2')
+        assert(accepted==0,'a receipt for a vehicle this player did not board was taken')
+        service.stationReply(pc,'grav_cycle|passenger|1|2')
+        assert(accepted==1,'the passenger receipt was refused')
+        real.refresh(now)
+        local bound=real.lookup(car)
+        assert(bound and bound.id==1 and made==1 and madeSeat=='passenger','nothing to bind the seat to')
+        -- 4. The view waits behind the hull, then the seat takes it over.
+        tick();tick()
+        assert(pc.target==camera and camera.RootComponent.parent==car.RootComponent,
+               'the passenger view is not behind the hull while the seat waits')
+        local waiting=camera
+        visible[1]=row;for _=1,3 do tick() end
+        assert(pc.target==waiting and not waiting.dead,'the seat did not take over the waiting view')
+    """
+
+    def gs01_005_passenger(self):
+        run = self.observed()
+        source = RUNTIME_SOURCE_OVERRIDE.get('vehicle_fleet.lua') or (RUNTIME / 'vehicle_fleet.lua').read_text('utf-8')
+        self.lua.globals().fleetSource = self.lua.execute(source)
+        run(self.GS01_005_PASSENGER)
+        return [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_VIEW|')]
+
+    def test_guard_a_passenger_binds_a_vehicle_known_only_from_poses(self):
+        """FIX(vehicle-passenger-receipt), FIX(vehicle-passenger-hull-seat) #1231: the receipt for the asked vehicle is
+        taken, the fleet draws the model on the exact hull the seat is attached to, and the view waits behind it."""
+        self.assertEqual(self.gs01_005_passenger(), ['VEHICLE_VIEW|waiting|1', 'VEHICLE_VIEW|bound|1'])
+
+    def test_undo_proof_the_passenger_guard_fails_without_its_fixes(self):
+        undo = (
+            # Today's Starter: no passenger receipt.
+            ('vehicle_client.lua', "  local prole,pid,pteam=text:match('^([a-z_]+)|passenger|([1-9]%d*)|([12])$')\n",
+             "  local prole\n"),
+            # The fleet drawing nothing for a passenger.
+            ('vehicle_fleet.lua', "  if r and (free or (not r.seat and same(pilot,r.pawn) and reason=='no_visual')) then\n",
+             "  if r and (not r.seat and same(pilot,r.pawn) and reason=='no_visual') then\n"),
+            # The station knowing only the model as the seat's parent.
+            ('vehicle_station.lua', "    if secondSeat(r,team) and same(parent,r.pawn.RootComponent) and same(p:GetAttachParentActor(),r.pawn)\n",
+             "    if false and same(parent,r.pawn.RootComponent) and same(p:GetAttachParentActor(),r.pawn)\n"),
+            # The wait behind the seat, not the hull.
+            ('vehicle_view.lua', "  local car=r and r.pawn or (wait.hull and same(p:GetAttachParentActor(),wait.hull) and wait.hull) or p\n",
+             "  local car=r and r.pawn or p\n"),
+        )
+        for name, old, new in undo:
+            with self.subTest(old=old):
+                source = (RUNTIME / name).read_text('utf-8')
+                self.assertEqual(source.count(old), 1, old)
+                RUNTIME_SOURCE_OVERRIDE[name] = source.replace(old, new)
+                try:
+                    result = unittest.TestResult()
+                    VehicleClientTests('test_guard_a_passenger_binds_a_vehicle_known_only_from_poses').run(result)
+                finally:
+                    RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                self.assertTrue(result.failures or result.errors, 'the passenger guard passed without: ' + old)
+
     def test_undo_proof_the_gs01_005_guard_fails_without_its_fixes(self):
         undo = (
             # GS01 .005's code: a board waits for no receipt.

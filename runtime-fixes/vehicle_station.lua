@@ -188,6 +188,11 @@ return function(env)
      local ok,anchor=pcall(r.model.passengerAnchor,r.pawn)
      if ok and same(parent,anchor) then return r end
     end
+    -- FIX(vehicle-passenger-hull-seat) T3BackEndServer#1231: the host now seats the stand-in on the hull's own capsule,
+    -- which reaches every Starter; its model did not reach GS01 (.005). The exact hull, never a nearby one.
+    -- Depends on: vehicle_seat.lua boardPassenger() attaching to the hull's RootComponent at 'Passenger'.
+    if secondSeat(r,team) and same(parent,r.pawn.RootComponent) and same(p:GetAttachParentActor(),r.pawn)
+       and lookup(r.pawn)==r then return r end
    end
   end
   function view.passengerRow(pc)
@@ -234,24 +239,27 @@ return function(env)
    if not same(pilot,car) then return end
    local r=lookup(car)
    if not r or r.team~=team then return end
-   local root=r.actor.RootComponent
-   local children=root.AttachChildren
-   if not children then return end
-   local n=children:GetArrayNum()
-   if n<1 or n>16 then return end
    local crew={}
-   for i=1,n do
-    local c=children[i]
-    if valid(c) and same(c:GetAttachParent(),root) then
-     local seat=c:GetAttachSocketName():ToString():lower()
-     if seat=='driver' or (seat=='passenger' and secondSeat(r,team)) then
-      local body=c:GetOwner()
-      if valid(body) and not body:HasAuthority() and body.bReplicates==true
-         and same(body:GetWorld(),world) and same(body.RootComponent,c)
-         and same(body:GetAttachParentActor(),r.actor) then
-       local parked=env.infantry(body) and not valid(body.Controller) and not valid(body.PlayerState)
-       local proxy=seat=='passenger' and body:GetClass():GetFullName()=='Class /Script/Engine.Character'
-       if (parked or proxy) and same(body.CapsuleComponent,c) then crew[#crew+1]=body end
+   -- vehicle-passenger-hull-seat: the stand-in may sit on the hull's capsule instead of the model.
+   for _,holder in ipairs({r.actor,car}) do
+    local root=holder.RootComponent
+    local children=root.AttachChildren
+    local n=children and children:GetArrayNum() or 0
+    if n<0 or n>16 then return end
+    for i=1,n do
+     local c=children[i]
+     if valid(c) and same(c:GetAttachParent(),root) then
+      local seat=c:GetAttachSocketName():ToString():lower()
+      if (seat=='driver' and holder==r.actor) or (seat=='passenger' and secondSeat(r,team)) then
+       local body=c:GetOwner()
+       if valid(body) and not body:HasAuthority() and body.bReplicates==true
+          and same(body:GetWorld(),world) and same(body.RootComponent,c)
+          and same(body:GetAttachParentActor(),holder) then
+        local parked=holder==r.actor and env.infantry(body) and not valid(body.Controller)
+           and not valid(body.PlayerState)
+        local proxy=seat=='passenger' and body:GetClass():GetFullName()=='Class /Script/Engine.Character'
+        if (parked or proxy) and same(body.CapsuleComponent,c) then crew[#crew+1]=body end
+       end
       end
      end
     end
@@ -259,13 +267,15 @@ return function(env)
    if #crew<=3 then return crew end
   end
   local function freeSeat(r)
-   local root=r.actor.RootComponent
-   local children=root.AttachChildren
-   local count=children:GetArrayNum()
-   if count<0 or count>16 then return false end
-   for i=1,count do
-    local c=children[i]
-    if valid(c) and c:GetAttachSocketName():ToString():lower()=='passenger' then return false end
+   -- vehicle-passenger-hull-seat: a stand-in on the model or on the hull's capsule takes the seat.
+   for _,holder in ipairs({r.actor,r.pawn}) do
+    local children=holder.RootComponent.AttachChildren
+    local count=children and children:GetArrayNum() or 0
+    if count<0 or count>16 then return false end
+    for i=1,count do
+     local c=children[i]
+     if valid(c) and c:GetAttachSocketName():ToString():lower()=='passenger' then return false end
+    end
    end
    return true
   end

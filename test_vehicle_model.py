@@ -343,6 +343,57 @@ class VehicleModelTests(unittest.TestCase):
             assert(not fleet.lookup(p) and last==y)
         """)
 
+    # FIX(vehicle-passenger-receipt) T3BackEndServer#1231: p becomes another player's hull, a simulated proxy here; the
+    # player sits in a stand-in the host attached to that hull's capsule at 'Passenger'.
+    RIDER = """
+            p.PlayerState,p.Controller,p.role=object(),object(),1
+            seat=object();seat.bReplicates,seat.PlayerState,seat.Controller,seat.on=true,ps,pc,p
+            seat.RootComponent=object();seat.CapsuleComponent=seat.RootComponent
+            function seat:GetClass() return object('Class /Script/Engine.Character') end
+            function seat:GetAttachParentActor() return self.on end
+            function seat.RootComponent:GetAttachParent() return seat.on and seat.on.RootComponent end
+            function seat.RootComponent:GetAttachSocketName() return FName(seat.socket or 'Passenger') end
+            pc.Pawn,pc.AcknowledgedPawn,ps.PawnPrivate=seat,seat,seat
+            assert(not model.localPilot(p,2),'drawn for a driver who is not driving')
+            local function reject(obj,key,value,why)
+             local prior=obj[key];obj[key]=value
+             assert(not model.localPilot(p,2,'passenger'),'drawn for '..why)
+             obj[key]=prior
+            end
+            reject(seat,'on',object(),'a seat on another hull')
+            reject(seat,'socket','Seat_Driver','a seat not named Passenger')
+            reject(p,'role',2,'a hull this player owns')
+            reject(pc,'AcknowledgedPawn',object(),'an unacknowledged seat')
+            reject(ps,'PawnPrivate',object(),'a seat that is not the player state pawn')
+            reject(ps,'r_bDead',true,'a dead player')
+            reject(seat,'Controller',object(),'a seat another controller holds')
+            assert(last==nil,'a model was spawned for a refused seat')
+            local a=model.localPilot(p,2,'passenger')
+            assert(a,'the passenger seat drew nothing')
+            assert(a.RootComponent.parent==p.RootComponent and model.find(p,a)==a.RootComponent)
+            seat.on=object()
+            assert(not model.find(p,a),'the model stayed bound after the seat left the hull')
+    """
+
+    def test_guard_a_passenger_draws_the_hull_its_seat_is_attached_to(self):
+        self.run_lua(self.RIDER)
+
+    def test_undo_proof_the_passenger_draw_guard_fails_without_its_fix(self):
+        from lupa.lua54 import LuaError, LuaRuntime as Runtime
+        source = MODEL.read_text(encoding='utf-8')
+        for old, new, says in (
+                ("   if seat=='passenger' then assert(rider(sys,pawn,t),'invalid_vehicle_rider')\n",
+                 "   if seat=='passenger' then\n", 'drawn for a seat on another hull|spawned for a refused seat'),
+                ("  if localVisual and localVisual.seat=='passenger' then return rider(sys,pawn,t) end\n", "",
+                 'drew nothing')):
+            with self.subTest(undo=old):
+                self.assertEqual(source.count(old), 1)
+                lua = Runtime()
+                lua.execute(FIXTURE)
+                lua.globals().model = lua.execute(source.replace(old, new))(lua.globals().env)
+                with self.assertRaisesRegex(LuaError, says):
+                    lua.execute(self.RIDER)
+
     def test_local_pilot_requires_live_possession(self):
         self.run_lua("""
             assert(not model.localPilot(p,1))

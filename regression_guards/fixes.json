@@ -5956,6 +5956,47 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_gs01_005_guard_fails_without_its_fixes"
       ],
       "in_game": "pending (T3BackEndServer#1231): on GS01, the view behind the vehicle while a ride waits for its model, for the first ride from a pad and for getting back on."
+    },
+    {
+      "id": "vehicle-passenger-receipt",
+      "issues": [
+        1231
+      ],
+      "summary": "A passenger gets the host's receipt for the vehicle they asked to board; the Starter takes it for that id only and draws the vehicle's model on the exact hull the seat is attached to, and the view waits behind that hull until the seat binds. GS01 .005: the host's model never reached the Starter, so a passenger had nothing to bind to.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_fleet.lua",
+        "runtime-fixes/vehicle_model.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer vehicle_host.lua notifyPilot() sending <role>|passenger|<id>|<team> to a seated passenger until it binds; vehicle_seat.lua attaching the stand-in to the hull's capsule at 'Passenger' (vehicle-passenger-hull-seat)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_a_passenger_binds_a_vehicle_known_only_from_poses",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_passenger_guard_fails_without_its_fixes",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_passenger_draws_the_hull_its_seat_is_attached_to",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_the_passenger_draw_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): on GS01, boarding as passenger with G a vehicle another player drives."
+    },
+    {
+      "id": "vehicle-passenger-hull-seat",
+      "issues": [
+        1231
+      ],
+      "summary": "The Starter finds a passenger's seat on the hull's own capsule, where the host now attaches the stand-in, as well as on the model; a stand-in on either takes the seat, and the driver's own sweeps leave it out.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer vehicle_seat.lua boardPassenger() attaching the stand-in to the hull's RootComponent at 'Passenger'."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_a_passenger_binds_a_vehicle_known_only_from_poses",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_passenger_guard_fails_without_its_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1231): on GS01, boarding as passenger with G a vehicle another player drives."
     }
   ],
   "replaced": [
