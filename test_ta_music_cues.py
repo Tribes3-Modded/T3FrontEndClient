@@ -106,7 +106,9 @@ class CatalogTests(unittest.TestCase):
         sounds = packaged_sounds(self.root, {row['path']: row}, row['path'], 'pack', sound_set='TA', pack_type='MUS')
         self.assertNotIn(FLAG, sounds['events'])
         self.assertNotIn('music.match', sounds['bindings'])
-        self.assertEqual([round(choice['gain'], 3) for choice in sounds['cue_events'][FLAG]['choices']], [0.75, 0.5])
+        cue = sounds['cue_events'][FLAG]
+        self.assertAlmostEqual(cue['gain'], 0.5)
+        self.assertEqual([round(choice['gain'], 3) for choice in cue['choices']], [1.5, 1.0])
 
     def test_a_cue_the_pack_lacks_is_named_and_the_rest_still_play(self):
         row, said = self.definitions(f'{{battle={{low="{LOW}",high="AUD_MUS_Missing.A_CUE_High"}}}}')

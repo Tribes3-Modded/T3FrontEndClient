@@ -362,7 +362,7 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                     for wave in waves
                 ):
                     bindings[event] = {'asset': pack_asset_path(asset)}
-    if kind == 'pack' and not (events or bindings):
+    if kind == 'pack' and not (events or bindings or cue_events):
         raise ValueError(f'Sound pack has no supported events or bindings: {path}')
     play_ambience = kind == 'map-override' and document.get('ambient_playback') == 'runtime'
     ambients = placed_sounds(document.get('ambients', [])) if play_ambience else []
