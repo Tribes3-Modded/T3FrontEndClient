@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-25
+- Updated: 2026-12-26
 - Target: not set
 - Repos: client, backend
 
@@ -203,3 +203,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-25: T3BackEndServer#881: once the pack flag stand is drawn the retail stand's own mesh is hidden (look only; capture, trigger, icon and the flag untouched) and shown again if the pack stand goes; the stand search runs at most once a second, with a bounded number of draws a world. Branch dev/aoakeley; source tests only.
 - 2026-12-25: #643: the TA pack flag stand plays its team's Open when its flag is taken and Close when it is home (late joiners start in pose, no replay; read only; packs without clips stay still). Branch dev/aoakeley; source tests only, not played.
 - 2026-12-25: T3BackEndServer#1246: the TA field team look keeps no material between ticks (found again by name and address, forgotten on a map change) and waits for a late team; review points on #897. Branch dev/aoakeley; source tests only.
+- 2026-12-26: T3BackEndServer#657 TA map music: the Starter plays music_cues (battle by goal fraction, flag, death, won, lost, fades) from the TA-MUS pack with each cue's own gains (local reference/657-ta-music, not pushed). Source only; not run or heard in game.
