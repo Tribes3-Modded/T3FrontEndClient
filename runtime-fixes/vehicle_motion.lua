@@ -11,6 +11,9 @@ local function size(a) return math.sqrt(dot(a,a)) end
 
 local M={}
 M.maxAcceleration=400000
+-- Degrees per second: the most the simple drive turns a hull with neither hover nor flight (the simple Shrike;
+-- vehicle_controls.lua step()). The host's seat hold allows the same turn (vehicle_host.lua seatLook(), #1279).
+M.simpleTurn=180
 -- FIX(vehicle-steady-speed) #1037
 -- Depends on: the host and the Starter setting the same movement values.
 function M.limits(move)

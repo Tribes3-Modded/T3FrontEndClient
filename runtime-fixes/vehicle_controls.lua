@@ -174,7 +174,7 @@ local function controls(pc,motion,scale,exit)
    end
    local rate=clamp(steer*(1-math.exp(-dt*14)),165*dt)
    steer=steer-rate
-   local delta=clamp(rate+turn*92*dt,180*dt)
+   local delta=clamp(rate+turn*92*dt,motion.simpleTurn*dt) -- shared with the host's seat hold (#1279)
    heading=(heading+delta+180)%360-180
    nose=nose+clamp((target-nose)*(1-math.exp(-dt*10)),130*dt)
    bank=bank+(clamp(delta/math.max(dt,.001)*.43,52)-bank)*(1-math.exp(-dt*6))

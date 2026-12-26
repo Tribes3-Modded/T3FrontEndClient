@@ -6,6 +6,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local valid=env.valid
  local session,closed,unheard
  local SEAT_DEG=1.5 -- vehicle-seat-heading: above the replicated rotation's step, 360/256 degrees
+ local SEAT_SLACK=.15 -- vehicle-seat-heading: seconds for frames that don't line up (the host's speed check's JITTER)
+ local seen -- vehicle-seat-heading: {key=<pawn address>, at=<time>} when this controller was first seen in its pawn
  local told={} -- the host's last word on each vehicle's boost energy
  -- FIX(vehicle-sight-probe) T3BackEndServer#1205: the host's sight words for each ride: 'ask' starts the probe (HOLD seconds
  -- of the probe roll PROBE2, stick and boost released), 'on' or 'off' is its answer; after 'on' the roll is packed
@@ -144,17 +146,26 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local yaw=row.pawn:K2_GetActorRotation().Yaw
   -- FIX(vehicle-seat-heading) T3BackEndServer#1279 [MUST STAY ACTIVE]: the ride starts at the heading the host gave the
   -- hull before this player sat in it (vehicle_station.lua's row.heading, taken once), never at the view this Starter
-  -- had on foot. The host turns this view to the hull when it seats the player (vehicle_seat.lua face()). A hull
-  -- already turned more than SEAT_DEG away from it is named once, VEHICLE_SEAT_TURN_FAULT|<id>|<role>|starter|<before>|
-  -- <after>, and the drive's first step turns it back through the turn's own sweep (tick()), as any turn: a turn
-  -- without room keeps where the hull is. A ride that starts again later finds no heading and keeps the hull's own.
-  -- Depends on: vehicle_station.lua writing row.heading only while no controller here holds the hull; the replicated
-  -- rotation's precision (360/256 degrees at worst) staying under SEAT_DEG.
+  -- had on foot. The host turns this view to the hull when it seats the player (vehicle_seat.lua face()). A hull the
+  -- player's own mouse turned while being seated is kept where it is if the vehicle could have turned that far since
+  -- this controller was first seen in it (its turn rate times the time since, plus SEAT_SLACK; SEAT_DEG at least; the
+  -- simple drive's rate is env.motion.simpleTurn): the host takes the same turn (vehicle_host.lua seatLook()). One
+  -- turned further (a view from on foot, or a flick faster than the vehicle turns) is turned back by the drive's first
+  -- step through the turn's own sweep (tick()), as any turn: a turn without room keeps where the hull is. From there
+  -- the drive turns no faster than that rate, so every look it sends is within the host's room and the host's hold
+  -- ends at the first of them. No line here: this side never holds, so nothing it sees is odd; the host names an odd
+  -- hold (VEHICLE_SEAT_HELD). A ride that starts again later finds no heading and keeps the hull's own.
+  -- Depends on: vehicle_station.lua writing row.heading only while no controller here holds the hull; tick() noting
+  -- when this controller was first seen in its pawn (seen); the replicated rotation's precision (360/256 degrees at
+  -- worst) staying under SEAT_DEG; the host allowing at least this turn (its time since seating is longer); each drive
+  -- turning no faster than the rate read here (vehicle_controls.lua step(), vehicle_hover.lua, vehicle_flight.lua).
   local before=row.heading
   row.heading=nil
-  if type(before)=='number' and math.abs((yaw-before+180)%360-180)>SEAT_DEG then
-   env.report(('VEHICLE_SEAT_TURN_FAULT|%s|%s|starter|%.2f|%.2f'):format(tostring(row.id),tostring(row.role),before,yaw))
-   yaw=before
+  if type(before)=='number' then
+   local rate=flight and flight.rate or hover and hover.turn or env.motion.simpleTurn
+   local since=seen and seen.key==row.pawn:GetAddress() and math.max(0,now-seen.at) or 0
+   local room=math.max(SEAT_DEG,(finite(rate) and rate or 0)*(since+SEAT_SLACK))
+   if math.abs((yaw-before+180)%360-180)>room then yaw=before end
   end
   local drive=flight or hover and hover.drive
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
@@ -169,6 +180,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local function tick(pc,now,enabled)
   if closed then return end
   env.scope()
+  -- vehicle-seat-heading: the time this controller was first seen in the pawn it has now, for start()'s room.
+  if finite(now) then
+   local p=valid(pc) and pc.Pawn or nil
+   local key=valid(p) and p:GetAddress() or nil
+   if not seen or seen.key~=key or now<seen.at then seen={key=key,at=now} end
+  end
   if enabled~=true or not finite(now) or now<0 then release();return end
   local row=current(pc)
   if not row then release();return end
