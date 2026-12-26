@@ -402,6 +402,20 @@ return function(env)
    end
    return
   end
+  -- FIX(vehicle-turn-adopt) T3BackEndServer#1285: the host's heading for the ride this player drives
+  -- (turn|<vehicle>|<hundredths of a degree>), handed to the drive so the vehicle and the view stay together. Only for
+  -- this player's own ride as its driver; any other word, ride or seat is left alone. A Starter without this branch
+  -- ignores the message.
+  -- Depends on: the host sending it to that driver only; vehicle_driver.lua's turn() set on the view (view.turn).
+  local turnId,hundredths=text:match('^turn|([1-9]%d*)|(%-?%d+)$')
+  if turnId then
+   local yaw=tonumber(hundredths)
+   if #turnId<=8 and #hundredths<=6 and yaw and math.abs(yaw)<=18000 and boundRow and boundRow.id==tonumber(turnId)
+      and admitted() and view.turn and view.driverRow(pc)==boundRow then
+    view.turn(tonumber(turnId),yaw/100)
+   end
+   return
+  end
   local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
   if ended then
    if #ended<=8 and endReasons[why] then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end
