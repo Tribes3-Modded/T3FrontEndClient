@@ -26,6 +26,9 @@ local MAX_STRIPS_PER_STRIKE = 512
 -- T2 storm maps have at most 1 strike alive at once (2/6/12 spm x 1.6 s); lobby has no rate setting;
 -- contract max 600 spm x 1.6 s = 16 (+1 boundary +1 margin = 18).
 local MAX_LIVE_STRIKES = 18
+-- Flicker updates per step for all live strikes together: one full strike. The newest strikes flicker; when many are
+-- alive at once the older ones keep their shape, so a step never costs more than one strike.
+local MAX_UPDATES_PER_STEP = MAX_STRIPS_PER_STRIKE
 local SPLIT_DEPTH = 4
 local SPLIT_KEEP_PROB = 0.70
 local SPLIT_MIN_WIDTH_CM = 75.0
@@ -534,6 +537,8 @@ local function create_service(env)
  local pending_thunder = {}
  local timer_running = false
  local timer_token = 0
+ -- The local controller, only while the timer runs: looking it up again walks every object, too much for each 33 ms.
+ local timer_pc, timer_pc_name = nil, nil
  local bolts_disabled = false
  local flicker_disabled = false
  local reported = {}
@@ -573,10 +578,15 @@ local function create_service(env)
   bolts_disabled = false
   flicker_disabled = false
   timer_running = false
+  timer_pc, timer_pc_name = nil, nil
   timer_token = timer_token + 1
  end
 
  local function current_world_and_pc()
+  if same_identity(timer_pc, timer_pc_name) then
+   local w = timer_pc:GetWorld()
+   if valid(w) then return w, timer_pc end
+  end
   if get_context then return get_context() end
   local pcs = FindAllOf('ValPlayerController') or {}
   for _, pc in ipairs(pcs) do
@@ -734,20 +744,16 @@ local function create_service(env)
   }
  end
 
- local step_timer
- local function ensure_timer()
+ local function ensure_timer(owner)
   if timer_running then return end
   if #live_strikes == 0 and #pending_thunder == 0 then return end
   timer_running = true
+  timer_pc, timer_pc_name = owner, owner:GetFullName()
   local my_token = timer_token
   local last_t = now_fn()
-  local function tick()
-   if not timer_running or my_token ~= timer_token then return end
-   local ok_scope = pcall(scope)
-   if not ok_scope then
-    timer_running = false
-    return
-   end
+  local tick
+  local function step()
+   scope()
    local world, pc = current_world_and_pc()
    if not valid(world) or not valid(pc) then
     clear_all()
@@ -774,6 +780,7 @@ local function create_service(env)
 
    -- Advance live strikes (33 ms minor-node flicker until fade, then fade_color + alpha).
    local cam = #live_strikes > 0 and camera_location(pc) or nil
+   local budget = MAX_UPDATES_PER_STEP
    for i = #live_strikes, 1, -1 do
     local strike = live_strikes[i]
     strike.age = strike.age + dt
@@ -805,7 +812,8 @@ local function create_service(env)
          local pct_fade = pct_done + (bolt.fade_start_s / bolt.life_s)
          local alpha = math.max(0, 1.0 - pct_fade) * strike.fade_color[4]
          pcall(set_bolt_color, bolt.dmi, strike.fade_color, alpha)
-        elseif cam and not flicker_disabled and bolt.instance_count > 0 then
+        elseif cam and not flicker_disabled and bolt.instance_count > 0 and bolt.instance_count <= budget then
+         budget = budget - bolt.instance_count
          -- T2 re-rolls minor flicker points every step until the fade starts.
          local strips = M.roll_bolt_strips(bolt, rng, bolt.instance_count)
          local n = math.min(#strips, bolt.instance_count)
@@ -829,11 +837,21 @@ local function create_service(env)
 
    if #live_strikes == 0 and #pending_thunder == 0 then
     timer_running = false
+    timer_pc, timer_pc_name = nil, nil
     return
    end
    schedule_fn(STEP_MS, tick)
   end
-  step_timer = tick
+  function tick()
+   if not timer_running or my_token ~= timer_token then return end
+   -- A failed step never leaves a bolt standing in the air: everything goes, and the next strike starts afresh.
+   local ok, why = pcall(step)
+   if not ok then
+    local reason = tostring(why):gsub('[|\r\n]', ' '):sub(1, 160)
+    report_once('step', 'LIGHTNING_STEP_ERROR|reason=' .. reason)
+    clear_all()
+   end
+  end
   schedule_fn(STEP_MS, tick)
  end
 
@@ -919,13 +937,18 @@ local function create_service(env)
     destroy_strike(live_strikes[1])
     table.remove(live_strikes, 1)
    end
-   local strike = create_strike_actor(w, pc, storm, end_pt)
-   if strike then
+   -- A bolt that can't be made is left out; the sounds and the match go on.
+   local ok, strike = pcall(create_strike_actor, w, pc, storm, end_pt)
+   if not ok then
+    bolts_disabled = true
+    local reason = tostring(strike):gsub('[|\r\n]', ' '):sub(1, 160)
+    report_once('bolt_setup', 'LIGHTNING_BOLT_UNAVAILABLE|reason=' .. reason)
+   elseif strike then
     live_strikes[#live_strikes + 1] = strike
    end
   end
 
-  ensure_timer()
+  ensure_timer(pc)
   return true
  end
 

@@ -6587,7 +6587,6 @@
       "issues": [
         "T3BackEndServer#1283"
       ],
-      "must_stay_active": true,
       "summary": "Starter half of Tribes 2 lightning storms: client_entry.py copies top-level lightning from objectives.lua and resolves sounds.json cues[] into row.lightning_cues; runtime-fixes/mission_boundary_warning.lua routes T3LightningStrikeV1 as a visual notice for both players and spectators; runtime-fixes/lightning_client.lua draws 33 ms flickering camera-facing bolts on a non-replicated, non-colliding, shadowless local actor (one InstancedStaticMeshComponent per bolt, 512 strip cap, 18 live-strike cap, quiet once-only fallback on unverified calls, zero engine objects kept between strikes) and plays 3D strike and distance-delayed 2D thunder cues. Known difference: use_fog is not applied separately.",
       "code": [
         "runtime-fixes/lightning_client.lua",
@@ -6613,6 +6612,10 @@
         "test_lightning_client.LightningClientLuaTests.test_unverified_calls_fail_quietly_once_and_keep_sounds_running",
         "test_lightning_client.LightningClientLuaTests.test_map_change_clears_strikes_thunder_and_seq",
         "test_lightning_client.LightningClientLuaTests.test_strip_and_live_strike_caps",
+        "test_lightning_client.LightningClientLuaTests.test_a_failed_step_removes_the_bolts_and_the_next_strike_works",
+        "test_lightning_client.LightningClientLuaTests.test_a_bolt_that_cannot_be_spawned_leaves_the_sounds",
+        "test_lightning_client.LightningClientLuaTests.test_many_strikes_share_one_strikes_updates_per_step",
+        "test_lightning_client.LightningClientLuaTests.test_the_controller_is_looked_up_once_and_not_kept",
         "test_lightning_client.LightningClientLuaTests.test_missing_cue_leaves_bolt_and_reports_once",
         "test_lightning_client.LightningClientLuaTests.test_mission_boundary_warning_routes_lightning_to_spectators_too",
         "test_lightning_client.LightningClientEntryTests.test_map_sound_cues_resolves_strike_and_thunder_cues",

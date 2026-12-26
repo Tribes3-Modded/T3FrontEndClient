@@ -4342,6 +4342,61 @@ local function update_flag_markers(pc,ps,gs)
  markerService(pc,ps,gs)
 end
 
+-- FIX(t2-lightning-client) T3BackEndServer#1283: Starter half of Tribes 2 lightning storms.
+-- Lazy-loaded only on maps whose objectives.lua descriptor carries a lightning table.
+-- Depends on: client_entry.py staging @@LIGHTNING_CLIENT@@, copying row.lightning and resolving row.lightning_cues.
+local lightning_client=(function()
+ local path,service,failed=@@LIGHTNING_CLIENT@@,nil,false
+ local function descriptor_for(gs)
+  if not valid(gs) then return nil end
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(mapDefinitions) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then
+    return row
+   end
+  end
+  return nil
+ end
+ local function clear()
+  if service then service.clear() end
+ end
+ local function ensure()
+  if service then return service end
+  if path==nil or failed then return nil end
+  local api=assert(loadfile(path))()
+  service=api({valid=valid,report=report,scope=scope,load_asset=load_community_asset})
+  return service
+ end
+ local function observe(pc,gs)
+  if path==nil or failed then return false end
+  if not valid(pc) or not valid(gs) then clear();return false end
+  local row=descriptor_for(gs)
+  if not row or row.lightning==nil then clear();return false end
+  local ok,active=pcall(function()
+   local svc=ensure()
+   return svc~=nil and svc.sync(gs,pc,row) or false
+  end)
+  if not ok then
+   failed=true
+   pcall(clear)
+   report('LIGHTNING_CLIENT_UNAVAILABLE|'..tostring(active):sub(1,400))
+   return false
+  end
+  return active==true
+ end
+ local function receive(pc,text)
+  if not service or failed then return end
+  local ok,why=pcall(service.receive,pc,text)
+  if not ok then
+   failed=true
+   pcall(clear)
+   report('LIGHTNING_CLIENT_UNAVAILABLE|'..tostring(why):sub(1,400))
+  end
+ end
+ return {observe=observe,receive=receive}
+end)()
+
 -- TA launchers (T3BackEndServer#883, Tribes3MapTool#398): the host sets the velocity of a player who touches a
 -- map's launcher; the same shared module launches the local pawn at once so it does not snap back.
 -- FIX(ta-launchers) #630
@@ -4466,61 +4521,6 @@ local observe_lift_zones=(function()
    report('LIFT_ZONES_UNAVAILABLE|'..tostring(why):sub(1,400))
   end
  end
-end)()
-
--- FIX(t2-lightning-client) T3BackEndServer#1283: Starter half of Tribes 2 lightning storms.
--- Lazy-loaded only on maps whose objectives.lua descriptor carries a lightning table.
--- Depends on: client_entry.py staging @@LIGHTNING_CLIENT@@, copying row.lightning and resolving row.lightning_cues.
-local lightning_client=(function()
- local path,service,failed=@@LIGHTNING_CLIENT@@,nil,false
- local function descriptor_for(gs)
-  if not valid(gs) then return nil end
-  local name=gs:GetFullName()
-  if not name:find('/Game/Maps/Community/',1,true) then return nil end
-  for _,row in pairs(mapDefinitions) do
-   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then
-    return row
-   end
-  end
-  return nil
- end
- local function clear()
-  if service then service.clear() end
- end
- local function ensure()
-  if service then return service end
-  if path==nil or failed then return nil end
-  local api=assert(loadfile(path))()
-  service=api({valid=valid,report=report,scope=scope,load_asset=load_community_asset})
-  return service
- end
- local function observe(pc,gs)
-  if path==nil or failed then return false end
-  if not valid(pc) or not valid(gs) then clear();return false end
-  local row=descriptor_for(gs)
-  if not row or row.lightning==nil then clear();return false end
-  local ok,active=pcall(function()
-   local svc=ensure()
-   return svc~=nil and svc.sync(gs,pc,row) or false
-  end)
-  if not ok then
-   failed=true
-   pcall(clear)
-   report('LIGHTNING_CLIENT_UNAVAILABLE|'..tostring(active):sub(1,400))
-   return false
-  end
-  return active==true
- end
- local function receive(pc,text)
-  if not service or failed then return end
-  local ok,why=pcall(service.receive,pc,text)
-  if not ok then
-   failed=true
-   pcall(clear)
-   report('LIGHTNING_CLIENT_UNAVAILABLE|'..tostring(why):sub(1,400))
-  end
- end
- return {observe=observe,receive=receive}
 end)()
 
 local bind_blink_movement=(function()
@@ -5795,7 +5795,7 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
-                   or tag=='t3forcefieldrulesv1' or tag=='t3lightningstrikev1'
+                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
        local receive=env.crewHealth

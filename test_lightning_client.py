@@ -40,6 +40,7 @@ local function make_env(opts)
 
     local function make_pc(w)
         return {
+            GetFullName = function() return 'ValPlayerController ' .. w.name .. ':PersistentLevel.ValPlayerController_0' end,
             GetWorld = function() return wrap_world(w) end,
             IsLocalPlayerController = function() return true end,
             HasAuthority = function() return false end,
@@ -138,7 +139,7 @@ local function make_env(opts)
     local env = {
         valid = valid,
         report = function(msg) reports[#reports + 1] = msg end,
-        scope = function() end,
+        scope = function() if opts.fail_scope then error('scope_lost') end end,
         rng = opts.rng or det_rng,
         now = function() return clock end,
         schedule = function(ms, fn) timers[#timers + 1] = {ms = ms, fn = fn} end,
@@ -156,6 +157,7 @@ local function make_env(opts)
             return {__alive = true, path = path}
         end,
         spawn_actor = function()
+            if opts.fail_spawn then error('spawn_unverified') end
             next_id = next_id + 1
             local aid = next_id
             local a = {
@@ -182,6 +184,7 @@ local function make_env(opts)
             return a
         end,
         get_context = function()
+            lookups = (lookups or 0) + 1
             return wrap_world(current_world), make_pc(current_world)
         end,
         max_live_strikes = opts.max_live_strikes,
@@ -474,6 +477,78 @@ class LightningClientLuaTests(unittest.TestCase):
             assert(svc.state().live_count == 3)
             assert(h.actors[1].destroyed == true and h.actors[2].destroyed == true)
             assert(h.actors[3].destroyed == false and h.actors[5].destroyed == false)
+        ''')
+
+    def test_a_failed_step_removes_the_bolts_and_the_next_strike_works(self):
+        self.run_lua(r'''
+            local opts = {cam = {X = 0, Y = 0, Z = 0}}
+            local h = make_env(opts)
+            local svc = LIGHTNING(h.env)
+            local d = sample_descriptor({no_cues = true})
+            assert(svc.sync(h.gs(), h.pc(), d) == true)
+            assert(svc.receive(h.pc(), '1|1|162|500|0|0|none|0|0') == true)
+            opts.fail_scope = true
+            h.step(0.033)
+            assert(h.actors[1].destroyed == true, 'no bolt may stay standing')
+            assert(svc.state().timer_running == false and #h.timers() == 0)
+            assert(#h.reports == 1 and h.reports[1]:find('LIGHTNING_STEP_ERROR|', 1, true))
+            opts.fail_scope = false
+            assert(svc.sync(h.gs(), h.pc(), d) == true)
+            assert(svc.receive(h.pc(), '1|2|162|500|0|0|none|0|0') == true)
+            h.step(0.033)
+            assert(svc.state().live_count == 1 and svc.state().timer_running == true)
+        ''')
+
+    def test_a_bolt_that_cannot_be_spawned_leaves_the_sounds(self):
+        self.run_lua(r'''
+            local h = make_env({cam = {X = 0, Y = 0, Z = 0}, fail_spawn = true})
+            local svc = LIGHTNING(h.env)
+            assert(svc.sync(h.gs(), h.pc(), sample_descriptor()) == true)
+            for seq = 1, 2 do assert(svc.receive(h.pc(), '1|' .. seq .. '|162|500|0|0|none|0|0') == true) end
+            assert(#h.sounds_3d == 2 and #h.sounds_2d == 2)
+            assert(#h.reports == 1 and h.reports[1]:find('LIGHTNING_BOLT_UNAVAILABLE|', 1, true))
+        ''')
+
+    def test_many_strikes_share_one_strikes_updates_per_step(self):
+        self.run_lua(r'''
+            local h = make_env({cam = {X = 0, Y = 0, Z = 0}})
+            local svc = LIGHTNING(h.env)
+            local d = sample_descriptor({no_cues = true})
+            d.lightning.storms[1].bolt.start_spread_s = {0, 0}
+            d.lightning.storms[1].bolt.fade_start_s = 1.0
+            assert(svc.sync(h.gs(), h.pc(), d) == true)
+            for seq = 1, 10 do assert(svc.receive(h.pc(), '1|' .. seq .. '|162|500|0|0|none|0|0') == true) end
+            local function updates(actor)
+                local n = 0
+                for _, c in ipairs(actor.components) do n = n + c.updates end
+                return n
+            end
+            h.step(0.033)
+            local before = {}
+            for i, a in ipairs(h.actors) do before[i] = updates(a) end
+            h.step(0.033)
+            local total = 0
+            for i, a in ipairs(h.actors) do total = total + updates(a) - before[i] end
+            assert(total > 0 and total <= LIGHTNING.MAX_STRIPS_PER_STRIKE, 'updates in one step: ' .. total)
+            assert(updates(h.actors[10]) > before[10], 'the newest strike flickers')
+        ''')
+
+    def test_the_controller_is_looked_up_once_and_not_kept(self):
+        self.run_lua(r'''
+            local h = make_env({cam = {X = 0, Y = 0, Z = 0}})
+            local svc = LIGHTNING(h.env)
+            assert(svc.sync(h.gs(), h.pc(), sample_descriptor({no_cues = true})) == true)
+            local held = setmetatable({}, {__mode = 'k'})
+            do
+                local pc = h.pc(); held[pc] = true
+                assert(svc.receive(pc, '1|1|162|500|0|0|none|0|0') == true)
+            end
+            for _ = 1, 5 do h.step(0.033) end
+            assert(lookups == nil, 'no search through all objects in a step')
+            for _ = 1, 60 do h.step(0.033) end
+            assert(svc.state().timer_running == false)
+            collectgarbage(); collectgarbage()
+            assert(next(held) == nil, 'the controller is let go with the last strike')
         ''')
 
     def test_missing_cue_leaves_bolt_and_reports_once(self):
