@@ -223,6 +223,33 @@
       "in_game": "pending: verify both Beowulf seats, observer and impact positions with paired builds."
     },
     {
+      "id": "vehicle-nozzles-local-visual",
+      "issues": [
+        "T3BackEndServer#944"
+      ],
+      "summary": "Every vehicle model the Starter draws moves its parts, for every role alike: the host's replicated model, the player's own local model (pilot or passenger) and a model drawn from the host's poses, whose climb comes from the change of its drawn place. A crewed vehicle whose parts stay still for 3 s writes VEHICLE_NOZZLES_SKIP|id=<id>|<reason> once per row and reason (no_aim, no_actor, other_world, not_admitted, no_root, hidden); an empty hull and the first moments of a ride write nothing. Exactly one copy shows: the source mesh is hidden only while the moving copy is up, a source shown by anything else ends the copy, and every end of the copy shows the source again while it is still the actor's root, a replaced mesh included. T3BackEndServer#944.",
+      "code": [
+        "runtime-fixes/vehicle_nozzles.lua"
+      ],
+      "depends_on": [
+        "vehicle_model.lua spawnVisual() and observer() giving a local model bReplicates false and collision off; vehicle_fleet.lua giving this player's own row a pilotPose; vehicle_client.lua giving a pose row observer=true and its drawn place in row.at.",
+        "vehicle_client.lua calling nozzles('tick',now,aims,poses) every tick and nozzles('close') in its clean-up (vehicle-close-each-step)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_own_local_shrike_moves_its_rear_engines",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_tank_only_local_model_fails_the_own_shrike_guard",
+        "test_vehicle_client.VehicleClientTests.test_guard_observed_shrike_moves_by_its_drawn_climb",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_tank_only_pose_rows_fail_the_observed_shrike_guard",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_crewed_vehicle_that_stays_still_says_why_once",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_silent_or_early_skip_fails_the_guard",
+        "test_vehicle_client.VehicleClientTests.test_guard_exactly_one_shrike_shows_in_every_ride_state",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_two_or_no_shrikes_fail_the_one_copy_guard",
+        "test_vehicle_model.VehicleModelTests.test_guard_the_own_model_is_what_the_moving_parts_admit",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_a_row_without_pilot_pose_fails_the_own_model_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#944): a Shrike flight writes VEHICLE_NOZZLES_READY for its id and the rear engines tilt with the climb; a crewed Beowulf writes READY or a SKIP line with its reason; no ride shows two Shrikes or none."
+    },
+    {
       "id": "inheritance-state-handoff",
       "issues": [
         551
