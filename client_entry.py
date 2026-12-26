@@ -451,6 +451,47 @@ def map_sound_rows(document, waves, weather_off=False):
     return rows, skipped
 
 
+def map_sound_cues(document, waves):
+    """(cues, skipped) for the Lua lightning cue player from a checked sounds.json cues[] (T3BackEndServer#1283).
+
+    Resolves each cue's clip(s) to verified pack assets the same way map_sound_rows resolves emitters, keeping
+    volume, pitch, distance and delay so Lua never reads sounds.json directly."""
+    cues, skipped = {}, {}
+
+    def skip(reason):
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    for cue in document.get('cues', ()):
+        sound = cue['sound']
+        if 'event' in sound:
+            skip('event_not_played')
+            continue
+        picks = sound['choices'] if 'choices' in sound else [{'clip': sound['clip'], 'weight': 1}]
+        choices = []
+        for pick in picks:
+            key = pick['wave'] if 'wave' in pick else 'audio/' + pick['clip']
+            asset = waves.get(key)
+            if asset and pick['weight'] > 0:
+                choices.append({'asset': asset, 'weight': pick['weight'],
+                                'volume': pick.get('volume', 1), 'pitch': pick.get('pitch', 1)})
+        if not choices:
+            skip('wave_missing')
+            continue
+        row = {'id': cue['id'], 'choices': choices,
+               'volume': list(cue['volume']), 'pitch': list(cue['pitch'])}
+        distance = cue.get('distance')
+        if distance is not None:
+            row['inner'], row['outer'] = distance['inner_cm'], distance['outer_cm']
+            if not distance['attenuate']:
+                row['flat'] = True
+        else:
+            row['everywhere'] = True
+        if 'delay' in cue:
+            row['delay'] = {'speed_m_s': cue['delay']['speed_m_s'], 'horizontal': bool(cue['delay']['horizontal'])}
+        cues[cue['id']] = row
+    return cues, skipped
+
+
 def placed_sounds(rows):
     if not isinstance(rows, list) or len(rows) > 4096:
         raise ValueError('Invalid placed ambient sounds.')
@@ -797,20 +838,28 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
             raise ValueError('changed')
         document = load_map_sounds(raw)
         pack = waves.get(document['set'], {})
-        rows, skipped = map_sound_rows(document, {**pack, **waves.get('map:' + map_id, {})}, weather_off)
+        wave_map = {**pack, **waves.get('map:' + map_id, {})}
+        rows, skipped = map_sound_rows(document, wave_map, weather_off)
+        cues, cue_skipped = map_sound_cues(document, wave_map)
     except (OSError, ValueError, MapSoundsError) as exc:
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason={type(exc).__name__}', flush=True)
         return []
     summary = ','.join(f'{reason}={count}' for reason, count in sorted(skipped.items()))
-    if not rows:
+    lines = []
+    target = json.dumps(map_id)
+    if rows:
+        print(f'MAP_SOUNDS_ROWS|map={map_id}|played={len(rows)}|left_out={summary or "none"}', flush=True)
+        # sounds.json replaces the override's runtime ambients, so no placed sound plays twice.
+        lines.append(f'do local row=maps[{target}]; if row then row.map_sounds={pack_lua(rows)}; '
+                     f'row.ambient_sounds=nil end end')
+    else:
         # Nothing the Starter can play (every row left out, a missing pack for instance): keep today's sounds.
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=no_rows|left_out={summary or "none"}', flush=True)
-        return []
-    print(f'MAP_SOUNDS_ROWS|map={map_id}|played={len(rows)}|left_out={summary or "none"}', flush=True)
-    target = json.dumps(map_id)
-    # sounds.json replaces the override's runtime ambients, so no placed sound plays twice.
-    return [f'do local row=maps[{target}]; if row then row.map_sounds={pack_lua(rows)}; '
-            f'row.ambient_sounds=nil end end']
+    if cues:
+        cue_summary = ','.join(f'{reason}={count}' for reason, count in sorted(cue_skipped.items()))
+        print(f'MAP_SOUND_CUES|map={map_id}|cues={len(cues)}|left_out={cue_summary or "none"}', flush=True)
+        lines.append(f'do local row=maps[{target}]; if row then row.lightning_cues={pack_lua(cues)} end end')
+    return lines
 
 
 def _asset_pack_calls(selected, public, objectives, announcement, workspace, staged=None):
@@ -1163,7 +1212,7 @@ local function apply_weather(id,path)
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
  elseif adapter.format==1 and (adapter.music~=nil or adapter.music_cues~=nil or adapter.sound_set~=nil or adapter.weather~=nil
-     or adapter.weather_drawn~=nil or adapter.weather_camera~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.velocity_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+     or adapter.weather_drawn~=nil or adapter.weather_camera~=nil or adapter.lightning~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.velocity_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (export and (adapter.layout.turrets_per_team~=nil or adapter.layout.powered_interiors~=nil))))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -1173,7 +1222,7 @@ local function apply_weather(id,path)
  else return end
  if draft then
   for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','music_cues','lift_zones','launchers','velocity_zones',
-                   'force_field_source','force_fields','force_field_types','weather','weather_drawn','weather_camera','emergency_lighting',
+                   'force_field_source','force_fields','force_field_types','weather','weather_drawn','weather_camera','lightning','emergency_lighting',
                    'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
@@ -1216,6 +1265,9 @@ local function apply_weather(id,path)
  -- FIX(ta-velocity-zones) T3BackEndServer#1009: velocity zones ride beside the launchers, validated in game by the
  -- same module. Depends on: lua/client.lua passing row.velocity_zones to runtime-fixes/launchers.lua.
  if type(authored.velocity_zones)=='table' then row.velocity_zones=authored.velocity_zones end
+ -- FIX(t2-lightning-client) T3BackEndServer#1283: T2 lightning storms validated in game by lightning_client.lua.
+ -- Depends on: runtime-fixes/lightning_client.lua validating row.lightning in game.
+ if type(authored.lightning)=='table' then row.lightning=authored.lightning end
  -- Source-game force-field styles (T3BackEndServer#338): client.lua checks each row before drawing it.
  if type(authored.force_field_source)=='string' and type(authored.force_fields)=='table' then
   row.force_field_source=authored.force_field_source
@@ -1669,6 +1721,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             launcher_runtime = ROOT / 'runtime-fixes/launchers.lua'
             template = template.replace('@@LAUNCHERS@@', json.dumps(launcher_runtime.as_posix(), ensure_ascii=False)
                                         if launcher_runtime.is_file() and not args.spectate else 'nil')
+        if '@@LIGHTNING_CLIENT@@' in template:
+            # T2 lightning storms (T3BackEndServer#1283); players and spectators alike.
+            lightning_runtime = ROOT / 'runtime-fixes/lightning_client.lua'
+            template = template.replace('@@LIGHTNING_CLIENT@@', json.dumps(lightning_runtime.as_posix(), ensure_ascii=False)
+                                        if lightning_runtime.is_file() else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
         # FIX(hud-minimap-center) #592
         # Depends on: both prepared and retail joins rendering this private match script.

@@ -4468,6 +4468,61 @@ local observe_lift_zones=(function()
  end
 end)()
 
+-- FIX(t2-lightning-client) T3BackEndServer#1283: Starter half of Tribes 2 lightning storms.
+-- Lazy-loaded only on maps whose objectives.lua descriptor carries a lightning table.
+-- Depends on: client_entry.py staging @@LIGHTNING_CLIENT@@, copying row.lightning and resolving row.lightning_cues.
+local lightning_client=(function()
+ local path,service,failed=@@LIGHTNING_CLIENT@@,nil,false
+ local function descriptor_for(gs)
+  if not valid(gs) then return nil end
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(mapDefinitions) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then
+    return row
+   end
+  end
+  return nil
+ end
+ local function clear()
+  if service then service.clear() end
+ end
+ local function ensure()
+  if service then return service end
+  if path==nil or failed then return nil end
+  local api=assert(loadfile(path))()
+  service=api({valid=valid,report=report,scope=scope,load_asset=load_community_asset})
+  return service
+ end
+ local function observe(pc,gs)
+  if path==nil or failed then return false end
+  if not valid(pc) or not valid(gs) then clear();return false end
+  local row=descriptor_for(gs)
+  if not row or row.lightning==nil then clear();return false end
+  local ok,active=pcall(function()
+   local svc=ensure()
+   return svc~=nil and svc.sync(gs,pc,row) or false
+  end)
+  if not ok then
+   failed=true
+   pcall(clear)
+   report('LIGHTNING_CLIENT_UNAVAILABLE|'..tostring(active):sub(1,400))
+   return false
+  end
+  return active==true
+ end
+ local function receive(pc,text)
+  if not service or failed then return end
+  local ok,why=pcall(service.receive,pc,text)
+  if not ok then
+   failed=true
+   pcall(clear)
+   report('LIGHTNING_CLIENT_UNAVAILABLE|'..tostring(why):sub(1,400))
+  end
+ end
+ return {observe=observe,receive=receive}
+end)()
+
 local bind_blink_movement=(function()
  local blink='BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/Blink/GA_Pack_Blink.GA_Pack_Blink_C'
  local commit='/Script/GameplayAbilities.GameplayAbility:K2_CommitAbility'
@@ -5740,7 +5795,7 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
-                   or tag=='t3forcefieldrulesv1'
+                   or tag=='t3forcefieldrulesv1' or tag=='t3lightningstrikev1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
        local receive=env.crewHealth
@@ -5754,6 +5809,9 @@ return function(env)
        -- FIX(force-field-client-rules) T3BackEndServer#995: the lobby's force field rules, sent once by the host.
        -- Depends on: powered_shields.lua notify() sending 'players=..|shots=..' as T3ForceFieldRulesV1.
        if tag=='t3forcefieldrulesv1' then receive=env.forceFieldRules end
+       -- FIX(t2-lightning-client) T3BackEndServer#1283: host lightning strike notice for players and spectators.
+       -- Depends on: host/lua/lightning.lua sending T3LightningStrikeV1 and lua/client.lua passing lightningStrike.
+       if tag=='t3lightningstrikev1' then receive=env.lightningStrike end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end
@@ -5842,6 +5900,7 @@ end
 -- END SHARED mission_boundary_warning.lua
 end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
  forceFieldRules=receive_force_field_rules,
+ lightningStrike=lightning_client.receive,
  crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
  vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,vehicleBoard=assetPacks.vehicleBoard,
  stationReply=assetPacks.stationReply})
@@ -9320,6 +9379,7 @@ local function client_tick(sys)
         if not keepFleet then assetPacks.reset() end
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
+        lightning_client.observe(nil,nil)
         configure_water(nil,nil)
         update_match_music(nil,nil)
         refresh_match_server_label(nil,nil)
@@ -9334,6 +9394,7 @@ local function client_tick(sys)
     if not joined then
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
+        lightning_client.observe(nil,nil)
         update_match_music(nil,nil)
         local modes=FindAllOf("TopGameMode_Topaz") or {};if #modes~=1 or not valid(modes[1]) then return end
         local gm=modes[1]
@@ -9390,6 +9451,7 @@ local function client_tick(sys)
     configure_draft_interior_lighting(gs)
     configure_force_field_colors(gs)
     configure_water(gs,pc)
+    local lightningMap=same_object(world,gs:GetWorld()) and lightning_client.observe(pc,gs)
     if starterWeaponSkin and same_object(world,gs:GetWorld()) then
         local owner=SPECTATOR_ROLE=="player" and pc.Pawn or nil
         starterWeaponSkin.observe_remote(world,owner,starterWeaponSkinChoice)
@@ -9400,7 +9462,7 @@ local function client_tick(sys)
     end
     local ps=pc.PlayerState
     if SPECTATOR_ROLE=="spectator" then
-        if vehicleMap then reconcile_score_bar('notices',function() refresh_match_notices(pc,ps,true) end) end
+        if vehicleMap or lightningMap then reconcile_score_bar('notices',function() refresh_match_notices(pc,ps,true) end) end
         if not spectatorRuntime then spectatorRuntime=assert(loadfile(@@SPECTATOR_RUNTIME@@))()({valid=valid,scope=scope,signature=signature,report=report,lease_id=SPECTATOR_LEASE,watch_id=SPECTATOR_WATCH,material_factory=assert(loadfile(@@SPECTATOR_MATERIAL_RUNTIME@@))()})end
         spectatorRuntime.tick(pc,ps,gs);return
     end

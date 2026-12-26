@@ -314,7 +314,7 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
-                   or tag=='t3forcefieldrulesv1'
+                   or tag=='t3forcefieldrulesv1' or tag=='t3lightningstrikev1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
        local receive=env.crewHealth
@@ -328,6 +328,9 @@ return function(env)
        -- FIX(force-field-client-rules) T3BackEndServer#995: the lobby's force field rules, sent once by the host.
        -- Depends on: powered_shields.lua notify() sending 'players=..|shots=..' as T3ForceFieldRulesV1.
        if tag=='t3forcefieldrulesv1' then receive=env.forceFieldRules end
+       -- FIX(t2-lightning-client) T3BackEndServer#1283: host lightning strike notice for players and spectators.
+       -- Depends on: host/lua/lightning.lua sending T3LightningStrikeV1 and lua/client.lua passing lightningStrike.
+       if tag=='t3lightningstrikev1' then receive=env.lightningStrike end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end

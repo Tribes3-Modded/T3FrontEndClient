@@ -6581,6 +6581,44 @@
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook"
       ],
       "in_game": "pending: a TA-BASE with inventory stations on the test store, joined with a Starter carrying this."
+    },
+    {
+      "id": "t2-lightning-client",
+      "issues": [
+        "T3BackEndServer#1283"
+      ],
+      "must_stay_active": true,
+      "summary": "Starter half of Tribes 2 lightning storms: client_entry.py copies top-level lightning from objectives.lua and resolves sounds.json cues[] into row.lightning_cues; runtime-fixes/mission_boundary_warning.lua routes T3LightningStrikeV1 as a visual notice for both players and spectators; runtime-fixes/lightning_client.lua draws 33 ms flickering camera-facing bolts on a non-replicated, non-colliding, shadowless local actor (one InstancedStaticMeshComponent per bolt, 512 strip cap, 18 live-strike cap, quiet once-only fallback on unverified calls, zero engine objects kept between strikes) and plays 3D strike and distance-delayed 2D thunder cues. Known difference: use_fog is not applied separately.",
+      "code": [
+        "runtime-fixes/lightning_client.lua",
+        "runtime-fixes/mission_boundary_warning.lua",
+        "lua/client.lua",
+        "client_entry.py",
+        "tools/match_runtime_files.py"
+      ],
+      "depends_on": [
+        "client_entry.py copying row.lightning from objectives.lua, resolving sounds.json cues[] into row.lightning_cues, and staging @@LIGHTNING_CLIENT@@.",
+        "runtime-fixes/mission_boundary_warning.lua routing t3lightningstrikev1 as a visual notice (copied byte for byte into lua/client.lua).",
+        "lua/client.lua calling lightning_client.observe for players and spectators and installing the shared hook for spectators on storm maps.",
+        "tools/match_runtime_files.RELEASE_ONLY naming runtime-fixes/lightning_client.lua so release kits carry it without breaking older Starters' signed update index."
+      ],
+      "guards": [
+        "test_lightning_client.LightningClientLuaTests.test_map_without_lightning_does_nothing",
+        "test_lightning_client.LightningClientLuaTests.test_bad_storm_table_disables_only_lightning_once",
+        "test_lightning_client.LightningClientLuaTests.test_cue_id_up_to_128_chars_accepted",
+        "test_lightning_client.LightningClientLuaTests.test_bad_repeated_and_unknown_storm_messages_dropped",
+        "test_lightning_client.LightningClientLuaTests.test_storm_without_bolt_draws_nothing_but_plays_sounds",
+        "test_lightning_client.LightningClientLuaTests.test_bolt_ends_at_message_point_and_local_actor_is_noncolliding_shadowless",
+        "test_lightning_client.LightningClientLuaTests.test_flicker_rerolls_until_fade_then_stops_and_expires_cleanly",
+        "test_lightning_client.LightningClientLuaTests.test_unverified_calls_fail_quietly_once_and_keep_sounds_running",
+        "test_lightning_client.LightningClientLuaTests.test_map_change_clears_strikes_thunder_and_seq",
+        "test_lightning_client.LightningClientLuaTests.test_strip_and_live_strike_caps",
+        "test_lightning_client.LightningClientLuaTests.test_missing_cue_leaves_bolt_and_reports_once",
+        "test_lightning_client.LightningClientLuaTests.test_mission_boundary_warning_routes_lightning_to_spectators_too",
+        "test_lightning_client.LightningClientEntryTests.test_map_sound_cues_resolves_strike_and_thunder_cues",
+        "test_lightning_client.LightningClientEntryTests.test_release_packaging_includes_lightning_client_in_release_only"
+      ],
+      "in_game": "pending (T3BackEndServer#1283): first storm match on Stonehenge_nef/TWL_Minotaur/TWL_Reversion to verify InstancedStaticMeshComponent, /Engine/BasicShapes/Plane.Plane, AddInstance, UpdateInstanceTransform, bolt visibility/flicker/fade, and strike/thunder cues."
     }
   ],
   "replaced": [
