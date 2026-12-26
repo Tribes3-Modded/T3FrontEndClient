@@ -4,6 +4,7 @@
 return function(env,world,view,probe)
  local valid=env.valid
  local active,attempted,closed,resume
+ local shapeSaid -- vehicle-camera-screen-shape: the kept 16:9 picture is reported once a match
  -- vehicle-ride-wait-view: the seat pawn a waiting camera was opened for (one per seat).
  local waitTried
  -- FIX(vehicle-exit-view) #749: the exit restore, armed by the pawn change or by the ride ending first.
@@ -109,7 +110,7 @@ return function(env,world,view,probe)
    camera.CameraComponent.bConstrainAspectRatio=false
    return camera.CameraComponent.bConstrainAspectRatio==false
   end)
-  if not (shaped and free) then env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end
+  if not (shaped and free) and not shapeSaid then shapeSaid=true;env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end
   assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and (r and current(pc,p)==r
          or not r and view.awaiting(pc,p,clockNow)==wait),'occupant_changed')
   pc:SetViewTargetWithBlend(camera,0,0,0,false)

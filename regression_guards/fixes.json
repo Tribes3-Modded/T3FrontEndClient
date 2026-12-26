@@ -6000,7 +6000,7 @@
     },
     {
       "id": "vehicle-camera-screen-shape",
-      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. A failed write or read-back is reported once (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
+      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. A failed write or read-back is reported once a match (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
       "issues": [
         891
       ],
@@ -6161,6 +6161,25 @@
         "test_vehicle_picker.VehiclePickerTests.test_undo_proof_the_picker_image_guard_fails_without_the_fix"
       ],
       "in_game": "pending (T3BackEndServer#1248): flipbook stations, vehicle wrecks and the station picker look as before over a long match with many rides."
+    },
+    {
+      "id": "vehicle-sound-holder-quiet",
+      "summary": "T3FrontEndClient#896: the vehicle audio's holder components never auto-activate (bAutoActivate false before their sound is set), and an event's holder is reused when its sound is held again, so the holder actor keeps one component per held sound; one whose attenuation would have to be cleared is replaced.",
+      "issues": [
+        1248
+      ],
+      "code": [
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "depends_on": [
+        "AudioComponent bAutoActivate being a BlueprintReadWrite UPROPERTY (UE 5.3 ActorComponent.h).",
+        "resolve() and cue() handing adopt() the event's old holder."
+      ],
+      "guards": [
+        "test_vehicle_audio.VehicleSoundHeldTests.test_guard_a_holder_is_quiet_and_reused_on_a_re_hold",
+        "test_vehicle_audio.VehicleSoundHeldTests.test_undo_proof_the_quiet_holder_guard_fails_without_each_part"
+      ],
+      "in_game": "pending: vehicle sounds play as before over a long match with many rides."
     }
   ],
   "replaced": [
