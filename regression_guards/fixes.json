@@ -6652,6 +6652,36 @@
         "test_map_sound_player.MapSoundRowsTests.test_guard_a_public_join_gives_its_map_the_staged_sounds"
       ],
       "in_game": "pending: a public match on GameServer01 with a map that has sounds.json; its placed sounds play for the first map."
+    },
+    {
+      "id": "vehicle-turn-adopt",
+      "summary": "The drive takes the heading the host gives the vehicle this player drives (turn|<vehicle>|<hundredths of a degree>, T3VehicleStationV1), so the vehicle and the view stay together. vehicle_client.lua hands the word on only for this player's own ride as its driver; vehicle_driver.lua's turn() keeps it for the same ride and its next frame starts from that heading. Nothing else sets the heading this way: looks, flicks and frame rates turn as before, and with a host that sends no turn| the drive is as it was.",
+      "issues": [
+        "T3BackEndServer#1285"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer vehicle-turn-bound: the host's vehicle_host.lua sending turn|<vehicle>|<hundredths> to the driver of that vehicle only.",
+        "vehicle_station.lua making one drive per view and handing that view to it (the drive sets view.turn on it).",
+        "vehicle_driver.lua's start() making a new session for every ride."
+      ],
+      "guards": [
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_guard_the_hosts_heading_is_taken_at_the_next_frame_on_every_vehicle",
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_undo_proof_without_taking_it_the_guard_fails",
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_guard_no_word_or_a_word_for_another_ride_changes_nothing",
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_guard_a_word_from_before_a_new_ride_is_not_taken_into_it",
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_guard_a_fast_flick_at_any_frame_rate_never_moves_the_heading_beyond_the_drive",
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_undo_proof_taking_a_far_look_by_its_size_fails_the_flick_guard",
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_guard_with_an_older_host_the_drive_is_as_before",
+        "test_vehicle_turn_adopt.TurnAdoptDriveTests.test_undo_proof_a_drive_that_takes_its_look_by_size_fails_the_older_host_guard",
+        "test_vehicle_turn_adopt.TurnAdoptWordTests.test_guard_the_hosts_word_for_this_ride_moves_the_heading",
+        "test_vehicle_turn_adopt.TurnAdoptWordTests.test_undo_proof_a_word_not_handed_on_fails_the_guard",
+        "test_vehicle_turn_adopt.TurnAdoptWordTests.test_guard_only_this_rides_well_formed_word_counts"
+      ],
+      "in_game": "pending (T3BackEndServer#1285, with the host's half): on a test server, drive each vehicle hard (flicks, reversing, walls) with and without added lag: the vehicle and the view stay together, with no jump on an ordinary ride."
     }
   ],
   "replaced": [
