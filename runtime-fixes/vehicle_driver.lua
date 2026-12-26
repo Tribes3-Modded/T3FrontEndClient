@@ -139,6 +139,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
   session=nil
   if s then settle(s) end
  end
+ -- vehicle-seat-heading-replicated: the hull's rotation the host last replicated to this Starter, or nil. One that
+ -- can't be read is named once a match (VEHICLE_SEAT_HEADING_FAULT|<vehicle>) and the ride keeps the hull's own.
+ local headingFault
+ local function replicated(pawn,id)
+  local ok,yaw=pcall(function() return pawn.ReplicatedMovement.Rotation.Yaw end)
+  if ok and finite(yaw) then return (yaw+180)%360-180 end
+  if not headingFault then headingFault=true;env.report('VEHICLE_SEAT_HEADING_FAULT|'..tostring(id)) end
+ end
  local function start(pc,row,now)
   env.signature('/Script/Engine.Controller:SetControlRotation',{{'NewRotation','StructProperty',0}})
   env.signature('/Script/Engine.Controller:GetControlRotation',{{'ReturnValue','StructProperty',0}})
@@ -174,6 +182,17 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- turning no faster than the rate read here (vehicle_controls.lua step(), vehicle_hover.lua, vehicle_flight.lua).
   local before=row.heading
   row.heading=nil
+  -- FIX(vehicle-seat-heading-replicated) T3BackEndServer#1279 [MUST STAY ACTIVE]: when the scan left no heading (the
+  -- hull was not a bound row while it stood empty, as on getting back on with a stale row), the first start after
+  -- seating takes the hull's rotation the host last replicated here instead (replicated()). The hull's own yaw
+  -- follows this controller's, so it is the view on foot, not the hull's heading (test .003, Katabatic: 136 degrees
+  -- off). A ride that starts again in the same seat keeps the hull's own: it is the driven heading by then.
+  -- Depends on: AActor.ReplicatedMovement holding the last rotation the host sent while the hull was a simulated proxy
+  -- here (it is not sent to the controlling Starter, nor written on it); tick() noting this seat (seen).
+  local key=row.pawn:GetAddress()
+  local first=seen and seen.key==key and not seen.started
+  if seen and seen.key==key then seen.started=true end
+  if type(before)~='number' and first then before=replicated(row.pawn,row.id) end
   if type(before)=='number' then
    local rate=flight and flight.rate or hover and hover.turn or env.motion.simpleTurn
    local since=seen and seen.key==row.pawn:GetAddress() and math.max(0,now-seen.at) or 0
