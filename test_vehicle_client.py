@@ -110,6 +110,8 @@ end
 function world:SpawnActor(cls)
  assert(cls==cameraClass)
  local c=object();camera=c;c.RootComponent=object();c.CameraComponent=object()
+-- UE 5.3 CameraActor.cpp: every CameraActor starts with its picture held to 16:9.
+c.CameraComponent.bConstrainAspectRatio=true
  function c:SetActorEnableCollision(value) assert(not value) end
  function c.RootComponent:K2_AttachToComponent(parent) self.parent=parent;return true end
  function c.RootComponent:GetAttachParent() return self.parent end
@@ -2315,6 +2317,37 @@ class VehicleClientTests(unittest.TestCase):
                 self.assertEqual(source.count(old), 1, old)
                 with self.assertRaises(LuaError):
                     self.seat_view(role, source.replace(old, new))
+
+    def ride_shape(self, view=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
+        if view is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view
+        try:
+            for role in self.TA_SEATS:
+                run = self.start(WEAPON_FIXTURE)
+                run(f"""
+                    mount(13,'{role}',false)
+                    assert(camera and not camera.dead,'{role} no ride camera')
+                    assert(camera.CameraComponent.bConstrainAspectRatio==false,'{role} ride camera held to 16:9')
+                    service.stop()
+                """)
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = saved
+
+    def test_guard_a_ride_keeps_the_screens_own_shape(self):
+        """FIX(vehicle-camera-screen-shape) T3FrontEndClient#891: no 16:9 bars on a wider screen while riding."""
+        self.ride_shape()
+
+    def test_undo_proof_the_screen_shape_guard_fails_without_its_fix(self):
+        from lupa.lua54 import LuaError
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        fix = ("  camera.CameraComponent.bConstrainAspectRatio=false\n"
+               "  assert(camera.CameraComponent.bConstrainAspectRatio==false,'chase_camera_shape')\n")
+        self.assertEqual(source.count(fix), 1)
+        with self.assertRaisesRegex(LuaError, 'held to 16:9'):
+            self.ride_shape(source.replace(fix, ''))
 
     def test_missing_camera_probe_and_reentrant_view_change_leave_controls_available(self):
         for fault in ('missing', 'reentrant'):
