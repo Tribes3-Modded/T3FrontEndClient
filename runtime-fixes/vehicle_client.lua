@@ -359,6 +359,7 @@ return function(env)
   weapon_error='Vehicle weapon unavailable'
  }
  local refusal,untilTime
+ local askSaid,askOrder={},{} -- vehicle-sight-probe-held-keys: the ride each vehicle's refused ask was logged for
  local endReasons={exit=true,destroyed=true,error=true,left=true,gone=true,binding_timeout=true,unseated=true,
   cancelled=true}
  local boostWords={['']={},['|on']={true},['|off']={false},['|still']={'still'},['|no']={'no'}}
@@ -381,6 +382,20 @@ return function(env)
   -- Depends on: the host sending it to the driver only; vehicle_station.lua's view.sight().
   local seen,word=text:match('^sight|([1-9]%d*)|(%l+)$')
   if seen then
+   -- FIX(vehicle-sight-probe-held-keys) T3BackEndServer#1205: when the gate below turns the host's ask away, one line
+   -- per ride naming the first gate that did (VEHICLE_SIGHT_ASK|<vehicle>|<word>). A taken ask logs nothing.
+   -- Depends on: the gate below, in the same order.
+   if #seen<=8 and word=='ask' then
+    local id=tonumber(seen)
+    local why=not boundRow and 'not_bound' or boundRow.id~=id and 'other_ride' or not admitted() and 'not_admitted'
+       or not view.sight and 'no_view' or view.driverRow(pc)~=boundRow and 'not_driver' or 'taken'
+    local ride=boundRow or false
+    if why~='taken' and askSaid[id]~=ride then
+     if #askOrder>=32 then askSaid[table.remove(askOrder,1)]=nil end
+     askOrder[#askOrder+1]=id;askSaid[id]=ride
+     env.report('VEHICLE_SIGHT_ASK|'..id..'|'..why)
+    end
+   end
    if #seen<=8 and (word=='ask' or word=='on' or word=='off') and boundRow and boundRow.id==tonumber(seen)
       and admitted() and view.sight and view.driverRow(pc)==boundRow then
     view.sight(tonumber(seen),word)

@@ -494,6 +494,12 @@ def _shape(shape, role=None, cylinder=False):
         if not finite(radius) or not finite(half) or radius <= 0 or half < radius:
             return None
         row['radius'], row['half_height'] = radius, half
+    # FIX(vehicle-board-seat-line) T3BackEndServer#1266: a vehicle box keeps the bone it belongs to (the pack's Driver,
+    # Passenger ...), so the host can trace boarding to the seat itself.
+    # Depends on: asset_pack_shapes.lua world_shapes() handing the bone on; vehicle_spawn.lua keeping it per box.
+    if role in VEHICLE_SEATS and shape['kind'] == 'box' and isinstance(shape.get('bone'), str) \
+            and 0 < len(shape['bone']) <= 64:
+        row['bone'] = shape['bone']
     return row
 
 

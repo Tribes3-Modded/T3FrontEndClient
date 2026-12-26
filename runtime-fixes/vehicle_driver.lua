@@ -11,6 +11,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
  -- (below).
  -- Depends on: vehicle_flight.lua's SIGHT; vehicle_client.lua handing on only sight|<id>|ask, on or off for its ride.
  local sights={}
+ -- FIX(vehicle-sight-probe-held-keys) T3BackEndServer#1205: when a probe ends with fewer frames than the host needs to
+ -- read it (SIGHT.reads), once per ask: VEHICLE_SIGHT_PROBE|<vehicle>|<frames>. A full probe logs nothing.
+ -- Depends on: vehicle_flight.lua's SIGHT.reads, the host's count of reads for 'fine2'.
+ local function starved(id,w)
+  w.told=true
+  local need=env.flight and env.flight.SIGHT and env.flight.SIGHT.reads or 0
+  if (w.frames or 0)<need then env.report('VEHICLE_SIGHT_PROBE|'..id..'|'..(w.frames or 0)) end
+ end
  -- FIX(vehicle-sight-pack-limits) T3BackEndServer#1205 [MUST STAY ACTIVE]: the engine's view update holds the roll
  -- within the camera manager's ViewRollMin..ViewRollMax; most of PACK lies outside and arrived at the host as 89.9 (a
  -- look 48 degrees aside). At an ask this Starter reads its own limits: when they hold all of PACK2 and PROBE2
@@ -197,6 +205,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    word.from=word.from or now
    if now>=word.from+probing.hold or now<word.from then word.ask=nil end
   end
+  if word and word.from and not word.ask and not word.told then starved(s.id,word) end
   if not (word and word.ask) then probing=nil end
   if s.hover then
    if not command.armed or probing then s.stick=0
@@ -228,7 +237,23 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
   local pawn=s.pawn
   -- Still handle exit while a wreck is waiting for an open route.
-  if not command.armed or (view.destroyed and view.destroyed(row)) then settle(s);return end
+  local wrecked=view.destroyed and view.destroyed(row)
+  if not command.armed or wrecked then
+   -- FIX(vehicle-sight-probe-held-keys) T3BackEndServer#1205: a driver still holding a key from boarding (the drive
+   -- arms only once every key is up) sends the probe all the same, for the whole HOLD: the roll alone, as the host
+   -- reads it (neither stick nor boost), so the hull doesn't move by it. GS01 .001: VEHICLE_SIGHT|1|none.
+   -- Depends on: vehicle_controls.lua's step() arming only after every key is up; the host reading the probe as
+   -- neither stick nor boost; settle() clearing s.sent afterwards.
+   if probing and not wrecked then
+    local r=pc:GetControlRotation()
+    pc:SetControlRotation({Pitch=r.Pitch,Yaw=r.Yaw,Roll=probing.probe2})
+    s.sent,s.boosted=probing.probe2,false
+    word.frames=(word.frames or 0)+1
+   else
+    settle(s)
+   end
+   return
+  end
   local move=pawn.CharacterMovement
   local limit=move.MaxAcceleration
   if not finite(limit) or limit<=0 then release();return end
@@ -374,7 +399,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local on=drive and (command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or false
   s.sent=drive and drive.signal(s.stick,on) or s.stick
   s.boosted=s.sent>1
-  if probing then s.sent,s.boosted=probing.probe2,false
+  if probing then s.sent,s.boosted=probing.probe2,false;word.frames=(word.frames or 0)+1
   -- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on' for this ride, the roll
   -- carries the stick, the boost and the look's yaw beside the heading together (vehicle_flight.lua pack2(), within the
   -- view-roll limits); the shot goes where the camera looks.
@@ -409,6 +434,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local function sight(id,said)
   if type(id)~='number' or (said~='ask' and said~='on' and said~='off') then return end
   if said=='ask' then
+   -- vehicle-sight-probe-held-keys: an ask that replaces a probe still running ends that one.
+   for old,w in pairs(sights) do
+    if w.from and not w.told then starved(old,w) end
+   end
    sights={[id]={ask=true}}
   elseif sights[id] then
    sights[id].on=said=='on'

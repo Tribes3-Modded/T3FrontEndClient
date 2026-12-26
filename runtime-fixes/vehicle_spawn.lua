@@ -75,7 +75,10 @@ return function(env)
    for ch=0,31 do c:SetCollisionResponseToChannel(ch,responses[ch]) end
    c:SetCollisionEnabled(1)
    assert(c:GetCollisionEnabled()==1,'vehicle box unavailable')
-   record.boxes[i]={component=c,extent=shape.extent}
+   -- FIX(vehicle-board-seat-line) T3BackEndServer#1266: the box's bone (the pack's Driver, Passenger ...), for the
+   -- boarding line to the seat.
+   -- Depends on: asset_pack_shapes.lua world_shapes() handing the bone on; vehicle_ground.lua access() reading it.
+   record.boxes[i]={component=c,extent=shape.extent,bone=shape.bone}
   end
   capsule:SetCollisionEnabled(0)
   assert(capsule:GetCollisionEnabled()==0,'vehicle capsule still enabled')
