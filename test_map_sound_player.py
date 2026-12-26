@@ -224,7 +224,7 @@ class MapSoundRowsTests(unittest.TestCase):
                     'zones': [], 'triggers': [], 'not_carried': [], 'future_block': {}}
         lines, out = self.calls(json.dumps(document).encode())
         self.assertEqual(len(lines), 1)
-        self.assertIn('MAP_SOUNDS_UNKNOWN_ROWS|map=KataTA|count=1', out)
+        self.assertIn('MAP_SOUNDS_UNKNOWN_ROWS|map=KataTA|count=1|rows=emitters[1]: unknown loudness', out)
         self.assertIn('MAP_SOUNDS_ROWS|map=KataTA|played=1|left_out=none', out)
 
     def test_guard_a_public_join_gives_its_map_the_staged_sounds(self):

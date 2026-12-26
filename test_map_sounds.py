@@ -441,6 +441,45 @@ class UnknownFieldTests(unittest.TestCase):
         with self.assertRaises(MapSoundsError):
             validate(doc)  # an emitter that never existed still refuses the file
 
+    def test_guard_caps_count_skipped_rows_and_run_first(self):
+        doc = fixture('T2')
+        row = dict(doc['emitters'][0], loudness=1)
+        doc['emitters'] = [dict(row, id=f'e{i}') for i in range(map_sounds.MAX_EMITTERS + 1)]
+        with self.assertRaises(MapSoundsError):
+            validate(doc)  # every row would be skipped, but the list is over its cap first
+        nested = b'{"format": 1, "future": ' + b'[' * 100000 + b']' * 100000 + b'}'
+        with self.assertRaises(MapSoundsError):
+            load(nested)  # an ignored top-level key is still parsed under the nesting limit
+
+    def test_guard_a_trigger_with_any_target_not_kept_goes_too(self):
+        doc = fixture('T2')
+        kept, dropped = doc['emitters'][1]['id'], doc['emitters'][0]['id']
+        doc['emitters'][0]['loudness'] = 1
+        for targets in ([kept, dropped], [dropped, kept]):
+            doc['triggers'] = [{'id': 'go', 'on': {'event': 'level_loaded'}, 'action': 'play', 'targets': targets}]
+            with self.subTest(targets=targets):
+                self.assertEqual(validate(doc)['triggers'], [])
+        doc['triggers'] = [{'id': 'hit', 'on': {'event': 'level_loaded'}, 'action': 'one_shot',
+                            'targets': [{'sound': {'clip': 'fx/a.wav'}, 'emitter': dropped}]}]
+        self.assertEqual(validate(doc)['triggers'], [])
+
+    def test_guard_skipped_notes_are_cleaned_cut_and_bounded(self):
+        doc = fixture('T2')
+        doc['emitters'][0]['bad\nkey|' + 'x' * 100] = 1
+        doc['emitters'][0].update({f'k{i}': 1 for i in range(5)})
+        doc['not_carried'] = [{'object': 'A', 'property': 'b', 'reason': 'c', f'n{i}': 1} for i in range(12)]
+        skipped = []
+        validate(doc, skipped=skipped)
+        self.assertEqual(len(skipped), 13)
+        self.assertNotIn('\n', skipped[0])
+        self.assertNotIn('|', skipped[0])
+        self.assertIn('(+3 more)', skipped[0])
+        self.assertTrue(all(len(part) <= map_sounds.UNKNOWN_KEY_CHARS
+                            for note in skipped for part in note.split(': unknown ')[-1].split(', ')))
+        line = map_sounds.skipped_summary(skipped)
+        self.assertEqual(line.count('; '), map_sounds.SKIPPED_IN_LOG)
+        self.assertTrue(line.endswith('; +5 more'))
+
     def test_guard_other_bad_values_still_refuse_the_file(self):
         doc = fixture('T2')
         doc['emitters'][0]['volume'] = [1, 17]

@@ -78,6 +78,27 @@ class MapSoundsUnknownField(MapSoundsError):
     """A row names a key this contract does not know: a reader skips that row, a strict check refuses the file."""
 
 
+# A skipped row is named in the log by keys the file wrote, so they are cleaned and cut: letters, digits, '_', '.'
+# and '-' only, 40 characters at most, 3 keys per row, and 8 rows per log line (#1300).
+UNKNOWN_KEY_CHARS = 40
+UNKNOWN_KEYS_PER_ROW = 3
+SKIPPED_IN_LOG = 8
+CLEAN_KEY = re.compile(r'[^A-Za-z0-9_.-]')
+
+
+def key_names(names):
+    """The unknown keys of one row as a short, log-safe text."""
+    cleaned = sorted(CLEAN_KEY.sub('?', str(name))[:UNKNOWN_KEY_CHARS] or '?' for name in names)
+    shown = ', '.join(cleaned[:UNKNOWN_KEYS_PER_ROW])
+    return shown + (f' (+{len(cleaned) - UNKNOWN_KEYS_PER_ROW} more)' if len(cleaned) > UNKNOWN_KEYS_PER_ROW else '')
+
+
+def skipped_summary(skipped):
+    """One log-safe line for a map's skipped rows: the first SKIPPED_IN_LOG notes and how many more."""
+    shown = '; '.join(skipped[:SKIPPED_IN_LOG])
+    return shown + (f'; +{len(skipped) - SKIPPED_IN_LOG} more' if len(skipped) > SKIPPED_IN_LOG else '')
+
+
 def fail(where, what):
     raise MapSoundsError(f'{where}: {what}')
 
@@ -110,14 +131,14 @@ def keys(where, value, required, optional=frozenset()):
         fail(where, 'must be an object')
     missing, unknown = required - value.keys(), value.keys() - required - optional
     if unknown:  # first, so a newer row that also drops a field is skipped rather than refusing the file
-        raise MapSoundsUnknownField(f'{where}: unknown ' + ', '.join(sorted(map(str, unknown))))
+        raise MapSoundsUnknownField(f'{where}: unknown ' + key_names(unknown))
     if missing:
         fail(where, 'missing ' + ', '.join(sorted(missing)))
 
 
 def check_sound(where, sound):
     if isinstance(sound, dict) and sound.keys() - set(SOUND_KINDS):
-        raise MapSoundsUnknownField(f'{where}: unknown sound ' + ', '.join(sorted(map(str, sound.keys() - set(SOUND_KINDS)))))
+        raise MapSoundsUnknownField(f'{where}: unknown sound ' + key_names(sound.keys() - set(SOUND_KINDS)))
     if not isinstance(sound, dict) or len(sound) != 1:
         fail(where, 'sound names exactly one of event, choices or clip')
     (kind, value), = sound.items()

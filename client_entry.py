@@ -834,7 +834,7 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     from client_preparation import MAP_SOUNDS_STAGED
     from map_sync_contract import sounds_row
 
-    from map_sounds import MapSoundsError, load as load_map_sounds
+    from map_sounds import MapSoundsError, load as load_map_sounds, skipped_summary
 
     try:
         row = sounds_row(map_id, row)
@@ -858,7 +858,7 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     # and named once; the rest of the map's sounds play.
     # Depends on: map_sounds.load leaving out only that row and listing it in skipped.
     if unknown:
-        print(f'MAP_SOUNDS_UNKNOWN_ROWS|map={map_id}|count={len(unknown)}', flush=True)
+        print(f'MAP_SOUNDS_UNKNOWN_ROWS|map={map_id}|count={len(unknown)}|rows={skipped_summary(unknown)}', flush=True)
     summary = ','.join(f'{reason}={count}' for reason, count in sorted(skipped.items()))
     lines = []
     target = json.dumps(map_id)

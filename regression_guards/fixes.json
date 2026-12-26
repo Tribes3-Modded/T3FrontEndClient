@@ -6865,6 +6865,9 @@
         "test_map_sounds.UnknownFieldTests.test_guard_unknown_top_level_keys_and_sound_kinds_are_ignored",
         "test_map_sounds.UnknownFieldTests.test_guard_a_trigger_naming_a_skipped_emitter_is_skipped_too",
         "test_map_sounds.UnknownFieldTests.test_guard_other_bad_values_still_refuse_the_file",
+        "test_map_sounds.UnknownFieldTests.test_guard_caps_count_skipped_rows_and_run_first",
+        "test_map_sounds.UnknownFieldTests.test_guard_a_trigger_with_any_target_not_kept_goes_too",
+        "test_map_sounds.UnknownFieldTests.test_guard_skipped_notes_are_cleaned_cut_and_bounded",
         "test_map_sound_player.MapSoundRowsTests.test_guard_a_row_with_an_unknown_field_drops_only_that_row"
       ],
       "in_game": "Not played; contract and Starter loading only."
