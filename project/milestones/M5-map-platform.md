@@ -50,7 +50,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #918 Map sounds: read zone sounds, skip only the row with an unknown field (backend #1300)
 - [ ] #901 Play a map's sound zones from sounds.json (room echo, underwater, the sound inside a zone)
 - [ ] #920 Play a map's reverb zones from preset numbers in the sound packs (design)
-- [ ] #922 Hold map sound emitter components by full name, like vehicle sounds
+- [ ] #922 Check kept sound objects by full name in every client sound player
 - [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
 - [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
 - [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
@@ -210,3 +210,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-26: T3BackEndServer#657 TA map music: the Starter plays music_cues (battle by goal fraction, flag, death, won, lost, fades) from the TA-MUS pack with each cue's own gains (local reference/657-ta-music, not pushed). Source only; not run or heard in game.
 - 2026-12-26: #918 (backend T3BackEndServer#1300) on dev/aoakeley: the shared map_sounds.py now carries zone sounds and leaves out only a row with an unknown field; the Starter names the left-out rows. Contract and loading tests only; zone playback is #901; nothing played.
 - 2026-12-26: #901 on dev/aoakeley: the Starter plays a sounds.json zone's looping sound while the camera is inside the zone's hull (highest priority decides, fade_s, stops with the map, bounded check). Reverb waits: the T2-ENV and TA-ENV packs carry no reverb presets. Tests written; not run yet; nothing played.
+- 2026-12-26: #922 on dev/aoakeley: every client sound player (ambience, emitters, zones, underwater loops and reverb, match music) checks a kept engine object by full name before each use (#1248 rule). Found by reading; no crash traced to it. Guards with undo proofs; not played in a game.

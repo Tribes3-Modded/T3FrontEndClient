@@ -2137,6 +2137,23 @@ local lastScoreBoundary
 local function same_object(a,b)
     return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
 end
+-- FIX(music-objects-held) T3FrontEndClient#922: the match music keeps its spawned components, the game's own music
+-- components it paused, and the music bus from one tick to a later one, and uses each only while it is still that
+-- object: valid and with the same full name, as runtime-fixes/vehicle_audio.lua does. A collected object's slot can
+-- come back as another object that valid() accepts (T3BackEndServer#1248); such an object counts as gone.
+-- Depends on: full object names being unique; every kept music object going through keep_object and every use
+-- through held_object.
+local function object_name(o)
+    local ok,n=pcall(function() return o:GetFullName() end)
+    return ok and type(n)=='string' and n or nil
+end
+local function keep_object(o)
+    local n=valid(o) and object_name(o)
+    if n then return {o=o,name=n} end
+end
+local function held_object(k)
+    if type(k)=='table' and valid(k.o) and object_name(k.o)==k.name then return k.o end
+end
 
 local function reconcile_score_bar(section,work)
     local ok,why=pcall(work)
@@ -8099,10 +8116,12 @@ local update_match_music=(function()
     local paused = {}
 
     local function release_native()
-        if valid(native) then pcall(native.Stop,native) end
+        local playing=held_object(native)
+        if playing then pcall(playing.Stop,playing) end
         native,nativeGain=nil,nil
-        for _,component in pairs(paused) do
-            if valid(component) then pcall(component.SetPaused,component,false) end
+        for _,kept in pairs(paused) do
+            local component=held_object(kept)
+            if component then pcall(component.SetPaused,component,false) end
         end
         paused={}
     end
@@ -8117,7 +8136,7 @@ local update_match_music=(function()
                 if valid(sound) and valid(sound.SoundSubmixObject)
                     and sound.SoundSubmixObject:GetFullName()=='SoundSubmix '..busPath then
                     component:SetPaused(true)
-                    paused[component:GetAddress()]=component
+                    paused[component:GetAddress()]=keep_object(component)
                 end
             end
         end
@@ -8158,7 +8177,8 @@ local update_match_music=(function()
         if selected~=assetOptions then release_native();assetOptions=selected end
         if not selected then return false end
         if not bind_native() then return false end
-        if not valid(native) or not native:IsPlaying() then
+        local playing=held_object(native)
+        if not playing or not playing:IsPlaying() then
             for _,spec in ipairs(selected) do
                 if spec.available~=false then
                     local ok, component=pcall(function()
@@ -8170,7 +8190,7 @@ local update_match_music=(function()
                         return result
                     end)
                     if ok then
-                        native,nativeGain=component,spec.volume
+                        native,nativeGain=keep_object(component),spec.volume
                         report('MATCH_MUSIC_NATIVE|'..spec.asset)
                         break
                     end
@@ -8179,10 +8199,11 @@ local update_match_music=(function()
                 end
             end
         end
-        if not valid(native) then release_native();return false end
-        if not native:IsPlaying() then return false end
-        native:SetVolumeMultiplier(music*nativeGain)
-        pause_retail(native)
+        playing=held_object(native)
+        if not playing then release_native();return false end
+        if not playing:IsPlaying() then return false end
+        playing:SetVolumeMultiplier(music*nativeGain)
+        pause_retail(playing)
         return true
     end
 
@@ -8200,8 +8221,9 @@ local update_match_music=(function()
     local ONCE={death=true,won=true,lost=true}
 
     local function release_cue()
-        if valid(cue.component) then pcall(cue.component.Stop,cue.component) end
-        if valid(cue.fading) then pcall(cue.fading.Stop,cue.fading) end
+        local component,fading=held_object(cue.component),held_object(cue.fading)
+        if component then pcall(component.Stop,component) end
+        if fading then pcall(fading.Stop,fading) end
         cue={}
     end
 
@@ -8286,22 +8308,24 @@ local update_match_music=(function()
         if not bind_native() then return false end
         if role~=cue.role then
             local fading
-            if valid(cue.fading) then pcall(cue.fading.Stop,cue.fading) end
-            if valid(cue.component) then
+            local old_fading,old=held_object(cue.fading),held_object(cue.component)
+            if old_fading then pcall(old_fading.Stop,old_fading) end
+            if old then
                 local out=fade.out or 0
-                if out>0 and bind_fades() and pcall(cue.component.FadeOut,cue.component,out,0,0) then
+                if out>0 and bind_fades() and pcall(old.FadeOut,old,out,0,0) then
                     fading=cue.component  -- kept out of pause_retail so its fade is heard
                 else
-                    pcall(cue.component.Stop,cue.component)
+                    pcall(old.Stop,old)
                 end
             end
             cue={role=role,fading=fading}
             report('MATCH_MUSIC_CUE|'..tostring(role))
         end
         if not role then return false end
-        if valid(cue.component) and cue.component:IsPlaying() then
-            cue.component:SetVolumeMultiplier(music*cue.volume)
-            pause_retail(cue.component,cue.fading)
+        local current=held_object(cue.component)
+        if current and current:IsPlaying() then
+            current:SetVolumeMultiplier(music*cue.volume)
+            pause_retail(current,held_object(cue.fading))
             return true
         end
         if (ONCE[role] and cue.spawns) or (cue.retry and now<cue.retry) then return false end
@@ -8334,9 +8358,9 @@ local update_match_music=(function()
                     if not cue.spawns and fadeIn>0 and bind_fades() then
                         pcall(component.FadeIn,component,fadeIn,1,0,0)
                     end
-                    cue.component,cue.volume,cue.spawns=component,spec.volume,(cue.spawns or 0)+1
+                    cue.component,cue.volume,cue.spawns=keep_object(component),spec.volume,(cue.spawns or 0)+1
                     if cue.spawns==1 then report('MATCH_MUSIC_CUE_PLAYING|'..role..'|'..spec.asset) end
-                    pause_retail(component,cue.fading)
+                    pause_retail(component,held_object(cue.fading))
                     return true
                 end
                 if not found then spec.available=false end
@@ -8434,7 +8458,7 @@ local update_match_music=(function()
             if cueRow then
                 cuePlaying=sync_cues(pc,gs,cueRow,gain,phase,ended,now)
                 selected=nil
-            elseif cue.role~=nil or valid(cue.component) then
+            elseif cue.role~=nil or cue.component~=nil then
                 release_cue()
             end
             local nativePlaying=cuePlaying or sync_native(pc,selected and selected.music_candidates,gain)
@@ -8445,14 +8469,16 @@ local update_match_music=(function()
             -- As ta-music-cues-play: a bus this script muted is always unmuted when no mute is wanted, also on a
             -- later map with no soundtrack or saved music level (after a cue map's silent stretch).
             if wantMute or muted then
-                if not valid(bus) then
+                local submix=held_object(bus)
+                if not submix then
                     signature('/Script/Engine.SoundSubmix:SetSubmixOutputVolume',
                               {{'WorldContextObject','ObjectProperty',0},{'InOutputVolume','FloatProperty',8}})
-                    bus=LoadAsset(busPath)
-                    assert(valid(bus) and bus:GetFullName()=='SoundSubmix '..busPath,'match_music_submix_required')
+                    submix=LoadAsset(busPath)
+                    assert(valid(submix) and submix:GetFullName()=='SoundSubmix '..busPath,'match_music_submix_required')
+                    bus=keep_object(submix)
                 end
                 -- Native sound settings can refresh the mixer during a phase.
-                bus:SetSubmixOutputVolume(pc,wantMute and 0.0 or 1.0)
+                submix:SetSubmixOutputVolume(pc,wantMute and 0.0 or 1.0)
                 if worldChanged or muted~=wantMute then report('MATCH_MUSIC_MUTE|'..tostring(wantMute)) end
                 muted=wantMute
             end

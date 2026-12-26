@@ -69,6 +69,22 @@ class DamnationWaterContactTests(unittest.TestCase):
             with self.subTest(sound_set=sound_set):
                 self.check_authored_water_splashes(sound_set, "rapid")
 
+    def test_guard_a_reused_splash_slot_or_world_is_never_called(self):
+        self.check_authored_water_splashes('T2', 'reused')
+
+    def test_undo_proof_the_splash_slot_guard(self):
+        import tempfile
+        source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
+        undone = source.replace('valid(k.o) and full_name(k.o)==k.name', 'valid(k.o)')
+        self.assertNotEqual(undone, source)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'damnation_water.lua'
+            path.write_text(undone, encoding='utf-8')
+            self.lua.globals().liquid_runtime = path.as_posix()
+            with self.assertRaises(Exception) as caught:
+                self.check_authored_water_splashes('T2', 'reused')
+        self.assertIn('a reused splash slot was called', str(caught.exception))
+
     def check_authored_water_splashes(self, sound_set, binding):
         self.lua.execute('''
             local sound_set,binding=...
@@ -97,18 +113,21 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(not pcall(surface,{id='bad',liquid_type='river_water',splash_pool_tag='CwSplash',
                 box_min_cm={-1000,-1000,-100},box_max_cm={1000,1000,0},surface_z_cm=20},profiles(packs,function()end)))
             local t,nextTick,x,z,camera=0,nil,40,35,{X=20,Y=20,Z=150}
-            local world={GetAddress=function()return 1 end}
+            local world={GetAddress=function()return 1 end,
+                GetFullName=function(self)return self.full_name or 'World /Game/Test.Test' end}
             local fromWorld=function()return world end
             local events,sounds,cues={},{},{}
             local sound_class,attenuation_class={},{}
-            local material={SetScalarParameterValue=function()end}
+            local material={GetFullName=function(self)return self.full_name or 'MaterialInstanceDynamic Splash' end}
+            function material:SetScalarParameterValue() self.calls=(self.calls or 0)+1 end
             material.color={R=.1,G=.8,B=.9,A=.7}
             function material:K2_GetVectorParameterValue(name) assert(name=='SplashColor');return self.color end
             function material:SetVectorParameterValue(name,value) assert(name=='SplashColor');self.color=value end
             local mesh={GetMaterial=function()return {}end,SetMaterial=function()end,
                         GetCollisionEnabled=function()return 0 end}
             local tag={get=function()return {ToString=function()return 'CwSplash' end}end}
-            local actor={GetWorld=fromWorld,StaticMeshComponent=mesh,Tags={ForEach=function(_,f)f(1,tag)end}}
+            local actor={GetWorld=fromWorld,StaticMeshComponent=mesh,Tags={ForEach=function(_,f)f(1,tag)end},
+                         GetFullName=function(self)return self.full_name or 'StaticMeshActor /Game/Test.Test:PersistentLevel.Splash' end}
             function actor:K2_TeleportTo(p)self.impact=p; return true end
             function actor:SetActorScale3D(v)self.size=v.X end
             function actor:SetActorHiddenInGame(value)self.hidden=value end
@@ -162,6 +181,20 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(material.color.G==.3 and material.color.A==1)
             assert(actor.size==((binding=='diagonal' and sound_set=='T2') and 1.4 or 1.2))
             assert(actor.impact.Z==23 and actor.hidden==false, 'splash FX still shows')
+            if binding=='reused' then
+                -- #922: the splash actor's and material's slots come back as other objects; the world loop never
+                -- calls them again, and ends once its world is another object at the same address.
+                actor.full_name,material.full_name='SomethingElse 9','SomethingElse 10'
+                actor.hidden,actor.size,material.calls='untouched','untouched',0
+                t=5;nextTick()
+                z=35;t=5.3;nextTick();z=-35;t=5.6;nextTick()
+                assert(actor.hidden=='untouched' and actor.size=='untouched' and material.calls==0,
+                    'a reused splash slot was called')
+                world.full_name='SomethingElse 11'
+                local tick_once=nextTick;nextTick=nil;tick_once()
+                assert(nextTick==nil,'the loop kept running on another world')
+                return
+            end
             if binding then
                 local entry=binding=='diagonal' and sound_set=='T2'
                     and 'liquid.water.enter.hard' or 'liquid.water.enter.medium'
@@ -247,7 +280,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             local water='/Game/Community/Stonehenge/Wildlands2026/Materials/M_Lake.M_Lake'
             local acid='/Game/Community/HighOctane/Toxic2026/Materials/M_Acid.M_Acid'
             local rain='/Game/Community/RaindanceT2/Edition2026/Water/'
-            local world={GetAddress=function()return 1 end}
+            local world={GetAddress=function()return 1 end,GetFullName=function()return 'World /Game/Test.Test' end}
             local function fromWorld()return world end
             local function mesh(path,collision,offset,sheet)
                 return {GetCollisionEnabled=function()return collision end,offset=offset,
@@ -262,7 +295,8 @@ class DamnationWaterContactTests(unittest.TestCase):
             for _,component in ipairs({mesh(water,0,300),mesh(acid,1,600),mesh(water,1,0),
                                        mesh(rain..'M_RT2_Water.M_RT2_Water',0,900,rain..'SM_RT2_WaterSurface.SM_RT2_WaterSurface'),
                                        mesh(rain..'M_RT2_Water.M_RT2_Water',0,1200)}) do
-                actors[#actors+1]={GetWorld=fromWorld,StaticMeshComponent=component}
+                local actor_name='StaticMeshActor /Game/Test.Test:PersistentLevel.Water'..#actors
+                actors[#actors+1]={GetWorld=fromWorld,StaticMeshComponent=component,GetFullName=function()return actor_name end}
             end
             local visible,scans=not discovery,0
             function FindAllOf(kind)
@@ -486,7 +520,7 @@ class DamnationWaterContactTests(unittest.TestCase):
 
     def test_t2_breath_follows_submersion_armor_and_closest_loop_range(self):
         source = Path(self.lua.globals().liquid_runtime).read_text(encoding='utf-8')
-        code = source[source.index('local function underwater_loops'):source.index('local function factory(env)')]
+        code = source[source.index('local function held_objects'):source.index('local function pack_ambience')] + source[source.index('local function underwater_loops'):source.index('local function factory(env)')]
         self.lua.execute(code + '''
             local function valid(o) return o~=nil end
             local env={valid=valid,signature=function()end,report=function(line)error(line)end}
@@ -510,6 +544,8 @@ class DamnationWaterContactTests(unittest.TestCase):
                 local audio={gain=gain,IsPlaying=function()return true end}
                 function audio:SetVolumeMultiplier(value) self.gain=value end
                 function audio:Stop() playing[asset]=nil end
+                local audio_name='AudioComponent '..count
+                function audio:GetFullName() return audio_name end
                 playing[asset]=audio
                 return audio
             end
@@ -537,7 +573,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             local started,stopped=0,0
             local bubble_loop,bubble_started,bubble_stopped=nil,0,0
             local bubble_attempts,fail_bubble=0,false
-            local world={GetAddress=function()return 1 end}
+            local world={GetAddress=function()return 1 end,GetFullName=function()return 'World /Game/Test.Test' end}
             local from_world=function()return world end
             local capsule={GetScaledCapsuleHalfHeight=function()return 20 end}
             local pawn={GetAddress=function()return 2 end,bInitialized=true,IsA=function()return true end,
@@ -579,6 +615,8 @@ class DamnationWaterContactTests(unittest.TestCase):
                 end
                 local component={playing=true,gain=gain,IsPlaying=function(self)return self.playing end,
                     SetVolumeMultiplier=function(self,value)self.gain=value end}
+                local component_name='AudioComponent '..tostring(component)
+                function component:GetFullName() return component_name end
                 function component:Stop()
                     assert(self.playing)
                     self.playing=false
@@ -708,7 +746,7 @@ class DamnationWaterContactTests(unittest.TestCase):
 
     def test_ambient_voices_follow_camera_distance_and_stop_after_match(self):
         source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
-        code = source[source.index('local function pack_ambience'):source.index('local function factory')]
+        code = source[source.index('local function held_objects'):source.index('local function factory')]
         lua = LuaRuntime()
         lua.execute(r'''
         local spawned={}
@@ -716,6 +754,7 @@ class DamnationWaterContactTests(unittest.TestCase):
         function game:SpawnSoundAtLocation(_,asset,location,_,volume,pitch)
             local voice={asset=asset,location=location,volume=volume,pitch=pitch,playing=true}
             function voice:Stop() self.playing=false end
+            function voice:GetFullName() return 'AudioComponent '..tostring(self) end
             function voice:IsPlaying() return self.playing end
             function voice:SetVolumeMultiplier(value) self.volume=value end
             spawned[#spawned+1]=voice
@@ -765,7 +804,7 @@ class DamnationWaterContactTests(unittest.TestCase):
 
     def test_placed_lava_spawn_failure_keeps_river_playing_and_can_recover(self):
         source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
-        code = source[source.index('local function pack_ambience'):source.index('local function underwater_loops')]
+        code = source[source.index('local function held_objects'):source.index('local function underwater_loops')]
         self.lua.execute(code + r'''
         local now, failed_spawns, errors = 0, 0, {}
         local spawned = {}
@@ -791,6 +830,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             end
             local voice={asset=sound,playing=true}
             function voice:Stop() self.playing=false end
+            function voice:GetFullName() return 'AudioComponent '..tostring(self) end
             function voice:IsPlaying() return self.playing end
             function voice:SetVolumeMultiplier() end
             spawned[#spawned+1]=voice

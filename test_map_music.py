@@ -63,6 +63,7 @@ PLAYBACK = r'''
 local function object(id)
  local o={id=id}
  function o:GetAddress() return self.id end
+ function o:GetFullName() return self.full_name or ('Object '..self.id) end
  return o
 end
 local busPath='/Game/Audio/Submixes/MUS_Game_Submix.MUS_Game_Submix'
@@ -149,6 +150,10 @@ function use_legacy() mapDefinitions.test.music_candidates=nil end
 function replace_world() world=object(19) end
 
 '''
+# The real held-object helper (FIX(music-objects-held), #922): the music keeps its objects through it.
+_CLIENT = (Path(__file__).parent / 'lua/client.lua').read_text(encoding='utf-8')
+PLAYBACK += _CLIENT[_CLIENT.index('local function object_name'):_CLIENT.index('local function reconcile_score_bar')]
+
 
 
 class MapMusicTests(unittest.TestCase):

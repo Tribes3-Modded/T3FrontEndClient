@@ -438,12 +438,35 @@ local function play_stock_splash(valid,report,load,context,location,rotation,siz
     end
 end
 
+-- FIX(sound-objects-held) T3FrontEndClient#922: an engine object a sound player keeps from one tick to a later one
+-- (a spawned sound component, the game state) is used only while it is still that object: valid and with the same
+-- full name, as runtime-fixes/vehicle_audio.lua does. A wave that ends destroys its component, and a collected
+-- object's slot can come back as another object that valid() accepts (T3BackEndServer#1248); such a voice counts as
+-- ended and is never called.
+-- Depends on: full object names being unique; every kept component going through keep() and every use through held().
+local function held_objects(valid)
+    local function full_name(o)
+        local ok,n=pcall(function() return o:GetFullName() end)
+        return ok and type(n)=='string' and n or nil
+    end
+    local function keep(o)
+        local n=valid(o) and full_name(o)
+        if n then return {o=o,name=n} end
+    end
+    local function held(k)
+        if type(k)=='table' and valid(k.o) and full_name(k.o)==k.name then return k.o end
+    end
+    return keep,held
+end
+
 local function pack_ambience(env,load)
     local valid,report=env.valid,env.report
+    local keep,held=held_objects(valid)
     local world,voices,next_update,available=nil,{},0,nil
     local rotation={Pitch=0,Yaw=0,Roll=0}
     local function stop(voice)
-        if valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+        local c=held(voice.component)
+        if c then pcall(c.Stop,c) end
     end
     local function clear()
         for _,voice in pairs(voices) do stop(voice) end
@@ -516,8 +539,9 @@ local function pack_ambience(env,load)
             audible[index]=true
             local voice=voices[index]
             local gain=math.min(1,(row.radius-math.sqrt(item.squared))/(row.radius-row.inner))
-            if voice and valid(voice.component) and voice.component:IsPlaying() then
-                voice.component:SetVolumeMultiplier(gain*voice.volume)
+            local component=voice and held(voice.component)
+            if component and component:IsPlaying() then
+                component:SetVolumeMultiplier(gain*voice.volume)
                 voice.due=now+2
             elseif not voice or now>=voice.due then
                 voice={due=now+5,reported=voice and voice.reported}
@@ -528,8 +552,9 @@ local function pack_ambience(env,load)
                         local volume=candidate.volume or 1
                         local ok,component=pcall(gameplay.SpawnSoundAtLocation,gameplay,gs,sound,
                             {X=row.x,Y=row.y,Z=row.z},rotation,volume*gain,candidate.pitch or 1,0,nil,nil,true)
-                        if ok and valid(component) then
-                            voice.component,voice.volume,voice.reported=component,volume,nil
+                        local kept=ok and keep(component)
+                        if kept then
+                            voice.component,voice.volume,voice.reported=kept,volume,nil
                             break
                         end
                         if not ok and not voice.reported then
@@ -555,14 +580,16 @@ end
 -- Depends on: the factory calling this every tick with the current game state, and once with none on leaving.
 local function map_sound_player(env,load)
     local valid,report=env.valid,env.report
-    local world,voices,next_update,peak,named,gameplay=nil,{},0,0,{},nil
+    local keep,held=held_objects(valid)
+    local world,voices,next_update,peak,named=nil,{},0,0,{}
     local rotation={Pitch=0,Yaw=0,Roll=0}
     local function stop(voice)
-        if valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+        local c=held(voice.component)
+        if c then pcall(c.Stop,c) end
     end
     local function clear()
         for _,voice in pairs(voices) do stop(voice) end
-        world,voices,next_update,peak,named,gameplay=nil,{},0,0,{},nil
+        world,voices,next_update,peak,named=nil,{},0,0,{}
     end
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
@@ -607,8 +634,9 @@ local function map_sound_player(env,load)
                     ok,component=pcall(gameplay.SpawnSoundAtLocation,gameplay,gs,sound,
                         {X=row.x,Y=row.y,Z=row.z},rotation,volume*level,pitch,0,nil,nil,true)
                 end
-                if ok and valid(component) then
-                    voice.component,voice.volume,voice.plays=component,volume,(voice.plays or 0)+1
+                local kept=ok and keep(component)
+                if kept then
+                    voice.component,voice.volume,voice.plays=kept,volume,(voice.plays or 0)+1
                     return true
                 end
                 if not ok then name_once('spawn:'..row.id,'MAP_SOUNDS_SPAWN_ERROR|id='..row.id..'|'..tostring(component):sub(1,200)) end
@@ -630,7 +658,8 @@ local function map_sound_player(env,load)
         next_update=now+0.25
         local camera=pc.PlayerCameraManager
         if not valid(camera) then clear();return end
-        if not valid(gameplay) then gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics') end
+        -- Looked up each tick, not kept (#922).
+        local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
         if not valid(gameplay) then clear();return end
         local listener=camera:GetCameraLocation()
         local playing=0
@@ -638,7 +667,8 @@ local function map_sound_player(env,load)
             local voice=voices[index] or {due=0}
             voices[index]=voice
             local level,audible=gain(row,listener)
-            local active=voice.component and valid(voice.component) and voice.component:IsPlaying()
+            local component=held(voice.component)
+            local active=component and component:IsPlaying()
             if not audible then
                 if active then stop(voice) end
                 if voice.component and row.mode=='repeat' and not voice.waiting then
@@ -647,7 +677,7 @@ local function map_sound_player(env,load)
                 end
                 voice.component=nil
             elseif active then
-                if not row.everywhere then voice.component:SetVolumeMultiplier(level*voice.volume) end
+                if not row.everywhere then component:SetVolumeMultiplier(level*voice.volume) end
                 playing=playing+1
             elseif not voice.done and now>=voice.due then
                 if voice.component and row.mode=='repeat' and not voice.waiting then
@@ -677,7 +707,7 @@ end
 -- with the current game state, and once with none on leaving. No engine object is made or kept past its use: sounds
 -- are spawned 2D components, only ever stopped.
 -- FIX(map-zone-sound-held) T3BackEndServer#1248: a spawned component kept from one tick to a later one is used only
--- while it is still that object, valid and with the same full name (vehicle_audio's keep/held). A wave that ends
+-- while it is still that object, valid and with the same full name (held_objects, as vehicle_audio). A wave that ends
 -- auto-destroys its component, and a collected object's slot can come back as another object valid() accepts; such
 -- a voice is treated as ended and never called.
 -- Depends on: full object names being unique; SpawnSound2D's bAutoDestroy and bPersistAcrossLevelTransition=false
@@ -691,17 +721,7 @@ local function map_zone_player(env,load)
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
     end
-    local function full_name(o)
-        local ok,n=pcall(function() return o:GetFullName() end)
-        return ok and type(n)=='string' and n or nil
-    end
-    local function keep(o)
-        local n=valid(o) and full_name(o)
-        if n then return {o=o,name=n} end
-    end
-    local function held(k)
-        if type(k)=='table' and valid(k.o) and full_name(k.o)==k.name then return k.o end
-    end
+    local keep,held=held_objects(valid)
     local function stop(voice)
         local c=voice and held(voice.component)
         if c then pcall(function() c:Stop() end) end
@@ -904,6 +924,7 @@ end
 
 local function underwater_loops(env,load,jet,bubbles,breath)
     local valid=env.valid
+    local keep,held=held_objects(valid)
     local stop_distance,inner_distance=5250,1050 -- T2 CloseLooping3d, scaled by 1.05.
     local bubble_speed_squared=105^2 -- The Torque player starts bubbles above 1 m/s.
     local retry_delay=.25
@@ -940,7 +961,8 @@ local function underwater_loops(env,load,jet,bubbles,breath)
     local checked=false
     local origin,rotation={X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0}
     local function stop(voice)
-        if voice and valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+        local c=voice and held(voice.component)
+        if c then pcall(c.Stop,c) end
     end
     local function stop_player(key,player_voices)
         for _,voice in pairs(player_voices) do stop(voice) end
@@ -960,8 +982,9 @@ local function underwater_loops(env,load,jet,bubbles,breath)
     end
     local function refresh(gameplay,capsule,candidates,voice,gain,now)
         if voice then
-            if valid(voice.component) and voice.component:IsPlaying() then
-                voice.component:SetVolumeMultiplier(voice.volume*(voice.attenuated and 1 or gain))
+            local component=held(voice.component)
+            if component and component:IsPlaying() then
+                component:SetVolumeMultiplier(voice.volume*(voice.attenuated and 1 or gain))
                 return voice
             end
             if now<voice.retry_at then return voice end
@@ -976,8 +999,9 @@ local function underwater_loops(env,load,jet,bubbles,breath)
                 -- KeepRelativeOffset=0 and stop when the pawn's capsule is destroyed.
                 local component=gameplay:SpawnSoundAttached(sound,capsule,FName('None'),origin,rotation,0,
                     true,volume*(attenuation and 1 or gain),candidate.pitch or 1,0,attenuation,nil,true)
-                if valid(component) then
-                    voice.component,voice.volume,voice.attenuated=component,volume,attenuation~=nil
+                local kept=keep(component)
+                if kept then
+                    voice.component,voice.volume,voice.attenuated=kept,volume,attenuation~=nil
                     break
                 end
             end
@@ -1043,15 +1067,30 @@ end
 
 -- T2 serverAudio.cs uses the UNDERWATER room at 0.6. Translate the
 -- overlapping OpenAL EFX underwater preset fields to a private UE effect.
-local function underwater_room(env,gameplay,gs,surfaces)
-    local active,failed,tag,effect
+local function underwater_room(env,gs,surfaces)
+    -- FIX(sound-objects-held) #922: no engine object is kept here. The effect is built on each entry and handed to
+    -- the audio device, which holds an activated effect (FAudioDevice::AddReferencedObjects over ActivatedReverbs)
+    -- until DeactivateReverbEffect or the world's audio flush; GameplayStatics is looked up on use; the game state is
+    -- kept by full name and the room does nothing once it is gone (the flush then cleared the reverb).
+    -- Depends on: held_objects; the effect's numbers staying today's EFX UNDERWATER values (guarded).
+    local keep,held=held_objects(env.valid)
+    local state=keep(gs)
+    local active,failed,tag
+    local function statics()
+        local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+        assert(env.valid(gameplay),'missing_gameplay_statics')
+        return gameplay
+    end
     local function leave()
         if not active then return end
-        gameplay:DeactivateReverbEffect(gs,tag)
         active=false
+        local game=held(state)
+        if game then statics():DeactivateReverbEffect(game,tag) end
     end
     local function enter()
         if active then return end
+        local game=held(state)
+        if not game then return end
         if not tag then
             env.signature('/Script/Engine.GameplayStatics:DeactivateReverbEffect',{
                 {'WorldContextObject','ObjectProperty',0},{'TagName','NameProperty',8}})
@@ -1061,29 +1100,28 @@ local function underwater_room(env,gameplay,gs,surfaces)
                 {'Volume','FloatProperty',28},{'FadeTime','FloatProperty',32}})
             tag=FName('PhoenixT2Water')
         end
-        if not env.valid(effect) then
-            local class=StaticFindObject('/Script/Engine.ReverbEffect')
-            assert(env.valid(class),'missing_reverb_class')
-            effect=StaticConstructObject(class,gs)
-            assert(env.valid(effect),'missing_reverb_effect')
-            effect.Density=0.3645
-            effect.Diffusion=1
-            effect.Gain=0.3162
-            effect.GainHF=0.01
-            effect.DecayTime=1.49
-            effect.DecayHFRatio=0.1
-            effect.ReflectionsGain=0.5963
-            effect.ReflectionsDelay=0.007
-            effect.LateGain=7.0795
-            effect.LateDelay=0.011
-            effect.AirAbsorptionGainHF=0.9943
-        end
+        local class=StaticFindObject('/Script/Engine.ReverbEffect')
+        assert(env.valid(class),'missing_reverb_class')
+        local effect=StaticConstructObject(class,game)
+        assert(env.valid(effect),'missing_reverb_effect')
+        effect.Density=0.3645
+        effect.Diffusion=1
+        effect.Gain=0.3162
+        effect.GainHF=0.01
+        effect.DecayTime=1.49
+        effect.DecayHFRatio=0.1
+        effect.ReflectionsGain=0.5963
+        effect.ReflectionsDelay=0.007
+        effect.LateGain=7.0795
+        effect.LateDelay=0.011
+        effect.AirAbsorptionGainHF=0.9943
         active=true
-        gameplay:ActivateReverbEffect(gs,effect,tag,1,0.6,0.15)
+        statics():ActivateReverbEffect(game,effect,tag,1,0.6,0.15)
     end
     local function update(pc)
         local camera=env.valid(pc) and pc.PlayerCameraManager
-        if camera and env.valid(camera) and not gs:HasMatchEnded() then
+        local game=held(state)
+        if camera and env.valid(camera) and game and not game:HasMatchEnded() then
             local p=camera:GetCameraLocation()
             for _,s in ipairs(surfaces) do
                 if s.water and s.zmin and p.Z>=s.zmin and p.Z<s.z
@@ -1199,6 +1237,14 @@ local function factory(env)
             local rotation = {Pitch=0, Yaw=0, Roll=0}
             local previous, next_slot, last = {}, 0, nil
             assert(valid(character_class) and (#slots==0 or valid(materials)))
+            -- FIX(sound-objects-held) #922: this world's loop keeps its game state, its world and each splash
+            -- slot's actor and material by full name. The loop stops on a new world address, but a new map's world
+            -- can take the old address, so a kept object is used only while it is still that object.
+            -- Depends on: held_objects; every slot actor and material going through keep() and every use through
+            -- held(). Class and default objects (GameplayStatics, KismetMaterialLibrary) are never collected.
+            local keep,held=held_objects(valid)
+            local kept_state,kept_world=keep(game_state),keep(world)
+            for _,slot in ipairs(slots) do slot.actor=keep(slot.actor) end
 
             local event_count=0
             local rules=descriptor and armor_rules(descriptor) or DEFAULT_ARMOR_RULES
@@ -1213,7 +1259,7 @@ local function factory(env)
                 return armor_weight(named and class_name or nil,rules,report,unresolved_armor)
             end
             local update_underwater,steps
-            if not stock and t2 then room=underwater_room(env,gameplay,game_state,surfaces) end
+            if not stock and t2 then room=underwater_room(env,game_state,surfaces) end
             if not stock and t2 and descriptor.resolve_sound then
                 steps=water_steps(descriptor.resolve_sound,valid)
                 local jet=descriptor.resolve_sound('armor.jet.underwater')
@@ -1280,27 +1326,30 @@ local function factory(env)
                     next_slot=next_slot % #slots + 1
                     slot=slots[next_slot]
                 end
-                local actor = slot.actor
-                if not slot.material then
+                local actor = held(slot.actor)
+                if not actor then return end
+                local material = held(slot.material)
+                if not material then
                     local mesh = actor.StaticMeshComponent
-                    slot.material = materials:CreateDynamicMaterialInstance(actor, mesh:GetMaterial(0), empty_name, 0)
-                    assert(valid(slot.material), 'liquid splash material failed to initialize')
-                    mesh:SetMaterial(0, slot.material)
+                    material = materials:CreateDynamicMaterialInstance(actor, mesh:GetMaterial(0), empty_name, 0)
+                    assert(valid(material), 'liquid splash material failed to initialize')
+                    mesh:SetMaterial(0, material)
+                    slot.material,slot.original_color = keep(material),nil
                 end
                 slot.time,slot.life = now,profile.life or SPLASH_SECONDS
                 -- Map Tool cooks SplashColor. A single pool can serve several liquids.
                 if surface.tint or slot.original_color then
                     local name=FName('SplashColor')
                     if not slot.original_color then
-                        local c=slot.material:K2_GetVectorParameterValue(name)
+                        local c=material:K2_GetVectorParameterValue(name)
                         slot.original_color={R=c.R,G=c.G,B=c.B,A=c.A}
                     end
-                    slot.material:SetVectorParameterValue(name,surface.tint or slot.original_color)
+                    material:SetVectorParameterValue(name,surface.tint or slot.original_color)
                     if not surface.tint then slot.original_color=nil end
                 end
                 actor:SetActorScale3D({X=size, Y=size, Z=size})
                 actor:K2_TeleportTo({X=x, Y=y, Z=z+23}, rotation)
-                slot.material:SetScalarParameterValue(age_parameter, 0.07)
+                material:SetScalarParameterValue(age_parameter, 0.07)
                 actor:SetActorHiddenInGame(false)
             end
 
@@ -1311,11 +1360,12 @@ local function factory(env)
                 for _, slot in ipairs(slots) do
                     if slot.time then
                         local age = (now-slot.time)/slot.life
-                        if age >= 1 then
-                            slot.actor:SetActorHiddenInGame(true)
+                        local actor,material = held(slot.actor),held(slot.material)
+                        if age >= 1 or not actor or not material then
+                            if actor then actor:SetActorHiddenInGame(true) end
                             slot.time = nil
                         else
-                            slot.material:SetScalarParameterValue(age_parameter, math.max(.07, age))
+                            material:SetScalarParameterValue(age_parameter, math.max(.07, age))
                         end
                     end
                 end
@@ -1419,7 +1469,7 @@ local function factory(env)
             local function tick()
                 ExecuteInGameThreadWithDelay(INTERVAL_MS, function()
                     if current_world ~= world_address then return end
-                    if not valid(game_state) or not valid(world) then clear_underwater();return end
+                    if not held(kept_state) or not held(kept_world) then clear_underwater();return end
                     local success, reason = pcall(update)
                     if success then tick() else clear_underwater();report(error_prefix..tostring(reason)) end
                 end)

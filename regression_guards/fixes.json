@@ -6941,6 +6941,54 @@
         "test_map_sound_zones.ZonePlayerTests.test_undo_proof_the_held_guard_fails_without_the_name_check"
       ],
       "in_game": "Not played yet."
+    },
+    {
+      "id": "sound-objects-held",
+      "issues": [
+        922
+      ],
+      "summary": "#922: every sound player in damnation_water.lua (pack ambience, map sound emitters, sound zones, underwater loops) keeps a spawned sound component as {object, full name} and calls it only while it is still valid with that name; a reused slot counts as an ended voice and is never called (T3BackEndServer#1248). GameplayStatics is looked up each tick. Damnation's underwater reverb builds its effect on each entry and keeps none, with today's EFX UNDERWATER numbers. The liquid splash loop keeps its game state, world and each splash slot's actor and material the same way, so it ends when a new map's world takes the old address.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "Full object names being unique.",
+        "Every kept component going through held_objects' keep() and every use through held().",
+        "The audio device holding an activated ReverbEffect until it is deactivated or flushed."
+      ],
+      "guards": [
+        "test_sound_objects_held.HeldSoundObjectTests.test_guard_map_sound_emitters_never_call_a_reused_slot",
+        "test_sound_objects_held.HeldSoundObjectTests.test_undo_proof_map_sound_emitters",
+        "test_sound_objects_held.HeldSoundObjectTests.test_guard_pack_ambience_never_calls_a_reused_slot",
+        "test_sound_objects_held.HeldSoundObjectTests.test_undo_proof_pack_ambience",
+        "test_sound_objects_held.HeldSoundObjectTests.test_guard_underwater_loops_never_call_a_reused_slot",
+        "test_sound_objects_held.HeldSoundObjectTests.test_undo_proof_underwater_loops",
+        "test_sound_objects_held.HeldSoundObjectTests.test_guard_the_underwater_reverb_is_built_fresh_and_keeps_todays_numbers",
+        "test_sound_objects_held.HeldSoundObjectTests.test_guard_the_underwater_reverb_never_uses_a_game_state_that_is_gone",
+        "test_sound_objects_held.HeldSoundObjectTests.test_undo_proof_the_underwater_reverb",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_a_reused_splash_slot_or_world_is_never_called",
+        "test_damnation_water.DamnationWaterContactTests.test_undo_proof_the_splash_slot_guard"
+      ],
+      "in_game": "Not played yet; no crash has been traced to the old pattern."
+    },
+    {
+      "id": "music-objects-held",
+      "issues": [
+        922
+      ],
+      "summary": "#922: the match music keeps its map track, its music-state component, the fading one, the game's own music components it paused and the music bus as {object, full name}, and uses each only while it is still valid with that name (T3BackEndServer#1248).",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Full object names being unique.",
+        "Every kept music object going through keep_object and every use through held_object."
+      ],
+      "guards": [
+        "test_sound_objects_held.HeldMusicObjectTests.test_guard_a_music_cue_never_calls_a_reused_slot",
+        "test_sound_objects_held.HeldMusicObjectTests.test_undo_proof_the_music_cue"
+      ],
+      "in_game": "Not played yet; no crash has been traced to the old pattern."
     }
   ],
   "replaced": [
