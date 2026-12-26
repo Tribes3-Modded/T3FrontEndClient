@@ -6921,6 +6921,26 @@
         "test_map_sound_zones.ZonePlayerTests.test_guard_crossing_a_doorway_turns_the_same_fade_around"
       ],
       "in_game": "Not played yet; reverb waits for pack presets."
+    },
+    {
+      "id": "map-zone-sound-held",
+      "issues": [
+        901
+      ],
+      "summary": "#901 review (#1248 rule): the sound zone player keeps each spawned component as {object, full name} and calls it only while it is still valid with the same name; a reused slot counts as an ended voice, and a world change drops voices without calling them.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "Full object names being unique.",
+        "SpawnSound2D's bAutoDestroy and bPersistAcrossLevelTransition=false ending components with their level."
+      ],
+      "guards": [
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_reused_component_slot_is_never_called",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_world_change_drops_voices_without_calling_them",
+        "test_map_sound_zones.ZonePlayerTests.test_undo_proof_the_held_guard_fails_without_the_name_check"
+      ],
+      "in_game": "Not played yet."
     }
   ],
   "replaced": [

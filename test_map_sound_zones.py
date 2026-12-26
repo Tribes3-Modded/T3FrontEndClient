@@ -99,10 +99,11 @@ FAKES = r'''
 spawned,reports,ended={},{},false
 local game={}
 function game:SpawnSound2D(_,asset,volume,pitch)
-    local v={asset=asset,volume=volume,pitch=pitch,playing=true}
-    function v:Stop() self.playing=false end
-    function v:IsPlaying() return self.playing end
-    function v:SetVolumeMultiplier(value) self.volume=value end
+    local v={asset=asset,volume=volume,pitch=pitch,playing=true,calls=0,name='AudioComponent '..(#spawned+1)}
+    function v:Stop() self.calls=self.calls+1;self.playing=false end
+    function v:IsPlaying() self.calls=self.calls+1;return self.playing end
+    function v:SetVolumeMultiplier(value) self.calls=self.calls+1;self.volume=value end
+    function v:GetFullName() return self.name end
     spawned[#spawned+1]=v
     return v
 end
@@ -127,10 +128,10 @@ end
 
 @unittest.skipUnless(LuaRuntime, 'Lua 5.4 test runtime required')
 class ZonePlayerTests(unittest.TestCase):
-    def run_lua(self, zones, body, loader='function(asset) return asset end'):
+    def run_lua(self, zones, body, loader='function(asset) return asset end', source=None):
         rows = client_entry.map_sound_zones(document(*zones), WAVES)[0]
         lua = LuaRuntime()
-        lua.execute(FAKES + PLAYER + f'''
+        lua.execute(FAKES + (source or PLAYER) + f'''
         tick,clear=map_zone_player({{valid=function(o) return type(o)=='table' end,
             report=function(line) reports[#reports+1]=line end}},{loader})
         descriptor={{map_zones=load('return '..{json.dumps(client_entry.pack_lua(rows))})()}}
@@ -187,14 +188,15 @@ class ZonePlayerTests(unittest.TestCase):
         x=250; step(1); before=playing()
         ended=true; step(0.5); at_end=playing()
         ended=false; step(1); again=playing()
-        _,old=playing()
-        set_world(2); step(0.1); old_stopped=not old.playing; new_world=playing()
+        _,old=playing(); spawned_before=#spawned
+        -- The level ends its own components (bPersistAcrossLevelTransition=false); the player starts afresh.
+        set_world(2); old.playing=false; step(0.1); new_world=playing(); fresh=#spawned-spawned_before
         tick(gs,pc,nil); left=playing()
         ''')
         g = lua.globals()
         self.assertEqual((g.before, g.at_end, g.again), (1, 0, 1))
-        self.assertTrue(g.old_stopped)
         self.assertEqual(g.new_world, 1)
+        self.assertEqual(g.fresh, 1)
         self.assertEqual(g.left, 0)
 
     def test_guard_a_loop_that_ends_starts_again(self):
@@ -265,6 +267,34 @@ class ZonePlayerTests(unittest.TestCase):
         self.assertGreater(g.rising, g.back)
         self.assertEqual(g.count, 1)
         self.assertTrue(g.same)
+
+
+    HELD_BODY = r'''
+    x=250; step(0.5); _,first=playing()
+    first.name='SomethingElse 9'; first.calls=0
+    step(1); reused_calls=first.calls; count=#spawned; n=playing()
+    '''
+
+    def test_guard_a_reused_component_slot_is_never_called(self):
+        # The component's slot comes back as another object (same table, other full name): the voice counts as
+        # ended, the new object is never called, and the zone's sound starts again on a new component.
+        lua = self.run_lua([zone('hum', 0, 500, fade=0)], self.HELD_BODY)
+        g = lua.globals()
+        self.assertEqual(g.reused_calls, 0)
+        self.assertEqual(g.count, 2)
+
+    def test_guard_a_world_change_drops_voices_without_calling_them(self):
+        lua = self.run_lua([zone('hum', 0, 500, fade=0)], r'''
+        x=250; step(0.5); _,old=playing(); old.calls=0
+        set_world(2); step(0.05); old_calls=old.calls
+        ''')
+        self.assertEqual(lua.globals().old_calls, 0)
+
+    def test_undo_proof_the_held_guard_fails_without_the_name_check(self):
+        undone = PLAYER.replace("valid(k.o) and full_name(k.o)==k.name", "valid(k.o)")
+        self.assertNotEqual(undone, PLAYER)
+        lua = self.run_lua([zone('hum', 0, 500, fade=0)], self.HELD_BODY, source=undone)
+        self.assertGreater(lua.globals().reused_calls, 0)
 
 
 class ZoneShippingTests(unittest.TestCase):

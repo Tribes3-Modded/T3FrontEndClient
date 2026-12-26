@@ -674,22 +674,42 @@ end
 -- so inside it a lower zone is silent.
 -- FIX(map-sound-zones) T3FrontEndClient#901: zone sounds play only inside their hull and stop with the map.
 -- Depends on: client_entry.map_sound_zones sorting zones and boxing each piece; the factory calling this every tick
--- with the current game state, and once with none on leaving. No engine object is made or kept: sounds are spawned
--- 2D components, only ever stopped, and every one is checked with valid() before use (T3BackEndServer#1248).
+-- with the current game state, and once with none on leaving. No engine object is made or kept past its use: sounds
+-- are spawned 2D components, only ever stopped.
+-- FIX(map-zone-sound-held) T3BackEndServer#1248: a spawned component kept from one tick to a later one is used only
+-- while it is still that object, valid and with the same full name (vehicle_audio's keep/held). A wave that ends
+-- auto-destroys its component, and a collected object's slot can come back as another object valid() accepts; such
+-- a voice is treated as ended and never called.
+-- Depends on: full object names being unique; SpawnSound2D's bAutoDestroy and bPersistAcrossLevelTransition=false
+-- ending the components with their level, so a world change drops voices without calling them.
 local function map_zone_player(env,load)
     local valid,report=env.valid,env.report
     local CHECK_EVERY,PLANE_BUDGET,MAX_FADING,RETRY=0.25,20000,4,1
-    local world,current,next_check,last,named,gameplay,checked=nil,nil,0,nil,{},nil,false
+    local world,current,next_check,last,named,checked=nil,nil,0,nil,{},false
     local voices,fading={},{}
+    local gameplay
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
     end
-    local function stop(voice)
-        if voice and valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+    local function full_name(o)
+        local ok,n=pcall(function() return o:GetFullName() end)
+        return ok and type(n)=='string' and n or nil
     end
-    local function clear()
-        for _,voice in pairs(voices) do stop(voice) end
-        world,current,next_check,last,named,gameplay=nil,nil,0,nil,{},nil
+    local function keep(o)
+        local n=valid(o) and full_name(o)
+        if n then return {o=o,name=n} end
+    end
+    local function held(k)
+        if type(k)=='table' and valid(k.o) and full_name(k.o)==k.name then return k.o end
+    end
+    local function stop(voice)
+        local c=voice and held(voice.component)
+        if c then pcall(function() c:Stop() end) end
+    end
+    -- drop: the world changed, so its components end with it and are not called.
+    local function clear(drop)
+        if not drop then for _,voice in pairs(voices) do stop(voice) end end
+        world,current,next_check,last,named=nil,nil,0,nil,{}
         voices,fading={},{}
     end
     -- true or false, and the plane tests left; nil when the budget runs out (the caller keeps its last answer).
@@ -750,8 +770,9 @@ local function map_zone_player(env,load)
                 local pitch=math.max(0.1,math.min(4,pick(sound.pitch)*(candidate.pitch or 1)))
                 local ok,component=pcall(gameplay.SpawnSound2D,gameplay,gs,asset,
                     volume*math.max(voice.level,0.001),pitch,0,nil,false,true)
-                if ok and valid(component) then
-                    voice.component,voice.volume=component,volume
+                local kept=ok and keep(component)
+                if kept then
+                    voice.component,voice.volume,voice.applied=kept,volume,nil
                     return true
                 end
                 if not ok then
@@ -773,7 +794,7 @@ local function map_zone_player(env,load)
         local game_world,client_world=gs:GetWorld(),pc:GetWorld()
         if not valid(game_world) or not valid(client_world)
             or game_world:GetAddress()~=client_world:GetAddress() then clear();return end
-        if world~=game_world:GetAddress() then clear();world=game_world:GetAddress() end
+        if world~=game_world:GetAddress() then clear(world~=nil);world=game_world:GetAddress() end
         if not checked and env.signature then
             env.signature('/Script/Engine.AudioComponent:Stop',{})
             env.signature('/Script/Engine.AudioComponent:IsPlaying',{{'ReturnValue','BoolProperty',0}})
@@ -784,7 +805,8 @@ local function map_zone_player(env,load)
         if gs:HasMatchEnded() then clear();world=game_world:GetAddress();return end
         local camera=pc.PlayerCameraManager
         if not valid(camera) then clear();return end
-        if not valid(gameplay) then gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics') end
+        -- Looked up each tick, not kept (#1248).
+        gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
         if not valid(gameplay) then clear();return end
         local now=gs:GetServerWorldTimeSeconds()
         local dt=last and math.max(0,math.min(1,now-last)) or 0
@@ -812,14 +834,16 @@ local function map_zone_player(env,load)
         end
         for index,voice in pairs(voices) do
             fade(voice,dt)
-            local playing=valid(voice.component) and voice.component:IsPlaying()
+            local component=held(voice.component)
+            local playing=component and component:IsPlaying()
             -- A sound fading out whose component ended or went invalid is dropped at once, so it never holds one
             -- of the MAX_FADING places for the rest of its fade.
             if voice.target==0 and (voice.level<=0 or not playing) then
                 stop(voice);voices[index]=nil
                 for i=#fading,1,-1 do if fading[i]==index then table.remove(fading,i) end end
             elseif playing then
-                voice.component:SetVolumeMultiplier(voice.volume*math.max(voice.level,0.001))
+                local applied=voice.volume*math.max(voice.level,0.001)
+                if applied~=voice.applied then component:SetVolumeMultiplier(applied);voice.applied=applied end
             elseif voice.target>0 and now>=voice.due then
                 -- A wave that is not a loop ends: the zone's sound always loops, so it starts again.
                 voice.component=nil
