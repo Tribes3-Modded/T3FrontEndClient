@@ -6624,12 +6624,14 @@
         "The hull pawn's RootComponent being its replicated capsule (vehicle_spawn.lua build()), which reaches every Starter; the host's model actor does not (GS01 .005: none_near).",
         "vehicle_model.lua seatPlace() turning the seat's model-space place onto the capsule exactly as spawnVisual() hangs the model there (centre, Yaw -90, spec.scale).",
         "asset_pack_contract._seat_place folding gameplay.skeleton (reference pose, parent chain) and the seat socket with Unreal's FRotator/FQuat conventions, the fold vehicle_mounts.lua uses.",
-        "The Starter's vehicle_station.lua turnCrew() finding the bodies on the capsule at Driver and Passenger, so its own sweeps leave them out (bActorEnableCollision is not replicated)."
+        "The Starter's vehicle_station.lua turnCrew() finding the bodies on the capsule at Driver and Passenger, so its own sweeps leave them out (bActorEnableCollision is not replicated).",
+        "asset_pack_contract._seat_rows keeping the whole row and checking only socket, visible and offset, so the seat fields not read yet (holds, mesh_offset, pose, Map Tool #708) and unknown ones never move or hide a seat."
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_the_crew_on_the_hulls_capsule_is_left_out_of_the_turn",
         "test_vehicle_client.VehicleClientTests.test_local_turn_ignores_only_the_current_hulls_attached_crew",
-        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_capsule_crew_guard_fails_without_its_fix"
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_capsule_crew_guard_fails_without_its_fix",
+        "test_asset_packs.SeatFieldsContractTest.test_guard_newer_seat_fields_leave_the_seats_place_and_visible"
       ],
       "in_game": "pending (T3BackEndServer#1288): on GS01, drive a Grav Cycle with a passenger and turn hard beside a wall; the turn is never stopped by your own crew."
     },
