@@ -6024,12 +6024,12 @@
       "issues": [
         1246
       ],
-      "summary": "A TA map keeps the retail shield, even with a ForceFieldStyleTA pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph', approved on T3BackEndServer#1246), which the frames path can't draw. The Starter that reads material_kind adds TA; until then this is the fallback an older Starter must keep.",
+      "summary": "A TA map is drawn only through its force_field_types (TA's look is a material graph with a viewer parameter, material_kind 'graph'); a TA map without them keeps the retail shield, as an older Starter does for every TA map, and loads nothing from ForceFieldStyleTA.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "resolve() returning nil for a style not in STYLES, before any pack asset is loaded"
+        "resolve() returning nil for a style not in STYLES, and kind_of() giving no kind for a TA map without force_field_types (STYLES.TA has no untyped kind)"
       ],
       "guards": [
         "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_map_keeps_the_retail_shield_even_with_its_pack",
@@ -6059,7 +6059,7 @@
       "issues": [
         881
       ],
-      "summary": "A map whose packs carry flag_stand draws each team's own source-game stand (TA: Blood Eagle and Diamond Sword, each its own mesh) on that team's local stand, at the pose the map's flag_stands row gives. A look only: no collision (stands are no obstacle), the retail stand keeps capture, its icon and the Heavy Defense perk, and anything missing (no rows, no model, no stand yet) leaves the stand as it is. A stand that can't be drawn is reported once and never stops the match.",
+      "summary": "A map whose packs carry flag_stand draws each team's own source-game stand (TA: Blood Eagle and Diamond Sword, each its own mesh) on that team's local stand, at the pose the map's flag_stands row gives. A look only (the retail stand's own mesh is hidden under it, flag-stand-retail-hidden): no collision (stands are no obstacle), the retail stand keeps capture, its icon and the Heavy Defense perk, and anything missing (no rows, no model, no stand yet) leaves the stand as it is. A stand that can't be drawn is reported once and never stops the match.",
       "code": [
         "lua/client.lua",
         "asset_packs.py",
@@ -6161,6 +6161,150 @@
         "test_vehicle_picker.VehiclePickerTests.test_undo_proof_the_picker_image_guard_fails_without_the_fix"
       ],
       "in_game": "pending (T3BackEndServer#1248): flipbook stations, vehicle wrecks and the station picker look as before over a long match with many rides."
+    },
+    {
+      "id": "force-field-graph-kind",
+      "issues": [
+        1246
+      ],
+      "summary": "Each styled field is drawn by its type's kind from the map's force_field_types: 'frames' is T2's flipbook (also a T2 map with no table, unchanged), 'graph' the source game's own material on the slab with unit UV (no FieldWidthM/FieldHeightM). An unknown kind, uv or viewer parameter, or a type with no entry, keeps the retail shield and loads nothing.",
+      "code": [
+        "lua/client.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "the Map Tool export writing force_field_types beside force_fields, copied from the style pack (T3BackEndServer validate_force_field_style.py check_map_fields)",
+        "client_entry.py passing force_field_types, also from a draft wrapper"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_graph_field_is_drawn_with_unit_uv_and_the_viewer_default",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_kind_this_starter_does_not_know_keeps_the_retail_shield",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_t2_map_with_types_draws_frames_as_before",
+        "test_force_field_styles.ForceFieldStyleCatalogTest.test_the_map_field_types_reach_the_client"
+      ],
+      "in_game": "pending: Bella Omega on GameServer01 after the TA style pack build and the map rebuild (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "force-field-viewer-parameter",
+      "issues": [
+        1246
+      ],
+      "summary": "A graph field's viewer parameter (TA's bBlocker) is set from the local player's team on each local spawn, as TA's ClientRestart does: the own team's field own_team (cyan), the other's other_team (red). A field drawn later takes the last spawn's value; before the first spawn, and for a spectator who never had a pawn, the default. A team switch shows from the next spawn; dying, spectating or a pawn with no team keeps the last value.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the PlayerController's Pawn changing on each spawn",
+        "PlayerState.r_TeamId giving the local team (1 or 2)"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_the_viewer_parameter_follows_each_local_spawn",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_field_drawn_after_a_spawn_takes_that_spawns_value",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_graph_field_is_drawn_with_unit_uv_and_the_viewer_default"
+      ],
+      "in_game": "pending: look check from both teams and as a spectator on GameServer01"
+    },
+    {
+      "id": "flag-stand-retail-hidden",
+      "issues": [
+        881
+      ],
+      "summary": "A map uses its source game's own objects, 1:1 (DeadManWalking's standing rule): once the pack stand is really drawn (a skeletal one only after its pose checks out), the retail stand's own visible parts are hidden through the same path as every pack role, and exactly those parts are shown again if the pack stand goes away or fails. Visibility only: capture and its trigger keep their collision, the Heavy Defense perk and the stand's icon overlay stay, and the flag (its own actor, TopPickup_Flag) is never hidden with it.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "show_model returning the drawn component",
+        "draw_model and await_pose hiding the owner's visible, non-overlay primitive components with SetVisibility(false,false) and only those",
+        "the flag being its own actor, not a component of TopFlagStand"
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_retail_stand_is_hidden_under_the_pack_stand_and_nothing_else_changes",
+        "test_asset_packs.ClientLuaTest.test_the_retail_stand_comes_back_when_the_pack_stand_goes"
+      ],
+      "in_game": "pending: TA map with the flag_stand pack on GameServer01 (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "flag-stand-search-limit",
+      "issues": [
+        881
+      ],
+      "summary": "The local stands are searched at most once a second, and each team's stand is drawn at most three times a world, so a map whose mode has no stands, or whose stand model can't be drawn, never searches or redraws on every tick. No engine object is kept between searches (T3BackEndServer#1248): stands, the pack model and the hidden parts are found again by address each time.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "os.clock in the Starter's Lua"
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_stand_search_runs_at_most_once_a_second",
+        "test_asset_packs.ClientLuaTest.test_each_team_stand_gets_its_own_model_once_and_no_collision"
+      ],
+      "in_game": "pending: TA map rebuild"
+    },
+    {
+      "id": "flag-stand-open-close",
+      "issues": [
+        643
+      ],
+      "summary": "The TA pack flag stand opens when its flag is taken and closes when the flag comes home, each team's own Open and Close, as TA's TrCTFBase.OnFlagTaken and OnFlagComesHome play them. A flag is home only while GetHeldBy() says bReturned (the flag HUD's read), so a dropped flag keeps the stand open until it is really back. A stand first seen (a late join, a redraw, a flag already away) is put at the end of its clip without playing it, and only once the drawn model shows. Read only: no flag state, icon, capture or collision changes. A pack without both clips (TA-BASE .002), or a clip that can't be found (reported once), leaves the stand still.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Tribes3MapTool asset_pack_anim TRIGGERS[\"flag_stand\"] (#659): model.animation triggers flag_taken -> Open, flag_home -> Close",
+        "TopPickup_Flag:GetHeldBy().bReturned and r_TeamId on this client",
+        "SkeletalMeshComponent single-node play as turret_anim.lua's fire clips use it",
+        "flag-stand-pack-model drawing the stand and flag-stand-retail-hidden recording the drawn component"
+      ],
+      "guards": [
+        "test_asset_packs.ModelVersionTest.test_each_teams_stand_carries_its_own_open_and_close",
+        "test_asset_packs.ClientLuaTest.test_a_stand_starts_in_its_flags_pose_without_playing",
+        "test_asset_packs.ClientLuaTest.test_taken_opens_and_only_home_closes",
+        "test_asset_packs.ClientLuaTest.test_a_stand_waits_for_its_model_to_show",
+        "test_asset_packs.ClientLuaTest.test_a_pack_without_clips_or_a_missing_clip_leaves_the_stand_still",
+        "test_asset_packs.ClientLuaTest.test_the_stand_player_only_reads_the_flags"
+      ],
+      "in_game": "pending: TA-BASE rebuilt with #659, then a TA CTF map on GameServer01"
+    },
+    {
+      "id": "force-field-viewer-late-team",
+      "issues": [
+        1246
+      ],
+      "summary": "A spawned pawn counts for the TA field team look only once its PlayerState team is 1 or 2; a pawn that arrives before its team is looked at again on the next tick, so an enemy field never keeps the default (own-team) look for that whole life.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "PlayerState.r_TeamId reaching this client after the pawn at worst a few ticks later"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_pawn_whose_team_comes_late_still_sets_the_fields",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_the_viewer_parameter_follows_each_local_spawn"
+      ],
+      "in_game": "pending: TA map with the TA style pack on GameServer01"
+    },
+    {
+      "id": "force-field-viewer-no-kept-material",
+      "issues": [
+        1246,
+        1248
+      ],
+      "summary": "The field team look keeps no engine object between ticks (the T3BackEndServer#1248 lesson): an entry holds the field actor's full name and address, its viewer and team, and the drawn material's full name. At a spawn the live field is found again and its mesh's current material is set only while it is still that material. Every field of the last map is forgotten on a world change, before the spawn is looked at, so a reused address in the next map is never written.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "a new map having a new game state (its full name and address)",
+        "ForceFieldMesh:GetMaterial(0) returning the drawn dynamic material"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_no_material_is_kept_across_a_map_or_a_replaced_one",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_field_drawn_after_a_spawn_takes_that_spawns_value"
+      ],
+      "in_game": "pending: TA map with the TA style pack on GameServer01"
     }
   ],
   "replaced": [

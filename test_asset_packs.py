@@ -265,6 +265,38 @@ class ModelVersionTest(unittest.TestCase):
         self.assertTrue(meshes[1].endswith('SK_BE_FlagStand.SK_BE_FlagStand'), meshes)
         self.assertTrue(meshes[2].endswith('SK_DS_FlagStand.SK_DS_FlagStand'), meshes)
 
+    def stand_animation(self, side, events=('flag_taken', 'flag_home')):
+        # Tribes3MapTool#659's shape: TA's OpenCloseBlendList with the flag_taken and flag_home triggers.
+        root = '/Game/Community/AssetPacks/TA/BASE/FlagStand/'
+        plays = {'flag_taken': 'Open', 'flag_home': 'Close'}
+        return {'node': 'OpenCloseBlendList',
+                'sequences': [{'name': name, 'asset': root + f'A_{side}_FlagStand_{name}', 'length': 0.667,
+                               'frames': 20} for name in ('Open', 'Close')],
+                'triggers': [{'event': event, 'play': plays[event], 'blend': 0.0} for event in events]}
+
+    def test_each_teams_stand_carries_its_own_open_and_close(self):
+        # FIX(flag-stand-open-close) T3FrontEndClient#643: each team's mesh row carries its own two clips; a pack
+        # without them (.002), or with only one, carries none and the stand stays still.
+        self.install(VERSION)
+        self.add_flag_stand()
+        role = json.loads(asset_packs.cache_file(self.root, self.row['sha256']).read_text())['roles']['flag_stand']
+        for team, side in (('1', 'BE'), ('2', 'DS')):
+            role['team_variants'][team]['model']['animation'] = self.stand_animation(side)
+        self.add_flag_stand(team_variants=role['team_variants'])
+        teams = {look['team']: look for look in self.rows()['models']['flag_stand']['teams']}
+        root = '/Game/Community/AssetPacks/TA/BASE/FlagStand/'
+        self.assertEqual(teams[2]['events'], {'flag_taken': {'asset': root + 'A_DS_FlagStand_Open', 'length': 0.667},
+                                              'flag_home': {'asset': root + 'A_DS_FlagStand_Close', 'length': 0.667}})
+        self.assertEqual(teams[1]['events']['flag_taken']['asset'], root + 'A_BE_FlagStand_Open')
+        role['team_variants']['1']['model']['animation'] = self.stand_animation('BE', ('flag_taken',))
+        role['team_variants']['2']['model']['animation'] = dict(self.stand_animation('DS'), sequences=[
+            {'name': 'Open', 'asset': '/Game/Elsewhere/A_Open', 'length': 0.667},
+            {'name': 'Close', 'asset': root + 'A_DS_FlagStand_Close', 'length': 0.667}])
+        self.add_flag_stand(team_variants=role['team_variants'])
+        teams = {look['team']: look for look in self.rows()['models']['flag_stand']['teams']}
+        self.assertNotIn('events', teams[1])
+        self.assertNotIn('events', teams[2])
+
     def test_the_flag_stand_stays_as_it_is_without_the_model_or_its_frame(self):
         # FIX(flag-stand-pack-model): another model version, or a stand with no pivot, draws nothing over the stand.
         self.add_flag_stand()
@@ -457,7 +489,11 @@ RUNTIME_FAKES = '''
 local log={}
 RADARS=RADARS or {}
 function FindAllOf(name) if name=='BP_Objective_RadarSensor_C' then return RADARS end
- if name=='TopFlagStand' then return STANDS or {} end return {} end
+ if name=='TopFlagStand' then STAND_SEARCHES=(STAND_SEARCHES or 0)+1 return STANDS or {} end
+ if name=='TopPickup_Flag' then FLAG_READS=(FLAG_READS or 0)+1 return FLAGS or {} end return {} end
+-- The runtime's clock, so a test can step it (the stand search runs at most once a second).
+CLOCK=CLOCK or 0
+os.clock=function() return CLOCK end
 -- A replicated retail radar as the client sees it (T3BackEndServer#947: a station's hidden health radar).
 function radar(team,x,y,z)
  local self={team=team,collision=true,hidden=false}
@@ -530,15 +566,39 @@ local function component(kind,enabled)
  function self:IsVisible() return self.visible end
  function self:SetVisibility(v) self.visible=v end
  function self:K2_DestroyComponent() self.destroyed=true end
+ -- Single-node play, as a stand's Open and Close use it.
+ function self:SetAnimationMode(m) self.animMode=m end
+ function self:SetAnimation(a) self.anim=a and a.path;self.playing=false;self.anims=(self.anims or 0)+1 end
+ function self:SetPlayRate(r) self.rate=r end
+ function self:SetPosition(p) self.position=p end
+ function self:Play(loop) self.playing=true;self.plays=(self.plays or 0)+1 end
  return self
 end
 local world={GetAddress=function() return 1 end}
+-- A team's flag as the HUD reads it: GetHeldBy().bReturned while it is home. Reads are counted; nothing is written.
+function flag_actor(team,home)
+ local self={r_TeamId=team,home=home,reads=0}
+ function self:GetAddress() return 7000+team end
+ function self:GetWorld() return world end
+ function self:GetHeldBy() self.reads=self.reads+1 return {bReturned=self.home} end
+ return self
+end
 -- A Map Tool map's local flag stand (map-tool-local-flag-stands): team set on this client, no mesh of its own.
+-- Its own parts as the retail stand has them: a mesh, a trigger that captures (collision on) and its icon overlay.
+-- The flag is its own actor beside it, never one of the stand's components.
 function stand(team,x)
- local self={TeamNum=team,added={}}
+ local mesh,trigger,overlay=component('standmesh',3),component('trigger',1),component('overlay',0)
+ function overlay:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
+ local self={TeamNum=team,added={},mesh=mesh,trigger=trigger,overlay=overlay,flag={visible=true,hidden=false}}
  function self:GetAddress() return 9000+x end
  function self:GetWorld() return world end
  function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
+ function self:K2_GetComponentsByClass()
+  local list={}
+  for _,part in ipairs({mesh,trigger,overlay}) do list[#list+1]={get=function() return part end} end
+  for _,part in ipairs(self.added) do if not part.destroyed then list[#list+1]={get=function() return part end} end end
+  return list
+ end
  return self
 end
 local function generator(team,x,y,z)
@@ -610,7 +670,8 @@ class ClientLuaTest(unittest.TestCase):
     """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
 
     def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil',
-                ticks=4, pose='ref', flag='ok', radars='{}', overlay=False, bounds='ok', stands='{}', flag_stands='nil'):
+                ticks=4, pose='ref', flag='ok', radars='{}', overlay=False, bounds='ok', stands='{}', flag_stands='nil',
+                clock_step=0, after_first='', flags='{}', steps='{}'):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
@@ -626,7 +687,8 @@ local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay=
                        asset_pack_models={models},asset_pack_actors={actors},asset_pack_flag_stands={flag_stands}}}}}
 spawned={{}}
 local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descriptors,shapes_path=shapes_file,
- load_asset=function(path) if path:find('Missing',1,true) then return nil end
+ load_asset=function(path) if path:find('FlagStand',1,true) then STAND_LOADS=(STAND_LOADS or 0)+1 end
+  if path:find('Missing',1,true) then return nil end
   return {{path=path,GetAddress=function() return path end}} end,load_class=function(path) return path end,
  spawn_actor=function(context,transform)
   local made={{added={{}},transform=transform}}
@@ -639,7 +701,14 @@ runtime.check()
 local generators={generators}
 RADARS={radars}
 STANDS={stands}
-for _=1,{ticks} do runtime.tick(state(generators)) end
+FLAGS={flags}
+local steps={steps}
+for i=1,{ticks} do
+ if steps[i] then steps[i]() end
+ runtime.tick(state(generators))
+ if i==1 then {after_first} end
+ CLOCK=CLOCK+{clock_step}
+end
 return log,generators
 ''')
 
@@ -670,6 +739,137 @@ return log,generators
             self.assertTrue(added[0].mesh.path.endswith(mesh + '.' + mesh))
             self.assertEqual(added[0].enabled, 0)  # a look only: stands are no obstacle
         self.assertEqual(sum(line.startswith('ASSET_PACK_MODEL|id=s') for line in lines), 2)
+
+    def test_the_retail_stand_is_hidden_under_the_pack_stand_and_nothing_else_changes(self):
+        # FIX(flag-stand-retail-hidden) T3BackEndServer#881: 1:1, the source game's own stand only. The retail stand's
+        # mesh is hidden; its capture trigger keeps its collision, its icon overlay stays shown, and the flag (its own
+        # actor) is never touched. Visibility never spreads to attached children.
+        log, _ = self.run_lua(self.rows(), self.LAYOUT, models=self.STAND_MODEL, stands='{stand(1,1),stand(2,2)}',
+                              flag_stands=self.STAND_ROWS)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_FLAG_STAND_ERROR'))],
+                         lines)
+        for team in (1, 2):
+            stand = self.lua.globals().STANDS[team]
+            self.assertFalse(stand.mesh.visible, team)
+            self.assertTrue(stand.overlay.visible, team)
+            self.assertEqual((stand.trigger.enabled, len(stand.trigger.responses)), (1, 0), team)
+            self.assertEqual((stand.mesh.enabled, len(stand.mesh.responses)), (3, 0), team)
+            self.assertEqual((stand.flag.visible, stand.flag.hidden), (True, False), team)
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        body = source[source.index(' local function draw_stands('):source.index(' local function tick(gs,pc)')]
+        self.assertNotRegex(body, r'SetCollision|SetActorEnableCollision|SetActorHiddenInGame|SetHiddenInGame')
+        self.assertNotIn('SetVisibility(true,true)', body)
+
+    def test_the_retail_stand_comes_back_when_the_pack_stand_goes(self):
+        # FIX(flag-stand-retail-hidden): the pack stand removed (or failed): exactly the hidden parts are shown again.
+        gone = 'for _,s in ipairs(STANDS) do for _,p in ipairs(s.added) do p.destroyed=true end end'
+        log, _ = self.run_lua(self.rows(), self.LAYOUT, models=self.STAND_MODEL, stands='{stand(1,1),stand(2,2)}',
+                              flag_stands=self.STAND_ROWS, ticks=2, clock_step=1.5, after_first=gone)
+        lines = list(log.values())
+        self.assertEqual(sum(line.startswith('ASSET_PACK_FLAG_STAND_RETAIL|') for line in lines), 2, lines)
+        for team in (1, 2):
+            stand = self.lua.globals().STANDS[team]
+            self.assertTrue(stand.mesh.visible, team)
+            self.assertTrue(stand.overlay.visible, team)
+
+    ANIM_ROOT = '/Game/Community/AssetPacks/TA/BASE/FlagStand/'
+
+    def stand_anim_model(self, events=True, open_asset='A_BE_Open'):
+        looks = []
+        for team, side in ((1, 'BE'), (2, 'DS')):
+            clips = (',events={flag_taken={asset="' + self.ANIM_ROOT + (open_asset if team == 1 else 'A_DS_Open')
+                     + '",length=0.667},flag_home={asset="' + self.ANIM_ROOT + 'A_' + side + '_Close",length=0.667}}'
+                     ) if events else ''
+            looks.append('{team=' + str(team) + ',mesh="' + self.ANIM_ROOT + 'SK_' + side + '.SK_' + side
+                         + '",kind="skeletal",materials={}' + clips + '}')
+        return ('{flag_stand={mesh="' + self.ANIM_ROOT + 'SK_BE.SK_BE",kind="skeletal",pack="TA-BASE",version="'
+                + VERSION + '",frame={source_scale=1,pivot={0,0,-60}},teams={' + ','.join(looks) + '}}}')
+
+    def drawn_stand(self, team):
+        added = self.lua.globals().STANDS[team].added
+        return added[len(added)]
+
+    def test_a_stand_starts_in_its_flags_pose_without_playing(self):
+        # FIX(flag-stand-open-close) T3FrontEndClient#643: a late joiner (or a stand drawn while its flag is away)
+        # sees the stand where it already is: the end of Close at home, the end of Open while away, never replayed.
+        log, _ = self.run_lua(self.rows(), self.LAYOUT, models=self.stand_anim_model(),
+                              stands='{stand(1,1),stand(2,2)}', flag_stands=self.STAND_ROWS,
+                              flags='{flag_actor(1,true),flag_actor(2,false)}', ticks=8, clock_step=0.3)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_FLAG_STAND'))], lines)
+        for team, clip in ((1, 'A_BE_Close'), (2, 'A_DS_Open')):
+            c = self.drawn_stand(team)
+            self.assertEqual((c.anim, c.position, c.playing, c.anims), (self.ANIM_ROOT + clip + '.' + clip, 0.667,
+                                                                        False, 1), team)
+
+    def test_taken_opens_and_only_home_closes(self):
+        # FIX(flag-stand-open-close): taken plays Open from the start; dropped (not home) stays open; home plays Close.
+        steps = ('{[4]=function() FLAGS[1].home=false end,[7]=function() FLAGS[1].home=false end,'
+                 '[10]=function() FLAGS[1].home=true end}')
+        log, _ = self.run_lua(self.rows(), self.LAYOUT, models=self.stand_anim_model(),
+                              stands='{stand(1,1),stand(2,2)}', flag_stands=self.STAND_ROWS,
+                              flags='{flag_actor(1,true),flag_actor(2,true)}', ticks=13, clock_step=0.3,
+                              steps=steps.replace('[7]=function() FLAGS[1].home=false end,',
+                                                  '[7]=function() OPENED={STANDS[1].added[#STANDS[1].added].anim,'
+                                                  'STANDS[1].added[#STANDS[1].added].plays,'
+                                                  'STANDS[1].added[#STANDS[1].added].position} end,'))
+        g = self.lua.globals()
+        self.assertEqual((g.OPENED[1], g.OPENED[2], g.OPENED[3]), (self.ANIM_ROOT + 'A_BE_Open.A_BE_Open', 1, 0))
+        c = self.drawn_stand(1)
+        self.assertEqual((c.anim, c.plays, c.position, c.anims), (self.ANIM_ROOT + 'A_BE_Close.A_BE_Close', 2, 0, 3))
+        other = self.drawn_stand(2)
+        self.assertEqual((other.anims, other.plays), (1, None))
+        self.assertFalse([line for line in log.values() if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_FLAG_STAND'))])
+
+    def test_a_stand_waits_for_its_model_to_show(self):
+        # FIX(flag-stand-open-close): a skeletal stand still hidden (its pose not checked) is never given a clip.
+        self.run_lua(self.rows(), self.LAYOUT, models=self.stand_anim_model(), stands='{stand(1,1)}',
+                     flag_stands=self.STAND_ROWS, flags='{flag_actor(1,false)}', ticks=8, clock_step=0.3,
+                     pose='scattered')
+        c = self.drawn_stand(1)
+        self.assertFalse(c.visible)
+        self.assertIsNone(c.anims)
+        # Nor is a stand whose flag can't be read (none found yet, or its state unreadable): it is not "taken".
+        self.run_lua(self.rows(), self.LAYOUT, models=self.stand_anim_model(), stands='{stand(1,1)}',
+                     flag_stands=self.STAND_ROWS, flags='{}', ticks=8, clock_step=0.3)
+        self.assertTrue(self.drawn_stand(1).visible)
+        self.assertIsNone(self.drawn_stand(1).anims)
+
+    def test_a_pack_without_clips_or_a_missing_clip_leaves_the_stand_still(self):
+        # FIX(flag-stand-open-close): TA-BASE .002 (no animation) never reads a flag; a clip that can't be found
+        # is reported once and that stand stays still.
+        self.run_lua(self.rows(), self.LAYOUT, models=self.stand_anim_model(events=False), stands='{stand(1,1)}',
+                     flag_stands=self.STAND_ROWS, flags='{flag_actor(1,false)}', ticks=8, clock_step=0.3)
+        self.assertIsNone(self.lua.globals().FLAG_READS)
+        self.assertIsNone(self.drawn_stand(1).anims)
+        log, _ = self.run_lua(self.rows(), self.LAYOUT, models=self.stand_anim_model(open_asset='Missing_Open'),
+                              stands='{stand(1,1)}', flag_stands=self.STAND_ROWS, flags='{flag_actor(1,false)}',
+                              ticks=8, clock_step=0.3)
+        lines = list(log.values())
+        self.assertEqual([line for line in lines if line.startswith('ASSET_PACK_FLAG_STAND_STILL|')],
+                         ['ASSET_PACK_FLAG_STAND_STILL|team=1|reason=clip_missing|event=flag_taken'])
+        self.assertIsNone(self.drawn_stand(1).anims)
+
+    def test_the_stand_player_only_reads_the_flags(self):
+        # FIX(flag-stand-open-close): read only. The flags' state, icons, capture and the flag fixes are untouched:
+        # the player calls nothing on a flag but GetWorld, GetHeldBy and reads r_TeamId.
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        body = source[source.index(' local function stand_motion('):source.index(' local function tick(gs,pc)')]
+        self.assertEqual(set(re.findall(r'\bflag[:.](\w+)', body)), {'GetWorld', 'GetHeldBy', 'r_TeamId'})
+        self.assertNotRegex(body, r'\bflag\.\w+\s*=[^=]|info\.\w+\s*=[^=]')
+        self.assertNotRegex(body, r'SetCollision|SetVisibility|OnFlag|Marker|Icon')
+
+    def test_the_stand_search_runs_at_most_once_a_second(self):
+        # FIX(flag-stand-search-limit) T3BackEndServer#881: a map whose mode has no stands searches once a second,
+        # not on every tick, and a stand whose model can't be drawn is tried a bounded number of times a world.
+        self.run_lua(self.rows(), self.LAYOUT, models=self.STAND_MODEL, flag_stands=self.STAND_ROWS, ticks=10,
+                     clock_step=0.25)
+        self.assertEqual(self.lua.globals().STAND_SEARCHES, 3)  # at 0, 1.0 and 2.0 s of 2.25
+        missing = self.STAND_MODEL.replace('SM_DS.SM_DS', 'Missing.Missing').replace('SM_BE.SM_BE', 'Missing.Missing')
+        self.run_lua(self.rows(), self.LAYOUT, models=missing, stands='{stand(1,1)}', flag_stands=self.STAND_ROWS,
+                     ticks=20, clock_step=1.5)
+        self.assertEqual(self.lua.globals().STAND_LOADS, 3)
 
     def test_a_stand_stays_as_it_is_without_rows_model_or_its_stand(self):
         # FIX(flag-stand-pack-model): no rows (an older map), no model (no installed pack) or no local stand yet.

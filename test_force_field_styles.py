@@ -40,7 +40,8 @@ end
 local function field(x,y,owner)
  local mesh=object({SetStaticMesh=function(self,m) log[#log+1]='mesh '..m.name end,
   SetVisibility=function(self,v) log[#log+1]='visible '..tostring(v) end,
-  SetMaterial=function(self,i,m) log[#log+1]='material '..m.parent.name end,
+  SetMaterial=function(self,i,m) log[#log+1]='material '..m.parent.name;self.material=m end,
+  GetMaterial=function(self,i) return self.material end,
   K2_SetWorldLocationAndRotation=function(self,l) log[#log+1]=('place %g %g'):format(l.X,l.Y) end,
   SetWorldScale3D=function(self,s) log[#log+1]=('scale %.2f %.2f %.2f'):format(s.X,s.Y,s.Z) end})
  local box=object({GetScaledBoxExtent=function() return {X=10,Y=935.2,Z=321.2} end,
@@ -57,10 +58,13 @@ local actors={}
 local clock=0
 local translucency=0.3
 local collections={}
+local made=0
 local library=object({SetVectorParameterValue=function(self,context,collection,name,c)
  log[#log+1]=('map fade %s %s %.2f %.2f %.2f %.2f'):format(collection.name,name,c.R,c.G,c.B,c.A) end,
 CreateDynamicMaterialInstance=function(self,mesh,parent)
- return object({parent=parent,SetScalarParameterValue=function(self,name,value)
+ made=made+1
+ local own='MaterialInstanceDynamic /x.MID_'..made
+ return object({parent=parent,GetFullName=function() return own end,SetScalarParameterValue=function(self,name,value)
   log[#log+1]=('param %s %.3f'):format(name,value) end,
   K2_GetScalarParameterValue=function(self,name) assert(name=='Translucency') return translucency end,
   K2_GetVectorParameterValue=function(self,name) assert(name=='Colour') return {R=1,G=0.4,B=0,A=1} end})
@@ -80,7 +84,8 @@ return {log=log,assets=assets,actors=actors,field=field,tick=function() clock=cl
   find=function(name) assert(name=='BP_Deployed_ForceField_C') return actors end,
   object=function(path) return collections[path] end,
   now=function() return clock end,library=function() return library end} end,
- gs=object({GetFullName=function() return 'GameState /Game/Maps/Community/'..'@WORLD@' end}),
+ gs=object({GetFullName=function() return 'GameState /Game/Maps/Community/'..'@WORLD@' end,
+  GetAddress=function() return 'gs1' end}),
  object=object}
 '''
 
@@ -122,7 +127,7 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         self.assertIn('scale 0.06 18.70 6.42', lines)
         self.assertIn('place -29000 43900', lines)
         self.assertEqual([line for line in lines if line.startswith('FORCE_FIELD_STYLED')],
-                         ['FORCE_FIELD_STYLED|style=T2|gate=T2Object77|type=defaultallslowfieldbare'])
+                         ['FORCE_FIELD_STYLED|style=T2|gate=T2Object77|type=defaultallslowfieldbare|kind=frames'])
         self.assertNotIn('anim in', lines)  # A styled field keeps its slab.
 
     def test_the_slab_takes_the_fields_tribes_2_depth(self):
@@ -138,8 +143,8 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
                 self.assertIn('scale 0.06 18.70 6.42', lines)
 
     def test_a_ta_map_keeps_the_retail_shield_even_with_its_pack(self):
-        # FIX(force-field-style-ta) T3BackEndServer#1246: TA's pack is a material graph this Starter can't draw, so a
-        # TA map stays retail and never loads it: the fallback a Starter without the 'graph' kind must keep.
+        # FIX(force-field-style-ta) T3BackEndServer#1246: a TA map with no force_field_types says nothing about how to
+        # draw TA's graph, so it stays retail and never loads the pack, as a Starter without the 'graph' kind does.
         ta = '/Game/Community/ForceFieldStyleTA/'
         for name in ('MI_ta_team_blocker', 'SM_ForceFieldSlab'):
             self.fakes.assets[f'{ta}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
@@ -154,6 +159,135 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         lines = self.run_with(f'{{world="{WORLD}",force_field_source="TA",force_fields={{{gate}}}}}', pack=False)
         self.assertFalse([line for line in lines if line.startswith('FORCE_FIELD_STYLE_MISSING')], lines)
         self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]), 1)
+
+    TA_ROOT = '/Game/Community/ForceFieldStyleTA/'
+    TA_GATE = GATE.replace('defaultallslowfieldbare', 'trteamblockerstaticmeshactor')
+    VIEWER = 'viewer_parameter={name="bBlocker",own_team=0,other_team=1,default=0,set_on="local_spawn"}'
+
+    def ta_tick(self, types=None, gates=None):
+        for name in ('MI_trteamblockerstaticmeshactor', 'SM_ForceFieldSlab'):
+            self.fakes.assets[f'{self.TA_ROOT}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
+        types = types or f'{{trteamblockerstaticmeshactor={{material_kind="graph",uv="unit",{self.VIEWER}}}}}'
+        self.fakes.actors[1] = self.fakes.field(-29000, 43900, False)
+        row = (f'{{world="{WORLD}",force_field_source="TA",force_fields={{{gates or self.TA_GATE}}},'
+               f'force_field_types={types}}}')
+        return self.styles(self.fakes.env(self.lua.execute(f'return {{{DRAFT.id}={row}}}')))
+
+    def spawn(self, address, team):
+        pc = self.fakes.pc
+        pc.Pawn = self.fakes.object(self.lua.table(GetAddress=self.lua.eval(f'function() return "{address}" end')))
+        pc.PlayerState = self.fakes.object(self.lua.table(r_TeamId=team))
+
+    def test_a_ta_graph_field_is_drawn_with_unit_uv_and_the_viewer_default(self):
+        # FIX(force-field-graph-kind) T3BackEndServer#1246: TA's own graph on the slab; no frame sizing (unit UV).
+        # FIX(force-field-viewer-parameter): before any local spawn the field shows the default (TA's cyan, 0).
+        tick = self.ta_tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        lines = self.lines()
+        self.assertIn('material MI_trteamblockerstaticmeshactor', lines)
+        self.assertIn('param bBlocker 0.000', lines)
+        self.assertFalse([line for line in lines if line.startswith(('param FieldWidthM', 'param FieldHeightM'))], lines)
+        self.assertEqual([line for line in lines if line.startswith('FORCE_FIELD_STYLED')],
+                         ['FORCE_FIELD_STYLED|style=TA|gate=T2Object77|type=trteamblockerstaticmeshactor|kind=graph'])
+
+    def test_the_viewer_parameter_follows_each_local_spawn(self):
+        # FIX(force-field-viewer-parameter): as TA's ClientRestart: set on each local spawn, kept otherwise.
+        tick = self.ta_tick()
+        self.spawn('pawn1', 2)  # the other team's field (the gate is team 1): red
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual([line for line in self.lines() if line.startswith('param bBlocker')], ['param bBlocker 1.000'])
+        start = len(self.lines())
+        self.fakes.pc.PlayerState = self.fakes.object(self.lua.table(r_TeamId=1))  # team switch, same pawn: no change
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual([line for line in self.lines()[start:] if line.startswith('param')], [])
+        self.spawn('pawn2', 1)  # the next spawn on the new team: the own team's field, cyan
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual([line for line in self.lines()[start:] if line.startswith('param')], ['param bBlocker 0.000'])
+        start = len(self.lines())
+        self.fakes.pc.Pawn = None  # dead or spectating: keep the last value
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.spawn('spectator', 255)  # a spectator pawn has no team: keep it too
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual([line for line in self.lines()[start:] if line.startswith('param')], [])
+
+    def test_a_field_drawn_after_a_spawn_takes_that_spawns_value(self):
+        # FIX(force-field-viewer-parameter): a field that comes up later (power back) shows what the last spawn set.
+        tick = self.ta_tick()
+        self.spawn('pawn1', 2)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.fakes.actors[2] = self.fakes.field(-29050, 43890, False)  # the same gate, a new actor
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual([line for line in self.lines() if line.startswith('param bBlocker')],
+                         ['param bBlocker 1.000', 'param bBlocker 1.000'])
+
+    def test_a_pawn_whose_team_comes_late_still_sets_the_fields(self):
+        # FIX(force-field-viewer-late-team): the pawn arrives before its team; the team a tick later still counts.
+        tick = self.ta_tick()
+        self.spawn('pawn1', 0)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.fakes.pc.PlayerState = self.fakes.object(self.lua.table(r_TeamId=2))
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual([line for line in self.lines() if line.startswith('param bBlocker')],
+                         ['param bBlocker 0.000', 'param bBlocker 1.000'])
+
+    def test_no_material_is_kept_across_a_map_or_a_replaced_one(self):
+        # FIX(force-field-viewer-no-kept-material) T3BackEndServer#1248: in the next map, an object at the same
+        # address and name as an old field is never written, and a field whose material is no longer the drawn one
+        # (another object in its place) is left alone.
+        tick = self.ta_tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        stranger = self.lua.execute('''
+          local log=...
+          return {IsValid=function() return true end,GetFullName=function() return 'MaterialInstanceDynamic /x.MID_1' end,
+                  SetScalarParameterValue=function(self,n,v) log[#log+1]='stranger '..n end}''', self.log)
+        self.fakes.actors[1].ForceFieldMesh.material = stranger  # the same name, now another object: stand-in
+        new_gs = self.fakes.object(self.lua.table(GetFullName=self.fakes.gs.GetFullName,
+                                                  GetAddress=self.lua.eval('function() return "gs2" end')))
+        self.spawn('pawn1', 2)
+        self.fakes.tick(); tick(new_gs, self.fakes.pc)  # the spawn in the next map, before its first poll
+        self.assertFalse([line for line in self.lines() if line.startswith('stranger')], self.lines())
+        # Within a map: the field's mesh now carries a material other than the one drawn: never written.
+        tick = self.ta_tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        other = self.lua.execute('''
+          local log=...
+          return {IsValid=function() return true end,GetFullName=function() return 'MaterialInstanceDynamic /x.Other' end,
+                  SetScalarParameterValue=function(self,n,v) log[#log+1]='other '..n end}''', self.log)
+        self.fakes.actors[1].ForceFieldMesh.material = other
+        self.spawn('pawn9', 2)
+        self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
+        self.assertFalse([line for line in self.lines() if line.startswith('other')], self.lines())
+
+    def test_a_kind_this_starter_does_not_know_keeps_the_retail_shield(self):
+        # FIX(force-field-graph-kind): an unknown kind, uv or viewer key, or a type with no entry: retail, nothing loaded.
+        bad = {
+            'kind': '{trteamblockerstaticmeshactor={material_kind="shader",uv="unit"}}',
+            'uv': '{trteamblockerstaticmeshactor={material_kind="graph",uv="world"}}',
+            'viewer key': ('{trteamblockerstaticmeshactor={material_kind="graph",uv="unit",viewer_parameter={name="bBlocker",'
+                           'own_team=0,other_team=1,default=0,set_on="local_spawn",fade=1}}}'),
+            'viewer set_on': ('{trteamblockerstaticmeshactor={material_kind="graph",uv="unit",viewer_parameter={name="bBlocker",'
+                              'own_team=0,other_team=1,default=0,set_on="tick"}}}'),
+            'no entry': '{othertype={material_kind="graph",uv="unit"}}',
+        }
+        for name, types in bad.items():
+            with self.subTest(name):
+                self.setUp()
+                tick = self.ta_tick(types)
+                tick(self.fakes.gs, self.fakes.pc)
+                lines = self.lines()
+                self.assertFalse([line for line in lines if line.startswith(('FORCE_FIELD_STYLED', 'load', 'param'))],
+                                 lines)
+                self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]), 1)
+
+    def test_a_t2_map_with_types_draws_frames_as_before(self):
+        # FIX(force-field-graph-kind): T2 said out loud in force_field_types draws exactly as without the table.
+        row = (f'{{world="{WORLD}",force_field_source="T2",force_fields={{{GATE}}},'
+               'force_field_types={defaultallslowfieldbare={material_kind="frames"}}}')
+        with_types = self.run_with(row)
+        self.setUp()
+        without = self.run_with(f'{{world="{WORLD}",force_field_source="T2",force_fields={{{GATE}}}}}')
+        self.assertEqual(with_types, without)
+        self.assertIn('param FieldWidthM 18.704', without)
 
     def test_the_retail_line_names_how_far_the_field_is_stretched(self):
         # FIX(force-field-retail-scale) T3BackEndServer#1246: Bella Omega's 63 x 23 m field is the stock one x15.85 x7.06.
@@ -339,6 +473,14 @@ class ForceFieldStyleCatalogTest(unittest.TestCase):
                             f'force_field_source="T2",force_fields={{{GATE}}}}}\n')
         self.assertEqual(maps[DRAFT.id].force_field_source, 'T2')
         self.assertEqual(maps[DRAFT.id].force_fields[1].field_type, 'defaultallslowfieldbare')
+
+    def test_the_map_field_types_reach_the_client(self):
+        # FIX(force-field-graph-kind) T3BackEndServer#1246: how each type is drawn rides beside the rows.
+        gate = GATE.replace('defaultallslowfieldbare', 'trteamblockerstaticmeshactor')
+        maps = self.catalog(f'return {{format=1,map_id="{DRAFT.id}",package="{DRAFT.package}",world="{WORLD}",'
+                            f'force_field_source="TA",force_fields={{{gate}}},'
+                            'force_field_types={trteamblockerstaticmeshactor={material_kind="graph",uv="unit"}}}\n')
+        self.assertEqual(maps[DRAFT.id].force_field_types.trteamblockerstaticmeshactor.material_kind, 'graph')
 
     def test_maps_without_rows_have_none(self):
         maps = self.catalog(f'return {{format=1,map_id="{DRAFT.id}",package="{DRAFT.package}",world="{WORLD}",'
