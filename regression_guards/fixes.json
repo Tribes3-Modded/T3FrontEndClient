@@ -2275,7 +2275,7 @@
       "issues": [
         648
       ],
-      "summary": "T3BackEndServer#872: a flag stand is no obstacle (DeadManWalking, Dec 20). TA's TrCTFBase blocks nothing, so the TA-BASE builder writes no flag stand collision, the contract makes no row, and flag_stand never joins CLIENT_ROLES. Nothing places one; retail stands keep the stand perk fix.",
+      "summary": "T3BackEndServer#872: a flag stand is no obstacle (DeadManWalking, Dec 20). TA's TrCTFBase blocks nothing, so the TA-BASE builder writes no flag stand collision, the contract makes no row, and flag_stand never joins CLIENT_ROLES. Nothing places a collision shape on one; retail stands keep the stand perk fix. Since T3BackEndServer#881 the stand's model is drawn as a look only (flag-stand-pack-model), never through a collision path.",
       "code": [
         "asset_packs.py"
       ],
@@ -6016,6 +6016,86 @@
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix"
       ],
       "in_game": "pending (T3FrontEndClient#891): on a screen wider than 16:9, a ride shows no bars at the sides and the picture keeps its size when getting on and off."
+    },
+    {
+      "id": "force-field-style-ta",
+      "issues": [
+        1246
+      ],
+      "summary": "A TA map keeps the retail shield, even with a ForceFieldStyleTA pack installed: TA's look is a material graph with a viewer parameter (material_kind 'graph', approved on T3BackEndServer#1246), which the frames path can't draw. The Starter that reads material_kind adds TA; until then this is the fallback an older Starter must keep.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "resolve() returning nil for a style not in STYLES, before any pack asset is loaded"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_map_keeps_the_retail_shield_even_with_its_pack",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_a_ta_map_without_its_pack_stays_retail"
+      ],
+      "in_game": "pending: Bella Omega on GameServer01 after the TA pack build and map rebuild (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "force-field-retail-scale",
+      "issues": [
+        1246
+      ],
+      "summary": "The retail shield's log line names the actor scale the host stretched it to, so an oversized retail field shows in the log (Bella Omega's 63 x 23 m fields: x15.85 by x7.06).",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the host sizing a field by its actor scale (powered_shields.lua create())"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_the_retail_line_names_how_far_the_field_is_stretched"
+      ],
+      "in_game": "pending: the next GS01 match on a map whose fields stay retail"
+    },
+    {
+      "id": "flag-stand-pack-model",
+      "issues": [
+        881
+      ],
+      "summary": "A map whose packs carry flag_stand draws each team's own source-game stand (TA: Blood Eagle and Diamond Sword, each its own mesh) on that team's local stand, at the pose the map's flag_stands row gives. A look only: no collision (stands are no obstacle), the retail stand keeps capture, its icon and the Heavy Defense perk, and anything missing (no rows, no model, no stand yet) leaves the stand as it is. A stand that can't be drawn is reported once and never stops the match.",
+      "code": [
+        "lua/client.lua",
+        "asset_packs.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "the Map Tool writing editor_layout flag_stands ({id, team, source_transform}) once a published pack carries flag_stand",
+        "the pack's flag_stand source_scale, pivot.translation and team_variants meshes",
+        "map-tool-local-flag-stands giving each team a local stand with TeamNum set on this client"
+      ],
+      "guards": [
+        "test_asset_packs.ModelVersionTest.test_the_flag_stand_is_drawn_as_a_look_with_each_teams_own_mesh",
+        "test_asset_packs.ModelVersionTest.test_the_flag_stand_stays_as_it_is_without_the_model_or_its_frame",
+        "test_asset_packs.ClientLuaTest.test_each_team_stand_gets_its_own_model_once_and_no_collision",
+        "test_asset_packs.ClientLuaTest.test_a_stand_stays_as_it_is_without_rows_model_or_its_stand",
+        "test_asset_packs.ClientLuaTest.test_a_stand_that_cannot_be_drawn_never_stops_the_match",
+        "test_asset_packs.ClientLuaTest.test_the_maps_stand_rows_reach_client_lua"
+      ],
+      "in_game": "pending: Bella Omega on GameServer01 after the map rebuild with flag_stands rows (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "force-field-style-tilted-inside",
+      "issues": [
+        1246
+      ],
+      "summary": "A tilted field's row (TA's Bella Omega fields are rolled -39.4 degrees) carries pitch_degrees and roll_degrees; the Starter measures whether the view is inside the field in the field's own frame, so the tint and the hidden slab follow the tilted field. A row without them is measured on yaw as before. The slab itself already takes the host box's full rotation.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the host's powered_shields.lua posing the field as quaternion(pitch,yaw,roll) about position_cm (client-field-full-rotation)",
+        "T3BackEndServer tools/validate_force_field_style.py accepting optional pitch_degrees and roll_degrees"
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_inside_a_tilted_field_is_measured_in_its_own_frame",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_inside_a_field_the_whole_view_takes_its_tint"
+      ],
+      "in_game": "pending: Bella Omega on GameServer01 after the map rebuild with TA field rows (T3BackEndServer#881 plan)"
     }
   ],
   "replaced": [

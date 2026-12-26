@@ -78,7 +78,7 @@ class VariantClientTest(unittest.TestCase):
     def test_every_model_draws_the_placements_variant(self):
         # FIX(asset-pack-model-variants) guard: every show_model call names the placement's variant.
         calls = re.findall(r'(?<!function )show_model\(row,[^)]*\)', self.client)
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 6)  # the flag stand's look (flag-stand-pack-model, T3BackEndServer#881) is the sixth
         for call in calls:
             self.assertRegex(call, r',(entry|packActor)\.variant\)$')
 

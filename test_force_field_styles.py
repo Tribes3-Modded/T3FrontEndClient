@@ -137,6 +137,35 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
                 lines = self.run_with(f'{{world="{WORLD}",force_field_source="T2",force_fields={{{row}}}}}')
                 self.assertIn('scale 0.06 18.70 6.42', lines)
 
+    def test_a_ta_map_keeps_the_retail_shield_even_with_its_pack(self):
+        # FIX(force-field-style-ta) T3BackEndServer#1246: TA's pack is a material graph this Starter can't draw, so a
+        # TA map stays retail and never loads it: the fallback a Starter without the 'graph' kind must keep.
+        ta = '/Game/Community/ForceFieldStyleTA/'
+        for name in ('MI_ta_team_blocker', 'SM_ForceFieldSlab'):
+            self.fakes.assets[f'{ta}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
+        gate = GATE.replace('defaultallslowfieldbare', 'ta_team_blocker')
+        lines = self.run_with(f'{{world="{WORLD}",force_field_source="TA",force_fields={{{gate}}}}}', pack=False)
+        self.assertFalse([line for line in lines if line.startswith(('FORCE_FIELD_STYLED', f'load {ta}'))], lines)
+        self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]), 1)
+
+    def test_a_ta_map_without_its_pack_stays_retail(self):
+        # FIX(force-field-style-ta): without the pack too, the retail shield, and no missing-asset noise.
+        gate = GATE.replace('defaultallslowfieldbare', 'ta_team_blocker')
+        lines = self.run_with(f'{{world="{WORLD}",force_field_source="TA",force_fields={{{gate}}}}}', pack=False)
+        self.assertFalse([line for line in lines if line.startswith('FORCE_FIELD_STYLE_MISSING')], lines)
+        self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]), 1)
+
+    def test_the_retail_line_names_how_far_the_field_is_stretched(self):
+        # FIX(force-field-retail-scale) T3BackEndServer#1246: Bella Omega's 63 x 23 m field is the stock one x15.85 x7.06.
+        self.fakes.actors[1] = self.fakes.field(-29000, 43900, False)
+        self.lua.execute('return function(a) a.GetActorScale3D=function() return {X=1,Y=15.85,Z=7.06} end end')(
+            self.fakes.actors[1])
+        descriptors = self.lua.execute(f'return {{{DRAFT.id}={{world="{WORLD}",sound_set="TA"}}}}')
+        self.styles(self.fakes.env(descriptors))(self.fakes.gs)
+        shown = [line for line in self.lines() if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]
+        self.assertEqual(len(shown), 1)
+        self.assertTrue(shown[0].endswith('|scale=1.00,15.85,7.06'), shown)
+
     def test_the_retail_shield_stays_without_rows_style_pack_or_match(self):
         cases = {
             'no rows': (f'{{world="{WORLD}",sound_set="T2"}}', {}),
@@ -180,6 +209,36 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         tick(self.fakes.gs, self.fakes.pc)
         tick(self.fakes.gs, self.fakes.pc)  # Still inside: nothing more.
         self.fakes.look(-29080.2 + 60, 43894.3, 17456.0)  # 60 cm across: outside the 31 cm half depth.
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual(self.lines()[start:], ['fade 0.30 1.00 0.40 0.00 false', 'visible false',
+                                                'FORCE_FIELD_INSIDE|gate=T2Object77', 'visible true', 'stop fade'])
+
+    def test_inside_a_tilted_field_is_measured_in_its_own_frame(self):
+        # FIX(force-field-style-tilted-inside) T3BackEndServer#1246: Bella Omega's TA fields are rolled -39.4 degrees.
+        # A point inside the tilted box (900 cm along it) reads outside on yaw alone, and a point above its top (330 cm
+        # up) reads inside on yaw alone; the field's own frame gets both right.
+        import math
+
+        def world(across, along, up, pitch=0.0, yaw=12.6, roll=-39.4):
+            p, y, r = (math.radians(v) * .5 for v in (pitch, yaw, roll))
+            sp, cp, sy, cy, sr, cr = math.sin(p), math.cos(p), math.sin(y), math.cos(y), math.sin(r), math.cos(r)
+            qx, qy, qz, qw = (cr*sp*sy - sr*cp*cy, -cr*sp*cy - sr*cp*sy, cr*cp*sy - sr*sp*cy, cr*cp*cy + sr*sp*sy)
+            v = (across, along, up)
+            tx, ty, tz = 2*(qy*v[2] - qz*v[1]), 2*(qz*v[0] - qx*v[2]), 2*(qx*v[1] - qy*v[0])
+            d = (v[0] + qw*tx + qy*tz - qz*ty, v[1] + qw*ty + qz*tx - qx*tz, v[2] + qw*tz + qx*ty - qy*tx)
+            return -29080.2 + d[0], 43894.3 + d[1], 17456.0 + d[2]
+
+        tilted = GATE.replace('half_size_cm=', 'half_depth_cm=31.0,roll_degrees=-39.4,half_size_cm=')
+        row = f'{{world="{WORLD}",force_field_source="T2",force_fields={{{tilted}}}}}'
+        for name in ('MI_defaultallslowfieldbare', 'SM_ForceFieldSlab'):
+            self.fakes.assets[f'{PACK}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
+        self.fakes.actors[1] = self.fakes.field(-29000, 43900, False)
+        tick = self.styles(self.fakes.env(self.lua.execute(f'return {{{DRAFT.id}={row}}}')))
+        tick(self.fakes.gs, self.fakes.pc)
+        start = len(self.lines())
+        self.fakes.look(*world(20, 900, 0))  # Inside, far along the tilted field.
+        tick(self.fakes.gs, self.fakes.pc)
+        self.fakes.look(*world(20, 0, 330))  # Above its top: outside.
         tick(self.fakes.gs, self.fakes.pc)
         self.assertEqual(self.lines()[start:], ['fade 0.30 1.00 0.40 0.00 false', 'visible false',
                                                 'FORCE_FIELD_INSIDE|gate=T2Object77', 'visible true', 'stop fade'])
