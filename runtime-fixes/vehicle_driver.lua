@@ -197,6 +197,11 @@ return function(env,world,view,floor,sweep,crowd,evict)
    word.from=word.from or now
    if now>=word.from+probing.hold or now<word.from then word.ask=nil end
   end
+  -- vehicle-sight-probe-held-keys: once per ask, when its probe ends, how many frames carried it.
+  if word and word.from and not word.ask and not word.told then
+   word.told=true
+   env.report('VEHICLE_SIGHT_PROBE|'..s.id..'|'..(word.frames or 0))
+  end
   if not (word and word.ask) then probing=nil end
   if s.hover then
    if not command.armed or probing then s.stick=0
@@ -228,7 +233,23 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
   local pawn=s.pawn
   -- Still handle exit while a wreck is waiting for an open route.
-  if not command.armed or (view.destroyed and view.destroyed(row)) then settle(s);return end
+  local wrecked=view.destroyed and view.destroyed(row)
+  if not command.armed or wrecked then
+   -- FIX(vehicle-sight-probe-held-keys) T3BackEndServer#1205: a driver still holding a key from boarding (the drive
+   -- arms only once every key is up) sends the probe all the same, for the whole HOLD: the roll alone, as the host
+   -- reads it (neither stick nor boost), so the hull doesn't move by it. GS01 .001: VEHICLE_SIGHT|1|none.
+   -- Depends on: vehicle_controls.lua's step() arming only after every key is up; the host reading the probe as
+   -- neither stick nor boost; settle() clearing s.sent afterwards.
+   if probing and not wrecked then
+    local r=pc:GetControlRotation()
+    pc:SetControlRotation({Pitch=r.Pitch,Yaw=r.Yaw,Roll=probing.probe2})
+    s.sent,s.boosted=probing.probe2,false
+    word.frames=(word.frames or 0)+1
+   else
+    settle(s)
+   end
+   return
+  end
   local move=pawn.CharacterMovement
   local limit=move.MaxAcceleration
   if not finite(limit) or limit<=0 then release();return end
@@ -374,7 +395,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local on=drive and (command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or false
   s.sent=drive and drive.signal(s.stick,on) or s.stick
   s.boosted=s.sent>1
-  if probing then s.sent,s.boosted=probing.probe2,false
+  if probing then s.sent,s.boosted=probing.probe2,false;word.frames=(word.frames or 0)+1
   -- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on' for this ride, the roll
   -- carries the stick, the boost and the look's yaw beside the heading together (vehicle_flight.lua pack2(), within the
   -- view-roll limits); the shot goes where the camera looks.
@@ -409,6 +430,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local function sight(id,said)
   if type(id)~='number' or (said~='ask' and said~='on' and said~='off') then return end
   if said=='ask' then
+   -- vehicle-sight-probe-held-keys: an ask that replaces a probe still running says how far that one got.
+   for old,w in pairs(sights) do
+    if w.from and not w.told then w.told=true;env.report('VEHICLE_SIGHT_PROBE|'..old..'|'..(w.frames or 0)) end
+   end
    sights={[id]={ask=true}}
   elseif sights[id] then
    sights[id].on=said=='on'

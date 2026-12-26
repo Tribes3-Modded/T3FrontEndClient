@@ -64,7 +64,7 @@ class SightProbeTests(unittest.TestCase):
 
     def test_undo_proof_no_probe_sent_fails_the_guard(self):
         source = DRIVER.read_text('utf-8')
-        old = '  if probing then s.sent,s.boosted=probing.probe2,false\n'
+        old = '  if probing then s.sent,s.boosted=probing.probe2,false;word.frames=(word.frames or 0)+1\n'
         self.assertIn(old, source)
         self.assertNotEqual(self.sent(source.replace(old, '  if false then\n'))[1], PROBING)
 
@@ -190,6 +190,86 @@ function arrived(n,keys)
  return table.concat(t,' ')
 end
 """
+
+
+class SightProbeHeldKeyTests(unittest.TestCase):
+    """FIX(vehicle-sight-probe-held-keys) T3BackEndServer#1205: a driver still holding a key from boarding (the drive arms
+    only once every key is up) sends the probe all the same, for the whole HOLD, and the Starter says what became of the
+    host's ask (VEHICLE_SIGHT_ASK) and how many frames carried the probe (VEHICLE_SIGHT_PROBE)."""
+    start = client.VehicleClientTests.start
+    actions = client.VehicleClientTests.actions
+    assert_healthy = client.VehicleClientTests.assert_healthy
+
+    def run_with(self, body, sources=None):
+        saved = {name: client.RUNTIME_SOURCE_OVERRIDE.get(name) for name in (sources or {})}
+        client.RUNTIME_SOURCE_OVERRIDE.update(sources or {})
+        try:
+            run = self.start(SETUP)
+            run(body)
+            g = self.lua.globals()
+            return g, list(g.events.values())
+        finally:
+            for name, source in saved.items():
+                if source is None:
+                    client.RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                else:
+                    client.RUNTIME_SOURCE_OVERRIDE[name] = source
+
+    # W held from boarding through the whole ask: the drive never arms. dt: one frame's length.
+    HELD = """function pc:GetControlRotation() return self.rotation or {Pitch=0,Yaw=0,Roll=0} end
+        held={W=true};mount(42,'grav_cycle',false);tick({W=true},%s)
+        service.stationReply(pc,'sight|42|ask')
+        local t={};for i=1,%d do tick({W=true},%s);t[#t+1]=('%%.2f'):format(pc.rotation and pc.rotation.Roll or 0) end;seen=table.concat(t,' ')"""
+
+    def held(self, dt='.05', n=12, sources=None):
+        return self.run_with(self.HELD % (dt, n, dt), sources)
+
+    def test_guard_keys_held_through_the_ask_still_send_the_probe(self):
+        g, events = self.held()
+        self.assertEqual(g.seen, ' '.join(['13.37'] * 10 + ['0.00'] * 2))
+        self.assertIn('VEHICLE_SIGHT_PROBE|42|10', events)
+        self.assertEqual(sum(e.startswith('VEHICLE_SIGHT_PROBE|') for e in events), 1)
+        # At 30 frames a second: the whole HOLD, never fewer than 3 frames.
+        g, events = self.held('1/30', 20)
+        rolls = g.seen.split()
+        self.assertGreaterEqual(rolls.count('13.37'), 3)
+        self.assertEqual(rolls[:rolls.count('13.37')], ['13.37'] * rolls.count('13.37'))
+        said = [e for e in events if e.startswith('VEHICLE_SIGHT_PROBE|42|')]
+        self.assertEqual(said, ['VEHICLE_SIGHT_PROBE|42|%d' % rolls.count('13.37')])
+
+    def test_guard_the_ask_says_taken_or_the_gate_that_refused_it_once_per_ride(self):
+        g, events = self.run_with("""service.stationReply(pc,'sight|42|ask');ride()
+            service.stationReply(pc,'sight|43|ask');service.stationReply(pc,'sight|42|ask')
+            service.stationReply(pc,'sight|42|ask');frames(12)""")
+        asks = [e for e in events if e.startswith('VEHICLE_SIGHT_ASK|')]
+        self.assertEqual(asks, ['VEHICLE_SIGHT_ASK|42|not_bound', 'VEHICLE_SIGHT_ASK|43|other_ride',
+                                'VEHICLE_SIGHT_ASK|42|taken'])
+
+    def test_undo_proof_the_held_key_guards_fail_without_their_fixes(self):
+        driver = DRIVER.read_text('utf-8')
+        station = (client.RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        probe = '   if probing and not wrecked then\n'
+        line = "  if word and word.from and not word.ask and not word.told then\n"
+        ask = "     env.report('VEHICLE_SIGHT_ASK|'..id..'|'..why)\n"
+        for text, source in ((probe, driver), (line, driver), (ask, station)):
+            self.assertEqual(source.count(text), 1, text)
+        for name, broken, guard in (
+                ('vehicle_driver.lua', driver.replace(probe, '   if false then\n'),
+                 'test_guard_keys_held_through_the_ask_still_send_the_probe'),
+                ('vehicle_driver.lua', driver.replace(line, '  if false then\n'),
+                 'test_guard_keys_held_through_the_ask_still_send_the_probe'),
+                ('vehicle_client.lua', station.replace(ask, ''),
+                 'test_guard_the_ask_says_taken_or_the_gate_that_refused_it_once_per_ride')):
+            saved = client.RUNTIME_SOURCE_OVERRIDE.get(name)
+            client.RUNTIME_SOURCE_OVERRIDE[name] = broken
+            try:
+                with self.subTest(name=name, guard=guard), self.assertRaises(AssertionError):
+                    getattr(self, guard)()
+            finally:
+                if saved is None:
+                    client.RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                else:
+                    client.RUNTIME_SOURCE_OVERRIDE[name] = saved
 
 
 class SightLimitTests(unittest.TestCase):

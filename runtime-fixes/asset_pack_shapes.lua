@@ -143,6 +143,10 @@ local function world_shapes(role,placement,cm_per_unit)
    local e=shape.half_extent
    if not vector(e) or e[1]<=0 or e[2]<=0 or e[3]<=0 then return nil,'shape_'..index end
    row.extent={X=e[1]*mesh,Y=e[2]*mesh,Z=e[3]*mesh}
+   -- FIX(vehicle-board-seat-line) T3BackEndServer#1266: a vehicle box keeps its bone (the seat it belongs to), when
+   -- the row names one.
+   -- Depends on: asset_pack_contract.py _shape() keeping a vehicle box's bone.
+   if type(shape.bone)=='string' and #shape.bone>0 and #shape.bone<=64 then row.bone=shape.bone end
   else
    if not finite(shape.radius) or shape.radius<=0 then return nil,'shape_'..index end
    row.radius=shape.radius*mesh

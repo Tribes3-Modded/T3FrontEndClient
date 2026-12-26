@@ -5518,6 +5518,27 @@
       "in_game": "pending (T3BackEndServer#1205): the Starter answers the host's ask in a vehicle match."
     },
     {
+      "id": "vehicle-sight-probe-held-keys",
+      "issues": [
+        "T3BackEndServer#1205"
+      ],
+      "summary": "The finer aim switches on even when a key is held while boarding: the Starter answers the host's ask with the probe roll for the whole HOLD whether or not the drive has armed yet (it arms once every key is up), and sends only that roll then, so the hull doesn't move by it. It logs VEHICLE_SIGHT_ASK|<vehicle>|<word> once per ride (taken, or not_bound, other_ride, not_admitted, no_view, not_driver) and VEHICLE_SIGHT_PROBE|<vehicle>|<frames> once per ask when its probe ends. GS01 .001: VEHICLE_SIGHT|1|none.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle_controls.lua's step() arming the drive only once every key is up; the host reading the probe as neither stick nor boost; settle() clearing the roll afterwards.",
+        "vehicle_client.lua's sight gate keeping the order the ask line names."
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_guard_keys_held_through_the_ask_still_send_the_probe",
+        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_guard_the_ask_says_taken_or_the_gate_that_refused_it_once_per_ride",
+        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_undo_proof_the_held_key_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1205): on GS01, board a Grav Cycle holding W and drive off at once: the host logs VEHICLE_SIGHT|<id>|fine2, the Starter VEHICLE_SIGHT_ASK|<id>|taken and VEHICLE_SIGHT_PROBE|<id>|<frames>."
+    },
+    {
       "id": "vehicle-sight-pack",
       "summary": "After the host's 'on' (the probe read fine), the Starter's roll carries the stick in 0.1 steps, the boost and the look's yaw beside the heading (0.25 degrees up to 20, whole degrees out to 105) in one roll between 20 and 340 degrees, a range no older reader takes for a boost and the probe never reaches. Each stick and boost has its own block of cells with an empty cell at each end, so a read off by half a cell is exact and one off by a cell and a half changes at most the offset, never the stick or the boost. 'fine' asks for a quarter of a cell. The host unpacks only after it said 'on'; any other roll is read as before, so the moves before the Starter heard 'on' drive and aim as today. The gun takes the offset only when it is a number within the firing cone and its allowance, else the shot goes along the heading; it aims the shot and nothing else. The pose takes a packed roll's stick, within -1..1 as any stick. With 'coarse' or 'none' nothing is packed and the shot follows the heading. Since vehicle-sight-pack-limits the Starter packs with PACK2 instead and the host unpacks only PACK2: PACK lay beyond the engine's view-roll limits for sticks near 0.",
       "issues": [
@@ -6400,7 +6421,7 @@
         "T3BackEndServer#1231"
       ],
       "must_stay_active": true,
-      "summary": "MUST STAY ACTIVE: boarding checks the way from the player to the hull with the player's own body: a capsule trace 2 cm inside the player's capsule, from where the player stands to where it first meets the nearest hull box, ignoring only the player and the hull. It never starts inside the slope, step or wall the player stands on or touches, so boarding works on any slope a player can stand on, from any side, while anything solid between the body and the hull or a hull out of the 240 cm reach still refuses. If the capsule trace can't be hooked, boarding keeps the box check it had before (still a path check: a wall refuses, open ground boards, steep slopes refuse as before), said once per ground as GROUND|capsule_trace_fallback; one capsule call that throws or can't be read takes that box check for that request alone. Before the body's path, and also when the body already touches the hull, a line from the body's centre to the seat's place (the nearest box's centre) must meet nothing that blocks the player except the ground (a walkable face of anything but a force field), so a hull straddling a force field or a wall never lets a player on the blocked side board, right at the hull or up to its reach. Fields this player may pass are left out (env.bodyFields, which only the host gives; the Starter never runs this check); an unconfirmed line is an unconfirmed check. GS01 .007: the old upright box from the capsule centre was wider than the body at its corners and reached below its round bottom, so on a steep snow slope it started inside the ground and every board was refused. The Starter keeps the file byte for byte (shared-contracts.json).",
+      "summary": "MUST STAY ACTIVE: boarding checks the way from the player to the hull with the player's own body: a capsule trace 2 cm inside the player's capsule, from where the player stands to where it first meets the nearest hull box, ignoring only the player and the hull. It never starts inside the slope, step or wall the player stands on or touches, so boarding works on any slope a player can stand on, from any side, while anything solid between the body and the hull or a hull out of the 240 cm reach still refuses. If the capsule trace can't be hooked, boarding keeps the box check it had before (still a path check: a wall refuses, open ground boards, steep slopes refuse as before), said once per ground as GROUND|capsule_trace_fallback; one capsule call that throws or can't be read takes that box check for that request alone. Before the body's path, and also when the body already touches the hull, a line from the body's centre to the seat itself (vehicle-board-seat-line: the seat's own box, else the nearest box and the hull's location) must meet nothing that blocks the player except the ground (a walkable face of anything but a force field), so a hull straddling a force field or a wall never lets a player on the blocked side board, right at the hull or up to its reach. Fields this player may pass are left out (env.bodyFields, which only the host gives; the Starter never runs this check); an unconfirmed line is an unconfirmed check. GS01 .007: the old upright box from the capsule centre was wider than the body at its corners and reached below its round bottom, so on a steep snow slope it started inside the ground and every board was refused. The Starter keeps the file byte for byte (shared-contracts.json).",
       "code": [
         "runtime-fixes/vehicle_ground.lua"
       ],
@@ -6419,6 +6440,35 @@
         "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side",
         "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_fails_with_the_old_box_no_path_check_or_no_refusal"
       ]
+    },
+    {
+      "id": "vehicle-board-seat-line",
+      "issues": [
+        "T3BackEndServer#1266"
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: the boarding line from the body's centre (vehicle-board-slope-path) goes to the seat being boarded: the centre of each hull box of that seat's bone (the pack's Driver box for the driver, its Passenger box for a passenger). With no such box, it goes to both the nearest box and the hull's own location, and both must be clear. The pack's bone is carried from pack.json (asset_pack_contract.py _shape, vehicle boxes only) through asset_pack_shapes.lua world_shapes() to the host's record of each hull box (vehicle_spawn.lua). On the host, force fields that can't be read leave a walkable face on that line unconfirmed. The Starter never calls access() (it uses the shared ground's floor, sweep and walker only), so it needs no fields.",
+      "code": [
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_spawn.lua",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "asset_pack_contract.py"
+      ],
+      "in_game": "pending (T3BackEndServer#1266): on GS01, boarding a Grav Cycle as driver and as passenger from each side.",
+      "depends_on": [
+        "asset_pack_contract.py _shape() keeping a vehicle box's bone; asset_pack_shapes.lua world_shapes() handing it on (both copies); vehicle_spawn.lua keeping it in record.boxes.",
+        "T3BackEndServer vehicle_host.lua reclaim() and vehicle_seat.lua boardPassenger() naming the seat, and its network.lua env.bodyFields; shared-contracts.json pinning these files to the host's copies.",
+        "trace() handing the line's own detail table back as q.seat (vehicle-board-slope-path)."
+      ],
+      "guards": [
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_unreadable_fields_never_count_a_field_face_as_ground",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_the_line_goes_to_the_seat_not_the_nearest_box",
+        "test_vehicle_ground.VehicleBoardSlopePathTests.test_guard_fails_with_the_old_box_no_path_check_or_no_refusal",
+        "test_vehicle_replica_release.VehicleReplicaRelease.test_guard_each_hull_box_keeps_its_bone",
+        "test_vehicle_replica_release.VehicleReplicaRelease.test_guard_fails_without_the_bone"
+      ],
+      "gap": "The bone carried through asset_pack_contract.py and asset_pack_shapes.lua is guarded in T3BackEndServer (test_asset_pack_shapes.VehicleSeatBoxTest), which holds the pinned TA-VEH pack; this repository has no copy of it."
     },
     {
       "id": "vehicle-board-reason",

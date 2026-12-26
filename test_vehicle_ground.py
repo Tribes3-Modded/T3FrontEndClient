@@ -38,10 +38,10 @@ cap=object{owner=rider,radius=55,half=110}
 function cap:GetScaledCapsuleRadius() return self.radius end
 function cap:GetScaledCapsuleHalfHeight() return self.half end
 rider.RootComponent,rider.CapsuleComponent=cap,cap
-function shape(at,extent,rotation)
- return {component=object{owner=car,at=at,rot=rotation or rot()},extent=extent}
+function shape(at,extent,rotation,bone)
+ return {component=object{owner=car,at=at,rot=rotation or rot()},extent=extent,bone=bone}
 end
-boxes={shape(vec(0,0,250),vec(465,280,120))}
+boxes={shape(vec(0,0,250),vec(465,280,120),nil,'Driver')}
 wall,door,other,trigger=object{channel=0},object{channel=1},object(),object{response=1}
 queries,logs,removed={}, {},0
 local hooks={}
@@ -187,7 +187,11 @@ end
 ctx={world=world,sys=sys,valid=function(o)return o and not o.invalid end,
  scope=function()assert(not expired)end,signature=function()end,report=function(s)logs[#logs+1]=s end}
 floor,close,sweep,access,cast,probe,crowd=factory(ctx)
-function board() return access(car,rider,boxes,true) end
+-- vehicle-board-seat-line: boarding is to a seat (the driver's unless named; false: none named).
+function board(seat)
+ if seat==nil then seat='Driver' elseif seat==false then seat=nil end
+ return access(car,rider,boxes,true,nil,seat)
+end
 function exit(destroyed) return access(car,rider,boxes,false,destroyed) end
 function near(a,b)assert(math.abs(a-b)<.0001,tostring(a)..' differs from '..tostring(b))end
 function arm()
@@ -424,7 +428,8 @@ class VehicleGroundTests(unittest.TestCase):
             rider.at=vec(0,1001,200);assert(not board() and #queries==2)
             boxes[2]=shape(vec(0,480,300),vec(75,75,70))
             rider.at=vec(0,630,300)
-            assert(board() and queries[3].finish.Y==480 and math.abs(queries[4].finish.Y-(480+75+53))<.01)
+            -- The line goes to the driver's seat (boxes[1]), the body's path to the nearest box.
+            assert(board() and queries[3].finish.Y==0 and math.abs(queries[4].finish.Y-(480+75+53))<.01)
         """)
 
     def test_boarding_requires_a_clear_path_to_the_hull(self):
@@ -1132,7 +1137,8 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
             stand(90,20)
             queries={}
             assert(board()==true and #queries==2)
-            -- First the line to the seat (the nearest box's centre), then the body.
+            -- First the line to the seat (no seat box named here: the nearest box, which is the hull's own location),
+            -- then the body.
             local l=queries[1]
             assert(l.seat and l.start==rider.at and l.finish.X==boxes[1].component.at.X and l.finish.Z==boxes[1].component.at.Z)
             assert(l.ignore[1]==rider and l.ignore[2]==car and l.ignore[3]==own and #l.ignore==3)
@@ -1239,11 +1245,87 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
             end
         """)
 
+    def test_guard_unreadable_fields_never_count_a_field_face_as_ground(self):
+        # FIX(vehicle-board-seat-line) T3BackEndServer#1266: fields that can't be read (none given, a throw, no table,
+        # no pass or no all list) leave a walkable face on the line to the seat unconfirmed: a field's flat face is
+        # never taken for ground. Readable fields: a field's face blocks, the ground's is ground, as before.
+        self.lua.execute("""
+            cap.radius,cap.half=42,96
+            local function rise(c)
+             scene(0,0,0);stand(90,-3)
+             local mid=vec((rider.at.X+car.at.X)/2,(rider.at.Y+car.at.Y)/2,(rider.at.Z+car.at.Z)/2)
+             local n=vec(0,-.6,.8)
+             planes[2]={n=n,d=n.X*mid.X+n.Y*mid.Y+n.Z*mid.Z,c=c}
+            end
+            local readable=ctx.bodyFields
+            rise(shutBox);local open,why=board();assert(open==false and why=='path','a field face counted as ground')
+            rise(nil);assert(board()==true,'a walkable rise refused')
+            local unreadable={false,function()error('fields unavailable')end,function()end,function()return 'x' end,
+                              function()return {pass={}} end,function()return {all={shut}} end}
+            for i,f in ipairs(unreadable) do
+             ctx.bodyFields=f or nil
+             rise(shutBox);queries={}
+             open,why=board()
+             assert(open==nil and why==nil and #queries==1,
+                    ('unreadable fields %d: %s %s'):format(i,tostring(open),tostring(why)))
+             rise(nil);assert(board()==nil,'unreadable fields '..i..': a walkable face confirmed')
+             scene(0,0,0);stand(90,-3);assert(board()==true,'unreadable fields '..i..': nothing on the line refused')
+            end
+            ctx.bodyFields=function()return {pass={},all={}} end
+            rise(nil);assert(board()==true,'no field standing: the ground is ground')
+            ctx.bodyFields=readable
+        """)
+
+    def test_guard_the_line_goes_to_the_seat_not_the_nearest_box(self):
+        # FIX(vehicle-board-seat-line) T3BackEndServer#1266: a hull straddles a field at y=80. The player touches its
+        # nearest box (y 90..150) on the near side; the seat's own box lies beyond the field. The line goes to the seat
+        # and refuses; with no seat box named, to the nearest box and the hull's own location, both clear or refused.
+        self.lua.execute("""
+            cap.radius,cap.half=42,96
+            local function setup(bone,field,carY)
+             scene(0,0,0)
+             boxes[1].bone=bone
+             boxes[2]=shape(vec(0,120,145),vec(30,30,30))
+             car.at=vec(0,carY,145)
+             rider.at=vec(0,150+42-3,(cap.half-cap.radius)+cap.radius+2.15)
+             if field then planes[2]={n=vec(0,1,0),d=80,c=field} end
+             queries={}
+            end
+            -- The driver's box beyond the field; the nearest box and the hull's location on the player's side.
+            setup('Driver',shutBox,100)
+            local open,why=board()
+            assert(open==false and why=='path','boarded across the field to the driver seat')
+            assert(queries[1].seat and queries[1].finish.Y==0)
+            for _,f in ipairs({false,ownBox}) do
+             setup('Driver',f,100)
+             assert(board()==true and #queries==1 and queries[1].seat and queries[1].finish.Y==0,'the driver seat refused')
+            end
+            -- No seat box named: the nearest box and the hull's own location.
+            for _,seat in ipairs({'Driver',false}) do
+             setup(nil,shutBox,0)
+             open,why=board(seat)
+             assert(open==false and why=='path','boarded across the field to the hull')
+             setup(nil,false,0)
+             assert(board(seat)==true and #queries==2 and queries[1].finish.Y==120 and queries[2].finish.Y==0)
+            end
+            -- The passenger's seat: its own box, beyond a field the driver's seat is clear of.
+            setup('Driver',false,100)
+            boxes[3]=shape(vec(0,-30,160),vec(20,20,20),nil,'Passenger')
+            planes[2]={n=vec(0,1,0),d=-10,c=shutBox}
+            open,why=board('Passenger')
+            assert(open==false and why=='path' and queries[1].finish.Y==-30,'boarded across the field to the passenger seat')
+            queries={};assert(board()==true and queries[1].finish.Y==0,'the driver seat refused')
+            planes[2]=nil
+            queries={};assert(board('Passenger')==true and queries[1].finish.Y==-30,'the passenger seat refused')
+        """)
+
     def test_guard_fails_with_the_old_box_no_path_check_or_no_refusal(self):
         # Proof: the old upright box from the capsule centre, no path trace, a full-size probe, refusing or skipping
         # the check without the capsule hook, no box check for one failed call, refusing a body already touching the
         # hull, the ground counted on the line to the seat, own-team fields not left out, or no line to the seat
-        # (each barrier distance on its own) each fail a guard above.
+        # (each barrier distance on its own) each fail a guard above; so do (#1266) unreadable fields read as none, a
+        # field's walkable face taken for ground when fields can't be read, the nearest box in place of the seat's own,
+        # or no line to the hull's own location when no seat box is named.
         start = "    if q.block then return false,'path' end\n"
         trace = ("    local read,q=pcall(trace,capsuleTrace,original,nil,from,stop,r,h,{0,1,2},true,{original,car},0,{},"
                  "true,clear,clear,0)\n")
@@ -1251,22 +1333,27 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
         read = "    if not read then return boxCheck() end\n"
         skin = " local SKIN=2\n"
         touch = "    if gap(0)<=0 then return alive() or nil end\n"
-        walkable = "       and n.Z>=.65 and n.Z<=1.001 then return end\n"
+        walkable = "       and n.Z>=.65 and n.Z<=1.001 then\n"
         passed = "    for _,a in ipairs(fields.pass) do ignore[#ignore+1]=a end\n"
-        seat = ("    if trace(line,original,{seat={fields=fields.all}},from,target,{0,1,2},true,ignore,0,{},true,clear,clear,0)"
+        seat = ("     if trace(line,original,{seat=d},from,to,{0,1,2},true,ignore,0,{},true,clear,clear,0)"
                 ".block then\n")
-        for text in (start, trace, ready, read, skin, touch, walkable, passed, seat):
+        unsure = "     if q.seat.unknown then q.seat.unsure=true end\n"
+        unknown = "    local fields,unknown={pass={},all={}},true\n"
+        named = "      if b.bone==seat then\n"
+        hull_too = ("     if (at.X-target.X)^2+(at.Y-target.Y)^2+(at.Z-target.Z)^2>1 then ends[2]={X=at.X,Y=at.Y,Z=at.Z} "
+                    "end\n")
+        for text in (start, trace, ready, read, skin, touch, walkable, passed, seat, unsure, unknown, named, hull_too):
             self.assertEqual(GROUND.count(text), 1, text)
         # The old skip (no line to the seat) lets each barrier case through: right at the body, 50 cm and 150 cm.
         for only in (1, 2, 3):
-            self.setUp(GROUND.replace(seat, "    if false then\n"))
+            self.setUp(GROUND.replace(seat, "     if false then\n"))
             self.lua.globals().only = only
             with self.subTest(only=only), self.assertRaises(LuaError):
                 self.test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side()
         old_box = ("    local read,q=true,{block=not clearPath(from,target,{X=radius,Y=radius,Z=half*.75})}\n")
         cases = ((GROUND.replace(trace, old_box),
                   ('test_guard_boarding_works_on_every_slope_up_to_44_degrees_from_every_side',)),
-                 (GROUND.replace(start, "").replace(seat, "    if false then\n"),
+                 (GROUND.replace(start, "").replace(seat, "     if false then\n"),
                   ('test_guard_a_wall_between_or_leaned_on_or_a_far_hull_still_refuses',)),
                  (GROUND.replace(skin, " local SKIN=0\n"),
                   ('test_guard_the_probe_is_the_body_2_cm_inside_from_the_player_to_the_hull',)),
@@ -1278,10 +1365,20 @@ class VehicleBoardSlopePathTests(unittest.TestCase):
                   ('test_guard_one_failed_capsule_call_takes_the_box_check',)),
                  (GROUND.replace(touch, "    if gap(0)<=0 then return end\n"),
                   ('test_guard_a_body_already_touching_the_hull_boards_after_the_line_to_the_seat',)),
-                 (GROUND.replace(walkable, "       and n.Z>=2 and n.Z<=1.001 then return end\n"),
+                 (GROUND.replace(walkable, "       and n.Z>=2 and n.Z<=1.001 then\n"),
                   ('test_guard_a_body_already_touching_the_hull_boards_after_the_line_to_the_seat',)),
                  (GROUND.replace(passed, ""),
-                  ('test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side',)))
+                  ('test_guard_a_hull_straddling_a_field_or_wall_refuses_the_blocked_side',)),
+                 # vehicle-board-seat-line #1266: unreadable fields taken as none, a field face as ground, the
+                 # nearest box for the seat, or no line to the hull's own location.
+                 (GROUND.replace(unknown, "    local fields,unknown={pass={},all={}},false\n"),
+                  ('test_guard_unreadable_fields_never_count_a_field_face_as_ground',)),
+                 (GROUND.replace(unsure, ""),
+                  ('test_guard_unreadable_fields_never_count_a_field_face_as_ground',)),
+                 (GROUND.replace(named, "      if false then\n"),
+                  ('test_guard_the_line_goes_to_the_seat_not_the_nearest_box',)),
+                 (GROUND.replace(hull_too, ""),
+                  ('test_guard_the_line_goes_to_the_seat_not_the_nearest_box',)))
         for broken, guards in cases:
             self.assertNotEqual(broken, GROUND)
             for guard in guards:

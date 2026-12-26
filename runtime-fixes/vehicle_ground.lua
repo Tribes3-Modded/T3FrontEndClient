@@ -183,7 +183,11 @@ return function(env,rangeOnly)
     local field=false
     for _,a in ipairs(q.seat.fields) do if same(a,owner) then field=true end end
     if not field and hit.bBlockingHit==true and hit.bStartPenetrating==false and n and finite(n.Z)
-       and n.Z>=.65 and n.Z<=1.001 then return end
+       and n.Z>=.65 and n.Z<=1.001 then
+     -- #1266: with the fields unreadable, a walkable face may be a field's: the line is unconfirmed, never clear.
+     if q.seat.unknown then q.seat.unsure=true end
+     return
+    end
     q.block=true
     return
    end
@@ -409,9 +413,10 @@ return function(env,rangeOnly)
  -- all the same, so nobody boards through a wall; only steep slopes refuse as before), said once per ground
  -- (GROUND|capsule_trace_fallback); one capsule call that fails or can't be read takes the box check for that request
  -- alone, without a line. Before either, and also when the body already touches the hull, a line from the body's centre
- -- to the seat's place (the nearest box's centre) must meet nothing that blocks the player but the ground (a walkable
- -- face of anything but a force field): a hull straddling a field or a wall never lets a player on the blocked side
- -- board, however near it stands. Fields this player may pass are left out (env.bodyFields; none given: none).
+ -- to the seat itself (vehicle-board-seat-line, #1266) must meet nothing that blocks the player but the ground (a
+ -- walkable face of anything but a force field): a hull straddling a field or a wall never lets a player on the blocked
+ -- side board, however near it stands. Fields this player may pass are left out (env.bodyFields); fields that can't be
+ -- read leave a walkable face on the line unconfirmed (nil).
  -- Out of reach is false,'reach'; something in the way false,'path'; unconfirmed nil.
  -- Depends on: trace() refusing an unconfirmed query; hull()'s 240 cm reach and nearest box; ignore exactly
  -- {player, hull}; the CapsuleTraceMultiForObjects layout below (as CapsuleTraceSingleForObjects', network.lua).
@@ -454,7 +459,7 @@ return function(env,rangeOnly)
  end
  -- An occupied vehicle stays collidable. Only this query ignores it and
  -- the boarding/riding infantry. The caller still owns the native fit check.
- local function access(car,original,boxes,boarding,destroyed)
+ local function access(car,original,boxes,boarding,destroyed,seat)
   if closed or pending or type(boarding)~='boolean' then return nil end
   local ok,result,why=pcall(function()
    env.scope()
@@ -491,16 +496,44 @@ return function(env,rangeOnly)
      if alive() then return false,'path' end
     end
     -- The line to the seat, on every branch below. Unconfirmed: the whole check is unconfirmed (nil).
-    local fields={pass={},all={}}
+    -- FIX(vehicle-board-seat-line) T3BackEndServer#1266 [MUST STAY ACTIVE]: the line goes to the seat being boarded:
+    -- the centre of every hull box of that seat's bone (`seat`, e.g. 'Driver'; the pack names each box's bone). With no
+    -- such box (no seat named, or a role whose pack names none), it goes to both the hull's own location and the nearest
+    -- box, so a nearest box on the player's side of a field never stands in for a seat beyond it. Fields that can't be
+    -- read (env.bodyFields missing, throwing or unusable) leave a walkable face unconfirmed, never ground: no board
+    -- across a field's flat face. Readable fields with none standing: as before.
+    -- Depends on: asset_pack_contract.py and asset_pack_shapes.lua carrying a vehicle box's bone, vehicle_spawn.lua
+    -- keeping it in record.boxes; vehicle_host.lua reclaim() asking for 'Driver', vehicle_seat.lua boardPassenger()
+    -- for 'Passenger'.
+    local fields,unknown={pass={},all={}},true
     if env.bodyFields then
-     local got=env.bodyFields(original)
-     if type(got)=='table' then fields={pass=got.pass or {},all=got.all or {}} end
+     local read,got=pcall(env.bodyFields,original)
+     if read and type(got)=='table' and type(got.pass)=='table' and type(got.all)=='table' then
+      fields,unknown={pass=got.pass,all=got.all},false
+     end
     end
     local ignore={original,car}
     for _,a in ipairs(fields.pass) do ignore[#ignore+1]=a end
-    if not alive() then return end
-    if trace(line,original,{seat={fields=fields.all}},from,target,{0,1,2},true,ignore,0,{},true,clear,clear,0).block then
-     return false,'path'
+    local ends={}
+    if type(seat)=='string' then
+     for _,b in ipairs(boxes) do
+      if b.bone==seat then
+       local p=b.component:K2_GetComponentLocation()
+       if xyz(p) then ends[#ends+1]={X=p.X,Y=p.Y,Z=p.Z} end
+      end
+     end
+    end
+    if #ends==0 then
+     ends[1]=target
+     if (at.X-target.X)^2+(at.Y-target.Y)^2+(at.Z-target.Z)^2>1 then ends[2]={X=at.X,Y=at.Y,Z=at.Z} end
+    end
+    for _,to in ipairs(ends) do
+     if not alive() then return end
+     local d={fields=fields.all,unknown=unknown}
+     if trace(line,original,{seat=d},from,to,{0,1,2},true,ignore,0,{},true,clear,clear,0).block then
+      return false,'path'
+     end
+     if d.unsure then return end
     end
     local r,h=radius-SKIN,half-SKIN
     if not (r>0 and capsuleReady()) then return boxCheck() end

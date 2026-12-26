@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 import unittest.mock
 
-from lupa.lua54 import LuaRuntime
+from lupa.lua54 import LuaError, LuaRuntime
 
 
 SPAWN = Path(__file__).parent / 'runtime-fixes/vehicle_spawn.lua'
@@ -77,10 +77,10 @@ service=factory{
 class VehicleReplicaRelease(unittest.TestCase):
     """FIX(vehicle-deleted-replica) #1107 [MUST STAY ACTIVE]."""
 
-    def start(self):
+    def start(self, spawn=None, fixture=FIXTURE):
         vm = LuaRuntime()
-        vm.globals().factory = vm.execute(SPAWN.read_text(encoding='utf-8'))
-        vm.execute(FIXTURE)
+        vm.globals().factory = vm.execute(spawn or SPAWN.read_text(encoding='utf-8'))
+        vm.execute(fixture)
         return vm.execute
 
     def deleted(self, root_gone):
@@ -104,6 +104,25 @@ class VehicleReplicaRelease(unittest.TestCase):
 
     def test_guard_a_deleted_replica_with_its_capsule_is_let_go_untouched(self):
         self.deleted(False)
+
+    def test_guard_each_hull_box_keeps_its_bone(self, spawn=None):
+        # FIX(vehicle-board-seat-line) T3BackEndServer#1266: the host's record of each hull box keeps the pack's bone
+        # (Driver, Passenger ...), so boarding traces to the seat's own box.
+        boned = "local box={kind='box',bone='Driver',location="
+        run = self.start(spawn, FIXTURE.replace("local box={kind='box',location=", boned))
+        run("""
+            local a=replica()
+            local hull=assert(service.bind_replica(a,'grav_cycle'))
+            assert(#hull.boxes==1 and hull.boxes[1].bone=='Driver' and hull.boxes[1].extent.X==80,'the box lost its bone')
+        """)
+
+    def test_guard_fails_without_the_bone(self):
+        line = "   record.boxes[i]={component=c,extent=shape.extent,bone=shape.bone}\n"
+        source = SPAWN.read_text(encoding='utf-8')
+        self.assertEqual(source.count(line), 1)
+        with self.assertRaises(LuaError):
+            self.test_guard_each_hull_box_keeps_its_bone(
+                source.replace(line, "   record.boxes[i]={component=c,extent=shape.extent}\n"))
 
     def test_a_live_replica_is_restored_and_a_foreign_capsule_still_refused(self):
         run = self.start()
