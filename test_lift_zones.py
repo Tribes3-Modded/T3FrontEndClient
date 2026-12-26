@@ -242,6 +242,7 @@ local configure_geometry,configure_community_lighting,configure_stock_clouds=noo
 local keep_view_settings=noop
 local apply_saved_sound_settings=noop
 local observe_launchers=noop
+local lightning_client={observe=noop}
 local joined,externalTravel,SPECTATOR_ROLE=true,true,'player'
 local active,controllers
 local function state() return active end

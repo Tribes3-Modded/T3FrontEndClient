@@ -14,14 +14,53 @@ return function(env,view)
  -- Depends on: confirmed host aim, TA-VEH bind transforms and non-colliding local pose components.
  local tankMesh='SkeletalMesh /Game/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.SK_VEH_Beowulf'
  local joints={{'turretRotate'},{'turretAim'},{'turretTopPivot'},{'turretTopRotate'}}
+ -- FIX(vehicle-nozzles-local-visual) T3BackEndServer#944: every vehicle model this Starter draws moves its parts, for
+ -- every role alike: the host's replicated model, this player's own local model (pilot or passenger) and a model
+ -- drawn from the host's poses. A crewed vehicle whose parts stay still for SKIP_AFTER seconds says why, once per row
+ -- and reason: VEHICLE_NOZZLES_SKIP|id=<id>|<reason>. Exactly one copy shows: the source mesh is hidden only while the
+ -- moving copy is up, and every end of the copy shows the source again while it is still the actor's root.
+ -- Depends on: vehicle_model.lua spawnVisual() and observer() giving a local model bReplicates false and collision
+ -- off; vehicle_fleet.lua giving this player's own row a pilotPose; vehicle_client.lua giving a pose row observer=true
+ -- and its drawn place in row.at.
  local function allowed(row,a)
-  return not a:HasAuthority() or (row.role=='assault_tank' and a.bReplicates==false
+  return not a:HasAuthority() or (a.bReplicates==false
          and (row.observer or type(row.pilotPose)=='function') and a:GetActorEnableCollision()==false)
  end
  local tracks,rejected={},setmetatable({},{__mode='k'})
  local nextScan,nextFrame,last=0,0,nil
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
+ -- Only a lasting state is said: an empty hull or the first moments of a ride write nothing.
+ local SKIP_AFTER,SKIP_CAP=3,32
+ local waits,said,skips=setmetatable({},{__mode='k'}),setmetatable({},{__mode='k'}),0
+ local function crewed(row)
+  if type(row.pilotPose)=='function' then return true end
+  local p=row.pawn
+  return valid(p) and valid(p.PlayerState)
+ end
+ local function skip(row,now,reason)
+  local ok,aboard=pcall(crewed,row)
+  if not (ok and aboard) then waits[row]=nil;return end
+  local w=waits[row]
+  if not w or w.reason~=reason then w={reason=reason,since=now};waits[row]=w end
+  local seen=said[row] or {}
+  said[row]=seen
+  if now-w.since<SKIP_AFTER or seen[reason] or skips>=SKIP_CAP then return end
+  seen[reason],skips=true,skips+1
+  env.report('VEHICLE_NOZZLES_SKIP|id='..tostring(row.id)..'|'..reason)
+ end
+ -- An observer row has no hull here: its climb is the change of its drawn place between visits.
+ local function climb(t,now)
+  local p=t.row.pawn
+  if p~=nil then return p:GetVelocity() end
+  local at=t.row.at
+  assert(type(at)=='table','no_pose')
+  local x,y,z,before=at[1],at[2],at[3],t.from
+  t.from={x,y,z,now}
+  if not before or now<=before[4] then return {X=0,Y=0,Z=0} end
+  local dt=now-before[4]
+  return {X=(x-before[1])/dt,Y=(y-before[2])/dt,Z=(z-before[3])/dt}
+ end
  local function copy(t)
   local v,q,s=t.Translation,t.Rotation,t.Scale3D
   return {Translation={X=v.X,Y=v.Y,Z=v.Z},Rotation={X=q.X,Y=q.Y,Z=q.Z,W=q.W},Scale3D={X=s.X,Y=s.Y,Z=s.Z}}
@@ -47,8 +86,8 @@ return function(env,view)
   if not t then return end
   tracks[id]=nil
   pcall(function()
-   if t.hidden and here(t.actor) and same(t.actor.RootComponent,t.source)
-      and same(t.source:GetSkeletalMeshAsset(),t.mesh) then t.source:SetVisibility(true,false) end
+   -- A replaced mesh is shown too: the copy that stood in for it is gone.
+   if t.hidden and here(t.actor) and same(t.actor.RootComponent,t.source) then t.source:SetVisibility(true,false) end
   end)
   pcall(function()
    if valid(t.pose) and same(t.pose:GetOwner(),t.actor) then
@@ -167,6 +206,7 @@ return function(env,view)
    -- If a setter silently stops working, allow for a delayed pose refresh.
    -- Hold this target so the next read compares against the same command.
    assert(p:IsVisible(),'pose_hidden')
+   assert(not c:IsVisible(),'source_shown')
    for _,bone in ipairs(t.bones) do
     if not matches(bone.target,p:GetSocketTransform(bone.name,socketComponent)) then
      t.retryUntil=t.retryUntil or now+.5
@@ -196,7 +236,7 @@ return function(env,view)
    end
    return
   end
-  local v=t.row.pawn:GetVelocity()
+  local v=climb(t,now)
   local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
   assert(speed<math.huge,'bad_velocity')
   local target=v.Z/math.max(2500,speed)
@@ -208,15 +248,18 @@ return function(env,view)
  end
  local function visit(row,now,aims)
   local tank=row.role=='assault_tank'
-  if tank and not (aims and aims[row.id]) then return end
   if (not tank and row.role~='scout_flier') or rejected[row] then return end
+  if tank and not (aims and aims[row.id]) then skip(row,now,'no_aim') return end
   local id=row.id
   local t=tracks[id]
   if t and t.row~=row then stop(id); t=nil end
   local ok,reason=pcall(function()
    if not t then
     local a=row.actor
-    if not here(a) or not allowed(row,a) or not valid(a.RootComponent) or not a.RootComponent:IsVisible() then return end
+    local why=not valid(a) and 'no_actor' or not here(a) and 'other_world' or not allowed(row,a) and 'not_admitted'
+              or not valid(a.RootComponent) and 'no_root' or not a.RootComponent:IsVisible() and 'hidden' or nil
+    if why then skip(row,now,why) return end
+    waits[row]=nil
     t={row=row,actor=a,source=a.RootComponent,deadline=now+1,tank=tank}
     tracks[id]=t
     create(t)
@@ -245,7 +288,7 @@ return function(env,view)
    end
   end
   for id,row in pairs(poses or {}) do
-   if row.role=='assault_tank' and row.actor and not view.replica(id) then visit(row,now,aims) end
+   if row.actor and not view.replica(id) then visit(row,now,aims) end
   end
   for id,t in pairs(tracks) do if t.seen~=now then stop(id) end end
  end

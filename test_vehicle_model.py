@@ -227,6 +227,40 @@ class VehicleModelTests(unittest.TestCase):
                 with self.assertRaisesRegex(LuaError, 'lost its row|past the limit was drawn'):
                     self.grav_cycle_scene(source.replace(old, new)).execute(self.PAST)
 
+    # FIX(vehicle-nozzles-local-visual) T3BackEndServer#944: (d) what vehicle_nozzles.lua allowed() admits this
+    # player's own model by: spawned here, not replicated, no collision, and a row that carries pilotPose.
+    OWN_MODEL = """
+            fleet.refresh()
+            assert(receive(),'no seat receipt')
+            fleet.refresh()
+            local row=fleet.lookup(p)
+            assert(row and row.actor==last,'the own ride has no local model row')
+            assert(last:HasAuthority() and last.bReplicates==false,'the own model is not a local, unreplicated actor')
+            assert(last:GetActorEnableCollision()==false,'the own model collides')
+            assert(type(row.pilotPose)=='function','the own model row has no pilotPose')
+    """
+
+    def own_model_scene(self, fleet=None):
+        lua = LuaRuntime()
+        lua.execute(FIXTURE)
+        lua.globals().modelFactory = lua.execute(MODEL.read_text(encoding='utf-8'))
+        lua.globals().model = lua.globals().modelFactory(lua.globals().env)
+        lua.globals().fleetFactory = lua.execute(fleet or FLEET_SOURCE.read_text(encoding='utf-8'))
+        lua.execute(self.FLEET.replace("dofile('runtime-fixes/vehicle_model.lua')", 'modelFactory')
+                    .replace("dofile('runtime-fixes/vehicle_fleet.lua')", 'fleetFactory'))
+        return lua
+
+    def test_guard_the_own_model_is_what_the_moving_parts_admit(self):
+        self.own_model_scene().execute(self.OWN_MODEL)
+
+    def test_undo_proof_a_row_without_pilot_pose_fails_the_own_model_guard(self):
+        from lupa.lua54 import LuaError
+        source = FLEET_SOURCE.read_text(encoding='utf-8')
+        old = '     r.actor,r.pilotPose,localRow=actor,r.model.pilotPose,r'
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaisesRegex(LuaError, 'has no pilotPose'):
+            self.own_model_scene(source.replace(old, '     r.actor,localRow=actor,r')).execute(self.OWN_MODEL)
+
     def test_confirmed_pilot_yields_to_late_replica(self):
         self.fleet()
         self.run_lua("""
