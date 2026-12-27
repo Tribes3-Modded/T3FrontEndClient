@@ -2,6 +2,15 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "public-vote-label-wrap",
+      "issues": ["T3BackEndServer#1383"],
+      "summary": "Wrap and center public map vote labels so long names leave vote counts visible.",
+      "code": ["experimental/direct-hosting/src/direct_client.py"],
+      "depends_on": ["Tk buttons size to their wrapped text in the shared public vote dialog."],
+      "guards": ["test_desktop_launcher.DesktopTest.test_public_ballot_wraps_long_selected_labels_with_vote_counts"],
+      "in_game": "Pending a public round vote in a packaged test Starter."
+    },
+    {
       "id": "map-sound-voice-peak",
       "issues": [
         949

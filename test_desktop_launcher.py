@@ -2131,6 +2131,28 @@ class DesktopTest(unittest.TestCase):
         app.name.set('One')
         return app
 
+    def test_public_ballot_wraps_long_selected_labels_with_vote_counts(self):
+        direct_src = Path(__file__).resolve().parent / 'experimental/direct-hosting/src'
+        with patch.object(sys, 'path', [str(direct_src), *sys.path]):
+            from direct_client import PublicCTFPanel
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.desktop = SimpleNamespace(embedded=None)
+        panel.tk, panel.root, panel.center_ballot = tk, root, Mock()
+        panel.ballot = panel.ballot_key = None
+        long_label = 'Death Birds Fly (Team Deathmatch) ' * 3
+        panel.refresh_ballot(dict(phase='voting', team='blue', round=2, seconds=20, selected='long',
+                                  options=[dict(id='short', label='Drydock', votes=1),
+                                           dict(id='long', label=long_label.strip(), votes=23)]), True)
+        root.update_idletasks()
+        short, long = (panel.ballot_buttons[choice] for choice in ('short', 'long'))
+        self.assertTrue(long.cget('text').endswith('(23)'))
+        self.assertEqual(long.cget('justify'), 'center')
+        self.assertGreater(long.winfo_reqheight(), short.winfo_reqheight())
+        self.assertLess(panel.ballot.winfo_reqwidth(), root.winfo_screenwidth())
+
     def test_fullscreen_public_ballot_follows_game_focus(self):
         direct_src = Path(__file__).resolve().parent / 'experimental/direct-hosting/src'
         with patch.object(sys, 'path', [str(direct_src), *sys.path]):
@@ -2144,6 +2166,7 @@ class DesktopTest(unittest.TestCase):
         panel = PublicCTFPanel.__new__(PublicCTFPanel)
         panel.desktop = SimpleNamespace(embedded=panels)
         panel.tk, panel.root, panel.center_ballot = Mock(), Mock(), Mock()
+        panel.tk.Toplevel.return_value.winfo_screenwidth.return_value = 1280
         panel.ballot = panel.ballot_key = None
         state = dict(phase='voting', team='blue', round=2, seconds=20, selected=None,
                      options=[dict(id='map', label='Map', votes=1)])
