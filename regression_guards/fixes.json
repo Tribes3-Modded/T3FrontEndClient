@@ -7303,6 +7303,32 @@
         "test_package_check_speed.PackageCheckSpeedTest.test_guard_a_missing_file_still_refuses"
       ],
       "in_game": "Host side first (a Start on a map with asset packs); the Starter's own package checks use the same code."
+    },
+    {
+      "id": "lobby-start-line",
+      "issues": [
+        934,
+        933
+      ],
+      "summary": "#934: from Start until you play, the lobby bar names the running step (server preparing, preparing your game, joining, waiting for other players, countdown) with one clock, worked out from the current state alone so an old message can't stay; a refused start shows until the next start or a lobby, map or phase change; a failed match says 'could not start' or 'stopped' from the host's code (#933).",
+      "code": [
+        "match_start_line.py"
+      ],
+      "depends_on": [
+        "desktop_launcher.lobby_bar_text passing the latest game snapshot, the start refusal and each match's clock origin.",
+        "The host's step text ending in exactly '(Ns elapsed)' (T3BackEndServer match_allocator).",
+        "The host's errorCode, with match_stopped only after the match was ready (T3BackEndServer match_failure.py)."
+      ],
+      "guards": [
+        "test_match_start_line.StartLineTests.test_guard_every_stage_of_a_start_has_its_own_text_with_one_clock",
+        "test_match_start_line.StartLineTests.test_guard_your_own_game_is_named_instead_of_zero_players_loaded",
+        "test_match_start_line.StartLineTests.test_guard_preparing_your_game_needs_this_starters_game_for_this_match_as_a_player",
+        "test_match_start_line.StartLineTests.test_guard_the_hosts_own_elapsed_ending_is_removed_exactly",
+        "test_match_start_line.StartLineTests.test_guard_could_not_start_only_before_the_match_began",
+        "test_match_start_line.StartLineTests.test_guard_a_refused_start_shows_until_the_map_changes",
+        "test_match_start_line.StartLineTests.test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one"
+      ],
+      "in_game": "Not seen in a real start yet: Start a pack map on a test server and watch the lobby bar."
     }
   ],
   "replaced": [

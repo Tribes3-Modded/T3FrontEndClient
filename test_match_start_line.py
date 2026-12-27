@@ -1,0 +1,138 @@
+"""Guards for the lobby bar while a match starts (#934, T3BackEndServer#1324 review).
+
+DeadManWalking waited more than a minute after Start with "Match: ready — Waiting for players — 0/1 players loaded;
+match clock held" on the bar while his own game was still preparing, and an old error stayed under "Preparing map
+files (51s elapsed)". The line now names the running step, from the current state alone, with one clock."""
+import unittest
+
+from match_start_line import HOST_ELAPSED, host_step, players_text, start_line
+from startup_progress import PHASES
+
+ROOM = 'ABC123'
+MAP = 'DMW_Katabatic_TA'
+
+
+def room(phase, **match):
+    value = {'code': ROOM, 'map': MAP, 'phase': phase}
+    if phase != 'setup':
+        value['match'] = dict({'id': 'm1', 'map': MAP, 'status': phase}, **match)
+    return value
+
+
+def game(status, progress=None, *, match='m1', role='player', error=None):
+    return {'status': status, 'progress': progress, 'matchId': match, 'role': role, 'error': error}
+
+
+LOADING = {'state': 'loading', 'ready': 0, 'expected': 1, 'required': 1, 'countdownSeconds': None}
+COUNTDOWN = {'state': 'countdown', 'ready': 2, 'expected': 2, 'required': 1, 'countdownSeconds': 10}
+
+
+class StartLineTests(unittest.TestCase):
+    def test_guard_every_stage_of_a_start_has_its_own_text_with_one_clock(self):
+        stages = [
+            (room('starting', progress='Preparing map files (31s elapsed)'), None, 'Starting — server: Preparing map files (12s)'),
+            (room('ready', loading=LOADING), game('starting', PHASES['staging_content']),
+             'Starting — preparing your game: ' + PHASES['staging_content'] + ' (12s)'),
+            (room('ready', loading=LOADING), game('starting', PHASES['loading_match']),
+             'Starting — joining: ' + PHASES['loading_match'] + ' (12s)'),
+            (room('ready', loading=COUNTDOWN), game('playing'), 'Match starts in 10 seconds — 2/2 loaded'),
+        ]
+        for value, local, expected in stages:
+            with self.subTest(expected=expected):
+                self.assertEqual(start_line(value, local, origin=100.0, now=112.9), expected)
+
+    def test_guard_your_own_game_is_named_instead_of_zero_players_loaded(self):
+        line = start_line(room('ready', loading=LOADING), game('starting', PHASES['staging_game']), origin=0, now=40)
+        self.assertNotIn('0/1', line)
+        self.assertIn('preparing your game', line)
+
+    def test_guard_preparing_your_game_needs_this_starters_game_for_this_match_as_a_player(self):
+        value = room('ready', loading=LOADING)
+        for local in (None, game('starting', match='other'), game('starting', role='spectator'),
+                      game('stopped'), game('idle')):
+            with self.subTest(local=local):
+                line = start_line(value, local, origin=0, now=500)
+                self.assertNotIn('preparing your game', line)
+                self.assertTrue(line.startswith('Match is running. Select Join game.'))
+                self.assertNotIn('(500s)', line)
+
+    def test_left_the_game_during_a_running_match(self):
+        line = start_line(room('ready', loading={'state': 'playing'}), game('stopped'), origin=0, now=900)
+        self.assertEqual(line, 'Match is running. Select Join game. (Match in progress)')
+
+    def test_your_game_failed_says_so_and_how_to_retry(self):
+        line = start_line(room('ready', loading=LOADING), game('failed', error='Steam is not running.'))
+        self.assertEqual(line, 'Match is running — your game stopped: Steam is not running. Select Join game to retry.')
+
+    def test_a_teammate_or_restarted_starter_counts_from_its_own_origin(self):
+        # The caller passes when this Starter first saw the match; no clock jumps back or comes from the host.
+        line = start_line(room('starting', progress='Loading the match (95s elapsed)'), origin=50, now=53)
+        self.assertEqual(line, 'Starting — server: Loading the match (3s)')
+
+    def test_guard_the_hosts_own_elapsed_ending_is_removed_exactly(self):
+        # The host's format (T3BackEndServer match_allocator): f"{progress} ({elapsed}s elapsed)".
+        self.assertEqual(host_step('Preparing map files (51s elapsed)'), 'Preparing map files')
+        self.assertEqual(host_step('Checking original game files (3/10) (7s elapsed)'),
+                         'Checking original game files (3/10)')
+        self.assertEqual(host_step('Registering your place in this match.'), 'Registering your place in this match.')
+        self.assertIsNone(HOST_ELAPSED.search('Preparing map files'))
+
+    def test_a_match_prepared_in_advance_shows_no_host_clock(self):
+        line = start_line(room('starting', progress='Starting the game server (640s elapsed)'), origin=10, now=14)
+        self.assertNotIn('640', line)
+
+    def test_no_clock_once_you_play(self):
+        line = start_line(room('ready', loading=COUNTDOWN), game('playing'), origin=0, now=999)
+        self.assertNotIn('999', line)
+
+    def test_guard_could_not_start_only_before_the_match_began(self):
+        failed = dict(room('failed'), error='This map changed on the server.', errorCode='map_changed')
+        self.assertEqual(start_line(failed), 'Match could not start — This map changed on the server.')
+        stopped = dict(room('failed'), error='The match stopped on the server because of an error.',
+                       errorCode='match_stopped')
+        self.assertEqual(start_line(stopped), 'Match stopped — The match stopped on the server because of an error.')
+
+    def test_an_older_host_without_a_code_keeps_match_phase_text(self):
+        self.assertIsNone(start_line(dict(room('failed'), error='The match host reported a problem.')))
+
+    def test_an_unknown_code_still_shows_the_hosts_sentence(self):
+        value = dict(room('failed'), error='Something new.', errorCode='brand_new_code')
+        self.assertEqual(start_line(value), 'Match could not start — Something new.')
+
+    def test_guard_a_refused_start_shows_until_the_map_changes(self):
+        refusal = {'text': 'The server is still checking the map files.', 'room': ROOM, 'map': MAP}
+        self.assertEqual(start_line(room('setup'), refusal=refusal),
+                         'Match could not start — The server is still checking the map files.')
+        moved = dict(room('setup'), map='Other')
+        self.assertIsNone(start_line(moved, refusal=refusal))
+        self.assertIsNone(start_line(dict(room('setup'), code='ZZZ999'), refusal=refusal))
+
+    def test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one(self):
+        refusal = {'text': 'Refused for a reason.', 'room': ROOM, 'map': MAP}
+        later = [room('starting', progress='Preparing map files (1s elapsed)'),
+                 room('ready', loading=LOADING), room('ready', loading=COUNTDOWN)]
+        seen = []
+        for value in later:
+            line = start_line(value, game('starting', PHASES['staging_content']), refusal=refusal, origin=0, now=5)
+            self.assertNotIn('Refused for a reason.', line)
+            self.assertTrue(line)
+            seen.append(line)
+        self.assertEqual(len(set(seen)), len(seen))
+
+    def test_restart_final_score_and_setup_stay_with_match_phase_text(self):
+        self.assertIsNone(start_line(dict(room('ready'), restart={'stage': 'countdown'})))
+        self.assertIsNone(start_line(dict(room('ready'), lastResult={'matchId': 'm1'})))
+        self.assertIsNone(start_line(room('setup')))
+        self.assertIsNone(start_line(None))
+
+    def test_players_text_covers_every_host_loading_state(self):
+        self.assertEqual(players_text(LOADING), 'Waiting for other players — 0/1 loaded')
+        self.assertEqual(players_text(COUNTDOWN), 'Match starts in 10 seconds — 2/2 loaded')
+        self.assertEqual(players_text({'state': 'transitioning', 'ready': 2, 'expected': 2}),
+                         'Starting the match — 2/2 loaded')
+        self.assertEqual(players_text({'state': 'playing'}), 'Match in progress')
+        self.assertIsNone(players_text(None))
+
+
+if __name__ == '__main__':
+    unittest.main()

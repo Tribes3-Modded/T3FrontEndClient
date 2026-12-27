@@ -1,0 +1,96 @@
+"""The lobby bar while a match starts: one line from the current state alone (#934, T3BackEndServer#1324).
+
+From Start until you play, the line names the step that is running now, with one elapsed clock. It is worked out
+from the room, this Starter's own game, a refused start and the time, never from what was shown before, so an old
+message can't stay standing. Restart, final score and the room-only cases stay with match_phase_text.
+"""
+import re
+
+from startup_progress import PHASES
+
+# The host ends its own step text with "(31s elapsed)", counted from when it created the match (before Start for a
+# match prepared in advance). This line shows one clock of its own, so exactly that ending comes off first.
+HOST_ELAPSED = re.compile(r' \((\d{1,6})s elapsed\)$')
+JOINING = frozenset(PHASES[name] for name in ('connecting', 'loading_match', 'loading_player'))
+# Codes a host sends with a failed match (T3BackEndServer match_failure.py). After the match was ready it "stopped";
+# before, it "could not start". A code this Starter doesn't know still shows the host's sentence.
+STOPPED_CODES = frozenset({'match_stopped'})
+
+
+def host_step(progress):
+    """The host's step text without its own elapsed ending, or None."""
+    if not isinstance(progress, str) or not progress.strip():
+        return None
+    return HOST_ELAPSED.sub('', progress.strip()) or None
+
+
+def clock(origin, now):
+    return f' ({max(0, int(now - origin))}s)' if origin is not None else ''
+
+
+def players_text(loading):
+    """Words for the host's loading state, or None."""
+    if not isinstance(loading, dict):
+        return None
+    state = loading.get('state')
+    ready, expected = loading.get('ready'), loading.get('expected')
+    count = f'{ready}/{expected} loaded' if isinstance(ready, int) and isinstance(expected, int) else None
+    if state == 'playing':
+        return 'Match in progress'
+    if state == 'countdown' and isinstance(loading.get('countdownSeconds'), int):
+        return f"Match starts in {loading['countdownSeconds']} seconds" + (f' — {count}' if count else '')
+    if state == 'transitioning':
+        return 'Starting the match' + (f' — {count}' if count else '')
+    if state == 'loading':
+        return 'Waiting for other players' + (f' — {count}' if count else '')
+    return None
+
+
+def own_game(room, game):
+    """This Starter's game for this room's match, as a player, or None."""
+    match = room.get('match') if isinstance(room, dict) else None
+    if (not isinstance(game, dict) or not isinstance(match, dict) or match.get('id') is None
+            or game.get('matchId') != match.get('id') or game.get('role', 'player') != 'player'):
+        return None
+    return game
+
+
+# FIX(lobby-start-line) #934: the lobby bar names the running start step from the current state alone.
+# Depends on: desktop_launcher passing its latest game snapshot, its refusal and each match's clock origin, and
+# the host's step text ending in exactly "(Ns elapsed)" (T3BackEndServer match_allocator).
+def start_line(room, game=None, *, refusal=None, origin=None, now=0.0):
+    """The lobby-bar text for a match that is starting, failed to start or stopped; None leaves it to
+    match_phase_text (setup, restart, final score, an older host's failure without a code)."""
+    if not isinstance(room, dict) or isinstance(room.get('restart'), dict) or room.get('lastResult'):
+        return None
+    phase = room.get('phase')
+    match = room.get('match') if isinstance(room.get('match'), dict) else {}
+    if phase == 'setup':
+        if (isinstance(refusal, dict) and refusal.get('room') == room.get('code')
+                and refusal.get('map') == room.get('map') and refusal.get('text')):
+            return 'Match could not start — ' + refusal['text']
+        return None
+    if phase == 'starting':
+        step = host_step(match.get('progress')) or 'Preparing the match'
+        return f'Starting — server: {step}{clock(origin, now)}'
+    if phase == 'ready':
+        mine = own_game(room, game)
+        status = mine.get('status') if mine else None
+        if status == 'starting':
+            progress = mine.get('progress') or 'Opening game…'
+            stage = 'joining' if progress in JOINING else 'preparing your game'
+            return f'Starting — {stage}: {progress}{clock(origin, now)}'
+        players = players_text(match.get('loading'))
+        if status == 'playing':
+            # You're in: the host's player count or countdown, without a clock.
+            return players or 'Match in progress'
+        if mine and mine.get('error'):
+            return f"Match is running — your game stopped: {mine['error']} Select Join game to retry."
+        return 'Match is running. Select Join game.' + (f' ({players})' if players else '')
+    if phase in ('failed', 'quarantined'):
+        error = room.get('error')
+        code = room.get('errorCode')
+        if not isinstance(error, str) or not error.strip() or not isinstance(code, str):
+            return None
+        return ('Match stopped — ' if code in STOPPED_CODES else 'Match could not start — ') + error.strip()
+    return None
