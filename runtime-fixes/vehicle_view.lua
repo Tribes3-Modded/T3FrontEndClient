@@ -262,7 +262,7 @@ return function(env,world,view,probe)
  -- FIX(vehicle-exit-view) Starter #258, backend #906, #749
  -- Depends on: the same live local owner acknowledging the infantry pawn after possession,
  -- and TopPlayerController.IsThirdPerson/ToggleThirdPerson; GetCameraLocation and
- -- GetPawnViewLocation for the check line.
+ -- the body's place plus BaseEyeHeight for the check line.
  -- A third/first cycle refreshes the native body and gun as well as the camera.
  -- Each exit reports once: VEHICLE_EXIT_VIEW|restored|... or |skipped|<reason>.
  local function note(s,outcome)

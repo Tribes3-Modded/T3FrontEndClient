@@ -1806,7 +1806,6 @@ return function(env)
  end
  signature('/Script/Engine.Controller:GetControlRotation',{{'ReturnValue','StructProperty',0}})
  signature('/Script/Engine.Pawn:GetBaseAimRotation',{{'ReturnValue','StructProperty',0}})
- signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})
  local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics')
  local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
  local projectileClass=StaticFindObject('/Script/Valhalla.ValProjectile')
@@ -1815,6 +1814,47 @@ return function(env)
  assert(valid(statics) and valid(sys) and valid(projectileClass) and valid(characterClass) and valid(primitiveClass),
   'projectile_visual_native_classes_required')
  local NO_COLOUR={R=0,G=0,B=0,A=0}
+ -- FIX(projectile-launch-eye) T3BackEndServer#740: Pawn:GetPawnViewLocation is plain C++ in the retail build, not a
+ -- function Lua can find, so asking for it switched the whole module off at load in every match. Another player's
+ -- eye comes from Actor:GetActorEyesViewPoint (reflected; the pawn's override returns its view location), else from
+ -- the body's place plus Pawn.BaseEyeHeight, which is what APawn::GetPawnViewLocation returns. A missing or changed
+ -- source only moves the eye to the other one; the own shot needs no eye.
+ -- Depends on: Actor:GetActorEyesViewPoint being a checked retail name (retail_native_names.json), UE4SS filling the
+ -- out-parameter tables of a reflected call, and Pawn.BaseEyeHeight with K2_GetActorLocation for the second source.
+ local eyesReadable=pcall(signature,'/Script/Engine.Actor:GetActorEyesViewPoint',
+  {{'OutLocation','StructProperty',0},{'OutRotation','StructProperty',24}})
+ local eyeFrom={view=0,height=0}
+ local function eye_of(pawn)
+  if eyesReadable then
+   local ok,at=pcall(function()
+    local loc,rot={},{}
+    pawn:GetActorEyesViewPoint(loc,rot)
+    return vec(loc)
+   end)
+   if ok then eyeFrom.view=eyeFrom.view+1;return at end
+  end
+  local at,h=vec(pawn:K2_GetActorLocation()),pawn.BaseEyeHeight
+  assert(type(h)=='number' and math.abs(h)<1000,'projectile_visual_eye_height')
+  eyeFrom.height=eyeFrom.height+1
+  return {X=at.X,Y=at.Y,Z=at.Z+h}
+ end
+ -- FIX(projectile-launch-held) T3BackEndServer#740, #1248: the shot, its root, its shooter and its moved parts are
+ -- kept from one frame to the next and used only while each is still that object: valid and with the same full name.
+ -- A destroyed object's slot can come back as another object that valid() accepts; such a shot counts as gone and
+ -- its parts are never touched again.
+ -- Depends on: full object names being unique, and every kept object going through keep and every later use
+ -- through held.
+ local function name_of(o)
+  local ok,n=pcall(function() return o:GetFullName() end)
+  return ok and type(n)=='string' and n or nil
+ end
+ local function keep(o)
+  local n=valid(o) and name_of(o)
+  if n then return {o=o,name=n} end
+ end
+ local function held(k)
+  if type(k)=='table' and valid(k.o) and name_of(k.o)==k.name then return k.o end
+ end
  -- Other players' shots: up to 8 m from the real path at launch, shrinking to 0 by 0.25 s.
  local OTHER_GAP,OTHER_BLEND=800,.25
  -- The socket the weapons' own muzzle effects attach to (Heavy Bolt and Shock Lance effect actions).
@@ -1828,13 +1868,13 @@ return function(env)
  -- Where other players' shots started this match: written after the first 32 and again at map end.
  local starts,startsLogged={muzzle=0,eye=0,no_mesh=0,no_socket=0,far=0,error=0,undeclared=0},false
  local function report_starts()
-  report(string.format('PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=%d|eye=%d|reasons=no_mesh:%d,no_socket:%d,far:%d,error:%d,undeclared:%d',
-   starts.muzzle,starts.eye,starts.no_mesh,starts.no_socket,starts.far,starts.error,starts.undeclared))
+  report(string.format('PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=%d|eye=%d|reasons=no_mesh:%d,no_socket:%d,far:%d,error:%d,undeclared:%d|eyeFrom=view:%d,height:%d',
+   starts.muzzle,starts.eye,starts.no_mesh,starts.no_socket,starts.far,starts.error,starts.undeclared,eyeFrom.view,eyeFrom.height))
  end
  -- Another player's shot starts at the muzzle of their third-person gun as shown here. Without a readable
  -- muzzle, or with a pose that is not on the shooter (a mesh not yet posed), it starts at their eye.
  local function start_point(pawn)
-  local eye=vec(pawn:GetPawnViewLocation())
+  local eye=eye_of(pawn)
   local reason='undeclared'
   if gunReadable then
    local ok,point,why=pcall(function()
@@ -1874,21 +1914,22 @@ return function(env)
    local c=item.get and item:get() or item
    if valid(c) and not same(c,row.root) and not row.seen[c:GetAddress()] then
     row.seen[c:GetAddress()]=true
-    if same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0 then
+    local k=same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0 and keep(c)
+    if k then
      local home=vec(c.RelativeLocation)
-     row.parts[#row.parts+1]={c=c,home=home,last=home}
+     row.parts[#row.parts+1]={k=k,home=home,last=home}
     end
    end
   end
  end
  local function owned(row,part)
-  local c=part.c
-  return valid(c) and same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0
+  local c=held(part.k)
+  if c and same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0 then return c end
  end
  local function place(row,offset)
   for _,part in ipairs(row.parts) do
-   if owned(row,part) then
-    local c=part.c
+   local c=owned(row,part)
+   if c then
     local rel=vec(c.RelativeLocation)
     -- A native move of the part is its new home; the offset is added on top of it.
     if not near(rel,part.last) then part.home=rel;row.native=row.native+1 end
@@ -1902,7 +1943,10 @@ return function(env)
   local row=blends[id]
   if not row then return end
   blends[id]=nil;count=count-1
-  pcall(place,row,nil)
+  pcall(function()
+   row.p,row.root=held(row.pk),held(row.rootk)
+   if row.p and row.root then place(row,nil) end
+  end)
   if row.logged then
    report(string.format('PROJECTILE_LAUNCH_VISUAL_DONE|who=%s|reason=%s|ms=%d|parts=%d|nativeMoved=%d',
     row.who,reason,math.floor((row.lastT or 0)*1000+.5),#row.parts,row.native))
@@ -1965,7 +2009,10 @@ return function(env)
   end
  end
  local function step(id,row)
-  if not valid(row.p) or not same(row.p:GetWorld(),world) or not same(row.p.RootComponent,row.root) then return 'gone' end
+  row.p,row.root,row.pawn=held(row.pk),held(row.rootk),held(row.pawnk)
+  if not row.p or not row.root or not same(row.p:GetWorld(),world) or not same(row.p.RootComponent,row.root) then
+   return 'gone'
+  end
   if row.p.bStopped==true then return 'stopped' end
   local t=now()-row.t0
   if t<0 then return 'clock' end
@@ -2043,7 +2090,9 @@ return function(env)
   end
   local s0=vec(pawn:K2_GetActorLocation())
   local class=p:GetClass():GetFullName():match('([%w_]+)$') or 'unknown'
-  local row={p=p,root=root,pawn=pawn,who=own and 'own' or 'other',from=from,class=class,t0=now(),s0=s0,sLast=s0,vs=vs,aim=aim,
+  local pk,rootk,pawnk=keep(p),keep(root),keep(pawn)
+  if not pk or not rootk or not pawnk then return end
+  local row={p=p,root=root,pawn=pawn,pk=pk,rootk=rootk,pawnk=pawnk,who=own and 'own' or 'other',from=from,class=class,t0=now(),s0=s0,sLast=s0,vs=vs,aim=aim,
    gap=gap,drift={X=0,Y=0,Z=0},inherited={X=0,Y=0,Z=0},parts={},seen={},native=0,lookups=0}
   local id=p:GetAddress()
   if blends[id] then finish(id,'reused') end
@@ -2053,16 +2102,23 @@ return function(env)
   if not own then place(row,gap) end
   if not pumping then pumping=true;ExecuteInGameThreadAfterFrames(1,pump) end
  end
+ -- A shot that fails is left native and named (up to 8 lines); only FAILS_OFF failures in a world switch the module off.
+ local failed,FAILS_OFF=0,16
  local function begin_play(context)
   if not active then return end
   local ok,why=pcall(begin,context:get())
   if not ok then
+   failed=failed+1
+   if failed<FAILS_OFF then
+    if skipped<8 then skipped=skipped+1;report('PROJECTILE_LAUNCH_VISUAL_SKIPPED|reason=begin|'..tostring(why):sub(1,200)) end
+    return
+   end
    active=false
    for id in pairs(blends) do finish(id,'unavailable') end
-   report('PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE|'..tostring(why):sub(1,250))
+   report('PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE|failures='..failed..'|'..tostring(why):sub(1,250))
   end
  end
- report('PROJECTILE_LAUNCH_VISUAL_READY|parts=non_colliding|root=unchanged')
+ report('PROJECTILE_LAUNCH_VISUAL_READY|parts=non_colliding|root=unchanged|eye='..(eyesReadable and 'view' or 'height'))
  return {begin_play=begin_play,retire=function()
   active=false
   for id in pairs(blends) do finish(id,'retired') end

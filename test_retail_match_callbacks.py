@@ -254,6 +254,7 @@ class RetailMatchCallbackTests(unittest.TestCase):
                    ' aimRot={Pitch=0,Yaw=0,Roll=0}, ping=0.05}\n')
         lua = self.lua_with_matches(options + shot_runtime())
         g = lua.globals()
+        g.RETAIL_SIGNATURE = shot_test.retail_signature  # refuses paths the retail build lacks (#740)
         start = lua.table_from({'X': 13500 / 30 + 1500 * 0.025, 'Y': 0, 'Z': 60})
         velocity = lua.table_from({'X': 13500 + 1500, 'Y': 0, 'Z': 0})
         lua.execute(f'join("{first}")')
