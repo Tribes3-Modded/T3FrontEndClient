@@ -3462,6 +3462,28 @@
       "in_game": "pending (host side)"
     },
     {
+      "id": "settings-list-request",
+      "issues": [
+        931
+      ],
+      "summary": "The lobby settings load in their own request (T3BackEndServer#1321), and from the capabilities reply on an older host. When they can't load, logging in and lobbies still work, saved choices wait, and the button loads them again.",
+      "code": [
+        "community_transport.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The host naming the same SHA-256 in capabilities and in the list's own reply.",
+        "community_transport marking a list that did not load with gameplaySettingsFailed."
+      ],
+      "guards": [
+        "test_gameplay_controls.LogicTests.test_the_list_comes_from_its_own_request_or_from_an_older_host",
+        "test_gameplay_controls.LogicTests.test_a_long_list_is_drawn_whole",
+        "test_gameplay_controls.LauncherTests.test_settings_that_did_not_load_can_be_loaded_again",
+        "test_gameplay_controls.LauncherTests.test_a_rule_set_waits_for_the_list_too"
+      ],
+      "in_game": "pending: open Gameplay settings in a lobby on a test server and change a detailed vehicle setting."
+    },
+    {
       "id": "vehicle-crowd-clear",
       "issues": [
         1036

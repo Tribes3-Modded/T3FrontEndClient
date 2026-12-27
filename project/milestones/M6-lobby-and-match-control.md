@@ -86,6 +86,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #826 Lobby settings a user chose change on their own (host + client)
 - [ ] #829 Lobby settings window: say each thing once
 - [ ] #833 Game closes with "The retail Phoenix home exited with code 3": logs needed
+- [ ] #931 The lobby settings load in their own request
 - [ ] #848 Flag markers are not placed after the first match in a game run
 
 ## Progress log
@@ -298,3 +299,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-25: Confirm Discord ranked invitations in Starter, keep them across retries and support pasting a DM launch link (#888).
 - 2026-12-26: Refs Tribes3-Modded/T3BackEndServer#1283. Tribes 2 storm maps get lightning you can see and hear: the Starter draws the bolts and plays the strike and thunder sounds. Unit tests only; not checked in game.
 - 2026-12-26: T3BackEndServer#740 (dev/aoakeley, Starter): the shot launch picture never ran in a match, because Pawn:GetPawnViewLocation is not a reflected function in retail. The eye now comes from Actor:GetActorEyesViewPoint, else from the body plus BaseEyeHeight. One failing shot no longer switches it off, and kept objects are checked by full name (#1248). New guard: every /Script/ path in the Starter's Lua must be on retail_native_names.json. Offline tests only; not yet seen in a match.
+- 2026-12-26: #931 (dev/aoakeley, Starter): the lobby settings load in their own request when the host offers it (T3BackEndServer#1321), and as before from other hosts. If they can't load, the lobby still works and the button loads them again. Not checked in a lobby on a server yet.
