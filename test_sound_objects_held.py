@@ -23,8 +23,8 @@ def slice_of(start, end):
     return WATER[WATER.index(start):WATER.index(end)]
 
 
-AMBIENCE = slice_of('local function pack_ambience', 'local function map_sound_player')
-EMITTERS = slice_of('local function map_sound_player', 'local function map_zone_player')
+AMBIENCE = slice_of('local function pack_ambience', '-- FIX(pack-cue-graph-player)')
+EMITTERS = slice_of('-- FIX(pack-cue-graph-player)', 'local function map_zone_player')
 LOOPS = slice_of('local function underwater_loops', 'local function underwater_room')
 ROOM = slice_of('local function underwater_room', 'local function factory(env)')
 

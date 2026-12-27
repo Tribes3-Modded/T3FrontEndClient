@@ -18,7 +18,7 @@ from client_preparation import MAP_SOUNDS_STAGED
 
 ROOT = Path(__file__).parent
 SOURCE = (ROOT / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
-PLAYER = SOURCE[SOURCE.index('local function held_objects'):SOURCE.index('local function pack_ambience')] + SOURCE[SOURCE.index('local function map_sound_player'):SOURCE.index('-- The pack has paired waves')]
+PLAYER = SOURCE[SOURCE.index('local function held_objects'):SOURCE.index('local function pack_ambience')] + SOURCE[SOURCE.index('-- FIX(pack-cue-graph-player)'):SOURCE.index('-- The pack has paired waves')]
 
 FAKES = r'''
 spawned,reports,calls={},{},0
@@ -169,8 +169,10 @@ class MapSoundPlayerTests(unittest.TestCase):
         # priority is set in one place, on map-row components, and on no sound asset.
         self.assertEqual(len(re.findall(r'bOverridePriority\s*=', SOURCE)), 1)
         self.assertEqual(len(re.findall(r'[.:]Priority\s*=', SOURCE)), 1)
-        between = SOURCE[SOURCE.index('local function map_sound_player'):SOURCE.index('local function map_zone_player')]
-        self.assertEqual(SOURCE.count('lower_priority(component)'), 1 + between.count('lower_priority(component)'))
+        # The map players only: placed wave rows (map_sound_player) and placed cue rows (cue_graph, #943).
+        players = (SOURCE[SOURCE.index('local function cue_graph'):SOURCE.index('local function map_sound_player')]
+                   + SOURCE[SOURCE.index('local function map_sound_player'):SOURCE.index('local function map_zone_player')])
+        self.assertEqual(SOURCE.count('lower_priority(component)'), 1 + players.count('lower_priority(component)'))
         for name in sorted((ROOT / 'lua').glob('*.lua')) + sorted((ROOT / 'runtime-fixes').glob('*.lua')):
             if name.name != 'damnation_water.lua':
                 self.assertNotIn('Priority', name.read_text(encoding='utf-8').replace('SubtitlePriority', ''), name.name)
