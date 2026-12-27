@@ -139,23 +139,30 @@ return function(env,world,view,floor,sweep,crowd,evict)
   session=nil
   if s then settle(s) end
  end
- -- vehicle-seat-heading-replicated: the hull's rotation the host last replicated to this Starter, or nil. One that
- -- can't be read is named once a match (VEHICLE_SEAT_HEADING_FAULT|<vehicle>) and the ride keeps the hull's own.
+ -- vehicle-seat-heading-replicated: the hull's rotation the host last replicated to this Starter, or nil.
  -- The engine sends ReplicatedMovement to simulated proxies only, so a hull first seen here once already this player's
  -- (not relevant here before seating: a far pad, beyond the cull distance) keeps the default, {0,0,0} at the world's
  -- origin. It counts as received only when its Location lies within SEAT_FAR of the hull's own: the hull stands where
  -- the host last sent it (held while being seated, no drive yet), and 3 m is far above the replicated location's
  -- rounding (1 cm at most) and an empty hull's drift between two updates, and far below any hull's distance from the
- -- origin that a default would show.
+ -- origin that a default would show. One never received is ordinary (a seat taken from far away): the ride keeps the
+ -- hull's own and says so once a match, as no fault (VEHICLE_SEAT_HEADING|<vehicle>|own_yaw). One that can't be read
+ -- is a fault, named once a match (VEHICLE_SEAT_HEADING_FAULT|<vehicle>), and the ride keeps the hull's own too.
  local SEAT_FAR=300
- local headingFault
+ local headingFault,headingOwn
  local function replicated(pawn,id)
-  local ok,yaw=pcall(function()
+  local ok,yaw,far=pcall(function()
    local m=pawn.ReplicatedMovement
    local at,here=m.Location,pawn:K2_GetActorLocation()
    local d=math.sqrt((at.X-here.X)^2+(at.Y-here.Y)^2+(at.Z-here.Z)^2)
-   if finite(d) and d<=SEAT_FAR then return m.Rotation.Yaw end
+   assert(finite(d),'replicated_location_unreadable')
+   if d>SEAT_FAR then return nil,true end
+   return m.Rotation.Yaw
   end)
+  if ok and far then
+   if not headingOwn then headingOwn=true;env.report('VEHICLE_SEAT_HEADING|'..tostring(id)..'|own_yaw') end
+   return
+  end
   if ok and finite(yaw) then return (yaw+180)%360-180 end
   if not headingFault then headingFault=true;env.report('VEHICLE_SEAT_HEADING_FAULT|'..tostring(id)) end
  end

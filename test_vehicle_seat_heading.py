@@ -245,27 +245,39 @@ class StarterReplicatedHeadingTests(unittest.TestCase):
         vm = ride('grav_cycle', 95, None, 'nil', 90, extra="seat.replicated='unreadable'\n")
         self.assertLess(vm.eval('off(90)'), 1e-6)
         self.assertEqual(self.lines(vm, self.STALE), ['VEHICLE_SEAT_HEADING_FAULT|1'])
+        self.assertEqual(self.lines(vm, self.OWN), [], 'an unreadable rotation named as never received')
         vm.execute('now=now+1/60;driver.tick(pc,now,false);run(.1,60)')
         self.assertEqual(len(self.lines(vm, self.STALE)), 1, 'named more than once')
 
-    # A hull first seen here once already this player's: the engine never sent it ReplicatedMovement, which keeps its
-    # default {0,0,0} at the world's origin. The flier rides 20 m above it, and a yaw of 0 is not the hull's heading.
+    # A hull first seen here once already this player's (a seat taken from far away): the engine never sent it
+    # ReplicatedMovement, which keeps its default {0,0,0} at the world's origin. The flier rides 20 m above it, and a
+    # yaw of 0 is not the hull's heading. That is ordinary, not a fault: one neutral line, no fault line.
+    OWN = 'VEHICLE_SEAT_HEADING|'
+
     def never_received(self, driver=None):
         vm = ride('scout_flier', 2000, None, 'nil', 90, driver, extra="seat.replicated='default'\n")
         self.assertLess(vm.eval('off(90)'), 1e-6, 'the ride started at the default rotation')
-        self.assertEqual(self.lines(vm, self.STALE), ['VEHICLE_SEAT_HEADING_FAULT|1'])
+        self.assertEqual(self.lines(vm, self.OWN), ['VEHICLE_SEAT_HEADING|1|own_yaw'])
+        self.assertEqual(self.lines(vm, self.STALE), [], 'a fault line for an ordinary seat from far away')
         vm.execute('now=now+1/60;driver.tick(pc,now,false);run(.1,60)')
-        self.assertEqual(len(self.lines(vm, self.STALE)), 1, 'named more than once')
+        self.assertEqual(len(self.lines(vm, self.OWN)), 1, 'named more than once')
 
     def test_guard_a_rotation_never_received_is_named_once_and_keeps_the_hulls_own(self):
         self.never_received()
 
     def test_undo_proof_without_the_location_check_the_never_received_guard_fails(self):
         text = DRIVER.read_text('utf-8')
-        old = '   if finite(d) and d<=SEAT_FAR then return m.Rotation.Yaw end\n'
+        old = '   if d>SEAT_FAR then return nil,true end\n'
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
-            self.never_received(text.replace(old, '   return m.Rotation.Yaw\n'))
+            self.never_received(text.replace(old, ''))
+
+    def test_undo_proof_naming_it_a_fault_fails_the_never_received_guard(self):
+        text = DRIVER.read_text('utf-8')
+        old = "  if ok and far then\n"
+        self.assertEqual(text.count(old), 1)
+        with self.assertRaises(AssertionError):
+            self.never_received(text.replace(old, "  if false then\n"))
 
     # The first start fails on the way, after the heading is chosen (here the flight's pilot, once), and is tried again
     # at the next tick: that start is still the seat's first and takes the replicated heading.
