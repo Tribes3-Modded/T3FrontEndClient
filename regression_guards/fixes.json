@@ -7471,6 +7471,23 @@
         "test_menu_home_map.HomeMapTests.test_guard_no_usable_copy_says_what_to_do"
       ],
       "in_game": "Not seen yet: open the in-game menu while connected to a server without DMW_Airarena_TA, on a PC that has it."
+    },
+    {
+      "id": "hash-cache-racy-files",
+      "summary": "#1348: file times move in clock ticks, so a file written, hashed and rewritten with the same size within one tick kept its identity and its old hash (test_start_verification's shared-file check passed on some runs and failed on others on Linux, #1189). The file-hash cache keeps a hash only for a file whose modified and changed times are at least 2 s older than the moment hashing started; a newer file is hashed again on its next use. Same bytes in host and Starter. (T3BackEndServer#1348, #1328)",
+      "code": [
+        "verified_file_cache.py"
+      ],
+      "depends_on": [
+        "identity() returning (device, inode, size, modified ns, changed ns).",
+        "The cache's wall clock (time.time_ns) reading the same time base as the file times.",
+        "Callers that need a reused hash (the Start check, staging) hashing files written more than 2 s earlier."
+      ],
+      "guards": [
+        "test_hash_cache_racy.RacyFileTests.test_guard_a_same_size_rewrite_in_the_same_tick_is_seen",
+        "test_hash_cache_racy.RacyFileTests.test_guard_a_racy_file_writes_no_receipt"
+      ],
+      "in_game": "Nothing to see in game: Start on a test server should stay as fast as before (START_VERIFY)."
     }
   ],
   "replaced": [
