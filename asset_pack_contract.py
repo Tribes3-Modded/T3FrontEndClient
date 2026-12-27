@@ -20,11 +20,16 @@ PACK_ID = re.compile(r'(T1|T2|TV|TA)-(BASE|VEH)')
 VERSION = re.compile(r'\d{4}\.\d{2}\.\d{2}\.\d{3}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 # The role table in docs/ASSET_PACKS.md, "Role names". New roles are added there first.
+# FIX(asset-pack-t2-vehicle-roles) #1308: add bomber, hapc and mobile_base to the pack contract so T2-VEH
+# packs carrying the Thundersword, Havoc and mobile base validate; no driving, guns or station menu entries.
+# Depends on: docs/ASSET_PACKS.md "Role names" listing the same roles, and validate_asset_pack.SKELETAL_ROLES
+# treating every VEH role as skeletal.
 ROLES = {
     'generator': 'BASE', 'sensor': 'BASE', 'base_turret': 'BASE', 'sentry_turret': 'BASE',
     'inventory_station': 'BASE', 'vehicle_station': 'BASE', 'vehicle_pad': 'BASE', 'flag_stand': 'BASE',
     'flag': 'BASE', 'repair_station': 'BASE', 'repair_tool': 'BASE',
     'grav_cycle': 'VEH', 'assault_tank': 'VEH', 'scout_flier': 'VEH',
+    'bomber': 'VEH', 'hapc': 'VEH', 'mobile_base': 'VEH',
 }
 # FIX(asset-pack-held-role) #1112: a held role (TA's repair tool) is carried by a player, never placed. It has a
 # model and no gameplay part, so neither the host nor the client builds shapes or an actor for it.

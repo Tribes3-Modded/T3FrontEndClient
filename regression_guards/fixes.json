@@ -7052,6 +7052,24 @@
         "test_sound_objects_held.HeldMusicObjectTests.test_guard_a_reused_paused_slot_is_paused_again"
       ],
       "in_game": "Not played yet; no crash has been traced to the old pattern."
+    },
+    {
+      "id": "asset-pack-t2-vehicle-roles",
+      "issues": [
+        1308
+      ],
+      "summary": "T3BackEndServer#1308: the shared asset_pack_contract.py lists bomber, hapc and mobile_base as VEH roles so T2-VEH packs validate; this Starter builds none of them, so a map naming them is refused until T2 vehicle support lands, and VEHICLE_SEATS (the playable TA fleet) is unchanged.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "T3BackEndServer asset_pack_contract.py carrying the same bytes (shared-contracts.json).",
+        "No T2-VEH pack on a store index before the Starter supports Tribes 2 vehicles (backend docs/ASSET_PACKS.md)."
+      ],
+      "guards": [
+        "test_asset_packs.T2VehicleRolesTest.test_guard_t2_vehicle_roles_are_contract_only"
+      ],
+      "in_game": "Not played; pack contract only until T2-VEH driving and Starter support."
     }
   ],
   "replaced": [
