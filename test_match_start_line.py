@@ -63,6 +63,14 @@ class StartLineTests(unittest.TestCase):
                 line = start_line(room('ready', loading=LOADING), local, origin=0, now=9, join_pending=True)
                 self.assertEqual(line, 'Starting — joining: Opening game… (9s)')
 
+    def test_guard_a_failed_own_join_takes_the_main_line(self):
+        # Test .001: the join was refused and the bar still said "Waiting for players — 0/1 players loaded".
+        line = start_line(room('ready', loading=LOADING), game('idle', match=None), origin=0, now=60,
+                          join_error='The prepared game files were refused.')
+        self.assertEqual(line, 'Match is running — your game could not join: The prepared game files were refused. '
+                               'Select Join game to retry.')
+        self.assertNotIn('0/1', line)
+
     def test_guard_no_team_chosen_says_choose_a_team(self):
         line = start_line(room('ready', loading=LOADING), None, has_team=False, join_pending=False)
         self.assertTrue(line.startswith('Match is running. Choose a team to join.'))

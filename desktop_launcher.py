@@ -1278,6 +1278,9 @@ class Desktop:
         self.last_preparation_error = None
         self.shown_game_error = None
         self.join_attempted_match = None
+        # #934: the join running now, and the last join that failed, as a match id and (match id, player-safe text).
+        self.joining_match = None
+        self.join_failure = None
         self.current_panel = 'lobbies'
         self.live_targets = {}
         self.live_ping_ms = None
@@ -3096,10 +3099,14 @@ class Desktop:
         has_team = any(p.get('id') == room.get('playerId') and p.get('team') in ('blue', 'red')
                        for p in room.get('players') or ())
         match_id = match.get('id') if isinstance(match, dict) else None
-        # The automatic join (maybe_auto_join) is still to come for this match, or its check is running.
-        join_pending = has_team and match_id is not None and (match_id != self.join_attempted_match or self.busy)
+        # The automatic join (maybe_auto_join) is due for this match and nothing blocks it, or it is running.
+        join_pending = has_team and match_id is not None and (
+            self.joining_match == match_id
+            or (match_id != self.join_attempted_match and not self.auto_join_blocked()))
+        failure = self.join_failure
+        join_error = failure[1] if failure and failure[0] == match_id else None
         line = start_line(room, self.last_game_state, refusal=self.start_refusal, origin=origin,
-                          now=time.monotonic(), has_team=has_team, join_pending=join_pending)
+                          now=time.monotonic(), has_team=has_team, join_pending=join_pending, join_error=join_error)
         return line or match_phase_text(room)
 
     def refresh_lobby_bar(self):
@@ -3563,9 +3570,13 @@ class Desktop:
             if value in ('Side A', 'Side B'):
                 self.call_action('rules', blueSide=value[-1])
 
+    def auto_join_blocked(self):
+        """Why the automatic join can't run, other than a request that is in flight for a moment."""
+        return (self.watch_id is not None or self.game_status not in ('idle', 'stopped', 'finished', 'failed')
+                or self.game_button.cget('state') != 'normal')
+
     def maybe_auto_join(self):
-        if (self.busy or self.watch_id is not None or self.game_status not in ('idle', 'stopped', 'finished', 'failed')
-                or self.game_button.cget('state') != 'normal'):
+        if self.busy or self.auto_join_blocked():
             return
         room = self.room
         match = room.get('match') if room else None
@@ -3588,14 +3599,23 @@ class Desktop:
         selected_map = self.room['map']
         match = self.room.get('match')
         match_id = match.get('id') if isinstance(match, dict) else None
+        self.join_failure = None
         def begin():
-            if not self.game: self.game = self.game_factory(self.lobby)
-            if match_id:
-                return self.game.start(expected_map=selected_map, expected_match_id=match_id)
-            return self.game.start(expected_map=selected_map)
+            try:
+                if not self.game: self.game = self.game_factory(self.lobby)
+                if match_id:
+                    return self.game.start(expected_map=selected_map, expected_match_id=match_id)
+                return self.game.start(expected_map=selected_map)
+            except Exception as exc:
+                # #934: the lobby bar says your own join failed and what to do (one tuple, assigned whole).
+                self.join_failure = (match_id, str(exc))
+                raise
+            finally:
+                self.joining_match = None
         if self.run_async(begin,lambda _:self.status.set('Opening game…')):
             self.ignore_departed_game_notices = False
             self.join_attempted_match = match_id
+            self.joining_match = match_id
 
     def toggle_spectators(self):
         if self.room is not None and self.caps.get('spectateEnabled')is True:
