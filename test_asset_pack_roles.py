@@ -59,10 +59,18 @@ class SharedRulesTest(unittest.TestCase):
         for bad in (actor('a', 'generator', 255), actor('a', 'repair_tool', 255)):
             self.assertEqual(self.check(bad), (None, 'actor_1'), bad)
         # FIX(asset-pack-plain-actor-skip) guard: a plain actor with the wrong team is skipped by name, as on the host.
-        for bad in (actor('a', 'base_turret', 1), actor('a', 'sensor', 2), actor('a', 'inventory_station', 3),
-                    actor('a', 'inventory_station', 1), actor('a', 'inventory_station', 2)):
+        for bad in (actor('a', 'base_turret', 1), actor('a', 'sensor', 2), actor('a', 'inventory_station', 3)):
             count, problem, _, skipped = self.check(bad)
             self.assertEqual((count, problem, dict(skipped)), (0, None, {'a': 'team'}), bad)
+
+    def test_team_stations_are_placed_as_on_the_host(self):
+        # FIX(team-station-gate) guard (T3BackEndServer#1320): TA's team inventory stations are kept with their team,
+        # in both Lua copies and the contract, so this Starter places the same collision as the host.
+        for team in (1, 2):
+            self.assertEqual(self.check(actor('a', 'inventory_station', team))[:3], (1, None, 0), team)
+            self.assertTrue(apc.actor_team_allowed('inventory_station', team))
+        self.assertEqual((ROOT / 'lua/asset_pack_shapes.lua').read_bytes(),
+                         (ROOT / 'runtime-fixes/asset_pack_shapes.lua').read_bytes())
 
     def test_a_held_tool_is_never_a_row(self):
         # FIX(asset-pack-held-role) guard: the repair tool never becomes runtime collision on this client.

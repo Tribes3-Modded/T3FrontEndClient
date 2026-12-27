@@ -42,11 +42,15 @@ HELD_ROLES = frozenset({'repair_tool'})
 TEAMS = (1, 2)
 NEUTRAL_TEAM = 255
 NEUTRAL_ROLES = frozenset({'inventory_station', 'repair_station', 'base_turret', 'sensor'})
-# Roles a map may place as unlinked plain pack actors (no retail actor carries them). Team-1/2 inventory stations,
-# turrets and sensors stay on the retail layout path, so those three are plain actors only with the neutral team and
-# the two paths never overlap (Map Tool, Dec 24). Retail TRIBES 3 has no repair station: it takes any team.
+# Roles a map may place as unlinked plain pack actors (no retail actor carries them). Team-1/2 turrets and sensors
+# stay on the retail layout path, so those two are plain actors only with the neutral team and the two paths never
+# overlap (Map Tool, Dec 24). Retail TRIBES 3 has no repair station: it takes any team. TA's team inventory stations
+# are pack actors with their team (Tribes3MapTool#752, #1320).
+# FIX(team-station-gate) #1320: inventory_station leaves the neutral-only roles; the host's station touch serves a
+# team station only to its own team while that team has power.
+# Depends on: every Lua copy of asset_pack_shapes.lua PLAIN_ROLES giving inventory_station 'any'.
 PLAIN_ACTOR_ROLES = frozenset({'inventory_station', 'repair_station', 'base_turret', 'sensor'})
-NEUTRAL_ONLY_ACTOR_ROLES = frozenset({'inventory_station', 'base_turret', 'sensor'})
+NEUTRAL_ONLY_ACTOR_ROLES = frozenset({'base_turret', 'sensor'})
 LINKED_ACTOR_ROLES = {'vehicle_station': 'vehicle_pad', 'vehicle_pad': 'vehicle_station'}
 MAX_PACK_ACTORS = 64
 
