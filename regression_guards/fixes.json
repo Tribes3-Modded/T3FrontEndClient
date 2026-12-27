@@ -7362,6 +7362,66 @@
         "test_asset_packs.SceneryAnimationTest.test_a_delay_reaches_the_player_only_when_the_pack_carries_it"
       ],
       "in_game": "pending: no published pack carries delay yet, and vehicle_anim.lua does not play it yet (part B)"
+    },
+    {
+      "id": "zone-reverb-from-pack",
+      "issues": [
+        920
+      ],
+      "summary": "#920 (T3BackEndServer#1333, Tribes3MapTool#764): a map's reverb zone plays with the numbers its ENV pack's reverb table gives, read from the source game's files: client_entry reads the table beside the waves (kept out of the Lua catalog), a zone's preset matches it case-insensitively and the zone keeps its volume and fade_s; the zone player activates the effect under one tag on entry and deactivates it on a zone without reverb, on leaving, at the match end and on clear, never calling it after a world change. A map whose zones carry reverb gets no second, built-in underwater room; a T2 map's built-in room takes T2-ENV's UNDERWATER numbers from the table, and keeps today's numbers with an older pack. A pack without the table (today's store) joins as before, with the reverb skipped by name.",
+      "code": [
+        "client_entry.py",
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer validate_sound_pack.REVERB_FIELDS naming the same twelve ReverbEffect fields.",
+        "map_sounds zone reverb.preset naming the pack's preset in any case (T2 Underwater/StoneRoom/Auditorium, TA ReverbPreset names).",
+        "held_objects keeping the game state by full name, as the underwater room (#922)."
+      ],
+      "guards": [
+        "test_zone_reverb_path.ReverbPackJoinPathTests.test_guard_the_whole_published_packs_with_a_reverb_table_reach_the_zone_player",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_a_reverb_zone_takes_its_packs_numbers",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_a_t2_map_gets_t2_envs_underwater_numbers_only_from_the_table",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_the_pack_table_reads_both_games_and_drops_only_bad_presets",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_zone_reverb_plays_inside_it_with_the_packs_numbers",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_reverb_failure_is_named_once_and_the_zone_sound_still_plays",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_a_map_whose_zones_carry_reverb_gets_no_second_underwater_room"
+      ],
+      "in_game": "Not heard yet: no published pack carries the table; T2-ENV and TA-ENV are republished only after DeadManWalking's yes."
+    },
+    {
+      "id": "lobby-start-line",
+      "issues": [
+        934,
+        933
+      ],
+      "summary": "#934: from Start until you play, the lobby bar names the running step (server preparing, preparing your game, joining, waiting for other players, countdown) with one clock, worked out from the current state alone so an old message can't stay; a refused start shows until the next start or a lobby, map or phase change; a failed match says 'could not start' or 'stopped' from the host's code (#933).",
+      "code": [
+        "match_start_line.py"
+      ],
+      "depends_on": [
+        "desktop_launcher.lobby_bar_text passing the latest game snapshot, the start refusal and each match's clock origin.",
+        "The host's step text ending in exactly '(Ns elapsed)' (T3BackEndServer match_allocator).",
+        "The host's errorCode, with match_stopped only after the match was ready (T3BackEndServer match_failure.py).",
+        "desktop_launcher.lobby_bar_text passing has_team, join_pending (joining_match, or maybe_auto_join due and not blocked) and join_error (join_game's own failure for this match).",
+        "match_start_line.py listed in RELEASE_FILES, build_desktop_client.py, starter_update.ALLOWED and build_player_release.SOURCE_MEMBERS."
+      ],
+      "guards": [
+        "test_match_start_line.StartLineTests.test_guard_every_stage_of_a_start_has_its_own_text_with_one_clock",
+        "test_match_start_line.StartLineTests.test_guard_your_own_game_is_named_instead_of_zero_players_loaded",
+        "test_match_start_line.StartLineTests.test_guard_preparing_your_game_needs_this_starters_game_for_this_match_as_a_player",
+        "test_match_start_line.StartLineTests.test_guard_the_hosts_own_elapsed_ending_is_removed_exactly",
+        "test_match_start_line.StartLineTests.test_guard_could_not_start_only_before_the_match_began",
+        "test_match_start_line.StartLineTests.test_guard_a_refused_start_shows_until_the_map_changes",
+        "test_match_start_line.StartLineTests.test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one",
+        "test_match_start_line.StartLineTests.test_guard_no_flash_of_select_join_game_before_the_automatic_join",
+        "test_match_start_line.StartLineTests.test_guard_no_team_chosen_says_choose_a_team",
+        "test_match_start_line.StartLineTests.test_guard_a_failed_own_join_takes_the_main_line",
+        "test_match_start_line.StartLineTests.test_guard_an_earlier_matchs_result_and_a_finished_restart_do_not_hide_the_line",
+        "test_match_start_line.ReleaseListTests.test_guard_every_module_the_launcher_imports_ships_in_every_build",
+        "test_match_start_line.JoinClockTests.test_guard_the_automatic_join_keeps_the_clock_and_a_second_join_restarts_it"
+      ],
+      "in_game": "Not seen in a real start yet: Start a pack map on a test server and watch the lobby bar."
     }
   ],
   "replaced": [

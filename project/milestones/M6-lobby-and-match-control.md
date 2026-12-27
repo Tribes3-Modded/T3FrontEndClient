@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-26
+- Updated: 2026-12-27
 - Target: not set
 - Repos: client, backend
 
@@ -88,6 +88,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #833 Game closes with "The retail Phoenix home exited with code 3": logs needed
 - [ ] #931 The lobby settings load in their own request
 - [ ] #848 Flag markers are not placed after the first match in a game run
+- [ ] #933 Show why a match couldn't start
+- [ ] #934 Starting a match: long waits with no sign of what is happening
 
 ## Progress log
 
@@ -300,3 +302,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-26: Refs Tribes3-Modded/T3BackEndServer#1283. Tribes 2 storm maps get lightning you can see and hear: the Starter draws the bolts and plays the strike and thunder sounds. Unit tests only; not checked in game.
 - 2026-12-26: T3BackEndServer#740 (dev/aoakeley, Starter): the shot launch picture never ran in a match, because Pawn:GetPawnViewLocation is not a reflected function in retail. The eye now comes from Actor:GetActorEyesViewPoint, else from the body plus BaseEyeHeight. One failing shot no longer switches it off, and kept objects are checked by full name (#1248). New guard: every /Script/ path in the Starter's Lua must be on retail_native_names.json. Offline tests only; not yet seen in a match.
 - 2026-12-26: #931 (dev/aoakeley, Starter): the lobby settings load in their own request when the host offers it (T3BackEndServer#1321), and as before from other hosts. If they can't load, the lobby still works and the button loads them again. Not checked in a lobby on a server yet.
+- 2026-12-27: #934/#933: the lobby bar names the running start step (server preparing, preparing your game, joining, waiting for other players, countdown) with one clock from Start or from when this Starter first saw the match; it shows your own game's step instead of 0/1 players loaded; a refused start shows until the next start or a lobby, map or phase change; a failed match says could not start or stopped from the host's code. New match_start_line.py, table guards. Host half: T3BackEndServer w933. Local w934 commit; not pushed.

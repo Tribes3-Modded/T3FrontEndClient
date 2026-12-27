@@ -1,0 +1,417 @@
+{
+ "format": 1,
+ "kind": "pack",
+ "set": "TA",
+ "pack": "TA-ENV",
+ "pack_type": "ENV",
+ "source_game": "ascend",
+ "asset_root": "/Game/Community/SoundPacks/TA",
+ "decoder": {
+  "name": "ffmpeg",
+  "version": "ffmpeg version 2026-06-10-git-b29bdd3715-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+  "sha256": "02bf91bdadca0a6b401ee36dce0e916df882df74eb3651e02ca5c5ad00386d8a"
+ },
+ "sources": [
+  {
+   "name": "Engine.u",
+   "sha256": "9b4a55d85b07867d69099a2edf32f2e3f1ffbffcbad16dbea5059804da2ee771"
+  },
+  {
+   "name": "Startup.upk",
+   "sha256": "123294852666b15e812185ffc8c11aeb64ed4a326e32357a6ce0290875c42cb7"
+  },
+  {
+   "name": "TribesGame.u",
+   "sha256": "ec4c0ef52f1f5518220c32fe7400e6f0c95d45dc42e9d379eaba9eaae5e3f642"
+  },
+  {
+   "name": "TribesGameContent.u",
+   "sha256": "44c037b5c4d9762736d2903981efa05ea70961db1ba175b897d051d635b1b65a"
+  },
+  {
+   "name": "UTGame.u",
+   "sha256": "e55f4b07e383a84ad17fbccf75db978c4fc925f6033784da679904e649bacbd0"
+  },
+  {
+   "name": "TribesAscend.exe",
+   "sha256": "51316f5726f12e97d2f6c25e514db5444b4fdeefd1e345a1f860cce0c850d1d8"
+  }
+ ],
+ "reverb": {
+  "Default": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.0,
+   "GainHF": 0.0,
+   "DecayTime": 1.0,
+   "DecayHFRatio": 0.5,
+   "ReflectionsGain": 0.0,
+   "ReflectionsDelay": 0.02,
+   "LateGain": 0.0,
+   "LateDelay": 0.04,
+   "AirAbsorptionGainHF": 1.0,
+   "RoomRolloffFactor": 0.0
+  },
+  "Bathroom": {
+   "Density": 0.6,
+   "Diffusion": 1.0,
+   "Gain": 0.6666,
+   "GainHF": 0.2511,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.54,
+   "ReflectionsGain": 0.6531,
+   "ReflectionsDelay": 0.007,
+   "LateGain": 0.3055,
+   "LateDelay": 0.011,
+   "AirAbsorptionGainHF": 0.95,
+   "RoomRolloffFactor": 0.0
+  },
+  "StoneRoom": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.3333,
+   "GainHF": 0.7079,
+   "DecayTime": 2.31,
+   "DecayHFRatio": 0.64,
+   "ReflectionsGain": 0.4411,
+   "ReflectionsDelay": 0.012,
+   "LateGain": 0.9089,
+   "LateDelay": 0.017,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "Auditorium": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.6666,
+   "GainHF": 0.5781,
+   "DecayTime": 4.32,
+   "DecayHFRatio": 0.59,
+   "ReflectionsGain": 0.4032,
+   "ReflectionsDelay": 0.02,
+   "LateGain": 0.717,
+   "LateDelay": 0.03,
+   "AirAbsorptionGainHF": 0.96,
+   "RoomRolloffFactor": 0.0
+  },
+  "ConcertHall": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.3,
+   "GainHF": 0.5623,
+   "DecayTime": 3.92,
+   "DecayHFRatio": 0.7,
+   "ReflectionsGain": 0.2427,
+   "ReflectionsDelay": 0.02,
+   "LateGain": 0.9977,
+   "LateDelay": 0.029,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "Cave": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.5333,
+   "GainHF": 0.95,
+   "DecayTime": 2.91,
+   "DecayHFRatio": 1.3,
+   "ReflectionsGain": 0.5,
+   "ReflectionsDelay": 0.015,
+   "LateGain": 0.7063,
+   "LateDelay": 0.022,
+   "AirAbsorptionGainHF": 0.96,
+   "RoomRolloffFactor": 0.0
+  },
+  "Hallway": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.4,
+   "GainHF": 0.7079,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.59,
+   "ReflectionsGain": 0.2458,
+   "ReflectionsDelay": 0.007,
+   "LateGain": 0.6019,
+   "LateDelay": 0.011,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "StoneCorridor": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.5,
+   "GainHF": 0.7612,
+   "DecayTime": 2.7,
+   "DecayHFRatio": 0.79,
+   "ReflectionsGain": 0.2472,
+   "ReflectionsDelay": 0.013,
+   "LateGain": 0.6346,
+   "LateDelay": 0.02,
+   "AirAbsorptionGainHF": 0.99,
+   "RoomRolloffFactor": 0.0
+  },
+  "Alley": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.6333,
+   "GainHF": 0.7328,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.86,
+   "ReflectionsGain": 0.25,
+   "ReflectionsDelay": 0.007,
+   "LateGain": 0.9954,
+   "LateDelay": 0.011,
+   "AirAbsorptionGainHF": 0.97,
+   "RoomRolloffFactor": 0.0
+  },
+  "Forest": {
+   "Density": 1.0,
+   "Diffusion": 0.79,
+   "Gain": 1.0,
+   "GainHF": 0.0224,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.54,
+   "ReflectionsGain": 0.0525,
+   "ReflectionsDelay": 0.162,
+   "LateGain": 0.4937,
+   "LateDelay": 0.088,
+   "AirAbsorptionGainHF": 0.94,
+   "RoomRolloffFactor": 0.0
+  },
+  "City": {
+   "Density": 1.0,
+   "Diffusion": 0.5,
+   "Gain": 1.0,
+   "GainHF": 0.3981,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.67,
+   "ReflectionsGain": 0.073,
+   "ReflectionsDelay": 0.007,
+   "LateGain": 0.0779,
+   "LateDelay": 0.011,
+   "AirAbsorptionGainHF": 0.97,
+   "RoomRolloffFactor": 0.0
+  },
+  "Mountains": {
+   "Density": 1.0,
+   "Diffusion": 0.27,
+   "Gain": 1.0,
+   "GainHF": 0.0562,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.21,
+   "ReflectionsGain": 0.0407,
+   "ReflectionsDelay": 0.3,
+   "LateGain": 0.0984,
+   "LateDelay": 0.1,
+   "AirAbsorptionGainHF": 0.96,
+   "RoomRolloffFactor": 0.0
+  },
+  "Quarry": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 1.0,
+   "GainHF": 0.3162,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.83,
+   "ReflectionsGain": 0.0,
+   "ReflectionsDelay": 0.061,
+   "LateGain": 0.5623,
+   "LateDelay": 0.025,
+   "AirAbsorptionGainHF": 0.96,
+   "RoomRolloffFactor": 0.0
+  },
+  "Plain": {
+   "Density": 1.0,
+   "Diffusion": 0.21,
+   "Gain": 1.0,
+   "GainHF": 0.1,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.5,
+   "ReflectionsGain": 0.0585,
+   "ReflectionsDelay": 0.179,
+   "LateGain": 0.0553,
+   "LateDelay": 0.1,
+   "AirAbsorptionGainHF": 1.0,
+   "RoomRolloffFactor": 0.0
+  },
+  "ParkingLot": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.8,
+   "GainHF": 0.95,
+   "DecayTime": 1.65,
+   "DecayHFRatio": 1.5,
+   "ReflectionsGain": 0.2082,
+   "ReflectionsDelay": 0.008,
+   "LateGain": 0.2652,
+   "LateDelay": 0.012,
+   "AirAbsorptionGainHF": 0.97,
+   "RoomRolloffFactor": 0.0
+  },
+  "SewerPipe": {
+   "Density": 0.6,
+   "Diffusion": 0.8,
+   "Gain": 0.6666,
+   "GainHF": 0.3162,
+   "DecayTime": 2.81,
+   "DecayHFRatio": 0.14,
+   "ReflectionsGain": 1.6387,
+   "ReflectionsDelay": 0.014,
+   "LateGain": 0.4742,
+   "LateDelay": 0.021,
+   "AirAbsorptionGainHF": 0.94,
+   "RoomRolloffFactor": 0.0
+  },
+  "Underwater": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 1.0,
+   "GainHF": 0.01,
+   "DecayTime": 1.49,
+   "DecayHFRatio": 0.1,
+   "ReflectionsGain": 0.5963,
+   "ReflectionsDelay": 0.007,
+   "LateGain": 0.1412,
+   "LateDelay": 0.011,
+   "AirAbsorptionGainHF": 1.0,
+   "RoomRolloffFactor": 0.0
+  },
+  "SmallRoom": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.6666,
+   "GainHF": 0.5011,
+   "DecayTime": 1.1,
+   "DecayHFRatio": 0.83,
+   "ReflectionsGain": 0.631,
+   "ReflectionsDelay": 0.005,
+   "LateGain": 0.5623,
+   "LateDelay": 0.01,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "MediumRoom": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.6666,
+   "GainHF": 0.5011,
+   "DecayTime": 1.3,
+   "DecayHFRatio": 0.83,
+   "ReflectionsGain": 0.3162,
+   "ReflectionsDelay": 0.01,
+   "LateGain": 0.7943,
+   "LateDelay": 0.02,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "LargeRoom": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 1.0,
+   "GainHF": 0.5011,
+   "DecayTime": 1.5,
+   "DecayHFRatio": 0.83,
+   "ReflectionsGain": 0.1585,
+   "ReflectionsDelay": 0.02,
+   "LateGain": 0.3162,
+   "LateDelay": 0.04,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "MediumHall": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 0.8666,
+   "GainHF": 0.5011,
+   "DecayTime": 1.8,
+   "DecayHFRatio": 0.7,
+   "ReflectionsGain": 0.2239,
+   "ReflectionsDelay": 0.015,
+   "LateGain": 0.3981,
+   "LateDelay": 0.03,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "LargeHall": {
+   "Density": 1.0,
+   "Diffusion": 1.0,
+   "Gain": 1.0,
+   "GainHF": 0.5011,
+   "DecayTime": 1.8,
+   "DecayHFRatio": 0.7,
+   "ReflectionsGain": 0.1,
+   "ReflectionsDelay": 0.03,
+   "LateGain": 0.1885,
+   "LateDelay": 0.06,
+   "AirAbsorptionGainHF": 0.994,
+   "RoomRolloffFactor": 0.0
+  },
+  "Plate": {
+   "Density": 0.75,
+   "Diffusion": 1.0,
+   "Gain": 0.6666,
+   "GainHF": 0.7943,
+   "DecayTime": 1.3,
+   "DecayHFRatio": 0.9,
+   "ReflectionsGain": 1.0,
+   "ReflectionsDelay": 0.002,
+   "LateGain": 1.0,
+   "LateDelay": 0.01,
+   "AirAbsorptionGainHF": 1.0,
+   "RoomRolloffFactor": 0.0
+  }
+ },
+ "waves": [],
+ "events": [
+  {
+   "id": "AUD_DEP_360Mine.Deploy.A_CUE_DEP_360Mine_Deploy_1",
+   "category": "dep",
+   "properties": {
+    "SoundClass": "World_Props",
+    "SoundClassName": "None",
+    "VolumeMultiplier": 0.3499999940395355,
+    "Duration": 1.0026757717132568
+   },
+   "graph": {
+    "kind": "wave",
+    "wave": "AUD_DEP_360Mine.Deploy.AUD_DEP_360Mine_Deploy_Foley_1",
+    "asset": "/Game/Community/SoundPacks/TA/ENV/AUD_DEP_360Mine/Deploy/SW_AUD_DEP_360Mine_Deploy_Foley_1"
+   },
+   "source": "TribesGameContent.u"
+  },
+  {
+   "id": "AUD_DEP_MovementSensor.Alarm.A_CUE_DEP_MovementSensor_Alarm_1",
+   "category": "dep",
+   "properties": {
+    "SoundClass": "World_Props",
+    "SoundClassName": "None",
+    "VolumeMultiplier": 0.800000011920929,
+    "Duration": 1.0880045890808105
+   },
+   "graph": {
+    "kind": "wave",
+    "wave": "AUD_DEP_MovementSensor.Alarm.AUD_DEP_MovementSensor_Alarm_2",
+    "asset": "/Game/Community/SoundPacks/TA/ENV/AUD_DEP_MovementSensor/Alarm/SW_AUD_DEP_MovementSensor_Alarm_2"
+   },
+   "source": "TribesGame.u"
+  },
+  {
+   "id": "AUD_DEP_RepairKit.Deploy.A_CUE_DEP_RepairKit_Deploy_1",
+   "category": "dep",
+   "properties": {
+    "SoundClass": "World_Props",
+    "SoundClassName": "None",
+    "VolumeMultiplier": 0.4000000059604645,
+    "Duration": 0.42680272459983826
+   },
+   "graph": {
+    "kind": "wave",
+    "wave": "AUD_DEP_RepairKit.Deploy.AUD_DEP_RepairKit_Deploy_1",
+    "asset": "/Game/Community/SoundPacks/TA/ENV/AUD_DEP_RepairKit/Deploy/SW_AUD_DEP_RepairKit_Deploy_1"
+   },
+   "source": "TribesGame.u"
+  }
+ ],
+ "bindings": {},
+ "note": "TA-ENV pack.json with its reverb table as sound_reverb.py writes it (Tribes3MapTool#764); waves and most events left out."
+}
