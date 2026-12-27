@@ -770,5 +770,272 @@ class VehicleAnimationTests(unittest.TestCase):
         """)
 
 
+class VehicleAnimationDelayTests(unittest.TestCase):
+    """A trigger row's delay (T3BackEndServer#1330 part B): the wait in vehicle_anim.lua."""
+
+    # The station and pad fixtures above carry no delay. Recorded on client test efa34426 before this change:
+    # the clip shown, its position, rate and loop flag, and every sequence played, after each step.
+    RECORDED = r"""ready:st|A_STN_Vehicle_IdleClosed|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed|dead=nil
+ready:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+enter1:st|A_STN_Vehicle_Deploy|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy|dead=nil
+enter1:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+enter2:st|A_STN_Vehicle_Deploy|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy|dead=nil
+enter2:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+enter3:st|A_STN_Vehicle_Deploy|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy|dead=nil
+enter3:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+enter4:st|A_STN_Vehicle_Deploy|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy|dead=nil
+enter4:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+leave1:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse|dead=nil
+leave1:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+leave2:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse|dead=nil
+leave2:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+leave3:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse|dead=nil
+leave3:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+leave4:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse|dead=nil
+leave4:pad|A_STN_VehicleSpawner_Idle|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle|dead=nil
+request:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+request:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy|dead=nil
+spin1:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+spin1:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy|dead=nil
+spin2:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+spin2:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy|dead=nil
+spin3:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+spin3:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy|dead=nil
+spin4:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+spin4:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy|dead=nil
+spin5:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+spin5:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy|dead=nil
+spin6:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+spin6:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy|dead=nil
+board:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+board:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+fold1:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+fold1:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+fold2:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+fold2:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+fold3:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+fold3:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+fold4:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+fold4:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+request2:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+request2:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait1:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait1:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait2:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait2:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait3:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait3:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait4:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait4:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait5:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait5:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait6:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait6:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait7:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait7:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait8:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait8:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait9:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait9:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait10:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait10:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait11:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait11:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait12:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait12:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait13:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait13:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait14:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait14:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+wait15:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait15:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+wait16:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait16:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+wait17:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+wait17:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+request3:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+request3:pad|A_STN_VehicleSpawner_Deploy|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy|dead=nil
+cancel:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+cancel:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+after:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+after:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil
+close:st|A_STN_Vehicle_Collapse|t=0|r=1.0|loop=false|plays=A_STN_Vehicle_IdleClosed,A_STN_Vehicle_Deploy,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse,A_STN_Vehicle_Collapse|dead=nil
+close:pad|A_STN_VehicleSpawner_Collapse|t=0|r=1.0|loop=false|plays=A_STN_VehicleSpawner_Idle,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse,A_STN_VehicleSpawner_Deploy,A_STN_VehicleSpawner_Collapse|dead=nil"""
+
+    RECORD = r"""
+log={}
+local function snap(label,c)
+ log[#log+1]=label..'|'..(c.anim and c.anim.name:match('A_[%w_]+$') or '-')..'|t='..tostring(c.time)..'|r='..tostring(c.rate)
+  ..'|loop='..tostring(c.looping)..'|plays='..table.concat(c.plays,',')..'|dead='..tostring(c.stopped)
+end
+function rec(label) snap(label..':st',stationMesh);snap(label..':pad',padMesh) end
+"""
+
+    SCENARIO = r"""
+ready();rec('ready')
+local mate=player(1,1000,0,20)
+for i=1,4 do step(.2);rec('enter'..i) end
+mate.at={X=5000,Y=0,Z=20}
+for i=1,4 do step(.2);rec('leave'..i) end
+service.pad('pad1',1,false,now);rec('request')
+for i=1,6 do step(.25);rec('spin'..i) end
+service.board('pad1',1,now);rec('board')
+for i=1,4 do step(.5);rec('fold'..i) end
+service.pad('pad1',2,false,now);rec('request2')
+for i=1,17 do step(1);rec('wait'..i) end
+service.pad('pad1',3,false,now);rec('request3')
+service.pad('pad1',3,true,now);rec('cancel')
+step(.5);rec('after')
+service.close();rec('close')
+return table.concat(log,'\n')
+"""
+
+    # The station's use_enter waits 0.5 s and plays Deploy; use_leave and request play Collapse at once.
+    DELAYED = """
+        station.triggers={{event='use_enter',play='Deploy',delay=0.5},
+                          {event='use_leave',play='Collapse'},{event='request',play='Collapse'}}
+    """
+    DELAYED_PAD = """
+        pad.triggers={{event='request',play='Deploy',spin=true,delay=2},{event='boarded',play='Collapse',spin=false}}
+    """
+
+    def run_lua(self, body, setup=''):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(FIXTURE)
+        lua.execute(setup)
+        lua.globals().service = lua.execute(MODULE.read_text(encoding='utf-8'))(lua.globals().env)
+        return lua.execute(body)
+
+    def test_rows_without_delay_play_the_recorded_sequence(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330): rows without delay play exactly as before.
+        got = self.run_lua(self.SCENARIO, self.RECORD)
+        self.assertEqual(got, self.RECORDED)
+
+    def test_a_delayed_row_waits_and_plays_at_due(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330).
+        self.run_lua("""
+            ready()
+            local mate=player(1,1000,0,20);step(.2)
+            local fired=now
+            assert(#stationMesh.plays==1 and not seen('event=use_enter'),'a delayed row played at once')
+            while now<fired+0.5-0.051 do step(.05) end
+            assert(#stationMesh.plays==1,'played before due at '..now..' fired '..fired)
+            assert(stationMesh.anim.name:find('IdleClosed',1,true),'the model keeps what it shows during the wait')
+            while now<fired+0.5 do step(.05) end
+            assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy' and seen('event=use_enter|play=Deploy'),
+                   table.concat(stationMesh.plays,','))
+            local n=#stationMesh.plays
+            for i=1,5 do step(.1) end
+            assert(#stationMesh.plays==n,'a queued row played twice')
+        """, self.DELAYED)
+
+    def test_a_queued_row_still_plays_at_due_after_another_clip_on_its_thread(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330): T2 never cancels these schedules.
+        self.run_lua("""
+            ready()
+            local mate=player(1,1000,0,20);step(.2)
+            local fired=now
+            service.pad('pad1',1,false,now)
+            assert(stationMesh.plays[2]=='A_STN_Vehicle_Collapse','request plays at once')
+            while now<fired+0.5-0.001 do step(.05) end
+            assert(stationMesh.plays[#stationMesh.plays]=='A_STN_Vehicle_Deploy',
+                   'the queued row was dropped: '..table.concat(stationMesh.plays,','))
+            assert(#stationMesh.plays==3)
+        """, self.DELAYED)
+
+    def test_two_events_during_a_wait_give_two_plays(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330): each event queues its own row.
+        self.run_lua("""
+            ready()
+            service.pad('pad1',1,false,now)
+            local first=now
+            step(.5)
+            service.pad('pad1',2,false,now)
+            assert(#padMesh.plays==1,'a delayed pad row played at once')
+            while now<first+2-0.001 do step(.05) end
+            local afterFirst=#padMesh.plays
+            assert(padMesh.plays[afterFirst]=='A_STN_VehicleSpawner_Deploy',table.concat(padMesh.plays,','))
+            for i=1,12 do step(.05) end
+            assert(#padMesh.plays==afterFirst+1 and padMesh.plays[#padMesh.plays]=='A_STN_VehicleSpawner_Deploy',
+                   'two queued rows did not give two plays: '..table.concat(padMesh.plays,','))
+        """, self.DELAYED_PAD)
+
+    def test_a_delayed_rows_spin_starts_when_it_plays(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330): a delayed row's spin waits with its clip.
+        self.run_lua("""
+            ready()
+            service.pad('pad1',1,false,now)
+            local fired=now
+            local copy=padActor.added[1]
+            for i=1,4 do step(.1) end
+            assert(copy.visible and not padMesh.visible,'the spin copy shows once it matches the played pose')
+            local before=copy.set.Rotation and copy.set.Rotation.Z
+            for i=1,10 do step(.1) end
+            assert(#padMesh.plays==1,'pad played before due')
+            assert(copy.set.Rotation and copy.set.Rotation.Z==before,'the pad spun before its delayed request played')
+            while now<fired+2-0.001 do step(.05) end
+            assert(padMesh.plays[2]=='A_STN_VehicleSpawner_Deploy')
+            for i=1,5 do step(.1) end
+            assert(copy.set.Rotation.Z~=before,'spin did not start with the delayed row')
+        """, self.DELAYED_PAD)
+
+    def test_a_queued_row_is_dropped_when_the_model_goes_static_or_closes(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330).
+        self.run_lua("""
+            ready()
+            local mate=player(1,1000,0,20);step(.2)
+            service.close()
+            for i=1,20 do step(.1) end
+            assert(#stationMesh.plays==1,'a closed model played a queued row')
+        """, self.DELAYED)
+        self.run_lua("""
+            ready()
+            local mate=player(1,1000,0,20);step(.2)
+            -- The Collapse sequence is gone, so the request's Collapse fails and the model goes static before due.
+            assets['/Game/Community/AssetPacks/TA/BASE/VehicleStation/A_STN_Vehicle_Collapse.A_STN_Vehicle_Collapse']=nil
+            service.pad('pad1',1,false,now)
+            assert(seen('ASSET_PACK_ANIM_STATIC|id=st1'),'the model did not go static')
+            for i=1,20 do step(.1) end
+            assert(not table.concat(stationMesh.plays,','):find('Deploy',1,true),'a static model played a queued row: '
+                   ..table.concat(stationMesh.plays,','))
+        """, self.DELAYED)
+
+    def test_a_queued_row_is_dropped_in_a_new_world(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330): now going backwards is a new world.
+        self.run_lua("""
+            ready()
+            local mate=player(1,1000,0,20);step(.2)
+            now=0
+            for i=1,30 do step(.1) end
+            assert(#stationMesh.plays==1,'a row queued in the old world played: '..table.concat(stationMesh.plays,','))
+        """, self.DELAYED)
+
+    def test_guard_a_queued_row_never_plays_on_a_replaced_mesh_or_owner(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330, engine-object rule T3BackEndServer#1248):
+        # a freed slot can come back as another object that valid() accepts; the full name tells them apart.
+        for change in ("stationMesh.name='SkeletalMeshComponent Other'", "stationActor.name='Actor Other'"):
+            with self.subTest(change=change):
+                self.run_lua("""
+                ready()
+                local mate=player(1,1000,0,20);step(.2)
+                """ + change + """
+                for i=1,20 do step(.1) end
+                assert(#stationMesh.plays==1,'a queued row reached a replaced object: '..table.concat(stationMesh.plays,','))
+            """, self.DELAYED)
+
+    def test_guard_bind_reads_no_name_from_an_invalid_owner(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330, engine-object rule T3BackEndServer#1248):
+        # bind checks the owner is valid before it reads the owner's full name; a call on an object that is no
+        # longer valid is the crash the rule prevents, and pcall cannot catch it in the game.
+        self.run_lua("""
+            stationActor.dead=true
+            local read=false
+            local name=stationActor.GetFullName
+            stationActor.GetFullName=function(self) if self.dead then read=true end return name(self) end
+            ready()
+            assert(not read,'bind read the full name of an owner that is no longer valid')
+        """, self.DELAYED)
+
+
 if __name__ == '__main__':
     unittest.main()
