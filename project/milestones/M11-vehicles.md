@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-26
+- Updated: 2026-12-27
 - Target: not set
 - Repos: client, backend
 
@@ -48,6 +48,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] T3BackEndServer#1279 Vehicles leave the pad facing where the player looks, not the pad's direction (host + client)
 - [ ] T3BackEndServer#1288 Vehicles: the rider's body rides on its seat (host + client)
 - [ ] T3BackEndServer#1316 Pin TA-VEH 2026.12.26.001 on the host and the Starter (host + client)
+- [ ] #938 Joining with vehicles on fails: Prepared vehicle folder changed
 
 ## Progress log
 
@@ -186,3 +187,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-26: T3BackEndServer#944 slope (local branch reference/vehicles-944-turret-client-2, a separate last commit): the turret look's pitch is held on the hull as the host holds the gun (vehicle-turret-pitch-base, shared vehicle_hover.lua view.clamp()), so up a slope the camera goes as far above the hull as the gun. Guard with undo proof; not checked in game.
 - 2026-12-26: T3BackEndServer#1316: Starter pins TA-VEH 2026.12.26.001 (Map Tool 88534a3): VERSION, pack.json and store manifest in vehicle_assets.py, the shared asset_pack_contract.py and vehicle_mounts.lua digest; the vehicle cook skips the pack's new Effects/ folder by name (ta-veh-effects-skipped). Branch reference/vehicles-taveh-repin-client. Source tests only.
 - 2026-12-26: T3BackEndServer#944 turret drawing (local branch reference/vehicles-turret-smooth): the Beowulf's turret is drawn turning every frame for its driver, its gunner and a watcher, each seat eased to the host's aims at its own turn rates; the driver's own turret follows the look at once by the host's law, and a lasting difference from the host's aim is turned out at the seat's rate; shots and the aiming guide use the drawn gun (vehicle-turret-smooth). Guards with undo proofs; not checked in game.
+- 2026-12-27: #938 (T3BackEndServer#1316): a prepared game holding the whole installed TA-VEH 2026.12.26.001 (Effects/ included) is borrowed for a vehicles-on match: the pack's other role folders are accepted at the top of the vehicle namespace, empty leftovers of them too when a later preparation stages no TA-VEH; unknown folders, extra or missing vehicle files and changed bytes still refuse (prepared-pack-other-folders, leftover-pack-other-folders). Guards run the installer, client_preparation and the mount with both published file lists. Branch reference/vehicles-938-prepared. Source tests only; not checked in game.
