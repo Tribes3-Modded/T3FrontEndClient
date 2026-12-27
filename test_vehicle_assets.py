@@ -9,8 +9,10 @@ import unittest
 from unittest.mock import patch
 
 import asset_pack_contract
+import client_entry
 import asset_packs
 import vehicle_assets as vehicles
+import test_client_preparation as preparation_tests
 
 
 def digest(data):
@@ -491,3 +493,157 @@ class VehicleAssetsTests(unittest.TestCase):
             bad = self.manifest.replace(b'Beowulf/SK.uasset', replacement.encode())
             with self.assertRaises(asset_packs.AssetPackRefused):
                 vehicles._inventory(bad, replace(vehicles.VEHICLE, manifest=digest(bad)))
+
+
+class PreparedPublishedPacksTests(unittest.TestCase):
+    """The real join path with the whole published file lists of both pinned packs (#938, T3BackEndServer#1316).
+
+    The background installer installs every model file of TA-BASE and TA-VEH (all roles), client_preparation
+    stages them into the kept game, and vehicle_assets borrows that game. Each published path keeps its name; only
+    its bytes are synthetic, so the next pack with a new role folder fails here and not at a player's join."""
+
+    MANIFESTS = (('STATION', 'ta-base-2026.12.26.002-manifest.json'), ('VEHICLE', 'ta-veh-2026.12.26.001-manifest.json'))
+    PREFIX = 'https://store.example/test/'
+
+    inventory = preparation_tests.ClientPreparationTest.inventory
+    prepare = preparation_tests.ClientPreparationTest.prepare
+    claim = preparation_tests.ClientPreparationTest.claim
+    stable = preparation_tests.ClientPreparationTest.stable
+
+    def setUp(self):
+        preparation_tests.ClientPreparationTest.setUp(self)
+        self.addCleanup(self.tmp.cleanup)
+        self.store, self.manifests, packs = {}, {}, []
+        for name, filename in self.MANIFESTS:
+            cook = getattr(vehicles, name)
+            raw = (Path(__file__).parent / 'testdata/asset_packs' / filename).read_bytes()
+            self.assertEqual(digest(raw), cook.manifest)  # the manifest as published
+            document = json.loads(raw)
+            inventoried = set(vehicles._inventory(raw, cook))
+            self.assertEqual(len(inventoried), cook.count)
+            files, size, gameplay = [], 0, None
+            for row in document['files']:
+                data = f'{cook.pack["id"]} {row["path"]}'.encode()
+                files.append(dict(path=row['path'], **digest(data)))
+                if row['path'] == 'pack.json':
+                    gameplay = data
+                elif row['path'].startswith('content/'):
+                    self.store['files/' + digest(data)['sha256']] = data
+                    if row['path'].removeprefix(f'content/{cook.namespace}/') in inventoried:
+                        size += len(data)
+            manifest = json.dumps(dict(document, files=files)).encode()
+            pack = dict(cook.pack, **digest(gameplay))
+            self.enterContext(patch.object(vehicles, name, replace(cook, pack=pack, manifest=digest(manifest),
+                                                                   size=size)))
+            self.store[f'assetpacks/{pack["id"]}/{pack["version"]}.json'] = manifest
+            self.manifests[pack['id']] = manifest
+            descriptor = asset_packs.cache_file(self.workspace, pack['sha256'])
+            descriptor.parent.mkdir(parents=True, exist_ok=True)
+            descriptor.write_bytes(gameplay)
+            packs.append(pack)
+        self.announcement = {'style': 'source_game_default', 'packs': packs}
+        self.versions = {pack['id']: pack['version'] for pack in packs}
+        for pack_id, manifest in self.manifests.items():
+            asset_packs.install_model(self.workspace, pack_id, self.versions[pack_id], store=('https://store.example', 'test'),
+                                      opener=self.open, manifest_sha256=digest(manifest)['sha256'], emit=lambda _: None)
+        vehicles.fetch(self.announcement, self.workspace, store=('https://store.example', '/test/'),
+                       store_open=self.open, emit=lambda _: None)
+        self.installed = asset_packs.staged_model_rows(self.workspace)
+        self.assertEqual(self.installed[1], self.versions)
+
+    def open(self, request, *, timeout):
+        response = BytesIO(self.store[request.full_url.removeprefix(self.PREFIX)])
+        response.status = 200
+        return response
+
+    def join(self, stable, installed, announcement=None):
+        """Prepare the kept game as client_entry does, then mount the vehicles for a vehicles-on match."""
+        announcement = self.announcement if announcement is None else announcement
+        models = vehicles.compatible_models(announcement, self.workspace, installed)
+        record = self.claim(self.prepare(stable=stable, asset_pack_models=models), stable=stable)
+        return record, client_entry.staged_asset_pack_models(record)
+
+    def namespace(self, stable):
+        return stable.game / 'Topaz/Content' / vehicles.NAMESPACE
+
+    def test_guard_the_whole_published_packs_prepare_and_mount(self):
+        # Guard for prepared-pack-other-folders (#938): TA-VEH 2026.12.26.001 staged in full (Effects/ included) is
+        # borrowed as prepared; f6e38618 refused it with "Prepared vehicle folder changed".
+        with self.stable() as stable:
+            _, prepared = self.join(stable, self.installed)
+            self.assertEqual(prepared, self.versions)
+            target = self.namespace(stable)
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ['Beowulf', 'Effects', 'GravCycle', 'Shrike'])
+            staged = {p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file()}
+            self.assertEqual(len(staged), sum(1 for row, _ in self.installed[0] if row['path'].startswith(
+                f'content/{vehicles.NAMESPACE}/')))
+            for _ in range(2):
+                with vehicles.staged(self.announcement, self.workspace, stable.game, prepared=prepared) as mounted:
+                    self.assertEqual(mounted, target)
+                self.assertEqual({p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file()}, staged)
+
+    def test_guard_a_prepared_game_still_refuses_unknown_folders_extra_files_and_changed_bytes(self):
+        # Guard for prepared-pack-other-folders (#938): only the pack's other role folders are accepted, and only at
+        # the namespace's top.
+        with self.stable() as stable:
+            _, prepared = self.join(stable, self.installed)
+            target = self.namespace(stable)
+            tank = next(p for p in sorted((target / 'Beowulf').glob('*.uexp')))
+
+            def refused(message):
+                with self.assertRaisesRegex(asset_packs.AssetPackRefused, message), vehicles.staged(
+                        self.announcement, self.workspace, stable.game, prepared=prepared):
+                    self.fail('borrowed a changed prepared game')
+
+            for folder in (target / 'Unknown', target / 'Beowulf/Effects'):
+                folder.mkdir()
+                refused('Prepared vehicle folder changed')
+                folder.rmdir()
+            extra = target / 'Beowulf/SK_VEH_Extra.uasset'
+            extra.write_bytes(b'extra')
+            refused('Prepared vehicle folder changed')
+            extra.unlink()
+            original = tank.read_bytes()
+            tank.unlink()
+            refused('Prepared vehicle folder changed')
+            tank.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+            refused('Prepared vehicle files changed')
+            tank.write_bytes(original)
+            with vehicles.staged(self.announcement, self.workspace, stable.game, prepared=prepared):
+                pass
+
+    def test_guard_vehicles_off_on_then_a_game_without_the_pack_joins(self):
+        # Guard for prepared-pack-other-folders and leftover-pack-other-folders (#938, #663): vehicles off, then on,
+        # then a preparation that stages no TA-VEH (an installed version this Starter does not pin) all join.
+        base_only = {'style': 'source_game_default', 'packs': [self.announcement['packs'][0]]}
+        with self.stable() as stable:
+            _, off = self.join(stable, self.installed, base_only)
+            self.assertEqual(off, self.versions)  # vehicles off still stages the installed pack (#663)
+            with vehicles.staged(base_only, self.workspace, stable.game, prepared=off) as mounted:
+                self.assertIsNone(mounted)
+            _, on = self.join(stable, self.installed)
+            with vehicles.staged(self.announcement, self.workspace, stable.game, prepared=on) as mounted:
+                self.assertTrue((mounted / 'Effects').is_dir())
+            other = (self.installed[0], dict(self.installed[1], **{'TA-VEH': '2026.12.20.001'}))
+            _, without = self.join(stable, other)
+            self.assertNotIn('TA-VEH', without)
+            target = self.namespace(stable)
+            left = sorted(p for p in target.rglob('*'))
+            self.assertTrue((target / 'Effects').is_dir())
+            self.assertFalse(any(p.is_file() for p in left))  # the stable game retired the files, not the folders
+            with vehicles.staged(self.announcement, self.workspace, stable.game, prepared=without) as mounted:
+                self.assertEqual(len([p for p in mounted.rglob('*') if p.is_file()]), vehicles.VEHICLE.count)
+                self.assertFalse(any(p.is_file() for p in (mounted / 'Effects').rglob('*')))
+            self.assertEqual(sorted(p for p in target.rglob('*')), left)
+            # A leftover folder of the pack that still holds a file is never borrowed.
+            stray = target / 'Effects/Stray.uasset'
+            stray.write_bytes(b'stray')
+            with self.assertRaisesRegex(asset_packs.AssetPackRefused, 'unused namespace'), vehicles.staged(
+                    self.announcement, self.workspace, stable.game, prepared=without):
+                self.fail('borrowed a namespace holding a file')
+            self.assertEqual(stray.read_bytes(), b'stray')
+            stray.unlink()
+            (target / 'Unknown').mkdir()
+            with self.assertRaisesRegex(asset_packs.AssetPackRefused, 'unused namespace'), vehicles.staged(
+                    self.announcement, self.workspace, stable.game, prepared=without):
+                self.fail('borrowed a namespace with an unknown folder')
