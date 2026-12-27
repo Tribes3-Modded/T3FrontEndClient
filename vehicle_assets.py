@@ -59,6 +59,11 @@ class _Cook:
     skipped: tuple = ()  # other role folders of the pack, skipped by name
 
     @property
+    def other_folders(self):
+        """The skipped role folders' names at the top of the namespace (client_preparation stages them too)."""
+        return frozenset(name.rstrip('/') for name in self.skipped)
+
+    @property
     def key(self):
         return f'assetpacks/{self.pack["id"]}/{self.pack["version"]}.json'
 
@@ -211,18 +216,40 @@ def _remove_copy(path, owned):
     path.unlink()
 
 
-def _fill_empty(target, cache, rows, cleanup):
+def _plain_folder(folder):
+    return (not folder.is_symlink() and not folder.is_junction() and folder.is_dir()
+            and folder.resolve() == folder)
+
+
+def _empty_tree(folder):
+    """True for a plain directory holding only plain, empty directories: no file, link or junction anywhere."""
+    pending = [folder]
+    while pending:
+        current = pending.pop()
+        if not _plain_folder(current):
+            return False
+        pending.extend(current.iterdir())
+    return True
+
+
+def _fill_empty(target, cache, rows, cleanup, others=frozenset()):
     # Stable preparation retires files but leaves empty directories. Only
     # borrow the exact directory names in this cook, never an existing file.
+    # FIX(leftover-pack-other-folders) #938: an earlier preparation that staged the whole pack leaves its other role
+    # folders (cook.skipped) behind empty at the top of the namespace once a later one stages no pack. Such an empty
+    # folder is left in place; one holding any file, and an unknown folder, still refuse the mount.
+    # Depends on: client_preparation staging every file of an installed pack (all roles), and a stable preparation
+    # retiring files but not directories.
     folders = {target / parent for relative in rows for parent in Path(relative).parents}
     pending = [target]
     while pending:
         folder = pending.pop()
-        if (folder not in folders or folder.is_symlink() or folder.is_junction()
-                or not folder.is_dir() or folder.resolve() != folder):
+        if folder not in folders or not _plain_folder(folder):
             raise AssetPackRefused('Vehicle art needs an unused namespace in the prepared client game.')
         for child in folder.iterdir():
             if child not in folders:
+                if folder == target and child.name in others and _empty_tree(child):
+                    continue
                 raise AssetPackRefused('Vehicle art needs an unused namespace in the prepared client game.')
             pending.append(child)
     for directory in sorted(folders, key=lambda d: len(d.parts)):
@@ -240,7 +267,8 @@ def _fill_empty(target, cache, rows, cleanup):
 
 
 @contextmanager
-def _mount(content, namespace, cache, rows, prepared):
+def _mount(content, namespace, cache, rows, prepared, others=frozenset()):
+    """``others``: the pack's other role folders (cook.other_folders), allowed beside the cook at the top only."""
     target = content / namespace
     if target.resolve() != target:
         raise AssetPackRefused('Vehicle art needs an unused namespace in the prepared client game.')
@@ -248,6 +276,11 @@ def _mount(content, namespace, cache, rows, prepared):
         # An existing shared stage belongs to client_preparation. Borrow it
         # read-only when the version and every cooked byte match. Walk
         # just the pinned directories, refusing extra names and redirects.
+        # FIX(prepared-pack-other-folders) #938 T3BackEndServer#1316
+        # Depends on: client_preparation staging every file of an installed pack (all roles, Effects/ included), and
+        # cook.skipped naming each of the pack's other role folders.
+        # client_preparation stages the whole pack, so the namespace's top also holds the folders the cook skips by
+        # name. Only those, as plain directories, are accepted there; every deeper folder is exact as before.
         expected = {}
         for relative in rows:
             folder = target
@@ -255,8 +288,12 @@ def _mount(content, namespace, cache, rows, prepared):
                 expected.setdefault(folder, set()).add(part)
                 folder = folder / part
         for directory, names in expected.items():
-            if (not directory.is_dir() or directory.resolve() != directory
-                    or {p.name for p in directory.iterdir()} != names):
+            if not directory.is_dir() or directory.resolve() != directory:
+                raise AssetPackRefused('Prepared vehicle folder changed. Prepare the game again.')
+            found = {p.name for p in directory.iterdir()}
+            extra = found - names
+            if (not names <= found or not extra <= (others if directory == target else set())
+                    or not all(_plain_folder(directory / name) for name in extra)):
                 raise AssetPackRefused('Prepared vehicle folder changed. Prepare the game again.')
         if any(_read(target / rel, row) is None for rel, row in rows.items()):
             raise AssetPackRefused('Prepared vehicle files changed. Prepare the game again.')
@@ -264,7 +301,7 @@ def _mount(content, namespace, cache, rows, prepared):
         return
     with ExitStack() as cleanup:
         if os.path.lexists(target):
-            _fill_empty(target, cache, rows, cleanup)
+            _fill_empty(target, cache, rows, cleanup, others)
             yield target
             return
         parent = content
@@ -309,7 +346,7 @@ def staged(announcement, workspace, game, *, prepared=None):
                 raise AssetPackRefused('Prepared vehicle pack version changed. Prepare the game again.')
             reuse = version is not None
             if cook is VEHICLE:
-                result = mounts.enter_context(_mount(content, cook.namespace, cache, rows, reuse))
+                result = mounts.enter_context(_mount(content, cook.namespace, cache, rows, reuse, cook.other_folders))
             else:
                 # Leave the rest of TA-BASE to its normal installer.
                 for name in cook.folders:
