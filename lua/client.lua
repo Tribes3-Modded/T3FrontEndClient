@@ -2006,7 +2006,11 @@ return function(env)
    local reach=speed*wanted+100
    local hit={}
    local ok,blocked=pcall(function()
-    return sys:LineTraceSingleForObjects(row.p,from,add(from,v,reach/speed),{0,1,2},true,{row.pawn,row.p},0,hit,true,
+    -- FIX(projectile-launch-visual) #957: the ignore list has no empty slot when the shooter is already gone.
+    -- Depends on: the trace taking the ignore list as an array that ends at its first empty slot.
+    local ignore={row.p}
+    if valid(row.pawn) then ignore[2]=row.pawn end
+    return sys:LineTraceSingleForObjects(row.p,from,add(from,v,reach/speed),{0,1,2},true,ignore,0,hit,true,
      NO_COLOUR,NO_COLOUR,0)
    end)
    if ok and blocked==true then
@@ -2146,13 +2150,18 @@ return function(env)
  end}
 end
 end)()
-local projectileLaunchService,projectileLaunchWorld,projectileLaunchHooked,projectileLaunchController
+local projectileLaunchService,projectileLaunchWorld,projectileLaunchHooked,projectileLaunchController,projectileLaunchWorldName
 local function ensure_projectile_launch_visual(gs,pc)
  projectileLaunchController=pc
  local world=gs:GetWorld()
- if valid(projectileLaunchWorld) and projectileLaunchWorld:GetAddress()==world:GetAddress() then return end
+ -- FIX(projectile-launch-visual) #957: the service is kept only for the same world, by address and full name.
+ -- Depends on: the service using its world only to compare worlds and read the time, so a reloaded world at the
+ -- same address with the same full name may keep it.
+ local worldName=world:GetFullName()
+ if valid(projectileLaunchWorld) and projectileLaunchWorld:GetAddress()==world:GetAddress()
+  and projectileLaunchWorldName==worldName then return end
  if projectileLaunchService then projectileLaunchService.retire();projectileLaunchService=nil end
- projectileLaunchWorld=world
+ projectileLaunchWorld,projectileLaunchWorldName=world,worldName
  local ok,service=pcall(projectileLaunchVisualFactory,{valid=valid,scope=scope,signature=signature,report=report,world=world,
   controller=function() return projectileLaunchController end})
  if not ok then report('PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE|'..tostring(service):sub(1,250));return end

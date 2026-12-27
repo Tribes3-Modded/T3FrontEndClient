@@ -1,5 +1,6 @@
 """Every /Script/ member path in the Starter's Lua is a checked retail name (T3BackEndServer#740)."""
 import sys
+import re
 import unittest
 from pathlib import Path
 
@@ -50,6 +51,28 @@ class NativeNamesTests(unittest.TestCase):
                                          '/Script/Engine.SceneComponent:K2_SetRelativeLocation',
                                          '/Script/Engine.SceneComponent:K2_SetWorldLocation'])
         self.assertEqual(dynamic, [])
+
+    # #957: a function parameter named like a prefix variable hides that prefix, as in the backend's collector.
+    PARAMETER_TEXT = '\n'.join([
+        "local prefix='/Script/Engine.PrimitiveComponent:'",
+        "signature(prefix..'GetCollisionEnabled',{})",
+        "local function path_of(prefix,name) return prefix..name end",
+    ])
+
+    def test_guard_a_parameter_hides_a_prefix_of_the_same_name(self):
+        paths, dynamic = names.collect_text('x.lua', self.PARAMETER_TEXT)
+        self.assertEqual(sorted(paths), ['/Script/Engine.PrimitiveComponent:GetCollisionEnabled'])
+        self.assertEqual(dynamic, [])
+
+    def test_the_parameter_guard_fails_without_the_rule(self):
+        # What the proof takes out: the parameter rule, so prefix..name reads as an open run-time path.
+        saved = names.PARAMS
+        names.PARAMS = re.compile(r'(?!)')
+        try:
+            paths, dynamic = names.collect_text('x.lua', self.PARAMETER_TEXT)
+        finally:
+            names.PARAMS = saved
+        self.assertEqual(dynamic, ['x.lua: /Script/Engine.PrimitiveComponent:..name'])
 
     def test_run_time_names_are_checked_like_the_rest(self):
         listed = names.load_names()

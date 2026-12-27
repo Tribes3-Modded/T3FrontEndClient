@@ -213,7 +213,11 @@ return function(env)
    local reach=speed*wanted+100
    local hit={}
    local ok,blocked=pcall(function()
-    return sys:LineTraceSingleForObjects(row.p,from,add(from,v,reach/speed),{0,1,2},true,{row.pawn,row.p},0,hit,true,
+    -- FIX(projectile-launch-visual) #957: the ignore list has no empty slot when the shooter is already gone.
+    -- Depends on: the trace taking the ignore list as an array that ends at its first empty slot.
+    local ignore={row.p}
+    if valid(row.pawn) then ignore[2]=row.pawn end
+    return sys:LineTraceSingleForObjects(row.p,from,add(from,v,reach/speed),{0,1,2},true,ignore,0,hit,true,
      NO_COLOUR,NO_COLOUR,0)
    end)
    if ok and blocked==true then

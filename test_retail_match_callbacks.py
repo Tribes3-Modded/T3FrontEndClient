@@ -145,7 +145,8 @@ def shot_runtime():
             '    return s.service\n'
             'end\n'
             + installer +
-            'local launchWorld = {GetAddress=function(self) return self end}\n'
+            'local launchWorld = {GetAddress=function(self) return self end,'
+            ' GetFullName=function() return "World /Game/Fixture.Fixture" end}\n'
             'ensure_projectile_launch_visual({GetWorld=function() return launchWorld end}, "pc")\n'
             'results[MATCH_ID..":shot"] = function(start, velocity)\n'
             '    local before = #queued\n'

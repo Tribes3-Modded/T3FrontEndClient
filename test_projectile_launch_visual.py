@@ -271,8 +271,9 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
                     projectileLaunchVisualFactory=projectileLaunchVisualFactory,
                     RegisterBeginPlayPostHook=RegisterBeginPlayPostHook, tostring=tostring, pcall=pcall},
                     {__index=_G}))()
-            local function world() return {GetAddress=function(self) return self end} end
-            local w1, w2 = world(), world()
+            local function world(name) return {GetAddress=function(self) return self end, full=name,
+                GetFullName=function(self) return self.full end} end
+            local w1, w2 = world('World /Game/A.A'), world('World /Game/B.B')
             local gs = {GetWorld=function() return CURRENT end}
             CURRENT = w1
             ensure(gs, 'pc1'); ensure(gs, 'pc1'); ensure(gs, 'pc2')
@@ -688,6 +689,81 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
             S, p, mesh, trail = self.held_run(old, reuse)
             self.assertGreater(p.mesh.writes, mesh, reuse)
 
+
+    # FIX(projectile-launch-visual) #957 guards: the world is kept by address and full name; the trace's ignore list
+    # has no empty slot.
+    def installer(self, client=None):
+        client = client if client is not None else CLIENT.read_text(encoding='utf-8')
+        start = client.index('local projectileLaunchService,projectileLaunchWorld')
+        return client[start:client.index('\nend\n', start) + len('\nend\n')]
+
+    def services_made(self, installer):
+        """Services made and retired when a new world comes to the old world's address."""
+        lua = LuaRuntime()
+        return tuple(lua.execute("""
+            local installer = ...
+            local made, retired = 0, 0
+            local function noop() end
+            local factory = function(env)
+                made = made + 1
+                return {begin_play = noop, retire = function() retired = retired + 1; return true end}
+            end
+            local ensure = load(installer .. ' return ensure_projectile_launch_visual', 'installer', 't',
+                setmetatable({valid=function(o) return o ~= nil end, signature=noop, scope=noop, report=noop,
+                    projectileLaunchVisualFactory=factory, RegisterBeginPlayPostHook=noop, tostring=tostring,
+                    pcall=pcall}, {__index=_G}))()
+            local w = {full='World /Game/A.A', GetAddress=function() return 'slot' end,
+                GetFullName=function(self) return self.full end}
+            local gs = {GetWorld=function() return w end}
+            ensure(gs, 'pc'); ensure(gs, 'pc')
+            w.full = 'World /Game/B.B'   -- the next map's world, at the same address
+            ensure(gs, 'pc')
+            return made, retired
+        """, installer))
+
+    def test_guard_a_new_world_at_the_old_address_gets_a_new_service(self):
+        self.assertEqual(self.services_made(self.installer()), (2, 1))
+
+    def test_the_world_guard_fails_when_the_world_is_kept_by_address_only(self):
+        # What the proof takes out: the full-name comparison.
+        client = CLIENT.read_text(encoding='utf-8')
+        old = client.replace('\n  and projectileLaunchWorldName==worldName then return end', ' then return end')
+        self.assertNotEqual(old, client)
+        self.assertEqual(self.services_made(self.installer(old)), (1, 0))
+
+    def first_trace_ignore(self, module_text=None, shooter_gone=True):
+        """The ignore list the first trace of another player's shot gets, slots 1 and 2."""
+        lua, S = lua_world(module_text)
+        seen = []
+        lua.globals().SYS.LineTraceSingleForObjects = (
+            lambda _self, ctx, start, end, types, complex_, ignore, *rest:
+            seen.append(tuple(o and o.fullName for o in (ignore[1], ignore[2]))) or False)
+        s = S.new(lua.table_from({'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 0, 0),
+                                  'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.1}))
+        p = S.shot(s, vec(lua, 450, 0, 60), vec(lua, LAUNCH, 0, 0), lua.table_from({'authority': False,
+                                                                               'launch': LAUNCH}))
+        if shooter_gone:
+            s.pawn.dead = True
+        S.frame(s, p, 1 / 60)
+        self.assertTrue(seen, 'the shot was traced')
+        return seen[0], p.fullName, s.pawn.fullName
+
+    def test_guard_the_trace_ignore_list_has_no_empty_slot(self):
+        (one, two), p, pawn = self.first_trace_ignore()
+        self.assertEqual((one, two), (p, None))
+        (one, two), p, pawn = self.first_trace_ignore(shooter_gone=False)
+        self.assertEqual({one, two}, {p, pawn})
+
+    def test_the_ignore_list_guard_fails_with_the_old_list(self):
+        # What the proof takes out: the list built without empty slots.
+        module = MODULE.read_text(encoding='utf-8')
+        old = module.replace('    local ignore={row.p}\n    if valid(row.pawn) then ignore[2]=row.pawn end\n', '')
+        old = old.replace('true,ignore,0,hit', 'true,{row.pawn,row.p},0,hit')
+        self.assertNotEqual(old, module)
+        (one, two), p, pawn = self.first_trace_ignore(old)
+        self.assertIsNone(one)
+        with self.assertRaises(AssertionError):
+            self.assertEqual((one, two), (p, None))
 
 if __name__ == '__main__':
     unittest.main()

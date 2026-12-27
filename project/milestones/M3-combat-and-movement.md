@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-24
+- Updated: 2026-12-27
 - Target: not set
 - Repos: client, backend
 
@@ -23,6 +23,7 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - [ ] #216 Detect and equip the private Holiday Showdown champions skin pack
 - [ ] #541 Inheritance dialog shows game defaults as 0/0 and hides unsaved changes
 - [ ] #551 Game resends default projectile inheritance around team assignment (follows Tribes3-Modded/T3BackEndServer#740)
+- [ ] #957 Shot start visual and native name list: four small follow-ups
 
 ## Progress log
 
@@ -52,3 +53,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740: other players' shots start at the shooter's third-person gun muzzle (MuzzleSocket on GetGunMesh3P), else at the eye, logged as from=muzzle/eye. Local commit on top of ce76f4d; Lua fixtures only, not seen in a game.
 - 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740 review: other players' shots join the real path by 0.25 s and stay native over an 8 m gap; parts looked up at most three times per shot; own shots keep the full blend. Local commit; Lua fixtures only.
 - 2026-12-24: T3BackEndServer#1174 (local commit on the shot launch picture): the muzzle path declares SceneComponent DoesSocketExist and GetSocketLocation with signature() like the module's other native calls (a mismatch keeps other players' shots at the eye), and a PROJECTILE_LAUNCH_VISUAL_MUZZLE line counts muzzle and eye starts with reasons after 32 other players' shots and at map end. Offline lupa guards and revert proofs only; the parameter offsets are not confirmed in game.
+- 2026-12-27: Refs #957 on dev/aoakeley: the shot start visual keeps its world by address and full name and builds the trace ignore list without empty slots (both copies); check_native_names.py hides a prefix behind a parameter of the same name; retail_native_names.json regenerated from the backend's peer_list (same 152 paths, refused and run-time lists; labels and about text now as written). Fixture and source tests only; not seen in a game.
