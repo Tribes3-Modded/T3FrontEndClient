@@ -5265,7 +5265,8 @@
       "id": "projectile-launch-visual",
       "issues": [
         740,
-        1174
+        1174,
+        957
       ],
       "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them (another player's shot at their third-person gun's muzzle, else their eye), with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent. Other players' shots are shown up to 8 m from the real path at launch (plus the shooter's own uninherited motion since the shot), about half that at the midpoint and 0 by 0.25 s; a larger gap stays native. Parts are looked up at most three times per shot.",
       "code": [
@@ -5293,7 +5294,11 @@
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_33_m_gap_is_left_native",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_muzzle_path_uses_declared_calls",
-        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_muzzle_summary_after_32_shots_and_at_map_end"
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_muzzle_summary_after_32_shots_and_at_map_end",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_new_world_at_the_old_address_gets_a_new_service",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_the_world_guard_fails_when_the_world_is_kept_by_address_only",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_the_trace_ignore_list_has_no_empty_slot",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_the_ignore_list_guard_fails_with_the_old_list"
       ],
       "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     },
@@ -5342,7 +5347,8 @@
       "id": "native-names-checked",
       "issues": [
         740,
-        "T3BackEndServer#1279"
+        "T3BackEndServer#1279",
+        957
       ],
       "summary": "Every /Script/ member path the Starter's Lua names is on retail_native_names.json, copied from the backend's checked name list (T3BackEndServer tools/retail_names.py), which adds a path only after finding the name in the retail TribesRivals.exe and, for an engine class, declared as a reflected function or property on exactly that class in the UE 5.3.2 headers. Paths proven missing (Pawn:GetPawnViewLocation, PlayerController:ClientSetRotation, Actor:GetComponentsByClass) are refused, and paths built at run time must be listed with the names they can take.",
       "code": [
@@ -5354,7 +5360,9 @@
       "guards": [
         "test_native_names.NativeNamesTests.test_guard_every_native_path_in_the_lua_is_a_checked_retail_name",
         "test_native_names.NativeNamesTests.test_guard_catches_a_path_the_retail_build_lacks",
-        "test_native_names.NativeNamesTests.test_guard_catches_an_unchecked_path_and_an_unlisted_run_time_path"
+        "test_native_names.NativeNamesTests.test_guard_catches_an_unchecked_path_and_an_unlisted_run_time_path",
+        "test_native_names.NativeNamesTests.test_guard_a_parameter_hides_a_prefix_of_the_same_name",
+        "test_native_names.NativeNamesTests.test_the_parameter_guard_fails_without_the_rule"
       ],
       "in_game": "not applicable: a source check. It proves the names exist in the retail build, not that a call does what the Lua expects."
     },

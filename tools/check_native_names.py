@@ -34,6 +34,7 @@ LITERAL_JOIN = re.compile(QUOTE + r'[^\'"\n]*?(' + PATH + r')' + QUOTE + JOINED)
 ASSIGN = re.compile(r'(?:^|[;\s])(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)')
 FOR_NAMES = re.compile(r'\bfor\s+_\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s+in\s+ipairs\s*\(\s*\{([^{}]*)\}\s*\)')
 NAME_ITEM = re.compile(QUOTE + r'([A-Za-z0-9_]+)' + QUOTE)
+PARAMS = re.compile(r'\bfunction\b[^(]*\(([^)]*)\)')
 
 
 def lua_files(root=ROOT):
@@ -55,6 +56,9 @@ def collect_text(name, text):
         code = line  # comments count too: a quoted path in a comment is checked like code
         for m in ASSIGN.finditer(code):
             prefixes.pop(m.group(1), None)  # a reassigned name no longer holds its prefix
+        for m in PARAMS.finditer(code):  # a function parameter of the same name hides the prefix
+            for param in re.findall(r'[A-Za-z_][A-Za-z0-9_]*', m.group(1)):
+                prefixes.pop(param, None)
         for m in PREFIX_VAR.finditer(code):
             prefixes[m.group(1)] = m.group(2)
         found = []
