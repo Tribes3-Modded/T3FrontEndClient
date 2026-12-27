@@ -2,6 +2,23 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "lift-zone-capacity",
+      "issues": [
+        960
+      ],
+      "summary": "Read up to 64 convex lift zones per map.",
+      "code": [
+        "runtime-fixes/lift_zones.lua"
+      ],
+      "depends_on": [
+        "The exporter and both readers agree on 64 zones per map."
+      ],
+      "guards": [
+        "test_lift_zones.LiftCapacityTest.test_guard_last_conduit_piece"
+      ],
+      "in_game": "pending: traverse the final piece of a 34-zone conduit map with matching builds."
+    },
+    {
       "id": "ranked-invitation-confirmation",
       "issues": [
         888

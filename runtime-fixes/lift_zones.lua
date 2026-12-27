@@ -8,7 +8,9 @@
 -- result is authoritative; the client applies the same rule to its own pawn so its predicted energy bar
 -- does not dip and snap back. Retail T3 lifts are native actors and never pass through this file.
 local POLL_MS=50
-local MAX_ZONES=16
+-- FIX(lift-zone-capacity) Keep every convex piece of a multi-part conduit.
+-- Depends on: identical host and Starter readers and the exporter limiting maps to 64 rows.
+local MAX_ZONES=64
 local MAX_PLANES=32
 local PLANE_TOLERANCE_CM=1
 local MAX_REFUND=20 -- energy per poll; native jet drain over 50 ms is a few points

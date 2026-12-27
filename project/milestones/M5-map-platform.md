@@ -16,6 +16,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #960 Support up to 64 lift zones per map
+
 - [ ] #943 Play TA cue graphs for placed map sound rows as TA does - in-game check on GS01 pending
 - [ ] #945 Map sounds give way to weapon and flag sounds - PR 947; in-game check on GS01 pending
 - [ ] #794 Name the Tribes 2 volcanic track as Tribes 2 does
@@ -221,3 +223,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-27: Map sounds give way to game sounds (#945, PR 947, dev/aoakeley): placed map rows ask for a voice at priority 0.1 and their updates are spread over 8 staggered slices; targeted tests, registry and mutations pass; not checked in game (GS01: busy fight at the loudest spot, frame times)
 - 2026-12-27: 2026-12-27: T3FrontEndClient#948 Starter half: a MUS pack's checked music_mix scales every TA music track by its track_volume (TA's 0.4); no music_mix plays exactly as before; stinger_volume carried, stingers not played yet (dev/aoakeley, not pushed). Source tests only; not heard in game.
 - 2026-12-27: 2026-12-27: #952 Starter plays TA's flag stingers from a MUS pack's music_stingers (Friendly/Enemy per TrCTFMessage, stinger_volume, no duck or cut, one play per change, nothing old on join); dev/aoakeley. Local tests only; not heard in game.
+- 2026-12-27: #960 dev/t24085 reads 64 lift zones. All 11 lift tests passed, including the final piece. Match pending.

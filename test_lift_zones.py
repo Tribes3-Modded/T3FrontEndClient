@@ -18,6 +18,23 @@ CONDUIT = ('{id="trconduitvolume_0",kind="ta_conduit",jet_energy_free=true,'
            'box_min_cm={-200,-200,0},box_max_cm={200,200,3000}}')
 
 
+class LiftCapacityTest(unittest.TestCase):
+    def test_guard_last_conduit_piece(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        api = lua.execute((ROOT / 'runtime-fixes/lift_zones.lua').read_text(encoding='utf-8'))
+        for count in (16, 34, 64, 65):
+            with self.subTest(count=count):
+                rows = lua.eval('function(n) local t={} for i=1,n do '
+                                't[i]={id="z"..i,kind="ta_conduit",jet_energy_free=true,'
+                                'box_min_cm={i*10,0,0},box_max_cm={i*10+5,5,5}} end return t end')(count)
+                zones, skipped = api.validate(rows)
+                last = min(count, 64)
+                self.assertEqual(len(zones), last)
+                self.assertEqual(len(skipped), count - last)
+                self.assertEqual(api.free_jet_zone(zones, last * 10 + 2, 2, 2).id, f'z{last}')
+                self.assertIsNone(api.free_jet_zone(zones, 652, 2, 2))
+
+
 class LiftZoneCatalogTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
