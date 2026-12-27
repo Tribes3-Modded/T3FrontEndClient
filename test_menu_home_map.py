@@ -101,12 +101,14 @@ class HomeMapTests(unittest.TestCase):
         self.assertIn(f'MENU_HOME_COPY_UNUSABLE|map={HOME}|reason=CommunityError', self.lines)
 
     def test_guard_no_usable_copy_says_what_to_do(self):
-        message = ("The in-game menu needs the map Air Arena. This server doesn't have it, and it isn't on this PC "
+        missing = ("The in-game menu needs the map Air Arena. This server doesn't have it, and it isn't on this PC "
                    'yet. Connect once to a server that has it.')
-        for receipts, sync_map in (
-                ([], None),  # never downloaded
+        unusable = ("The in-game menu needs the map Air Arena. This server doesn't have it, and the copy on this PC "
+                    "couldn't be checked or completed. Try again, or connect to a server that has it.")
+        for receipts, sync_map, message in (
+                ([], None, missing),  # never downloaded
                 ([self.receipt(f'map-{HOME}.json', R1, M1, C1)],
-                 Mock(side_effect=CommunityError('Map update failed. Not found.'))),  # not completable
+                 Mock(side_effect=CommunityError('Map update failed. Not found.')), unusable),  # not completable
         ):
             with self.subTest(receipts=len(receipts)):
                 sync = self.sync(receipts=receipts, sync_map=sync_map)

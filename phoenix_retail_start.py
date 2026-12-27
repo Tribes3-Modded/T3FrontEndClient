@@ -296,6 +296,8 @@ def switch_before_game(root, update, *, popup=None):
 # Starter has a copy of its own.
 HOME_MAP_MISSING = ("The in-game menu needs the map {label}. This server doesn't have it, and it isn't on this PC yet. "
                     'Connect once to a server that has it.')
+HOME_COPY_UNUSABLE = ("The in-game menu needs the map {label}. This server doesn't have it, and the copy on this PC "
+                      "couldn't be checked or completed. Try again, or connect to a server that has it.")
 
 
 def _cached_home(sync, map_id, label):
@@ -323,7 +325,7 @@ def _cached_home(sync, map_id, label):
             return sync.sync_map(map_id, content_hash, manifest_hash), content_hash
         except (OSError, ValueError, TypeError, KeyError, RecursionError, CommunityError) as exc:
             print(f'MENU_HOME_COPY_UNUSABLE|map={map_id}|reason={type(exc).__name__}', flush=True)
-    raise RuntimeError(HOME_MAP_MISSING.format(label=label))
+    raise RuntimeError((HOME_COPY_UNUSABLE if tried else HOME_MAP_MISSING).format(label=label))
 
 
 def _store_map(root, workspace, map_id, label=None):
