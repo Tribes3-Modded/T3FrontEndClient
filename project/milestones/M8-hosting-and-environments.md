@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-23
+- Updated: 2026-12-26
 - Target: not set
 - Repos: client, backend
 
@@ -133,3 +133,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#278. Model an approved server in the ranked capability fixture that skips DirectClient initialization.
 - 2026-12-14: Refs #538, dev/aoakeley. The kept client's session folder (lobby-install-<key>) is recreated at every match preparation, which deleted the previous match's client events.txt (the Bella Omega start-icon report on Dec 15 was lost this way). The preparation now keeps it as events-prev.txt in the new folder: the last 1 MiB of a regular file, one match back. Unit test covers two matches in a row, the 1 MiB tail and a match with no events. Not checked with the Starter.
 - 2026-12-23: #782: Starter release lookup reads GitHub's release list page by page (100 per page, at most 5) until both stable and test are found; Linux counts only releases with a Linux install record. A rate limit on a later page keeps what was read. PR #783 (dev/aoakeley); targeted tests and mutation checks pass; a read-only live lookup with 10-release pages found stable on page 4 on Windows and Linux; not checked in a running Starter.
+- 2026-12-26: T3BackEndServer#1328: shared compare_map_packages.py and verified_file_cache.py copied from the backend fix. Package checks list each folder once instead of resolving every file (a 10,000-file pack map took 19-20 s at Start on GameServer01); links and junctions still resolve, sizes still come from a fresh stat, and changed, added or missing files still refuse. New shared guard test_package_check_speed.py and registry entry package-check-no-resolve-per-file. Local w1328 commit; not pushed or released.

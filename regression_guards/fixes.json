@@ -7232,6 +7232,29 @@
         "test_asset_packs.T2VehicleRolesTest.test_guard_t2_vehicle_roles_are_contract_only"
       ],
       "in_game": "Not played; pack contract only until T2-VEH driving and Starter support."
+    },
+    {
+      "id": "package-check-no-resolve-per-file",
+      "issues": [
+        1328
+      ],
+      "summary": "T3BackEndServer#1328: the shared compare_map_packages.py and verified_file_cache.py find package files from one folder listing per folder instead of Path.resolve per file (about 0.2 ms a file on Windows; a 10,000-file pack map took 19-20 s at Start on GameServer01). Links, junctions and unmatched names still resolve; sizes come from a fresh stat; the selected files are still hashed, so a changed, added or missing file still refuses.",
+      "code": [
+        "compare_map_packages.py",
+        "verified_file_cache.py"
+      ],
+      "depends_on": [
+        "T3BackEndServer compare_map_packages.py and verified_file_cache.py carrying the same bytes (shared-contracts.json).",
+        "PackageTree.member returning None for links, junctions and unmatched names, so they take resolve(strict=True)."
+      ],
+      "guards": [
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_start_check_does_not_resolve_each_file_with_a_warm_cache",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_match_package_check_does_not_resolve_each_file_with_a_warm_cache",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_a_changed_file_still_refuses_with_a_warm_cache",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_an_added_file_still_refuses",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_a_missing_file_still_refuses"
+      ],
+      "in_game": "Host side first (GameServer01 Start on DMW_Katabatic_TA); the Starter's own package checks use the same code."
     }
   ],
   "replaced": [
