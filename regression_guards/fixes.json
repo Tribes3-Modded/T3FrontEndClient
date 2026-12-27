@@ -2,6 +2,23 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "map-sound-voice-peak",
+      "issues": [
+        949
+      ],
+      "summary": "Exclude finished and waiting map sounds from the peak voice count.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "Map sound updates retain the last sampled playback state between slices. Cue rows count their live voices separately."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundPlayerTests.test_peak_excludes_finished_once_and_waiting_repeat"
+      ],
+      "in_game": "Pending. Simulated a one-shot ending, a repeat gap and a restart with two loops in range."
+    },
+    {
       "id": "lift-zone-capacity",
       "issues": [
         960
