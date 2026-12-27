@@ -7346,6 +7346,32 @@
       "in_game": "Host side first (a Start on a map with asset packs); the Starter's own package checks use the same code."
     },
     {
+      "id": "zone-reverb-from-pack",
+      "issues": [
+        920
+      ],
+      "summary": "#920 (T3BackEndServer#1333, Tribes3MapTool#764): a map's reverb zone plays with the numbers its ENV pack's reverb table gives, read from the source game's files: client_entry reads the table beside the waves (kept out of the Lua catalog), a zone's preset matches it case-insensitively and the zone keeps its volume and fade_s; the zone player activates the effect under one tag on entry and deactivates it on a zone without reverb, on leaving, at the match end and on clear, never calling it after a world change. A map whose zones carry reverb gets no second, built-in underwater room; a T2 map's built-in room takes T2-ENV's UNDERWATER numbers from the table, and keeps today's numbers with an older pack. A pack without the table (today's store) joins as before, with the reverb skipped by name.",
+      "code": [
+        "client_entry.py",
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer validate_sound_pack.REVERB_FIELDS naming the same twelve ReverbEffect fields.",
+        "map_sounds zone reverb.preset naming the pack's preset in any case (T2 Underwater/StoneRoom/Auditorium, TA ReverbPreset names).",
+        "held_objects keeping the game state by full name, as the underwater room (#922)."
+      ],
+      "guards": [
+        "test_zone_reverb_path.ReverbPackJoinPathTests.test_guard_the_whole_published_packs_with_a_reverb_table_reach_the_zone_player",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_a_reverb_zone_takes_its_packs_numbers",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_a_t2_map_gets_t2_envs_underwater_numbers_only_from_the_table",
+        "test_map_sound_zones.ZoneRowsTests.test_guard_the_pack_table_reads_both_games_and_drops_only_bad_presets",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_zone_reverb_plays_inside_it_with_the_packs_numbers",
+        "test_map_sound_zones.ZonePlayerTests.test_guard_a_reverb_failure_is_named_once_and_the_zone_sound_still_plays",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_a_map_whose_zones_carry_reverb_gets_no_second_underwater_room"
+      ],
+      "in_game": "Not heard yet: no published pack carries the table; T2-ENV and TA-ENV are republished only after DeadManWalking's yes."
+    },
+    {
       "id": "lobby-start-line",
       "issues": [
         934,

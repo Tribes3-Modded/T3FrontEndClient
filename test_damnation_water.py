@@ -744,6 +744,80 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(not loop.playing)
         ''')
 
+    def test_guard_a_map_whose_zones_carry_reverb_gets_no_second_underwater_room(self):
+        # Guard for zone-reverb-from-pack (T3FrontEndClient#920): the T2 export's water zone plays the T2-ENV table's
+        # UNDERWATER from the zone player; the built-in room (PhoenixT2Water) stays out so the water has one reverb.
+        # Without zone reverb the built-in room still plays, as before.
+        self.lua.execute('''
+            local factory=assert(loadfile(liquid_runtime))()
+            local t,eye,next_tick=0,-10,nil
+            local world={GetAddress=function()return 1 end,GetFullName=function()return 'World /Game/Test.Test' end}
+            local from_world=function()return world end
+            local gs={GetFullName=function()return 'TestMap:PersistentLevel.State' end,GetWorld=from_world,
+                HasMatchEnded=function()return false end,GetServerWorldTimeSeconds=function()return t end,
+                PlayerArray={ForEach=function()end}}
+            local pc={GetWorld=from_world,PlayerCameraManager={GetCameraLocation=function()return {X=0,Y=0,Z=eye}end}}
+            local room,tags={},{}
+            function StaticConstructObject(cls,owner) assert(cls==room and owner==gs);return {} end
+            local statics={GetTimeSeconds=function()return t end}
+            local last_effect
+            function statics:ActivateReverbEffect(context,effect,tag,priority,gain,fade)
+                tags[#tags+1]=tag;last_effect=effect
+                if tag=='PhoenixMapZone' then
+                    assert(effect.GainHF==0.01 and effect.LateGain==7.0794578 and gain==1 and fade==0 and priority==0)
+                end
+            end
+            function statics:DeactivateReverbEffect() end
+            function StaticFindObject(path)
+                if path:find('GameplayStatics') then return statics end
+                if path=='/Script/Engine.ReverbEffect' then return room end
+                return {}
+            end
+            function FindAllOf()return {}end
+            function FName(value)return value end
+            function LoadAsset()end
+            function ExecuteInGameThreadWithDelay(ms,callback)next_tick=callback end
+            local planes={{1,0,0,1000},{-1,0,0,1000},{0,1,0,1000},{0,-1,0,1000},{0,0,1,0},{0,0,-1,200}}
+            local effect={Density=0.36449997,Diffusion=1,Gain=0.31622777,GainHF=0.01,DecayTime=1.49,DecayHFRatio=0.1,
+                ReflectionsGain=0.59634832,ReflectionsDelay=0.007,LateGain=7.0794578,LateDelay=0.011,
+                AirAbsorptionGainHF=0.9942601,RoomRolloffFactor=0}
+            local descriptor={name='TestMap',world='TestMap:',sound_set='T2',liquids={{id='water',
+                liquid_type='river_water',splash_pool_tag='Splash',box_min_cm={-1000,-1000,-200},
+                box_max_cm={1000,1000,0},surface_z_cm=0}},
+                map_zones={{id='WaterBlock_1',priority=0,box={-1001,-1001,-201,1001,1001,1},
+                    pieces={{box={-1001,-1001,-201,1001,1001,1},planes=planes}},
+                    reverb={effect=effect,volume=1,fade=0}}}}
+            local errors={}
+            local env={valid=function(v)return v~=nil and v~=false end,descriptors={descriptor},signature=function()end,
+                report=function(line) if line:find('_ERROR|',1,true) then errors[#errors+1]=line end end}
+            local configure=factory(env)
+            configure(gs,pc)
+            for _=1,10 do t=t+.05;next_tick() end
+            assert(#errors==0,table.concat(errors,', '))
+            assert(#tags==1 and tags[1]=='PhoenixMapZone',table.concat(tags,','))
+            configure(nil,nil)
+            tags={}
+            descriptor.map_zones=nil
+            configure=factory(env)
+            configure(gs,pc)
+            for _=1,10 do t=t+.05;next_tick() end
+            assert(#tags==1 and tags[1]=='PhoenixT2Water',table.concat(tags,','))
+            -- Without the pack's table the room keeps today's numbers...
+            assert(last_effect.GainHF==0.01 and last_effect.LateGain==7.0795 and last_effect.Density==0.3645)
+            configure(nil,nil)
+            -- ...and with it, T2-ENV's own UNDERWATER row (from the table, whatever its numbers).
+            tags={}
+            descriptor.underwater_reverb={Density=0.5,Diffusion=1,Gain=0.25,GainHF=0.02,DecayTime=2,DecayHFRatio=0.2,
+                ReflectionsGain=0.5,ReflectionsDelay=0.01,LateGain=6,LateDelay=0.02,AirAbsorptionGainHF=0.99,
+                RoomRolloffFactor=0}
+            configure=factory(env)
+            configure(gs,pc)
+            for _=1,10 do t=t+.05;next_tick() end
+            assert(#tags==1 and tags[1]=='PhoenixT2Water',table.concat(tags,','))
+            for field,value in pairs(descriptor.underwater_reverb) do assert(last_effect[field]==value,field) end
+            configure(nil,nil)
+        ''')
+
     def test_ambient_voices_follow_camera_distance_and_stop_after_match(self):
         source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
         code = source[source.index('local function held_objects'):source.index('local function factory')]
