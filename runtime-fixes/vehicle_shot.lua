@@ -17,8 +17,8 @@
 --   Lights by event kind (muzzle, flight, impact); none names a vehicle.
 -- Depends on: the host's vehicle_weapon.lua sending these records (vehicle-shot-launch-record), with no end record for
 -- a shot that expires and at most 4 records per vehicle per host look; vehicle_client.lua
--- passing a muzzle(row,seat,barrel) built on vehicle_mounts ray() and the aim records; view.replica() rows carrying
--- role, team, pawn and hull.
+-- passing a muzzle(row,seat,barrel) built on vehicle_mounts ray() and the aim records, and matching either a bound
+-- vehicle or the remote observer mesh by id.
 return function(env,view)
  local valid,world=env.valid,env.world
  local colors={{R=.12,G=.72,B=1,A=1},{R=1,G=.24,B=.05,A=1}}
@@ -214,10 +214,12 @@ return function(env,view)
   local entry=lamp('impact',shot.team,shot.e,now)
   if entry then entry.until_=now+LOOK.impact.seconds end
  end
+ -- FIX(vehicle-shot-observer) #674, T3BackEndServer#1378: apply the same distance check to either displayed source.
+ -- Depends on: view.shotSource returning the bound pawn first, otherwise the local observer actor.
  local function vehicleRow(id,start)
-  local row=view.replica(id)
-  if not row or row.id~=id or not here(row.pawn) or not colors[row.team] then return end
-  local origin=row.pawn:K2_GetActorLocation()
+  local row,source=view.shotSource(id)
+  if not row or row.id~=id or not here(source) or not colors[row.team] then return end
+  local origin=source:K2_GetActorLocation()
   if (origin.X-start.X)^2+(origin.Y-start.Y)^2+(origin.Z-start.Z)^2>NEAR^2 then return end
   return row
  end
@@ -272,10 +274,12 @@ return function(env,view)
  local function shot(text,now,sound,muzzle)
   if closed or now<last then return end
   local kind,v=parse(text)
-  if kind=='launch' then return launch(v,now,sound,muzzle) end
   if not kind then return end
   local key=v[1]..'|'..v[2]
   local s=shots[key]
+  if not s and done[key] and done[key]>now then return end
+  if not s and view.deferShot(v[1],v[2],kind,text) then return end
+  if kind=='launch' then return launch(v,now,sound,muzzle) end
   if kind=='out' then
    if s then s.out=true end
    return

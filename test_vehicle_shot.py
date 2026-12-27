@@ -401,6 +401,157 @@ class ShotFromGunTests(unittest.TestCase):
             end
         """)
 
+    OBSERVER = """
+        -- On foot, viewing the other team's fire.
+        env.player,ps.bIsSpectator,ps.r_TeamId=true,false,1
+        local model=object()
+        model.bReplicates=false
+        model.RootComponent=object()
+        function model:K2_GetActorLocation() return self.at end
+        function model.RootComponent:K2_GetComponentLocation() return model.at end
+        function model.RootComponent:K2_GetComponentRotation() return model.angle end
+        env.fleet.observer=function(role,id)
+         assert(id==42)
+         return {observer=function(w,p,r)
+          assert(w==world)
+          model.at,model.angle=p,r
+          return model
+         end,release=function() model.released=true end}
+        end
+        local function send(role)
+         service.spawned(pc,'42|'..role..'|2|100|0|0|0|-90|0','t3vehicleposev1')
+        end
+        local s,v,e={X=3100,Y=0,Z=0},{X=12000,Y=0,Z=0},{X=9100,Y=0,Z=0}
+        local function fire(n)
+         service.shot(pc,L(42,n,0,2,s,v,1000,0))
+        end
+    """
+
+    # FIX(vehicle-shot-observer) #674, T3BackEndServer#1378
+    # Depends on: a remote vehicle drawn from T3VehiclePoseV1 without a vehicle pawn.
+    def test_guard_remote_vehicle_fires_from_observed_barrel_and_finishes_once(self):
+        self.scene(self.OBSERVER + """
+        send('grav_cycle');tick()
+        assert(model.at and not visible[42])
+        local _,m=mray('grav_cycle',false,model.RootComponent,1,1)
+        fire(1);fire(1)
+        assert(lampAt(m)==2,'no muzzle and flight at the observed barrel')
+        local heard=voices['vehicle.grav_cycle.fire']
+        assert(heard and #heard==1 and heard[1].root==model.RootComponent and close(heard[1].at,m))
+        tick({},.25)
+        assert(lamps[2].at.X>m.X,'the flight stayed at the muzzle')
+        local car=crewVehicle(42,'grav_cycle')
+        car.pos={X=100,Y=0,Z=0}
+        tick({},.12)  -- station refresh runs every 100 ms
+        assert(model.released,'the replica did not take over')
+        fire(1)
+        service.shot(pc,E(42,1,s,e));tick({},.25)
+        assert(lampAt(e)==1 and #heard==1,'lost impact or repeated shot after handoff')
+        fire(2)
+        assert(#heard==2 and heard[2].root==car.RootComponent,'new fire must follow the replica')
+        assert(#actions==0 and pc.Pawn==p)
+        """)
+
+    def test_guard_observed_gunner_uses_shown_aim_and_rejects_retired_sources(self):
+        self.scene(self.OBSERVER + """
+        send('assault_tank')
+        service.spawned(pc,'aim|42|4500|0|-9000|0','t3vehicleposev1')
+        tick()
+        local aim={driver={yaw=45,pitch=0},gunner={yaw=-90,pitch=0}}
+        local _,m=mray('assault_tank',true,model.RootComponent,0,1,aim)
+        local launch=L(42,1,1,1,s,{X=0,Y=0,Z=0},0,0)
+        service.shot(object(),launch)
+        service.shot(pc,'42|2|30001|0|0|30004|0|0')
+        model.bReplicates=true;fire(3);model.bReplicates=false
+        model.world=object();fire(4);model.world=world
+        model.name='replacement';fire(7);model.name=nil
+        ended=true;fire(8);ended=false
+        assert(#lamps==0)
+        service.shot(pc,launch);service.shot(pc,E(42,1,s,e))
+        assert(lampAt(m)==2,'instant shot missed the observed turret')
+        assert(voices['vehicle.assault_tank.gunner.fire'][1].root==model.RootComponent)
+        tick({},.4);assert(lampAt(e)==1)
+        tick({},1.2);assert(model.released)
+        local count=#lamps
+        fire(5)
+        send('assault_tank');tick()
+        service.wreck(pc,'42');fire(6)
+        assert(#lamps==count,'a retired source admitted a shot')
+        """)
+
+    def test_guard_first_shot_waits_for_the_draw_and_follows_the_shrike(self):
+        self.scene(self.OBSERVER + """
+        send('scout_flier')
+        local launch=L(42,1,0,1,s,{X=0,Y=0,Z=0},0,0)
+        service.shot(pc,launch);service.shot(pc,E(42,1,s,e))
+        assert(#lamps==0,'model not drawn yet')
+        tick()
+        local _,m=mray('scout_flier',false,model.RootComponent,0,1)
+        assert(lampAt(m)==2,'lost first shot when the pose and fire arrived together')
+        assert(voices['vehicle.scout_flier.fire'][1].root==model.RootComponent)
+        service.spawned(pc,'42|scout_flier|2|500|0|0|0|-90|0','t3vehicleposev1')
+        tick({},.025)
+        assert(lamps[1].at.X>m.X,'muzzle did not follow the moving model')
+        tick({},.35);assert(lampAt(e)==1)
+        tick({},1.2)
+        local count=#lamps
+        send('scout_flier');fire(2);service.wreck(pc,'42');tick()
+        assert(#lamps==count,'deferred fire survived a wreck')
+        """)
+
+    def test_guard_four_pending_records_keep_two_distinct_shots_once(self):
+        self.scene(self.OBSERVER + """
+        send('grav_cycle')
+        local other={X=10300,Y=0,Z=0}
+        for _=1,6 do fire(1) end
+        service.shot(pc,L(42,1,0,2,s,v,1000,10))  -- same launch with a later reported age
+        for _=1,6 do service.shot(pc,E(42,1,s,e)) end
+        fire(2);service.shot(pc,E(42,2,s,other))
+        fire(3) -- a fifth distinct record has no slot
+        assert(#lamps==0)
+        tick()
+        local heard=voices['vehicle.grav_cycle.fire']
+        assert(#lamps==4 and heard and #heard==2,'expected two distinct shots within four records')
+        tick({},.7)
+        assert(lampAt(e)==1 and lampAt(other)==1,'both impacts must survive repeated notices')
+        assert(#lamps==6 and #heard==2)
+        tick({},1.0) -- let the pose expire while the completed shots are still remembered
+        send('grav_cycle')
+        fire(1);service.shot(pc,E(42,1,s,e))
+        fire(2);service.shot(pc,E(42,2,s,other))
+        fire(4);service.shot(pc,E(42,4,s,e))
+        tick();tick({},.7)
+        assert(#heard==3 and lampAt(e)==2 and lampAt(other)==1,'old records crowded out a new shot')
+        """)
+
+    def test_guard_replica_binds_before_first_pose_shot_replay(self):
+        self.scene(self.OBSERVER + """
+        send('grav_cycle');fire(1);service.shot(pc,E(42,1,s,e))
+        assert(#lamps==0 and not visible[42])
+        local car=crewVehicle(42,'grav_cycle')
+        car.pos={X=1200,Y=300,Z=0}
+        -- Supply the replica's geometry as soon as the station binds it in this tick.
+        local lookup=env.fleet.lookup
+        env.fleet.lookup=function(pawn)
+         local row,c=lookup(pawn)
+         if pawn==car and row and row.hull then
+          function row.hull.body:K2_GetComponentLocation() return car.pos end
+          function row.hull.body:K2_GetComponentRotation() return {Pitch=0,Yaw=-90,Roll=0} end
+         end
+         return row,c
+        end
+        tick()
+        local m=shown(42,0,2)
+        assert(not model.at and lampAt(m)==2,'first shot did not use the new replica')
+        local heard=voices['vehicle.grav_cycle.fire']
+        assert(heard and #heard==1 and heard[1].root==car.RootComponent and close(heard[1].at,m))
+        fire(1);service.shot(pc,E(42,1,s,e));tick({},.6)
+        assert(lampAt(e)==1 and #lamps==3 and #heard==1,'duplicated effects after binding')
+        visible[42]=nil;tick()
+        send('grav_cycle');fire(1);service.shot(pc,E(42,1,s,e));tick()
+        assert(model.at and #lamps==3 and #heard==1,'a retired shot came back with the pose')
+        """)
+
     def test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping(self):
         """Each role and seat at 300 ms ping, the host's start 30 m ahead of the vehicle as shown: the shot starts
         at the shown muzzle, is on the host's path once eased, lands at the host's end (past 400 m), and is heard

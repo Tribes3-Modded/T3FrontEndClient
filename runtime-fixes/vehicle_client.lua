@@ -506,10 +506,13 @@ return function(env)
    ..'|look=%.1f'):format(id,n,lastTick,f[13],math.deg(math.atan(vy,vx)),math.deg(math.atan(vz,math.sqrt(vx*vx+vy*vy))),
    camYaw,camPitch,pawnYaw,sent,look))
  end
+ local function showShot(text,now)
+  local seq=fx('shot',text,now,sound,muzzleAt)
+  if type(seq)=='table' then serial[seq[1]]=seq[2] end
+ end
  local function shot(controller,text)
   if localViewer(controller) and type(text)=='string' and #text>0 and #text<=88 then
-   local seq=fx('shot',text,lastTick,sound,muzzleAt)
-   if type(seq)=='table' then serial[seq[1]]=seq[2] end
+   showShot(text,lastTick)
    pcall(sayAim,text)
   end
  end
@@ -588,7 +591,7 @@ return function(env)
   local id,role,team,x,y,z,pitch,yaw,roll=text:match(
     '^([1-9]%d*)|([a-z_]+)|([12])|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$')
   if not id or #id>8 or (role~='grav_cycle' and role~='assault_tank' and role~='scout_flier') then return end
-  id=tonumber(id)
+  id,team=tonumber(id),tonumber(team)
   if wrecked[id] then return end
   local dest={tonumber(x),tonumber(y),tonumber(z),tonumber(pitch),tonumber(yaw),tonumber(roll)}
   for i,v in ipairs(dest) do if math.abs(v)>(i<=3 and 2000000 or 360) then return end end
@@ -682,8 +685,8 @@ return function(env)
  end
  local function observers(now)
   for id,r in pairs(poses) do
-   if wrecked[id] or now<r.seen or now-r.seen>1.5 or not localViewer(pc) or not env.matchLive()
-       or view.replica(id) then
+   local live=not wrecked[id] and now>=r.seen and now-r.seen<=1.5 and localViewer(pc) and env.matchLive()
+   if not live or view.replica(id) then
     clearPose(id,r)
    else
     local ok,why=pcall(function()
@@ -696,7 +699,10 @@ return function(env)
       v[i]=v[i]+alpha*delta
      end
      r.actor=r.model.observer(world,{X=v[1],Y=v[2],Z=v[3]},{Pitch=v[4],Yaw=v[5],Roll=v[6]})
-     if not r.updated then env.report('VEHICLE_OBSERVER|draw|'..id..'|'..r.role) end
+     if not r.updated then
+      if valid(r.actor) then r.actorName=r.actor:GetFullName() end
+      env.report('VEHICLE_OBSERVER|draw|'..id..'|'..r.role)
+     end
      r.updated=now
      sayWhy(id,r,now)
     end)
@@ -705,6 +711,40 @@ return function(env)
      env.report('VEHICLE_OBSERVER_ERROR|'..tostring(why):sub(1,100))
     end
    end
+   if live and r.shots then
+    for _,record in ipairs(r.shots) do showShot(record.text,now) end
+    r.shots=nil
+   end
+  end
+ end
+ -- The host can send its first pose and shot in one update. Hold at most that update's four records
+ -- on the accepted pose until the next draw. Count each kind once per shot, so a repeated launch
+ -- still leaves room for its end and the next shot. A retired pose takes the records with it.
+ function view.deferShot(id,n,kind,text)
+  local r=poses[id]
+  if not r or r.updated or view.replica(id) then return false end
+  if not wrecked[id] and env.matchLive() then
+   r.shots=r.shots or {}
+   if #r.shots<4 then
+    for _,record in ipairs(r.shots) do
+     if record.n==n and record.kind==kind then return true end
+    end
+    r.shots[#r.shots+1]={n=n,kind=kind,text=text}
+   end
+  end
+  return true
+ end
+ -- FIX(vehicle-shot-observer) #674, T3BackEndServer#1378: resolve the vehicle shown to this viewer for effects only.
+ -- Depends on: observers() retiring old poses and yielding to a replica, and the observer's own local mesh.
+ function view.shotSource(id)
+  if closed or wrecked[id] then return end
+  local row=view.replica(id)
+  if row then return row,row.pawn end
+  local r=poses[id]
+  if not r or not r.updated or not env.matchLive() then return end
+  local a=r.actor
+  if valid(a) and same(a:GetWorld(),world) and a.bReplicates==false and a:GetFullName()==r.actorName then
+   return r,a
   end
  end
  -- FIX(beowulf-seat-aim) #258 (backend #944)
@@ -733,8 +773,17 @@ return function(env)
   return table.unpack(out,2,out.n)
  end
  muzzleAt=function(row,seat,barrel)
-  if closed or not ray or type(row)~='table' or type(row.hull)~='table' or not valid(row.hull.body)
-     or (seat~=0 and seat~=1) or math.type(barrel)~='integer' or barrel<1 then return end
+  if closed or not ray or type(row)~='table' or (seat~=0 and seat~=1)
+     or math.type(barrel)~='integer' or barrel<1 then return end
+  if row.observer then
+   -- The observer's mesh root already has the displayed pose. It has no collision hull to turn.
+   local current,a=view.shotSource(row.id)
+   if current~=row or not valid(a.RootComponent) then return end
+   local _,start,_,b=ray(row.role,seat==1,a.RootComponent,barrel-1,1,turretShown[row.id] or aims[row.id])
+   if b==barrel then return start end
+   return
+  end
+  if type(row.hull)~='table' or not valid(row.hull.body) then return end
   -- vehicle-turret-smooth: from the turret as drawn (vehicle_nozzles.lua shown()), else the host's aim.
   local _,start,_,b=drawn(row,row.role,seat==1,row.hull.body,barrel-1,1,turretShown[row.id] or aims[row.id])
   if start and b==barrel then return {X=start.X,Y=start.Y,Z=start.Z} end
