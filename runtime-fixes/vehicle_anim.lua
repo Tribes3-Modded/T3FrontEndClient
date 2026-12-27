@@ -345,6 +345,7 @@ return function(env)
  local function static(item,reason)
   if item.dead then return end
   item.dead=true
+  item.delayed=nil
   dropSpin(item)
   showAll(item)
   pcall(function()
@@ -359,6 +360,8 @@ return function(env)
  end
  local function bind(item,c,now)
   item.source,item.owner=c,c:GetOwner()
+  -- Kept with their full names, so a queued delayed row can tell later whether they are still the same objects.
+  item.sourceName,item.ownerName=c:GetFullName(),item.owner:GetFullName()
   assert(valid(item.owner) and item.owner.bReplicates==false and c:GetCollisionEnabled()==0,'anim_owner')
   item.anims,item.threads={},{}
   for _,row in ipairs(item.spec.sequences) do
@@ -449,16 +452,49 @@ return function(env)
      Rotation=spun(t.Rotation,row.axis,item.angle[i])},COMPONENT_SPACE)
   end
  end
+ -- FIX(vehicle-anim-trigger-delay) T3BackEndServer#1330: a trigger row that carries delay does not play when its
+ -- event fires. It is queued on its placed model as {row, event, due} with due = now + delay, and tick plays it at
+ -- due, as T2's schedule plays the clip when its time comes. T2 never cancels these schedules, so a queued row still
+ -- plays at due even if another clip started on its thread meanwhile; each event queues its own row, so two events
+ -- during a wait give two plays. A queued row is dropped only when the model goes away: static, closed, its mesh or
+ -- owner gone or replaced, or a new world (now going backwards). A row without delay plays at once, as before.
+ -- Depends on: asset_pack_contract._scenery_animation passing delay only when the pack carries it, a number above 0
+ -- and up to 60 (part A); the validator refusing any other delay; an older contract dropping delay, so the row plays
+ -- at once there.
+ local function delayed(row)
+  return type(row.delay)=='number' and row.delay>0
+ end
+ local function start(item,row,event,now)
+  play(item,row.play,now,row)
+  if row.spin~=nil and item.target then
+   for i,spinRow in ipairs(item.spec.spins) do item.target[i]=row.spin and spinRow.degrees_per_second or 0 end
+  end
+  report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play..(row.hold and '|hold'
+   or row.direction=='reverse' and '|reverse' or ''))
+ end
+ -- The engine-object rule (T3BackEndServer#1248): the mesh and its owner are used after the wait only while each is
+ -- still valid with the full name it had at bind; a freed slot can come back as another object that valid() accepts.
+ local function kept(item)
+  return valid(item.source) and item.source:GetFullName()==item.sourceName
+   and valid(item.owner) and item.owner:GetFullName()==item.ownerName
+ end
+ local function playDue(item,now)
+  local queued,left=item.delayed,{}
+  item.delayed=nil
+  if not kept(item) then item.dead=true;return end
+  for _,q in ipairs(queued) do
+   if now>=q.due then start(item,q.row,q.event,now) else left[#left+1]=q end
+  end
+  if #left>0 then item.delayed=left end
+ end
  local function fire(item,event,now)
   if not item.source or item.dead or item.checks~=nil then return end
   for _,row in ipairs(item.spec.triggers) do
    if row.event==event then
-    play(item,row.play,now,row)
-    if row.spin~=nil and item.target then
-     for i,spinRow in ipairs(item.spec.spins) do item.target[i]=row.spin and spinRow.degrees_per_second or 0 end
-    end
-    report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play..(row.hold and '|hold'
-     or row.direction=='reverse' and '|reverse' or ''))
+    if delayed(row) then
+     item.delayed=item.delayed or {}
+     table.insert(item.delayed,{row=row,event=event,due=now+row.delay})
+    else start(item,row,event,now) end
    end
   end
   -- A pad whose driver never boards still folds, as the host ends that order.
@@ -499,6 +535,8 @@ return function(env)
  local function tick(now)
   for _,item in ipairs(order) do
    if not item.dead then
+    -- A new world starts its clock again: rows queued in the old one are dropped.
+    if item.delayed and item.last and now<item.last then item.delayed=nil end
     local dt=math.min(math.max(now-(item.last or now),0),.1)
     item.last=now
     if not item.source then
@@ -506,6 +544,7 @@ return function(env)
      if valid(c) and c:IsVisible() then guarded(item,bind,item,c,now) end
     elseif not valid(item.source) or not valid(item.owner) then
      item.dead=true
+     item.delayed=nil
     elseif item.checks then
      item.checks=item.checks+1
      if item.checks>=2 then
@@ -532,6 +571,7 @@ return function(env)
       end
      end
      if item.waiting and now>=item.waiting then guarded(item,fire,item,'boarded',now) end
+     if item.delayed then guarded(item,playDue,item,now) end
      if item.holding then guarded(item,release,item,now) end
      if item.threaded then guarded(item,uncover,item,now) end
      if item.parts then partsTick(item,now) end
@@ -567,6 +607,7 @@ return function(env)
   for _,item in ipairs(order) do
    if item.pose then dropSpin(item) end
    item.dead=true
+   item.delayed=nil
   end
  end
  return {tick=tick,pad=pad,board=board,close=close}

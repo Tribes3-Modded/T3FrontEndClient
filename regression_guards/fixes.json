@@ -7422,6 +7422,32 @@
         "test_match_start_line.JoinClockTests.test_guard_the_automatic_join_keeps_the_clock_and_a_second_join_restarts_it"
       ],
       "in_game": "Not seen in a real start yet: Start a pack map on a test server and watch the lobby bar."
+    },
+    {
+      "id": "vehicle-anim-trigger-delay",
+      "issues": [
+        1330
+      ],
+      "summary": "T3BackEndServer#1330 part B: a trigger row that carries delay is queued on its placed model in runtime-fixes/vehicle_anim.lua and played when its delay has passed, as T2's schedule plays the clip when its time comes. T2 never cancels these schedules, so a queued row still plays at due even if another clip started on its thread meanwhile, and each event queues its own row. A queued row is dropped only when the model goes away: static, closed, its mesh or owner gone or replaced, or a new world (now going backwards). Before playing, the mesh and its owner are checked to be valid with the full names they had at bind (T3BackEndServer#1248). A row without delay plays at once, as before.",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract._scenery_animation passing delay only when the pack carries it, a number above 0 and up to 60 (part A, asset-pack-trigger-delay).",
+        "The validator refusing any other delay; an older contract dropping delay, so the row plays at once there.",
+        "UE object full names being unique while an object lives (T3BackEndServer#1248)."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_rows_without_delay_play_the_recorded_sequence",
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_a_delayed_row_waits_and_plays_at_due",
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_a_queued_row_still_plays_at_due_after_another_clip_on_its_thread",
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_two_events_during_a_wait_give_two_plays",
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_a_delayed_rows_spin_starts_when_it_plays",
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_a_queued_row_is_dropped_when_the_model_goes_static_or_closes",
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_a_queued_row_is_dropped_in_a_new_world",
+        "test_vehicle_anim.VehicleAnimationDelayTests.test_guard_a_queued_row_never_plays_on_a_replaced_mesh_or_owner"
+      ],
+      "in_game": "Not visible until a pack carrying delay is published and the inventory station or hulls play their pack animation; the station and pad animated today carry no delay."
     }
   ],
   "replaced": [
