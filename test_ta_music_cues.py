@@ -194,6 +194,32 @@ test.music_cue_sounds={
  won={{asset='/Game/Community/Test/Win.Win',weight=1,volume=1.25}},
 }
 function set_medium(value) test.music_cues.intensity.medium=value end
+local flag_state={}
+function set_flag(team,state)
+ flag_state[team]=state
+ flags={}
+ for t,s in pairs(flag_state) do
+  flags[#flags+1]={r_TeamId=t,GetWorld=function() return world end,GetAddress=function() return 50+t end,
+   GetHeldBy=function()
+    if s=='home' then return {bReturned=true} elseif s=='held' then return {bReturned=false,Holder=object(60+t)} end
+    return {bReturned=false}
+   end}
+ end
+end
+local STINGER_ASSETS={EnemyFlagPickedUpFromBase='EPB',FriendlyFlagPickedUpFromBase='FPB',
+ EnemyFlagPickedUpFromDropped='EPD',FriendlyFlagPickedUpFromDropped='FPD',EnemyFlagCaptured='EC',
+ FriendlyFlagCaptured='FC',EnemyFlagReturned='ER',FriendlyFlagReturned='FR'}  -- no cue for the Dropped roles
+function use_stingers()
+ test.music_stinger_sounds={}
+ for role,name in pairs(STINGER_ASSETS) do
+  local path='/Game/Community/Test/St'..name..'.St'..name
+  sounds[path]=wave(path,bus)
+  test.music_stinger_sounds[role]={{asset=path,weight=1,volume=0.605}}
+ end
+end
+local clock=1000
+os.time=function() return clock end
+function advance(seconds) clock=clock+seconds end
 function drop_cues() test.music_cue_sounds,test.music_cues=nil,nil end
 -- Review of 7546e7f: SpawnSound2D works only once bound, and every component the script made is visible.
 local bound={}
@@ -214,6 +240,36 @@ local function FindAllOf(name)
  return all
 end
 '''
+
+
+class StingerCatalogTests(CatalogTests):
+    """FIX(ta-music-stingers) T3FrontEndClient#952: the pack's stinger table, resolved like the music states."""
+
+    def test_guard_each_role_plays_its_cue_at_the_stinger_volume_not_the_track_volume(self):
+        mix = {'track_volume': 0.4, 'stinger_volume': 1.1}
+        table = {'roles': {'EnemyFlagCaptured': FLAG, 'PlayerWon': None}, 'source': 'TribesGame.u test'}
+        row, said = self.definitions(f'{{battle={{low="{LOW}"}}}}', music_mix=mix, music_stingers=table)
+        self.assertEqual(list(row.music_stinger_sounds.keys()), ['EnemyFlagCaptured'])  # no cue: no role
+        self.assertEqual([round(row.music_stinger_sounds.EnemyFlagCaptured[i].volume, 3) for i in (1, 2)],
+                         [0.825, 0.55])  # 0.5 x each choice's modulator x 1.1; never x 0.4
+        self.assertAlmostEqual(row.music_cue_sounds['battle.low'][1].volume, 0.6 * 0.4)
+        self.assertFalse(any('MUSIC_STINGERS' in line for line in said), said)
+
+    def test_guard_a_pack_without_a_good_table_has_no_stingers(self):
+        bad = [None, {'roles': {}}, {'roles': {'Bad role': FLAG}}, {'roles': {'EnemyFlagCaptured': 3}},
+               {'roles': {'EnemyFlagCaptured': FLAG}, 'extra': 1}, {'roles': {'PlayerWon': None}}]
+        for table in bad:
+            self.fresh_run()
+            fields = {} if table is None else {'music_stingers': table}
+            row, _ = self.definitions(f'{{battle={{low="{LOW}"}}}}', **fields)
+            self.assertIsNone(row.music_stinger_sounds, table)
+            self.assertAlmostEqual(row.music_cue_sounds['battle.low'][1].volume, 0.6, msg=table)
+
+    def test_a_cue_the_pack_lacks_is_named_and_its_role_stays_silent(self):
+        table = {'roles': {'EnemyFlagCaptured': 'AUD_MUS_CTF.Stingers.Missing', 'FriendlyFlagCaptured': FLAG}}
+        row, said = self.definitions(f'{{battle={{low="{LOW}"}}}}', music_stingers=table)
+        self.assertEqual(list(row.music_stinger_sounds.keys()), ['FriendlyFlagCaptured'])
+        self.assertIn('MUSIC_STINGERS_MISSING|map=KatabaticTA2026|cues=AUD_MUS_CTF.Stingers.Missing', said)
 
 
 class PlaybackTests(unittest.TestCase):
@@ -241,6 +297,118 @@ class PlaybackTests(unittest.TestCase):
 
     def name(self, component):
         return component.Sound.GetFullName(component.Sound).rsplit('.', 1)[1]
+
+    def stingers(self):
+        return [(self.name(c)[2:], round(c.gain, 4)) for c in self.env.playing.values()
+                if self.name(c).startswith('St')]
+
+    def test_guard_each_flag_event_plays_its_stinger_once_by_whose_flag(self):
+        # FIX(ta-music-stingers) #952: TrCTFMessage's sides, on top of the track, each change once.
+        self.env.use_stingers()
+        self.env.set_flag(1, 'home')
+        self.env.set_flag(2, 'home')
+        low = self.step()
+        self.assertEqual(self.stingers(), [])  # the baseline plays nothing
+        self.env.set_flag(2, 'held')  # we take the enemy flag from its stand
+        self.step()
+        self.step()  # seen again: not played again
+        self.env.set_flag(2, 'dropped')  # Dropped has no cue in TA's table: silent
+        self.step()
+        self.env.set_flag(2, 'held')
+        self.step()
+        self.env.set_scores(2, 0)
+        self.env.set_flag(2, 'home')  # we capture it
+        self.step()
+        self.env.set_flag(1, 'held')  # they take ours
+        self.step()
+        self.env.set_flag(1, 'dropped')
+        self.step()
+        self.env.set_flag(1, 'home')  # returned from the ground
+        self.step()
+        self.assertEqual(self.stingers(), [('EPB', 0.3025), ('EPD', 0.3025), ('EC', 0.3025), ('FPB', 0.3025),
+                                           ('FR', 0.3025)])  # the player's music 0.5 x the role's volume
+        self.assertTrue(low.active)
+        self.assertIsNone(low.fading_out)  # no duck, no cut
+        self.assertAlmostEqual(low.gain, 0.5 * 0.6)
+
+    def test_guard_a_carried_flag_that_goes_home_is_a_capture_only_with_a_score(self):
+        self.env.use_stingers()
+        self.env.set_flag(1, 'held')
+        self.step()
+        self.env.set_flag(1, 'home')
+        self.step()  # no score yet: waiting
+        self.env.set_scores(1, 1)  # the other team's score arrives a second later
+        self.step()
+        self.env.set_flag(1, 'held')
+        self.step()
+        self.env.set_flag(1, 'home')
+        self.step()
+        self.env.advance(3)  # no score within the wait: a return
+        self.step()
+        self.assertEqual([name for name, _ in self.stingers()], ['FC', 'FPB', 'FR'])
+
+    def test_guard_a_join_mid_match_a_new_world_or_a_team_change_hears_nothing_old(self):
+        self.env.use_stingers()
+        self.env.set_flag(2, 'held')  # joined while the enemy flag is out
+        self.step()
+        self.step()
+        self.env.replace_world()
+        self.env.set_flag(2, 'dropped')
+        self.step()
+        self.env.pc.PlayerState.r_TeamId = 2
+        self.env.set_flag(2, 'home')
+        self.step()
+        self.env.end_match(True)
+        self.env.set_flag(2, 'held')
+        self.step()
+        self.assertEqual(self.stingers(), [])
+
+    def test_guard_overtime_and_sudden_death_play_stingers_and_the_phase_change_plays_nothing(self):
+        # Review of 9e0f33d: a capture in overtime is where the stinger matters most.
+        self.env.use_stingers()
+        self.env.set_flag(1, 'home')
+        self.env.set_flag(2, 'held')
+        self.step()
+        self.env.set_phase('GamePhase.OvertimePhase')
+        self.step()  # the phase change alone: no stinger, the baseline is kept
+        self.assertEqual(self.stingers(), [])
+        self.env.set_scores(2, 0)
+        self.env.set_flag(2, 'home')
+        self.step()
+        self.env.set_phase('GamePhase.SuddenDeath')
+        self.step()
+        self.env.set_flag(1, 'held')
+        self.step()
+        self.assertEqual([name for name, _ in self.stingers()], ['EC', 'FPB'])
+
+    def test_guard_battle_music_plays_on_through_overtime_and_ends_at_the_match_end(self):
+        # FIX(ta-music-cues-overtime): TA's music state has no overtime branch.
+        low = self.step()
+        self.assertEqual(self.name(low), 'Low')
+        low.marked = True
+        spawned = len(self.env.playing)
+        self.env.set_phase('GamePhase.OvertimePhase')
+        self.assertTrue(self.step().marked)
+        self.env.set_phase('GamePhase.SuddenDeath')
+        self.assertTrue(self.step().marked)
+        self.assertEqual(len(self.env.playing), spawned)  # not restarted at either phase change
+        self.assertIsNone(low.fading_out)
+        self.assertNotEqual(self.env.mute_level(), 0)  # the bus stays open, so a stinger is heard
+        self.env.set_scores(6, 2)
+        self.env.end_match(True)
+        self.assertEqual(self.name(self.step()), 'Win')
+        self.env.set_phase('GamePhase.PostGame')
+        self.env.end_match(False)
+        self.assertIsNone(self.step())  # any other phase: as before
+
+    def test_guard_music_off_plays_no_stinger_and_a_map_without_stingers_is_unchanged(self):
+        self.env.use_stingers()
+        self.config.write_text('SavedSettingsConfig=("MusicSoundVolume","0"),("MasterSoundVolume","0.25")\n')
+        self.env.set_flag(2, 'home')
+        self.step()
+        self.env.set_flag(2, 'held')
+        self.step()
+        self.assertEqual(self.stingers(), [])
 
     def test_guard_battle_level_follows_the_maps_own_goal_fraction(self):
         low = self.step()

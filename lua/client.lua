@@ -8352,6 +8352,15 @@ local update_match_music=(function()
         return scores
     end
 
+    -- FIX(ta-music-cues-overtime) T3FrontEndClient#952: TA's TrMusicManager.SetStateBasedOnGameState has no overtime
+    -- branch (it reads scores, the goal, Arena's warmup and the game class), so battle music plays on through overtime
+    -- and sudden death. Moving between these phases keeps the same role, so the track is not restarted; the match end
+    -- still takes over. Only cue maps read this: a map without cues keeps its own phase rule.
+    -- Depends on: the native phase tags GamePhase.GameplayStartPhase, OvertimePhase and SuddenDeath; sync_cues keeping
+    -- a track whose role is unchanged.
+    local CUE_PLAY_PHASES={['GamePhase.GameplayStartPhase']=true,['GamePhase.OvertimePhase']=true,
+                           ['GamePhase.SuddenDeath']=true}
+
     local function cue_role(pc,gs,row,phase,ended,now)
         local sounds,cues=row.music_cue_sounds,row.music_cues
         local ps=pc.PlayerState
@@ -8367,7 +8376,7 @@ local update_match_music=(function()
         end
         if sounds.death and valid(ps) and ps.r_bDead==true then return 'death' end
         if sounds.flag and carries_flag(pc) then return 'flag' end
-        if phase~='GamePhase.GameplayStartPhase' then return sounds.ambient and 'ambient' or nil end
+        if not CUE_PLAY_PHASES[phase] then return sounds.ambient and 'ambient' or nil end
         local level='low'
         local rule=cues.intensity
         local goal=gs.r_ScoreToWin
@@ -8495,6 +8504,96 @@ local update_match_music=(function()
         return music,master
     end
 
+    -- FIX(ta-music-stingers) T3FrontEndClient#952: TA plays a short stinger on top of the music for each flag event
+    -- (TrFlagCTF's Broadcast*Message -> TrCTFMessage -> TrPlayerController.TrClientMusicEvent -> MusicEvent):
+    -- taken from base, taken while dropped, captured, returned and dropped, with Friendly or Enemy naming whose flag
+    -- it is (TrCTFMessage compares the flag's team with the local player's; for a capture it reads the scoring team
+    -- and swaps it to the flag's). The Starter sees the same events as changes of each flag's state (home, held,
+    -- dropped), read once a second; a held flag that goes home is a capture once the other team's score rises,
+    -- else a return. Each stinger is its own sound: it never ducks or cuts the music or another stinger. A fresh
+    -- baseline (a new world, a join mid-match, a team change, outside play) plays nothing; one change plays once.
+    -- Depends on: apply_pack's music_stinger_sounds; TopPickup_Flag r_TeamId and GetHeldBy() (bReturned, Holder);
+    -- team_scores; bind_native binding SpawnSound2D.
+    local STINGER_EVENTS={['home>held']='FlagPickedUpFromBase',['dropped>held']='FlagPickedUpFromDropped',
+                          ['held>dropped']='FlagDropped',['dropped>home']='FlagReturned'}
+    local STINGER_CAPTURE_WAIT_S=3  -- a capture's score may arrive a tick after the flag goes home
+    local stingerSeen  -- {team, flags={[team]=state}, scores, pending={[flagTeam]={score, at}}}; nil: baseline next
+
+    local function flag_states(current)
+        local states,count={},{}
+        for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
+            if valid(flag) and same_object(flag:GetWorld(),current) then
+                local team=flag.r_TeamId
+                local ok,info=pcall(function() return flag:GetHeldBy() end)
+                if (team==1 or team==2) and ok and info and type(info.bReturned)=='boolean' then
+                    count[team]=(count[team] or 0)+1
+                    states[team]=info.bReturned and 'home' or (valid(info.Holder) and 'held' or 'dropped')
+                end
+            end
+        end
+        for team,flags in pairs(count) do if flags>1 then states[team]=nil end end  -- a flag being replaced
+        return states
+    end
+
+    local function play_stinger(pc,row,role,gain)
+        local options=row.music_stinger_sounds[role]
+        if not options or gain<=0 then return end  -- the pack names no cue for it, or the player's music is off
+        local total=0
+        for _,option in ipairs(options) do total=total+option.weight end
+        local pick,spec=math.random()*total,options[1]
+        for _,option in ipairs(options) do
+            pick=pick-option.weight
+            if pick<=0 then spec=option;break end
+        end
+        if not bind_native() then return end
+        local ok,why=pcall(function()
+            local asset=native_candidate(spec)
+            local defaults=loaded('/Script/Engine.Default__GameplayStatics',
+                                  'GameplayStatics /Script/Engine.Default__GameplayStatics')
+            assert(valid(defaults:SpawnSound2D(pc,asset,gain*spec.volume,1,0,nil,false,true)),'stinger_unavailable')
+        end)
+        report((ok and 'MATCH_MUSIC_STINGER|' or 'MATCH_MUSIC_STINGER_UNAVAILABLE|')..role..'|'..spec.asset
+               ..(ok and '' or '|'..tostring(why):sub(1,200)))
+    end
+
+    local function sync_stingers(pc,gs,row,gain,playing,now)
+        local ps=pc.PlayerState
+        local team=valid(ps) and ps.r_TeamId or nil
+        if not playing or (team~=1 and team~=2) then stingerSeen=nil;return end
+        local states,scores=flag_states(held_object(world)),team_scores(gs)
+        local seen=stingerSeen
+        if not seen or seen.team~=team then
+            stingerSeen={team=team,flags=states,scores=scores,pending={}}
+            return
+        end
+        local function side(flagTeam) return flagTeam==team and 'Friendly' or 'Enemy' end
+        for flagTeam,wait in pairs(seen.pending) do
+            local other=3-flagTeam
+            if (scores[other] or 0)>wait.score then
+                seen.pending[flagTeam]=nil
+                play_stinger(pc,row,side(flagTeam)..'FlagCaptured',gain)
+            elseif now-wait.at>=STINGER_CAPTURE_WAIT_S or (states[flagTeam] and states[flagTeam]~='home') then
+                seen.pending[flagTeam]=nil
+                play_stinger(pc,row,side(flagTeam)..'FlagReturned',gain)
+            end
+        end
+        for flagTeam,state in pairs(states) do
+            local before=seen.flags[flagTeam]
+            if before=='held' and state=='home' then
+                local other=3-flagTeam
+                if (scores[other] or 0)>(seen.scores[other] or 0) then
+                    play_stinger(pc,row,side(flagTeam)..'FlagCaptured',gain)
+                else
+                    seen.pending[flagTeam]={score=seen.scores[other] or 0,at=now}
+                end
+            elseif before and before~=state and STINGER_EVENTS[before..'>'..state] then
+                play_stinger(pc,row,side(flagTeam)..STINGER_EVENTS[before..'>'..state],gain)
+            end
+            seen.flags[flagTeam]=state  -- a flag not read this second keeps its last state
+        end
+        seen.scores=scores
+    end
+
     return function(pc,gs)
         if not pc or not gs then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
         local current=pc:GetWorld()
@@ -8504,6 +8603,7 @@ local update_match_music=(function()
             release_native()
             release_cue()
             assetOptions=nil
+            stingerSeen=nil
             local previousRequest=request
             set_request(nil,os.time())
             if request then return end
@@ -8545,6 +8645,20 @@ local update_match_music=(function()
                 selected=nil
             elseif cue.role~=nil or cue.component~=nil then
                 release_cue()
+            end
+            local stingerRow
+            for _,row in pairs(mapDefinitions) do
+                if row.music_stinger_sounds and gs:GetFullName():find(row.world,1,true) then
+                    stingerRow=row
+                    break
+                end
+            end
+            if stingerRow then
+                -- TA's flag messages play in any phase of play, so overtime and sudden death count; moving between
+                -- these phases keeps the baseline and plays nothing by itself.
+                sync_stingers(pc,gs,stingerRow,gain,not ended and CUE_PLAY_PHASES[phase]==true,now)
+            else
+                stingerSeen=nil
             end
             local nativePlaying=cuePlaying or sync_native(pc,selected and selected.music_candidates,gain)
             local route=not nativePlaying and selected and selected.music_route

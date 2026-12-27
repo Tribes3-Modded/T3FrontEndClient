@@ -530,13 +530,36 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
         sounds['cue_events'] = cue_events
     if kind == 'pack' and pack_type == 'MUS' and (mix := pack_music_mix(document.get('music_mix'))):
         sounds['music_mix'] = mix
+    if kind == 'pack' and pack_type == 'MUS' and (stingers := pack_music_stingers(document.get('music_stingers'))):
+        sounds['music_stingers'] = stingers
     return sounds
+
+
+# FIX(ta-music-stingers) T3FrontEndClient#952: a MUS pack's optional music_stingers (T3BackEndServer
+# validate_sound_pack; Tribes3MapTool sound_packs.music_stingers; TA's TrMapMusicInfo.m_MapStingers) names one cue
+# per flag or match event. Only roles with a cue are kept, as source event ids the pack's cue_events resolve; a
+# malformed table is ignored whole, so the pack plays exactly as before.
+# Depends on: validate_sound_pack.STINGER_ROLE and MAX_STINGER_ROLES; music_event_sound reading the stinger cues.
+STINGER_ROLE = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
+MAX_STINGER_ROLES = 64
+
+
+def pack_music_stingers(table):
+    """{role: cue event id} of a MUS pack's music_stingers, roles without a cue left out; None when malformed."""
+    roles = table.get('roles') if isinstance(table, dict) else None
+    if (not isinstance(roles, dict) or not 0 < len(roles) <= MAX_STINGER_ROLES or set(table) - {'roles', 'source'}
+            or not all(isinstance(role, str) and STINGER_ROLE.fullmatch(role) for role in roles)
+            or not all(cue is None or (isinstance(cue, str) and SOURCE_SOUND_EVENT.fullmatch(cue))
+                       for cue in roles.values())):
+        return None
+    return {role: cue for role, cue in sorted(roles.items()) if cue} or None
 
 
 # FIX(music-pack-fixed-gains) T3FrontEndClient#948: a MUS pack's optional music_mix (T3BackEndServer
 # validate_sound_pack, Tribes3MapTool sound_packs.music_mix) carries the source game's fixed music gains: TA's
-# TrMusicManager plays every track at m_fMusicVolume (0.4) and every stinger a further m_fStingerVolumeMultiplier
-# (1.1). A pack without it, or with a malformed one, plays exactly as before (gain 1).
+# TrMusicManager plays every track at m_fMusicVolume (0.4), and every stinger at m_fStingerVolumeMultiplier (1.1)
+# instead (MusicEvent sets the stinger's own volume to it; the 0.4 is never applied to stingers). A pack without it,
+# or with a malformed one, plays exactly as before (gain 1).
 # Depends on: validate_sound_pack.MAX_MUSIC_GAIN (4) and its two field names; apply_pack multiplying track_volume
 # into the pack's music tracks.
 MAX_MUSIC_GAIN = 4.0
@@ -1461,6 +1484,35 @@ local function apply_pack(id, authored)
   end
   if #missing>0 then table.sort(missing);print('MUSIC_CUES_MISSING|map='..id..'|cues='..table.concat(missing,',')) end
   if next(found) then row.music_cue_sounds=found end
+ end
+ -- FIX(ta-music-stingers) T3FrontEndClient#952: each stinger role of the selected MUS pack's table plays its cue,
+ -- looked up like the music states (map override, then the pack), at the cue's own gains times the pack's
+ -- stinger_volume. TA sets a stinger's volume to m_fStingerVolumeMultiplier alone, so track_volume never applies.
+ -- A pack without the table leaves row.music_stinger_sounds nil and the match plays as before.
+ -- Depends on: packaged_sounds keeping only a checked music_stingers and music_mix on a MUS pack.
+ row.music_stinger_sounds=nil
+ if music and music.music_stingers then
+  local stinger_gain=music.music_mix and music.music_mix.stinger_volume or 1
+  local found,missing={},{}
+  for role,cue in pairs(music.music_stingers) do
+   local sound=(override and override.cue_events and override.cue_events[cue])
+    or (music.cue_events and music.cue_events[cue])
+   if sound then
+    local gain,options=(sound.gain or 1)*stinger_gain,{}
+    if sound.choices then
+     for _,choice in ipairs(sound.choices) do
+      options[#options+1]={asset=choice.asset,weight=choice.weight,volume=gain*(choice.gain or 1)}
+     end
+    else
+     options[1]={asset=sound.asset,weight=1,volume=gain}
+    end
+    found[role]=options
+   else
+    missing[#missing+1]=cue
+   end
+  end
+  if #missing>0 then table.sort(missing);print('MUSIC_STINGERS_MISSING|map='..id..'|cues='..table.concat(missing,',')) end
+  if next(found) then row.music_stinger_sounds=found end
  end
 end
 
