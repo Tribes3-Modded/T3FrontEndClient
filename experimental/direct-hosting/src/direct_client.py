@@ -2071,6 +2071,8 @@ def queue_status_text(state, map_label=lambda map_id: None):
 
 
 class PublicCTFPanel:
+    play_default_pending = False
+
     def __init__(self, tk, desktop, lobby):
         from tkinter import ttk
         from desktop_launcher import BG, MUTED, PANEL, TEXT, match_result_for
@@ -2181,6 +2183,34 @@ class PublicCTFPanel:
         tip.update_idletasks()
         x = max(0, button.winfo_rootx() + button.winfo_width() - tip.winfo_reqwidth())
         tip.geometry(f'+{x}+{button.winfo_rooty()+button.winfo_height()+4}')
+
+    def open_default_play(self):
+        ui = self.desktop
+        game = ui.game
+        public = (game is not None and game.role == 'public'
+                  and ui.game_status not in ('idle', 'stopped', 'finished', 'failed'))
+        if self.lobby.public_only or public:
+            ui.show_panel('public')
+            return
+        ui.show_panel('lobbies')
+        if self.can_route_default_play():
+            self.play_default_pending = True
+            self.submit('poll', self.lobby.public_state)
+
+    def can_route_default_play(self):
+        ui = self.desktop
+        return (ui.current_panel == 'lobbies' and ui.room is None and ui.lobby_start is None
+                and ui.watch_id is None and ui.game_status in ('idle', 'stopped', 'finished', 'failed'))
+
+    def resolve_default_play(self, state):
+        if not self.play_default_pending:
+            return
+        self.play_default_pending = False
+        # FIX(public-seat-default-play) T3BackEndServer#1384
+        # Depends on: per-player public status confirms a reserved team; queued offers aren't claimed seats.
+        if (self.can_route_default_play() and state.get('rejoin') is True
+                and state.get('team') in ('blue', 'red') and PUBLIC_QUEUE_FIELD not in state):
+            self.desktop.show_panel('public')
 
     def quick_join(self):
         self.hide_team_reason()
@@ -2528,6 +2558,8 @@ class PublicCTFPanel:
             while True:
                 action, state, error = self.results.get_nowait()
                 self.pending.discard(action)
+                if action == 'poll':
+                    self.resolve_default_play(state if not error and isinstance(state, dict) else {})
                 if error and action == 'queue':
                     self.queued = None  # refused (the line is full, or the host changed): nothing is pending
                 if error:
@@ -5221,6 +5253,8 @@ def recover_from_connect_failure(parent, report, *, root, profile, saved, local_
 
 
 def open_startup_page(desktop, page):
+    if page is not None and page != 'play' and getattr(desktop, 'public_panel', None) is not None:
+        desktop.public_panel.play_default_pending = False
     if page == 'about':
         desktop.show_connection_info()
     elif page == 'settings':
@@ -5239,6 +5273,8 @@ def open_startup_page(desktop, page):
             desktop.status.set('This community server does not support the requested page.')
         else:
             desktop.show_panel('pug' if page == 'ranked' else page)
+    elif page == 'play' and desktop.public_panel is not None and desktop.play_entry_mode is None:
+        desktop.public_panel.open_default_play()
     elif page in ('play', 'maps', 'armor'):
         desktop.show_panel('lobbies' if page == 'play' else page)
     else:
@@ -5523,9 +5559,16 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 return
             self.schedule_ui(500, self.watch_local_host, server, desktop)
 
+        def show_fullscreen_scene(self):
+            if self.public_panel is not None:
+                self.public_panel.play_default_pending = False
+            super().show_fullscreen_scene()
+
         def show_panel(self, name):
             if self.closing:
                 return
+            if self.public_panel is not None:
+                self.public_panel.play_default_pending = False
             self.hide_inline_panels()
             if hasattr(self, 'tool_tips'):
                 tab = {'lobbies': 'create_lobby', 'live': 'lobby_browser', 'public': 'public_ctf'}.get(name, name)
@@ -5650,7 +5693,11 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             gui.refresh_local_controls()
         if lobby.public_supported:
             gui.public_panel = PublicCTFPanel(tk, gui, lobby)
-            gui.show_panel('public' if lobby.public_only else 'lobbies')
+            gui.lobbies_nav.configure(command=gui.public_panel.open_default_play)
+            if lobby.public_only or (embedded is None and not open_browser):
+                gui.public_panel.open_default_play()
+            else:
+                gui.show_panel('lobbies')
         if lobby.pug_supported or getattr(lobby, 'career_supported', False):
             gui.pug_panel = RankedPugPanel(tk, gui, lobby)
             if getattr(lobby, 'career_boards', False):

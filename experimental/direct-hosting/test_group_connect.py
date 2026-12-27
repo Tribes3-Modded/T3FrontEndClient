@@ -62,6 +62,66 @@ class StartupPage(unittest.TestCase):
                 desktop.status.set.assert_called_once()
 
 
+class PublicPlayDefault(unittest.TestCase):
+    def setUp(self):
+        from direct_client import PublicCTFPanel
+
+        self.panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        self.desktop = self.panel.desktop = Mock(game=None, game_status='idle', current_panel='lobbies',
+                                                 room=None, lobby_start=None, watch_id=None, play_entry_mode=None)
+        self.desktop.public_panel = self.panel
+        self.panel.lobby = Mock(public_only=False)
+        self.panel.submit = Mock()
+
+    def test_play_waits_for_seat_readback_then_opens_public(self):
+        from direct_client import open_startup_page
+
+        open_startup_page(self.desktop, 'play')
+        self.desktop.show_panel.assert_called_once_with('lobbies')
+        self.panel.submit.assert_called_once_with('poll', self.panel.lobby.public_state)
+        self.panel.resolve_default_play({'rejoin': True, 'team': 'blue'})
+        self.assertEqual(self.desktop.show_panel.call_args_list, [call('lobbies'), call('public')])
+        self.assertFalse(self.panel.play_default_pending)
+
+    def test_play_stays_in_lobbies_without_a_seat_or_with_an_offer(self):
+        from direct_client import PUBLIC_QUEUE_FIELD
+
+        for state in ({}, {'team': 'blue'}, {'rejoin': True},
+                      {'rejoin': True, 'team': 'blue', PUBLIC_QUEUE_FIELD: {'state': 'offered'}}):
+            with self.subTest(state=state):
+                self.desktop.show_panel.reset_mock()
+                self.panel.open_default_play()
+                self.panel.resolve_default_play(state)
+                self.desktop.show_panel.assert_called_once_with('lobbies')
+
+    def test_play_respects_private_membership_and_explicit_navigation(self):
+        from direct_client import open_startup_page
+
+        self.panel.open_default_play()
+        self.desktop.room = {'id': 'private'}
+        self.panel.resolve_default_play({'rejoin': True, 'team': 'red'})
+        self.desktop.show_panel.assert_called_once_with('lobbies')
+        self.desktop.room = None
+        self.desktop.show_panel.reset_mock()
+        self.panel.open_default_play()
+        open_startup_page(self.desktop, 'maps')
+        self.panel.resolve_default_play({'rejoin': True, 'team': 'red'})
+        self.assertEqual(self.desktop.show_panel.call_args_list, [call('lobbies'), call('maps')])
+        self.desktop.show_panel.reset_mock()
+        self.panel.submit.reset_mock()
+        self.desktop.play_entry_mode = 'code'
+        open_startup_page(self.desktop, 'play')
+        self.desktop.show_panel.assert_called_once_with('lobbies')
+        self.panel.submit.assert_not_called()
+
+    def test_play_with_active_public_game_opens_public_immediately(self):
+        self.desktop.game_status = 'playing'
+        self.desktop.game = Mock(role='public')
+        self.panel.open_default_play()
+        self.desktop.show_panel.assert_called_once_with('public')
+        self.panel.submit.assert_not_called()
+
+
 class LobbyPing(unittest.TestCase):
     def test_samples_the_pinned_tcp_endpoint_and_caches_timeouts(self):
         from threading import RLock

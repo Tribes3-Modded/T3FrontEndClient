@@ -2,6 +2,19 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "public-seat-default-play",
+      "issues": ["T3BackEndServer#1384"],
+      "summary": "Open the public teams and roster page from Play for a player who holds a public seat.",
+      "code": ["experimental/direct-hosting/src/direct_client.py"],
+      "depends_on": ["Per-player public status confirms the reserved team and distinguishes it from a queue offer."],
+      "guards": [
+        "experimental/direct-hosting/test_group_connect.PublicPlayDefault.test_play_waits_for_seat_readback_then_opens_public",
+        "experimental/direct-hosting/test_group_connect.PublicPlayDefault.test_play_stays_in_lobbies_without_a_seat_or_with_an_offer",
+        "experimental/direct-hosting/test_group_connect.PublicPlayDefault.test_play_respects_private_membership_and_explicit_navigation"
+      ],
+      "in_game": "Pending a packaged test Starter session with a claimed public seat."
+    },
+    {
       "id": "public-vote-label-wrap",
       "issues": ["T3BackEndServer#1383"],
       "summary": "Wrap and center public map vote labels so long names leave vote counts visible.",
