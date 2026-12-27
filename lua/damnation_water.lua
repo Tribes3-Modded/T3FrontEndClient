@@ -459,6 +459,25 @@ local function held_objects(valid)
     return keep,held
 end
 
+-- FIX(map-sound-priority) T3FrontEndClient#945: placed map sounds ask the engine for a voice at a priority below the
+-- game's own sounds. A TA map has about 100 looping sounds in range at its busiest spots and the game has 32 voices,
+-- so when they run short, map ambience gives way first and weapon, flag and vehicle sounds keep playing. UE weighs
+-- each voice by final volume x Priority (UE 5.3 Audio.cpp:1070-1090, AudioDevice.cpp:4183-4277). A component uses its
+-- own Priority only with bOverridePriority, read at Play (AudioComponent.cpp:736-742), so it is set on the spawned
+-- component and Play(0) restarts it in the same call; a restart keeps an auto-destroy component and the same object
+-- (AudioComponent.cpp:652-664). Only our components change, never a sound asset, so vehicle, weapon, music and splash
+-- sounds from the same packs keep theirs (the engine default 1.0, SoundBase.cpp:16). 0.1 is our own number: a game
+-- sound at 1.0 loses a voice to a map sound only when it is over 20 dB quieter at the listener.
+-- Depends on: the map players spawning through SpawnSoundAtLocation/SpawnSound2D; T3's own sounds left at 1.0 or above.
+local MAP_SOUND_PRIORITY=0.1
+local function lower_priority(component)
+    return pcall(function()
+        component.bOverridePriority=true
+        component.Priority=MAP_SOUND_PRIORITY
+        component:Play(0)
+    end)
+end
+
 local function pack_ambience(env,load)
     local valid,report=env.valid,env.report
     local keep,held=held_objects(valid)
@@ -581,15 +600,27 @@ end
 local function map_sound_player(env,load)
     local valid,report=env.valid,env.report
     local keep,held=held_objects(valid)
-    local world,voices,next_update,peak,named=nil,{},0,0,{}
+    local world,voices,slice_due,peak,named=nil,{},nil,0,{}
     local rotation={Pitch=0,Yaw=0,Roll=0}
+    -- FIX(map-sound-update-slices) T3FrontEndClient#945: a busy TA spot keeps about 90 voices live, and checking and
+    -- fading each of them in one frame every 0.25 s is a regular burst of engine calls. Rows are split into SLICES
+    -- groups, each due every PERIOD and staggered over the frames between, so no row waits longer than its PERIOD
+    -- (frames coarser than PERIOD/SLICES take several groups at once). A looping voice in range is checked (held,
+    -- IsPlaying) only once a CHECK_S, and SetVolumeMultiplier is sent only when its level moved by more than 2%
+    -- (about 0.17 dB). A loop the engine dropped is spawned again within CHECK_S + PERIOD.
+    -- Depends on: the factory calling this every frame; row modes 'continuous' (an endless loop), 'repeat', 'once',
+    -- 'event'; held_objects (map-zone-sound-held) before any call on a kept component.
+    local SLICES,PERIOD,CHECK_S=8,0.25,1
+    local function moved(sent,level)
+        return not sent or math.abs(level-sent)>0.02*math.max(sent,level)+1e-4
+    end
     local function stop(voice)
         local c=held(voice.component)
         if c then pcall(c.Stop,c) end
     end
     local function clear()
         for _,voice in pairs(voices) do stop(voice) end
-        world,voices,next_update,peak,named=nil,{},0,0,{}
+        world,voices,slice_due,peak,named=nil,{},nil,0,{}
     end
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
@@ -636,6 +667,8 @@ local function map_sound_player(env,load)
                 end
                 local kept=ok and keep(component)
                 if kept then
+                    -- As map-sound-priority: the same component, kept above, restarts at the lower priority.
+                    if not lower_priority(component) then name_once('priority','MAP_SOUNDS_PRIORITY_NOT_SET') end
                     voice.component,voice.volume,voice.plays=kept,volume,(voice.plays or 0)+1
                     return true
                 end
@@ -654,21 +687,45 @@ local function map_sound_player(env,load)
         local current=game_world:GetAddress()
         if world~=current then clear();world=current end
         local now=gs:GetServerWorldTimeSeconds()
-        if now<next_update then return end
-        next_update=now+0.25
+        if not slice_due then
+            -- All groups are due on the first frame, then PERIOD/SLICES apart.
+            slice_due={}
+            for s=1,SLICES do slice_due[s]=now-(s-1)*PERIOD/SLICES end
+        end
+        local due={}
+        for s=1,SLICES do
+            if now>=slice_due[s] then
+                due[s]=true
+                repeat slice_due[s]=slice_due[s]+PERIOD until slice_due[s]>now
+            end
+        end
+        if not next(due) then return end
         local camera=pc.PlayerCameraManager
         if not valid(camera) then clear();return end
         -- Looked up each tick, not kept (#922).
         local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
         if not valid(gameplay) then clear();return end
         local listener=camera:GetCameraLocation()
-        local playing=0
         for index,row in ipairs(rows) do
+          if due[(index-1)%SLICES+1] then
             local voice=voices[index] or {due=0}
             voices[index]=voice
             local level,audible=gain(row,listener)
+            if audible and voice.component and row.mode=='continuous' and now<(voice.check or 0) then
+                -- As map-sound-update-slices: a loop between checks costs a call only when its level moved.
+                if not row.everywhere and moved(voice.sent,level*voice.volume) then
+                    local component=held(voice.component)
+                    if component then
+                        component:SetVolumeMultiplier(level*voice.volume);voice.sent=level*voice.volume
+                    else
+                        voice.component,voice.check=nil,nil
+                    end
+                end
+                goto next_row
+            end
             local component=held(voice.component)
             local active=component and component:IsPlaying()
+            voice.check=now+CHECK_S
             if not audible then
                 if active then stop(voice) end
                 if voice.component and row.mode=='repeat' and not voice.waiting then
@@ -677,15 +734,16 @@ local function map_sound_player(env,load)
                 end
                 voice.component=nil
             elseif active then
-                if not row.everywhere then component:SetVolumeMultiplier(level*voice.volume) end
-                playing=playing+1
+                if not row.everywhere and moved(voice.sent,level*voice.volume) then
+                    component:SetVolumeMultiplier(level*voice.volume);voice.sent=level*voice.volume
+                end
             elseif not voice.done and now>=voice.due then
                 if voice.component and row.mode=='repeat' and not voice.waiting then
                     voice.waiting,voice.due=true,now+pick(row.gap)
                 else
                     voice.waiting=nil
                     if spawn(gameplay,gs,row,descriptor,voice,level) then
-                        playing=playing+1
+                        voice.sent=not row.everywhere and level*voice.volume or nil
                         if row.mode=='once' or row.mode=='event'
                             or row.mode=='repeat' and row.count>=0 and voice.plays>=row.count then voice.done=true end
                     else
@@ -693,7 +751,11 @@ local function map_sound_player(env,load)
                     end
                 end
             end
+          end
+          ::next_row::
         end
+        local playing=0
+        for _,voice in pairs(voices) do if voice.component then playing=playing+1 end end
         if playing>peak then peak=playing;report('MAP_SOUNDS_VOICES|playing='..playing) end
     end, clear
 end
