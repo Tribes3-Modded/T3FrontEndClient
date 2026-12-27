@@ -211,7 +211,9 @@ class PackageTree:
         actual = ()
         for index, name in enumerate(names):
             entry = self._listing(actual).get(self._key(name))
-            if entry is None or name in ('', '.', '..'):
+            # Only the exact name: lower() is not NTFS's own comparison (Kelvin sign, case-sensitive folders),
+            # so any other spelling is left to resolve(), which judges it the way Windows does.
+            if entry is None or entry.name != name or name in ('', '.', '..'):
                 return None
             try:
                 if entry.is_symlink() or entry.is_junction():

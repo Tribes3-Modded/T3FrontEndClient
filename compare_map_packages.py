@@ -104,7 +104,9 @@ def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
         found=tree.member(path)
         if found is not None:
             target=found[0]
-            if not member_size_is(target,length):
+            try: same=member_size_is(target,length)
+            except (OSError,ValueError): same=False  # Gone or no longer a regular file: the specific refusal.
+            if not same:
                 raise CompatibilityError('Missing, escaped, or changed content: '+path)
         else:
             target=root.joinpath(*rel.parts).resolve(strict=True)
