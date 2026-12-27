@@ -7,6 +7,7 @@ Source manifest SHA256 740081ed79694c486fcff871b4e5ff3329100e5f7407eaf01985d3ed4
 import argparse
 from contextlib import ExitStack, nullcontext
 import json
+import math
 import os
 import re
 from startup_progress import report as startup_progress
@@ -272,7 +273,8 @@ def apply_t2_vehicle_sounds(bindings, document, waves):
             bindings[event] = {'asset': pack_asset_path(asset)}
 
 
-def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None, wave_index=None):
+def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None, wave_index=None,
+                    reverb_index=None):
     from hashlib import sha256
 
     row = files.get(path)
@@ -368,10 +370,38 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
     ambients = placed_sounds(document.get('ambients', [])) if play_ambience else []
     if wave_index is not None:
         wave_index.update(sound_waves(document.get('waves')))
+    if reverb_index is not None and kind == 'pack' and pack_type == 'ENV':
+        reverb_index.update(pack_reverb(document.get('reverb')))
     sounds = {'events': events, 'bindings': bindings, 'ambients': ambients}
     if cue_events:
         sounds['cue_events'] = cue_events
     return sounds
+
+
+# FIX(zone-reverb-from-pack) T3FrontEndClient#920: an ENV pack's optional reverb table (T3BackEndServer#1333,
+# Tribes3MapTool#764) gives each reverb preset its UE5 ReverbEffect numbers from the source game's files. A preset
+# that is malformed is left out on its own; a table never costs the pack its sounds, and a pack without one leaves
+# reverb zones skipped as before.
+# Depends on: map_sounds zone reverb.preset matching a table name case-insensitively; T3BackEndServer
+# validate_sound_pack.REVERB_FIELDS being these fields.
+REVERB_FIELDS = ('Density', 'Diffusion', 'Gain', 'GainHF', 'DecayTime', 'DecayHFRatio', 'ReflectionsGain',
+                 'ReflectionsDelay', 'LateGain', 'LateDelay', 'AirAbsorptionGainHF', 'RoomRolloffFactor')
+REVERB_NAME = re.compile(r'[A-Za-z0-9]{1,32}')
+MAX_REVERB_PRESETS = 64
+
+
+def pack_reverb(table):
+    """{casefolded preset name: ReverbEffect fields} from an ENV pack's reverb table; malformed presets left out."""
+    if not isinstance(table, dict) or len(table) > MAX_REVERB_PRESETS:
+        return {}
+    presets = {}
+    for name, effect in table.items():
+        if (isinstance(name, str) and REVERB_NAME.fullmatch(name) and isinstance(effect, dict)
+                and set(effect) == set(REVERB_FIELDS)
+                and all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 100
+                        for value in effect.values())):
+            presets[name.casefold()] = {field: float(effect[field]) for field in REVERB_FIELDS}
+    return presets
 
 
 def sound_waves(rows):
@@ -502,12 +532,13 @@ def map_sound_cues(document, waves):
 # keeps playing after the map. Zones are sorted here, highest priority first, so the player stops at the first hit.
 # Depends on: map_sounds zones carrying hull planes and the optional sound (T3BackEndServer#1300); the zone player
 # in lua/damnation_water.lua; pack waves resolved as for emitters.
-def map_sound_zones(document, waves):
+def map_sound_zones(document, waves, reverb=None):
     """(zones, skipped) for the Lua zone player from a checked sounds.json zones[] (T3FrontEndClient#901).
 
     Each zone keeps its priority, its pieces as planes with a bounding box per piece and per zone, and its looping
-    sound resolved to pack assets. Reverb has no pack preset to load yet, and interior settings are not played;
-    both are counted in ``skipped`` by name, as is every zone left out."""
+    sound resolved to pack assets. A zone's reverb takes its numbers from ``reverb``, the ENV pack's table
+    ({casefolded preset: ReverbEffect fields}); a preset the pack lacks, and interior settings, are counted in
+    ``skipped`` by name, as is every zone left out."""
     zones, skipped = [], {}
 
     def skip(reason):
@@ -530,8 +561,13 @@ def map_sound_zones(document, waves):
         row = {'id': zone['id'], 'priority': zone['priority'], 'pieces': pieces,
                'box': [min(piece['box'][axis] for piece in pieces) for axis in range(3)]
                + [max(piece['box'][axis] for piece in pieces) for axis in range(3, 6)]}
-        if zone.get('reverb', {}).get('apply'):
-            skip('reverb_no_preset')  # the sound packs carry no reverb presets yet (#901)
+        wanted = zone.get('reverb', {})
+        if wanted.get('apply'):
+            effect = (reverb or {}).get(str(wanted.get('preset', '')).casefold())
+            if effect:
+                row['reverb'] = {'effect': dict(effect), 'volume': wanted['volume'], 'fade': wanted['fade_s']}
+            else:
+                skip('reverb_no_preset')  # an older pack without the table, or a preset it does not name (#920)
         if 'interior' in zone:
             skip('interior_not_played')
         sound = zone.get('sound')
@@ -703,7 +739,8 @@ def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_r
     """Packaged sound packs, plus packs the Starter downloaded (rows under ``downloaded_root``).
 
     With ``wave_index`` (a dict), each ENV pack's waves fill ``wave_index[set]`` and each map override's fill
-    ``wave_index['map:' + id]`` ({source id: asset}), kept out of the Lua catalog."""
+    ``wave_index['map:' + id]`` ({source id: asset}), kept out of the Lua catalog. Each ENV pack's reverb table fills
+    ``wave_index['reverb:' + set]`` ({casefolded preset: ReverbEffect fields})."""
     downloaded = {row['path']: row for row in downloaded or ()
                   if isinstance(row, dict) and isinstance(row.get('path'), str)}
 
@@ -722,7 +759,8 @@ def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_r
         if any(path in files or path in downloaded for path in paths.values()):
             packs[name] = {kind: pack for kind, path in paths.items()
                            if (pack := optional(path, 'pack', sound_set=name, pack_type=kind,
-                                                **({'wave_index': wave_index.setdefault(name, {})}
+                                                **({'wave_index': wave_index.setdefault(name, {}),
+                                                    'reverb_index': wave_index.setdefault('reverb:' + name, {})}
                                                    if wave_index is not None and kind == 'ENV' else {})))}
         elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name,
                               **({'wave_index': wave_index.setdefault(name, {})} if wave_index is not None else {})):
@@ -835,7 +873,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     # go on that map only; a map the match rotates to keeps today's sounds until each catalog map's file is fetched.
     # Depends on: community_game passing --expected-map for a prepared public join; client_preparation staging the
     # single session map's sounds.json (map-sounds-staged-apart); the player starting a map's rows when its world loads.
-    waves = {} if map_sounds is not None and selected is not None else None
+    # The selected map's ENV tables ride in waves too (reverb:<set>), so Damnation's water finds T2's own numbers.
+    waves = {} if selected is not None else None
     sound_catalog = verified_sound_packs(root, files, selected_maps, sound_packs, run, wave_index=waves)
     for name, kinds in sorted(sound_catalog['packs'].items()):
         print(f'SOUND_SET_AVAILABLE|set={name}|packs={",".join(sorted(kinds))}', flush=True)
@@ -859,8 +898,10 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
             sensorless += ' or row.radars_per_team==nil'
         calls.append(f'do local row=assert(maps[{json.dumps(selected.id)}]); '
                      f'if {sensorless} then row.match_hide_minimap=true end end')
-    if waves is not None:
+    if map_sounds is not None and waves is not None:
         calls.extend(_map_sound_calls(selected.id, run, map_sounds, waves, weather_off))
+    if selected is not None:
+        calls.extend(_underwater_reverb_calls(selected.id, waves))
     if minimap is not None and selected is not None:
         entry = minimap_payload(selected.id, minimap)
         settings = entry['settings'].copy()
@@ -891,6 +932,17 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     return result
 
 
+def _underwater_reverb_calls(map_id, waves):
+    """The Lua line giving a map T2-ENV's UNDERWATER numbers for the built-in underwater room, when the pack has them."""
+    # FIX(zone-reverb-from-pack) T3FrontEndClient#920: a T2 map's built-in underwater room takes T2-ENV's UNDERWATER
+    # numbers when the pack carries its reverb table; without one the room keeps today's numbers.
+    # Depends on: lua/damnation_water.lua underwater_room reading row.underwater_reverb.
+    underwater = (waves or {}).get('reverb:T2', {}).get('underwater')
+    if not underwater:
+        return []
+    return [f'do local row=maps[{json.dumps(map_id)}]; if row then row.underwater_reverb={pack_lua(underwater)} end end']
+
+
 def _map_sound_calls(map_id, run, row, waves, weather_off):
     """Lua lines giving the selected map its sounds.json rows; any problem drops only the sounds, named once."""
     # FIX(map-sounds-play-guarded) T3BackEndServer#657: a staged sounds.json that is changed, refused by the shared
@@ -918,7 +970,7 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
         wave_map = {**pack, **waves.get('map:' + map_id, {})}
         rows, skipped = map_sound_rows(document, wave_map, weather_off)
         cues, cue_skipped = map_sound_cues(document, wave_map)
-        zones, zone_skipped = map_sound_zones(document, wave_map)
+        zones, zone_skipped = map_sound_zones(document, wave_map, waves.get('reverb:' + document['set']))
     except (OSError, ValueError, MapSoundsError) as exc:
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason={type(exc).__name__}', flush=True)
         return []
@@ -938,10 +990,10 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     else:
         # Nothing the Starter can play (every row left out, a missing pack for instance): keep today's sounds.
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=no_rows|left_out={summary or "none"}', flush=True)
-    if any('sound' in zone for zone in zones):
+    if any('sound' in zone or 'reverb' in zone for zone in zones):
         zone_summary = ','.join(f'{reason}={count}' for reason, count in sorted(zone_skipped.items()))
         print(f'MAP_SOUND_ZONES|map={map_id}|zones={len(zones)}|with_sound={sum("sound" in z for z in zones)}'
-              f'|left_out={zone_summary or "none"}', flush=True)
+              f'|with_reverb={sum("reverb" in z for z in zones)}|left_out={zone_summary or "none"}', flush=True)
         lines.append(f'do local row=maps[{target}]; if row then row.map_zones={pack_lua(zones)} end end')
     elif document['zones']:
         zone_summary = ','.join(f'{reason}={count}' for reason, count in sorted(zone_skipped.items()))

@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-26
+- Updated: 2026-12-27
 - Target: not set
 - Repos: client, backend
 
@@ -214,3 +214,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-26: #922 on dev/aoakeley: every client sound player (ambience, emitters, zones, underwater loops and reverb, match music) checks a kept engine object by full name before each use (#1248 rule). Found by reading; no crash traced to it. Guards with undo proofs; not played in a game.
 - 2026-12-26: #922 follow-up (Bots' #923 nits): the match music keeps its world by full name, and pause_retail pauses again a paused slot that now holds another component; guards with undo proofs. Local commit; goes up with the TA-BASE pin.
 - 2026-12-26: #930 on a local commit (not pushed): the shared asset_pack_contract.py and asset_pack_shapes.lua take backend #1320's bytes, so this Starter keeps TA's team inventory stations with their team as the host does; pins updated, guard test_team_stations_are_placed_as_on_the_host. Targeted tests and check_source --peer pass; no match.
+- 2026-12-27: #920 (T3BackEndServer#1333, Tribes3MapTool#764) on dev/aoakeley: a reverb zone plays with its ENV pack's reverb table (numbers from the game files); the zone player activates it on entry and clears it on leaving, at match end and on clear; a map whose zones carry reverb gets no second underwater room. A T2 map's built-in underwater room takes T2-ENV's UNDERWATER numbers from the table (today's numbers with an older pack). Guards run the published T2-ENV files (all 1,237) and TA-ENV folders (one file from each of 396) through download check, preparation, claim and the zone rows; the production Starter reads both packs with the table unchanged. Source tests only; nothing republished, not heard in game.

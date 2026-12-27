@@ -712,6 +712,12 @@ end
 -- a voice is treated as ended and never called.
 -- Depends on: full object names being unique; SpawnSound2D's bAutoDestroy and bPersistAcrossLevelTransition=false
 -- ending the components with their level, so a world change drops voices without calling them.
+-- FIX(zone-reverb-from-pack) T3FrontEndClient#920: the deciding zone's reverb plays with its ENV pack's numbers
+-- (zone.reverb.effect, from the source game's files), its volume and fade_s, under one tag: entering another zone
+-- replaces it, a zone without reverb, leaving, the match end and clear() deactivate it. Like the underwater room
+-- (#922), no engine object is kept: the effect is built on entry and held by the audio device while activated; the
+-- game state is kept by full name, and on a world change the audio flush has already cleared the reverb.
+-- Depends on: client_entry.map_sound_zones giving zone.reverb only for a preset the pack names; held_objects.
 local function map_zone_player(env,load)
     local valid,report=env.valid,env.report
     local CHECK_EVERY,PLANE_BUDGET,MAX_FADING,RETRY=0.25,20000,4,1
@@ -722,6 +728,35 @@ local function map_zone_player(env,load)
         if not named[key] then named[key]=true;report(line) end
     end
     local keep,held=held_objects(valid)
+    local reverb_state,reverb_tag,reverb_on
+    local function reverb_off(drop)
+        if not reverb_on then return end
+        reverb_on=false
+        local game=not drop and held(reverb_state)
+        local statics=game and StaticFindObject('/Script/Engine.Default__GameplayStatics')
+        if statics and valid(statics) then pcall(statics.DeactivateReverbEffect,statics,game,reverb_tag) end
+    end
+    local function reverb_to(gs,zone)
+        local wanted=zone and zone.reverb
+        if not wanted then return reverb_off() end
+        if not reverb_tag then
+            if env.signature then env.signature('/Script/Engine.GameplayStatics:DeactivateReverbEffect',{
+                {'WorldContextObject','ObjectProperty',0},{'TagName','NameProperty',8}})
+            env.signature('/Script/Engine.GameplayStatics:ActivateReverbEffect',{
+                {'WorldContextObject','ObjectProperty',0},{'ReverbEffect','ObjectProperty',8},
+                {'TagName','NameProperty',16},{'Priority','FloatProperty',24},
+                {'Volume','FloatProperty',28},{'FadeTime','FloatProperty',32}}) end
+            reverb_tag=FName('PhoenixMapZone')
+        end
+        local class=StaticFindObject('/Script/Engine.ReverbEffect')
+        assert(valid(class),'missing_reverb_class')
+        local effect=StaticConstructObject(class,gs)
+        assert(valid(effect),'missing_reverb_effect')
+        for field,value in pairs(wanted.effect) do effect[field]=value end
+        reverb_state=keep(gs)
+        reverb_on=true
+        gameplay:ActivateReverbEffect(gs,effect,reverb_tag,zone.priority,wanted.volume,wanted.fade)
+    end
     local function stop(voice)
         local c=voice and held(voice.component)
         if c then pcall(function() c:Stop() end) end
@@ -729,6 +764,7 @@ local function map_zone_player(env,load)
     -- drop: the world changed, so its components end with it and are not called.
     local function clear(drop)
         if not drop then for _,voice in pairs(voices) do stop(voice) end end
+        reverb_off(drop)
         world,current,next_check,last,named=nil,nil,0,nil,{}
         voices,fading={},{}
     end
@@ -840,6 +876,11 @@ local function map_zone_player(env,load)
                     fading[#fading+1]=current
                 end
                 current=best
+                local ok,why=pcall(reverb_to,gs,current and zones[current])
+                if not ok then
+                    pcall(reverb_off)
+                    name_once('reverb','MAP_ZONES_REVERB_ERROR|'..tostring(why):sub(1,200))
+                end
             end
             local zone=current and zones[current]
             if zone and zone.sound then
@@ -1067,12 +1108,12 @@ end
 
 -- T2 serverAudio.cs uses the UNDERWATER room at 0.6. Translate the
 -- overlapping OpenAL EFX underwater preset fields to a private UE effect.
-local function underwater_room(env,gs,surfaces)
+local function underwater_room(env,gs,surfaces,numbers)
     -- FIX(sound-objects-held) #922: no engine object is kept here. The effect is built on each entry and handed to
     -- the audio device, which holds an activated effect (FAudioDevice::AddReferencedObjects over ActivatedReverbs)
     -- until DeactivateReverbEffect or the world's audio flush; GameplayStatics is looked up on use; the game state is
     -- kept by full name and the room does nothing once it is gone (the flush then cleared the reverb).
-    -- Depends on: held_objects; the effect's numbers staying today's EFX UNDERWATER values (guarded).
+    -- Depends on: held_objects; the effect's numbers being T2's UNDERWATER (T2-ENV's table, or today's same values without one; guarded).
     local keep,held=held_objects(env.valid)
     local state=keep(gs)
     local active,failed,tag
@@ -1104,17 +1145,24 @@ local function underwater_room(env,gs,surfaces)
         assert(env.valid(class),'missing_reverb_class')
         local effect=StaticConstructObject(class,game)
         assert(env.valid(effect),'missing_reverb_effect')
-        effect.Density=0.3645
-        effect.Diffusion=1
-        effect.Gain=0.3162
-        effect.GainHF=0.01
-        effect.DecayTime=1.49
-        effect.DecayHFRatio=0.1
-        effect.ReflectionsGain=0.5963
-        effect.ReflectionsDelay=0.007
-        effect.LateGain=7.0795
-        effect.LateDelay=0.011
-        effect.AirAbsorptionGainHF=0.9943
+        -- FIX(zone-reverb-from-pack) T3FrontEndClient#920: T2-ENV's own UNDERWATER numbers when the pack carries
+        -- its reverb table (numbers); an older pack keeps today's numbers below, so Damnation sounds as before.
+        -- Depends on: client_entry giving the selected map row.underwater_reverb from the pack's table.
+        if numbers then
+            for field,value in pairs(numbers) do effect[field]=value end
+        else
+            effect.Density=0.3645
+            effect.Diffusion=1
+            effect.Gain=0.3162
+            effect.GainHF=0.01
+            effect.DecayTime=1.49
+            effect.DecayHFRatio=0.1
+            effect.ReflectionsGain=0.5963
+            effect.ReflectionsDelay=0.007
+            effect.LateGain=7.0795
+            effect.LateDelay=0.011
+            effect.AirAbsorptionGainHF=0.9943
+        end
         active=true
         statics():ActivateReverbEffect(game,effect,tag,1,0.6,0.15)
     end
@@ -1259,7 +1307,17 @@ local function factory(env)
                 return armor_weight(named and class_name or nil,rules,report,unresolved_armor)
             end
             local update_underwater,steps
-            if not stock and t2 then room=underwater_room(env,game_state,surfaces) end
+            -- FIX(zone-reverb-from-pack) T3FrontEndClient#920: a map whose zones carry reverb (the T2 export's water
+            -- zone with the T2-ENV table) plays it from the zone player; the built-in underwater room stays for packs
+            -- and maps without one, so a water body never gets two reverbs.
+            -- Depends on: client_entry giving zone.reverb only for a preset the pack names.
+            local zone_reverb=false
+            for _,zone in ipairs(descriptor and descriptor.map_zones or {}) do
+                if zone.reverb then zone_reverb=true;break end
+            end
+            if not stock and t2 and not zone_reverb then
+                room=underwater_room(env,game_state,surfaces,descriptor and descriptor.underwater_reverb)
+            end
             if not stock and t2 and descriptor.resolve_sound then
                 steps=water_steps(descriptor.resolve_sound,valid)
                 local jet=descriptor.resolve_sound('armor.jet.underwater')

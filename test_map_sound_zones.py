@@ -42,6 +42,12 @@ def document(*zones):
 
 WAVES = {'audio/fx/environment/hum.wav': '/Game/T2/hum.hum', 'audio/fx/environment/drone.wav': '/Game/T2/drone.drone'}
 REVERB = {'apply': True, 'preset': 'StoneRoom', 'volume': 1.0, 'fade_s': 0.5}
+FIXTURES = ROOT / 'testdata' / 'sound_packs'
+
+
+def pack_table(pack='T2-ENV'):
+    """The reverb table sound_reverb.py wrote from the game files (Tribes3MapTool#764), as the Starter reads it."""
+    return client_entry.pack_reverb(json.loads((FIXTURES / f'{pack}.reverb.fixture.json').read_text(encoding='utf-8'))['reverb'])
 
 
 class ZoneRowsTests(unittest.TestCase):
@@ -77,15 +83,21 @@ class ZoneRowsTests(unittest.TestCase):
         with redirect_stdout(out):
             lines = self.calls(raw)
         self.assertTrue(any('row.map_zones=' in line for line in lines))
-        self.assertIn('MAP_SOUND_ZONES|map=KataT2|zones=1|with_sound=1|left_out=none', out.getvalue())
+        self.assertIn('MAP_SOUND_ZONES|map=KataT2|zones=1|with_sound=1|with_reverb=0|left_out=none', out.getvalue())
         raw = json.dumps(document(zone('echo', 0, 10, kind='reverb', clip=None, reverb=REVERB))).encode()
         out = io.StringIO()
         with redirect_stdout(out):
             lines = self.calls(raw)
         self.assertFalse(any('row.map_zones=' in line for line in lines))
         self.assertIn('MAP_SOUND_ZONES|map=KataT2|zones=1|with_sound=0|left_out=reverb_no_preset=1', out.getvalue())
+        # With the pack's table the same reverb-only zone is sent to the player.
+        out = io.StringIO()
+        with redirect_stdout(out):
+            lines = self.calls(raw, reverb=pack_table())
+        self.assertTrue(any('row.map_zones=' in line and 'DecayTime' in line for line in lines))
+        self.assertIn('MAP_SOUND_ZONES|map=KataT2|zones=1|with_sound=0|with_reverb=1|left_out=none', out.getvalue())
 
-    def calls(self, raw):
+    def calls(self, raw, reverb=None):
         import tempfile
         from hashlib import sha256
         from client_preparation import MAP_SOUNDS_STAGED
@@ -93,7 +105,49 @@ class ZoneRowsTests(unittest.TestCase):
             run = Path(folder).resolve()
             (run / MAP_SOUNDS_STAGED).write_bytes(raw)
             row = {'path': 'lua/KataT2/sounds.json', 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
-            return client_entry._map_sound_calls('KataT2', run, row, {'T2': WAVES}, False)
+            waves = {'T2': WAVES} if reverb is None else {'T2': WAVES, 'reverb:T2': reverb}
+            return client_entry._map_sound_calls('KataT2', run, row, waves, False)
+
+    def test_guard_a_reverb_zone_takes_its_packs_numbers(self):
+        # Guard for zone-reverb-from-pack (#920): the preset matches the pack's name in any case (T2 writes StoneRoom
+        # for STONEROOM); the zone keeps its volume and fade_s. A preset the pack lacks, or no table (an older pack),
+        # is still skipped by name.
+        table = pack_table()
+        water = dict(REVERB, preset='Underwater', fade_s=0)
+        zones, skipped = client_entry.map_sound_zones(document(
+            zone('room', 0, 10, priority=1, kind='reverb', clip=None, reverb=REVERB),
+            zone('water', 20, 30, kind='reverb', clip=None, reverb=water),
+            zone('odd', 40, 50, kind='reverb', clip=None, reverb=dict(REVERB, preset='Nowhere'))), WAVES, table)
+        self.assertEqual(skipped, {'reverb_no_preset': 1})
+        self.assertEqual(zones[0]['reverb'], {'effect': table['stoneroom'], 'volume': 1.0, 'fade': 0.5})
+        self.assertEqual(zones[1]['reverb']['effect']['GainHF'], 0.01)
+        self.assertNotIn('reverb', zones[2])
+        _, skipped = client_entry.map_sound_zones(document(zone('room', 0, 10, reverb=REVERB)), WAVES)
+        self.assertEqual(skipped, {'reverb_no_preset': 1})
+
+    def test_guard_a_t2_map_gets_t2_envs_underwater_numbers_only_from_the_table(self):
+        # Guard for zone-reverb-from-pack (#920): the built-in underwater room's numbers come from T2-ENV's table;
+        # without a table (or for TA alone) no line is written and the room keeps today's numbers.
+        table = pack_table()
+        lines = client_entry._underwater_reverb_calls('Damnation', {'reverb:T2': table})
+        self.assertEqual(lines, ['do local row=maps["Damnation"]; if row then row.underwater_reverb='
+                                 + client_entry.pack_lua(table['underwater']) + ' end end'])
+        self.assertEqual(client_entry._underwater_reverb_calls('Damnation', {'reverb:T2': {}}), [])
+        self.assertEqual(client_entry._underwater_reverb_calls('Damnation', {'reverb:TA': pack_table('TA-ENV')}), [])
+        self.assertEqual(client_entry._underwater_reverb_calls('Damnation', None), [])
+        source = Path(client_entry.__file__).read_text(encoding='utf-8')
+        self.assertIn('calls.extend(_underwater_reverb_calls(selected.id, waves))', source)
+
+    def test_guard_the_pack_table_reads_both_games_and_drops_only_bad_presets(self):
+        self.assertEqual(len(pack_table('T2-ENV')), 26)
+        self.assertEqual(len(pack_table('TA-ENV')), 23)
+        self.assertIn('stoneroom', pack_table('TA-ENV'))
+        good = pack_table()['underwater']
+        table = {'Underwater': good, 'Bad Name': good, 'NaN': dict(good, Gain=float('nan')), 'Neg': dict(good, Gain=-1),
+                 'Short': {k: v for k, v in good.items() if k != 'Gain'}, 'Flag': dict(good, Gain=True)}
+        self.assertEqual(list(client_entry.pack_reverb(table)), ['underwater'])
+        for bad in (None, [], 'x', {f'P{i}': good for i in range(65)}):
+            self.assertEqual(client_entry.pack_reverb(bad), {})
 
 
 FAKES = r'''
@@ -129,8 +183,8 @@ end
 
 @unittest.skipUnless(LuaRuntime, 'Lua 5.4 test runtime required')
 class ZonePlayerTests(unittest.TestCase):
-    def run_lua(self, zones, body, loader='function(asset) return asset end', helper=None):
-        rows = client_entry.map_sound_zones(document(*zones), WAVES)[0]
+    def run_lua(self, zones, body, loader='function(asset) return asset end', helper=None, reverb=None):
+        rows = client_entry.map_sound_zones(document(*zones), WAVES, reverb)[0]
         lua = LuaRuntime()
         lua.execute(FAKES + (helper or HELPER) + PLAYER + f'''
         tick,clear=map_zone_player({{valid=function(o) return type(o)=='table' end,
@@ -183,6 +237,57 @@ class ZonePlayerTests(unittest.TestCase):
         self.assertLess(g.fading, 0.8)
         self.assertTrue(g.still)
         self.assertFalse(g.gone)
+
+    REVERB_FAKES = r'''
+    reverbs={}
+    function game:ActivateReverbEffect(context,effect,tag,priority,volume,fade)
+        if fail_reverb then error('no reverb') end
+        reverbs[#reverbs+1]={op='on',context=context,effect=effect,tag=tag,priority=priority,volume=volume,fade=fade}
+    end
+    function game:DeactivateReverbEffect(context,tag) reverbs[#reverbs+1]={op='off',context=context,tag=tag} end
+    function StaticConstructObject(class,outer) return {} end
+    function FName(value) return value end
+    function gs:GetFullName() return 'GameState /Game/Test' end
+    function ops() local r={} for _,v in ipairs(reverbs) do r[#r+1]=v.op end return table.concat(r,',') end
+    '''
+
+    def test_guard_a_zone_reverb_plays_inside_it_with_the_packs_numbers(self):
+        # Guard for zone-reverb-from-pack (#920): entering activates the zone's effect under one tag with its
+        # priority, volume and fade; a zone without reverb, leaving and the match end deactivate it; a world change
+        # drops it without a call (the audio flush cleared it).
+        table = pack_table()
+        lua = self.run_lua([zone('hall', 0, 2000, priority=1, clip=None, kind='reverb', reverb=REVERB),
+                            zone('room', 0, 500, priority=5, fade=0),
+                            zone('water', 3000, 4000, clip=None, kind='reverb',
+                                 reverb=dict(REVERB, preset='Underwater', fade_s=0))], self.REVERB_FAKES + r'''
+        x=1500; step(1); first=reverbs[1]
+        x=250; step(1); in_room=ops()
+        x=1500; step(1); x=3500; step(1); in_water=reverbs[#reverbs]
+        x=-1000; step(1); left=ops()
+        x=1500; step(1); ended=true; step(0.5); at_end=ops()
+        ended=false; step(1); set_world(2); step(0.1); after_world=ops()
+        ''', reverb=table)
+        g = lua.globals()
+        first = g.first
+        self.assertEqual((first.op, first.tag, first.priority, first.volume, first.fade),
+                         ('on', 'PhoenixMapZone', 1, 1.0, 0.5))
+        self.assertEqual(dict(first.effect), table['stoneroom'])
+        self.assertEqual(g.in_room, 'on,off')
+        self.assertEqual((g.in_water.tag, g.in_water.priority, g.in_water.effect.GainHF), ('PhoenixMapZone', 0, 0.01))
+        self.assertEqual(g.left, 'on,off,on,on,off')
+        self.assertEqual(g.at_end, g.left + ',on,off')
+        # The new world starts afresh: the old reverb is not called, the zone's reverb is activated again.
+        self.assertEqual(g.after_world, g.at_end + ',on,on')
+
+    def test_guard_a_reverb_failure_is_named_once_and_the_zone_sound_still_plays(self):
+        lua = self.run_lua([zone('room', 0, 500, fade=0, kind='reverb', reverb=REVERB)], self.REVERB_FAKES + r'''
+        fail_reverb=true
+        x=250; step(1); x=-1000; step(1); x=250; step(1); inside=playing()
+        ''', reverb=pack_table())
+        g = lua.globals()
+        self.assertEqual(g.inside, 1)
+        named = [line for line in g.reports.values() if line.startswith('MAP_ZONES_REVERB_ERROR|')]
+        self.assertEqual(len(named), 1)
 
     def test_guard_nothing_plays_after_the_map(self):
         lua = self.run_lua([zone('hum', 0, 500, fade=0)], r'''
