@@ -7471,6 +7471,42 @@
         "test_menu_home_map.HomeMapTests.test_guard_no_usable_copy_says_what_to_do"
       ],
       "in_game": "Not seen yet: open the in-game menu while connected to a server without DMW_Airarena_TA, on a PC that has it."
+    },
+    {
+      "id": "map-sound-priority",
+      "issues": [
+        945
+      ],
+      "summary": "Placed map sounds ask the engine for a voice at Priority 0.1, set on each spawned component before one Play restart (UE 5.3 AudioComponent.cpp:736-742; a restart keeps the auto-destroy component, :652-664). A TA map has about 100 looping sounds in range at its busiest spots and the game has 32 voices (the retail game logs MaxSources 32); UE weighs voices by volume x priority (Audio.cpp:1070-1090), so the game's own weapon, flag and vehicle sounds (engine default 1.0) win. Only map-row components change, never a sound asset.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "The map sound player spawning through SpawnSoundAtLocation/SpawnSound2D; T3's own sounds at the engine default Priority 1.0 or above (not read at runtime)."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_map_rows_ask_for_a_voice_below_the_games_own_sounds",
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_only_map_rows_lower_their_priority"
+      ],
+      "in_game": "Not checked: a busy fight at the loudest spot of Katabatic and Bella Omega on GS01."
+    },
+    {
+      "id": "map-sound-update-slices",
+      "issues": [
+        945
+      ],
+      "summary": "The map sound player spreads its work over the frames of each 0.25 s update: rows in 8 staggered groups (no row waits longer than 0.25 s plus a frame), a looping voice in range checked (held, IsPlaying) once a second, and SetVolumeMultiplier sent only when the level moved by more than 2%. With about 90 live voices at a busy TA spot, no frame makes more than a group's share of engine calls instead of all of them every 0.25 s.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "The factory calling the player every frame; row modes continuous/repeat/once/event; map-zone-sound-held (held_objects before any call on a kept component)."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_engine_calls_are_spread_over_the_frames_of_an_update",
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_no_row_waits_longer_than_its_update"
+      ],
+      "in_game": "Not checked: frame times at the busiest spots of Katabatic and Bella Omega on GS01 with the new TA-ENV."
     }
   ],
   "replaced": [

@@ -16,6 +16,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #945 Map sounds give way to weapon and flag sounds - PR 947; in-game check on GS01 pending
 - [ ] #794 Name the Tribes 2 volcanic track as Tribes 2 does
 - [ ] #764 Team colour on tilted force fields, and larger fields - #766 on its way to test; in-game checks pending
 - [ ] #39 Bug (still present): saved sound levels not applied on join; sounds play at max until Settings is opened
@@ -215,3 +216,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-26: #922 follow-up (Bots' #923 nits): the match music keeps its world by full name, and pause_retail pauses again a paused slot that now holds another component; guards with undo proofs. Local commit; goes up with the TA-BASE pin.
 - 2026-12-26: #930 on a local commit (not pushed): the shared asset_pack_contract.py and asset_pack_shapes.lua take backend #1320's bytes, so this Starter keeps TA's team inventory stations with their team as the host does; pins updated, guard test_team_stations_are_placed_as_on_the_host. Targeted tests and check_source --peer pass; no match.
 - 2026-12-27: #920 (T3BackEndServer#1333, Tribes3MapTool#764) on dev/aoakeley: a reverb zone plays with its ENV pack's reverb table (numbers from the game files); the zone player activates it on entry and clears it on leaving, at match end and on clear; a map whose zones carry reverb gets no second underwater room. A T2 map's built-in underwater room takes T2-ENV's UNDERWATER numbers from the table (today's numbers with an older pack). Guards run the published T2-ENV files (all 1,237) and TA-ENV folders (one file from each of 396) through download check, preparation, claim and the zone rows; the production Starter reads both packs with the table unchanged. Source tests only; nothing republished, not heard in game.
+- 2026-12-27: Map sounds give way to game sounds (#945, PR 947, dev/aoakeley): placed map rows ask for a voice at priority 0.1 and their updates are spread over 8 staggered slices; targeted tests, registry and mutations pass; not checked in game (GS01: busy fight at the loudest spot, frame times)
