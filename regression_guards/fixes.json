@@ -7346,6 +7346,24 @@
       "in_game": "Host side first (a Start on a map with asset packs); the Starter's own package checks use the same code."
     },
     {
+      "id": "asset-pack-trigger-delay",
+      "issues": [
+        1330
+      ],
+      "summary": "The client's copy of the shared contract passes a trigger's delay, in seconds above 0 and up to 60, only when the pack carries it; a bad delay leaves the static model (T3BackEndServer#1330, Tribes3MapTool#746).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "vehicle_anim.lua playing a delayed row when its wait ends (T3BackEndServer#1330 part B)."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_a_delay_reaches_the_player_only_when_the_pack_carries_it"
+      ],
+      "in_game": "pending: no published pack carries delay yet, and vehicle_anim.lua does not play it yet (part B)"
+    },
+    {
       "id": "zone-reverb-from-pack",
       "issues": [
         920
@@ -7445,6 +7463,64 @@
         "test_pack_cue_player.PlayerTests.test_guard_the_waves_own_volume_and_pitch_are_left_to_the_asset"
       ],
       "in_game": "Not heard: needs the new TA-ENV pack and the cue player."
+    },
+    {
+      "id": "menu-home-map-local-copy",
+      "issues": [
+        929
+      ],
+      "summary": "#929: the in-game menu plays its home map only on this PC. When the connected server doesn't list it, or has no map sessions, the Starter uses its own copy (the last synced version, then each cached one), checked like a listed map and completed from the map store; with no usable copy it says plainly what to do instead of 'The server map catalog does not contain DMW_Airarena_TA.'",
+      "code": [
+        "phoenix_retail_start.py"
+      ],
+      "depends_on": [
+        "map_sync keeping map-<id>.json and map-<id>-<manifest hash>.json receipts with revision and manifestHash, and _receipt_paths listing them.",
+        "MapSync._cached_session returning the cached catalog with the map's content hash.",
+        "MapSync.sync_map using a cached session for those hashes and fetching missing files from the map store."
+      ],
+      "guards": [
+        "test_menu_home_map.HomeMapTests.test_guard_a_server_without_the_home_map_uses_this_pcs_copy",
+        "test_menu_home_map.HomeMapTests.test_guard_a_server_without_map_sessions_uses_this_pcs_copy_too",
+        "test_menu_home_map.HomeMapTests.test_guard_an_older_cached_version_is_tried_when_the_last_one_cannot_be_used",
+        "test_menu_home_map.HomeMapTests.test_guard_no_usable_copy_says_what_to_do"
+      ],
+      "in_game": "Not seen yet: open the in-game menu while connected to a server without DMW_Airarena_TA, on a PC that has it."
+    },
+    {
+      "id": "map-sound-priority",
+      "issues": [
+        945
+      ],
+      "summary": "Placed map sounds ask the engine for a voice at Priority 0.1, set on each spawned component before one Play restart (UE 5.3 AudioComponent.cpp:736-742; a restart keeps the auto-destroy component, :652-664). A TA map has about 100 looping sounds in range at its busiest spots and the game has 32 voices (the retail game logs MaxSources 32); UE weighs voices by volume x priority (Audio.cpp:1070-1090), so the game's own weapon, flag and vehicle sounds (engine default 1.0) win. Only map-row components change, never a sound asset.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "The map sound player spawning through SpawnSoundAtLocation/SpawnSound2D; T3's own sounds at the engine default Priority 1.0 or above (not read at runtime)."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_map_rows_ask_for_a_voice_below_the_games_own_sounds",
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_only_map_rows_lower_their_priority"
+      ],
+      "in_game": "Not checked: a busy fight at the loudest spot of Katabatic and Bella Omega on GS01."
+    },
+    {
+      "id": "map-sound-update-slices",
+      "issues": [
+        945
+      ],
+      "summary": "The map sound player spreads its work over the frames of each 0.25 s update: rows in 8 staggered groups (no row waits longer than 0.25 s plus a frame), a looping voice in range checked (held, IsPlaying) once a second, and SetVolumeMultiplier sent only when the level moved by more than 2%. With about 90 live voices at a busy TA spot, no frame makes more than a group's share of engine calls instead of all of them every 0.25 s.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "The factory calling the player every frame; row modes continuous/repeat/once/event; map-zone-sound-held (held_objects before any call on a kept component)."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_engine_calls_are_spread_over_the_frames_of_an_update",
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_no_row_waits_longer_than_its_update"
+      ],
+      "in_game": "Not checked: frame times at the busiest spots of Katabatic and Bella Omega on GS01 with the new TA-ENV."
     }
   ],
   "replaced": [
