@@ -575,8 +575,10 @@ end
 -- (client_entry.pack_cue_plan) as UE3 does: each track is a coroutine that yields a wait, a wave to play for its
 -- length, a wave to hold (an asset imported looping) or a fork (Mixer, DistanceCrossFade). A waiting cue costs one
 -- comparison per update, nothing per frame. A wave due while out of range plays silently (its time still passes, as
--- UE3's virtual sounds). A cue row starts only while fewer of that cue's rows have started than its
--- MaxConcurrentPlayCount, in row order, and one refused never starts later (UE3 refuses the component at start).
+-- UE3's virtual sounds). A placed row has no cue cap: TA's MaxConcurrentPlayCount check in the exe belongs to
+-- one-shot sounds, and TA's placed ambient sounds save bShouldRemainActiveIfDropped, so only the engine's own voice
+-- limit applies and a dropped voice comes back (T3FrontEndClient#943 comment 8116736156). Not proven: whether TA
+-- counts out-of-range components against its voices, and TA's MaxChannels.
 -- Pitch is held to UE's 0.4..2.0 (UE 5.3 AudioDevice.cpp:398-399, applied at :7274), for play and for play time.
 -- All cue voices stop at the match end, a map change and clear(); a kept component goes through keep()/held() (#1248).
 -- When the engine's own voice limit refuses or virtualizes a wave, the player sees it as not playing: a one-shot
@@ -667,7 +669,6 @@ local function cue_graph(load,keep,held,name_once)
     local function track(node,ctx,state,parent,now)
         return {co=coroutine.create(function() return run(node,ctx,state) end),due=now,parent=parent}
     end
-    local started_by_cue={}  -- rows of each cue started, for MaxConcurrentPlayCount
     local function level(row,tr,listener)
         if row.everywhere then return 1,true end
         local x,y,z=row.x-listener.X,row.y-listener.Y,row.z-listener.Z
@@ -688,8 +689,10 @@ local function cue_graph(load,keep,held,name_once)
         if not audible then return end
         local sound=load(tr.wave.a,'/Script/Engine.SoundBase')
         if not sound then name_once('sound:'..row.id,'MAP_SOUNDS_NO_ASSET|id='..row.id);return end
-        local volume=voice.volume*voice.plan.v*tr.wave.v*tr.ctx.v
-        local pitch=clamp_pitch(voice.pitch*voice.plan.p*tr.wave.p*tr.ctx.p)
+        -- FIX(pack-wave-gain-once) #943: no wave volume or pitch here; the SoundWave asset carries its own.
+        -- Depends on: sound-pack-wave-gain (the pack's waves imported at their own Volume and Pitch).
+        local volume=voice.volume*voice.plan.v*tr.ctx.v
+        local pitch=clamp_pitch(voice.pitch*voice.plan.p*tr.ctx.p)
         local ok,component
         if row.everywhere or (tr.ctx.att and not tr.ctx.att.spatial) then
             ok,component=pcall(gameplay.SpawnSound2D,gameplay,gs,sound,volume*g,pitch,0,nil,true,true)
@@ -718,7 +721,7 @@ local function cue_graph(load,keep,held,name_once)
         elseif what=='play' or what=='hold' then
             tr.wave,tr.ctx,tr.hold=a,b,what=='hold'
             spawn(gameplay,gs,row,voice,tr,listener)
-            local pitch=clamp_pitch(voice.pitch*voice.plan.p*a.p*b.p)
+            local pitch=clamp_pitch(voice.pitch*voice.plan.p*a.tp*b.p)  -- the engine plays at the asset's pitch too
             tr.due=tr.hold and math.huge or now+a.d/pitch
         elseif what=='fork' then
             tr.due,tr.wave,tr.pending,tr.took=math.huge,nil,#a,false
@@ -742,13 +745,6 @@ local function cue_graph(load,keep,held,name_once)
     end
     -- A new cue voice for a row: its own volume and pitch roll, root track due now.
     local function start(row,plan,now,pick_range)
-        local started=started_by_cue[row.event] or 0
-        if started>=plan.max then
-            -- Over the cue's cap at start: this row never plays (it is not retried when another stops).
-            name_once('cap:'..row.event,'MAP_SOUNDS_CUE_CAP|cue='..row.event..'|max='..plan.max)
-            return {event=row.event,plan=plan,state={},tracks={},live=0,wake=math.huge,capped=true}
-        end
-        started_by_cue[row.event]=started+1
         local voice={event=row.event,plan=plan,state={},tracks={},live=0,wake=now,
             volume=pick_range(row.volume),pitch=pick_range(row.pitch)}
         voice.tracks[1]=track(plan.root,{v=1,p=1},voice.state,nil,now)
@@ -799,7 +795,7 @@ local function cue_graph(load,keep,held,name_once)
         for _,tr in ipairs(voice.tracks) do stop_track(voice,tr) end
         voice.tracks,voice.wake,voice.holding={},math.huge,false
     end
-    local function reset() started_by_cue={} end
+    local function reset() end
     return start,update,stop,reset
 end
 

@@ -178,11 +178,15 @@ def pack_cue_plan(event, defaults, durations, why=None):
         if kind == 'wave':
             asset = pack_asset_path(node.get('asset'))
             duration = durations.get(node.get('asset'))
-            gains = numbers(node, 'wave', 'Volume', 'Pitch')
+            # FIX(pack-wave-gain-once) #943: the wave's own Volume and Pitch are on the imported SoundWave and the
+            # engine applies them to every play (UE 5.3 SoundWave.cpp:2928, :2932), so the plan carries no wave volume
+            # and its pitch ('tp') only times the wave, never the spawn: applied here too, they would count twice.
+            # Depends on: sound-pack-wave-gain in the Map Tool's import (the pack's waves imported at their own values).
+            gains = numbers(node, 'wave', 'Pitch')
             if not asset or not _number(duration) or duration <= 0 or not gains:
                 why.add('wave_without_asset_or_length')
                 return None
-            return {'k': 'wave', 'a': asset, 'd': duration, 'v': gains[0], 'p': gains[1], 'hold': looped}
+            return {'k': 'wave', 'a': asset, 'd': duration, 'tp': gains[0], 'hold': looped}
         if kind in ('concatenator', 'mixer', 'random', 'distancecrossfade'):
             # A concatenator, or a random of several choices (picked again each pass), ends a seamless loop, as the
             # Map Tool imports it (sound-pack-loop-semantics); a mixer keeps its parent's.
@@ -259,6 +263,7 @@ def pack_cue_plan(event, defaults, durations, why=None):
     gains = [value(event, 'cue', name) for name in ('VolumeMultiplier', 'PitchMultiplier', 'MaxConcurrentPlayCount')]
     if not root or not all(_number(item) for item in gains):
         return None
+    # The cue's MaxConcurrentPlayCount, kept for cues played by events (one-shots); placed rows have no cue cap.
     # A cap below 1 counts as 1, as UE 5.3 upgrades it (SoundBase.cpp:210); TA saves only 32 and 64.
     plan = {'root': root, 'v': gains[0], 'p': gains[1], 'max': max(1, int(gains[2]))}
     if passed:

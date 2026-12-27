@@ -1,5 +1,7 @@
 """A map row naming a pack cue plays the cue's own graph (T3FrontEndClient#943, pack-cue-graph-player)."""
 import json
+import re
+from pathlib import Path
 import unittest
 
 try:
@@ -8,7 +10,9 @@ except ImportError:  # pragma: no cover - CI installs lupa
     LuaRuntime = None
 
 import client_entry
-from test_map_sound_player import FAKES, PLAYER
+from test_map_sound_player import FAKES, PLAYER, SOURCE as SOURCE_LUA
+
+ROOT_DIR = Path(__file__).parent
 
 ASSET = '/Game/Community/SoundPacks/TA/ENV/AUD_ENV_Demo/SW_{0}.SW_{0}'
 DEFAULTS = {'cue': {'VolumeMultiplier': 0.75, 'PitchMultiplier': 1.0, 'MaxConcurrentPlayCount': 16},
@@ -60,8 +64,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((delay['k'], delay['lo'], delay['hi']), ('delay', 120.0, 1000.0))
         pick = delay['c']
         self.assertEqual((pick['k'], pick['w'], pick['norep']), ('rand', [1.0] * 5, True))
-        self.assertEqual(pick['c'][0], {'k': 'wave', 'a': ASSET.format('Crack_1'), 'd': 2.0, 'v': 0.75, 'p': 1.0,
-                                        'hold': False})
+        self.assertEqual(pick['c'][0], {'k': 'wave', 'a': ASSET.format('Crack_1'), 'd': 2.0, 'tp': 1.0, 'hold': False})
 
     def test_a_wave_a_looping_node_replays_back_to_back_is_held(self):
         hum = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {}, 'graph': node('looping', node('modulator', wave('Hum')))}
@@ -150,7 +153,7 @@ class PlayerTests(unittest.TestCase):
     def test_guard_a_spot_cue_waits_plays_once_per_pass_and_picks_again(self):
         # Guard for pack-cue-graph-player (#943): Looping over Delay over Random repeats forever with a new wait
         # (the first included) and a new pick each pass, never the same crack twice in a round; each crack plays
-        # once at the cue's volume x the wave's x the modulator's x the distance fade, and stops after its length.
+        # once at the cue's volume x the modulator's x the distance fade (the wave's own is on its asset), and stops after its length.
         event = cracking()
         result = self.lua({event['id']: plan(event)}, [{'id': 'a', 'event': event['id'], 'x': 2000, 'y': 0, 'z': 0,
                                                        'volume': [1, 1], 'pitch': [1, 1], 'mode': 'event'}], r'''
@@ -170,7 +173,7 @@ class PlayerTests(unittest.TestCase):
         first, crack, volume, pitch, still, stopped, second, count = result
         self.assertEqual(first, 0)
         self.assertEqual(crack, ASSET.format('Crack_1'))
-        self.assertAlmostEqual(volume, 0.7 * 0.75 * 0.8 * 0.5)  # distance 2000 in 1000-3000: half
+        self.assertAlmostEqual(volume, 0.7 * 0.8 * 0.5)  # distance 2000 in 1000-3000: half; the wave's own on its asset
         self.assertAlmostEqual(pitch, 0.5)
         self.assertTrue(still)
         self.assertTrue(stopped)
@@ -205,34 +208,36 @@ class PlayerTests(unittest.TestCase):
         return together,quiet,#spawned,spawned[2].volume
         ''')
         self.assertEqual(result[:3], (f"{ASSET.format('Left')},{ASSET.format('Right')}", 0, 4))
-        self.assertAlmostEqual(result[3], 0.75 * 0.75 * 0.5)
+        self.assertAlmostEqual(result[3], 0.75 * 0.5)  # the wave's own 0.75 is on its asset
 
-    def test_the_cues_max_concurrent_play_count_caps_its_voices(self):
-        hum = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {'MaxConcurrentPlayCount': 1},
-               'graph': node('looping', wave('Hum'))}
-        rows = [{'id': n, 'event': hum['id'], 'everywhere': True, 'volume': [1, 1], 'pitch': [1, 1], 'mode': 'event'}
-                for n in ('one', 'two')]
-        self.assertEqual(self.lua({hum['id']: plan(hum)}, rows, 'step(0);step(1);return playing()'), 1)
+    def test_guard_the_waves_own_volume_and_pitch_are_left_to_the_asset(self):
+        # Guard for pack-wave-gain-once (#943): the imported SoundWave carries its own Volume and Pitch (Map Tool
+        # sound-pack-wave-gain) and the engine applies them; the plan must not carry them into the spawn as well.
+        event = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {'VolumeMultiplier': 1.0}, 'graph': wave('Hum')}
+        event['graph']['properties'] = {'Volume': 0.4, 'Pitch': 1.0}
+        compiled = plan(event)
+        self.assertNotIn('v', compiled['root'])
+        rows = [{'id': 'h', 'event': event['id'], 'everywhere': True, 'volume': [1, 1], 'pitch': [1, 1], 'mode': 'event'}]
+        self.assertAlmostEqual(self.lua({event['id']: compiled}, rows, 'step(0) return spawned[1].volume'), 1.0)
 
-    def test_guard_a_row_over_the_cap_at_start_never_plays(self):
-        # Guard for pack-cue-graph-player (#943): MaxConcurrentPlayCount is checked when a row starts, in row order;
-        # a row refused then stays silent even when the first is far away or gone (UE refuses it at start).
-        hum = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {'MaxConcurrentPlayCount': 1},
+    def test_guard_placed_rows_have_no_cue_cap_and_a_dropped_voice_returns(self):
+        # Guard for pack-cue-graph-player (#943): 48 rows of one cue capped at 16 (Bella Omega's tree wind) each play
+        # when the listener comes near them, and a voice the engine drops comes back while the listener stays.
+        hum = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {'MaxConcurrentPlayCount': 16},
                'graph': node('attenuation', node('looping', wave('Hum')), RadiusMin=100.0, RadiusMax=1000.0)}
-        rows = [{'id': 'near_later', 'event': hum['id'], 'x': 50000, 'y': 0, 'z': 0, 'volume': [1, 1], 'pitch': [1, 1],
-                 'mode': 'event'},
-                {'id': 'here', 'event': hum['id'], 'x': 0, 'y': 0, 'z': 0, 'volume': [1, 1], 'pitch': [1, 1],
-                 'mode': 'event'}]
+        rows = [{'id': f'r{i}', 'event': hum['id'], 'x': 5000 * i, 'y': 0, 'z': 0, 'volume': [1, 1],
+                 'pitch': [1, 1], 'mode': 'event'} for i in range(48)]
         result = self.lua({hum['id']: plan(hum)}, rows, r'''
-        step(0);step(1)
-        local here=playing()
-        x=50000;step(1)
-        local first=playing()
-        local named=0
-        for _,line in ipairs(reports) do if line:find('MAP_SOUNDS_CUE_CAP',1,true) then named=named+1 end end
-        return here,first,named
+        local heard=0
+        for i=0,47 do
+            x=5000*i;step(1)
+            if playing()==1 then heard=heard+1 end
+        end
+        for _,c in ipairs(spawned) do c.playing=false end  -- the engine drops every voice
+        step(0.5)
+        return heard,playing()
         ''')
-        self.assertEqual(result, (0, 1, 1))
+        self.assertEqual(result, (48, 1))
 
     def test_a_counted_loop_plays_its_count_plus_the_first_pass(self):
         event = {'id': 'AUD_ENV_Demo.Cues.Twice', 'properties': {},

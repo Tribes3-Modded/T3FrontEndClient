@@ -7410,7 +7410,7 @@
       "issues": [
         943
       ],
-      "summary": "#943: a map sounds.json row naming a pack cue plays the cue's own graph as UE3 does: Looping runs its subtree again (endless or counted), Delay waits a new time each pass (the first included), Random picks again by its weights (without replacement when set), Concatenator plays in order, Mixer and DistanceCrossFade play together, Modulator rolls each pass, Attenuation fades by the cue's own distance model, and a wave imported looping is held as one component. Values come only from the pack: saved values, else its node_defaults; a pack without them gets no plans. A waiting cue is not resumed until it is due; a cue row starts only while fewer rows of that cue have started than its MaxConcurrentPlayCount (in row order; one refused never starts later); a counted loop plays its count plus the first pass; Concatenator keeps its input volumes; pitch is held to UE's 0.4..2.0; every cue voice stops at match end, on a map change and on leaving.",
+      "summary": "#943: a map sounds.json row naming a pack cue plays the cue's own graph as UE3 does: Looping runs its subtree again (endless or counted), Delay waits a new time each pass (the first included), Random picks again by its weights (without replacement when set), Concatenator plays in order, Mixer and DistanceCrossFade play together, Modulator rolls each pass, Attenuation fades by the cue's own distance model, and a wave imported looping is held as one component. Values come only from the pack: saved values, else its node_defaults; a pack without them gets no plans. A waiting cue is not resumed until it is due; placed rows have no cue cap (only the engine's voice limit; a dropped voice returns, as TA's bShouldRemainActiveIfDropped); a counted loop plays its count plus the first pass; Concatenator keeps its input volumes; pitch is held to UE's 0.4..2.0; every cue voice stops at match end, on a map change and on leaving.",
       "code": [
         "client_entry.py",
         "lua/damnation_water.lua"
@@ -7424,9 +7424,27 @@
         "test_pack_cue_player.PlanTests.test_guard_only_a_pack_with_class_defaults_gives_plans",
         "test_pack_cue_player.PlayerTests.test_guard_a_spot_cue_waits_plays_once_per_pass_and_picks_again",
         "test_pack_cue_player.PlayerTests.test_guard_cue_voices_stop_at_the_match_end_and_a_map_change",
-        "test_pack_cue_player.PlayerTests.test_guard_a_row_over_the_cap_at_start_never_plays"
+        "test_pack_cue_player.PlayerTests.test_guard_placed_rows_have_no_cue_cap_and_a_dropped_voice_returns"
       ],
       "in_game": "Not heard: needs TA-ENV rebuilt with node_defaults (Tribes3MapTool#773) and a test release."
+    },
+    {
+      "id": "pack-wave-gain-once",
+      "issues": [
+        943
+      ],
+      "summary": "A TA cue row plays each wave without the wave's own Volume and Pitch: the Map Tool imports them onto the SoundWave (Tribes3MapTool#773, sound-pack-wave-gain) and the engine applies them (UE 5.3 SoundWave.cpp:2928, :2932), so applying them here as well would make cues 0.75x quieter again. The wave's pitch only times how long the wave plays.",
+      "code": [
+        "client_entry.py",
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "sound-pack-wave-gain: the pack's waves imported at their own Volume and Pitch (TA-ENV after 2026.12.26.001); with an older pack, cue rows play about a third louder than TA."
+      ],
+      "guards": [
+        "test_pack_cue_player.PlayerTests.test_guard_the_waves_own_volume_and_pitch_are_left_to_the_asset"
+      ],
+      "in_game": "Not heard: needs the new TA-ENV pack and the cue player."
     }
   ],
   "replaced": [
