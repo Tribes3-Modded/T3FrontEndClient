@@ -179,8 +179,11 @@ return function(env,view)
   if row then
    -- The reported muzzle is a world position. KeepWorldPosition (1)
    -- follows the firing hull from there, even on a passing Shrike.
-   if closed or view.replica(row.id)~=row or not valid(row.pawn) then return end
-   local root=row.pawn.RootComponent
+   -- FIX(vehicle-shot-observer) #674, T3BackEndServer#1378: follow the remote vehicle's displayed muzzle.
+   -- Depends on: checking view.shotSource again after cue lookup in case the displayed actor changed.
+   local current,source=view.shotSource(row.id)
+   if closed or current~=row or not valid(source) then return end
+   local root=source.RootComponent
    if valid(root) then
     remember(game:SpawnSoundAttached(s.sound,root,FName('None'),pos,rotation,1,
              true,level,s.pitch,s.start,s.att,nil,true))

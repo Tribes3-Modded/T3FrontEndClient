@@ -1703,6 +1703,30 @@
       ]
     },
     {
+      "id": "vehicle-shot-observer",
+      "issues": [
+        674
+      ],
+      "summary": "Shots from remote vehicles drawn from host poses start at the displayed barrel and use its fire sound. A shot received with the first pose waits for that draw. Up to four distinct records are kept, excluding completed shots. A newly bound replica takes priority.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_shot.lua",
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "in_game": "Pending T3BackEndServer#1378. Check from another player's view with only host poses, then with a bound replica.",
+      "depends_on": [
+        "T3VehiclePoseV1 names the same vehicle as T3VehicleShotV1. The host sends the pose before firing and up to four shot records per vehicle per update.",
+        "The local observer mesh root follows the shown pose. The vehicle mount data and turret aim determine the barrel."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotFromGunTests.test_guard_remote_vehicle_fires_from_observed_barrel_and_finishes_once",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_observed_gunner_uses_shown_aim_and_rejects_retired_sources",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_first_shot_waits_for_the_draw_and_follows_the_shrike",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_four_pending_records_keep_two_distinct_shots_once",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_replica_binds_before_first_pose_shot_replay"
+      ]
+    },
+    {
       "id": "vehicle-shot-from-shown-gun",
       "issues": [
         674
