@@ -216,14 +216,16 @@ class DesktopTest(unittest.TestCase):
                 app.start_button.invoke()
                 self.assertIn('Sending start request', app.phase.get())
                 send.set()
-                wait_for(lambda: 'Waiting for server reply' in app.phase.get())
+                wait_for(lambda: 'Server is checking the map and players' in app.phase.get())
                 app.lobby_start.started_at = time.monotonic() - 7
                 app.poll_lobby_start()
                 self.assertIn('7s elapsed', app.phase.get())
                 app.render(lobby.room)
-                self.assertIn('Waiting for server reply', app.phase.get())
+                self.assertIn('Server is checking the map and players', app.phase.get())
                 reply.set()
-                wait_for(lambda: 'Checking server files (2s elapsed)' in app.phase.get())
+                # #934: the host's own elapsed ending is replaced by the Starter's single clock.
+                wait_for(lambda: 'Starting — server: Checking server files (' in app.phase.get())
+                self.assertNotIn('elapsed', app.phase.get())
                 self.assertEqual(conn.request.call_count, 1)
                 log.assert_not_called()
         finally:

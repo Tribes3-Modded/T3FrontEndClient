@@ -6976,6 +6976,47 @@
       "in_game": "pending: TA-VEH 2026.12.26.001 on the test store; a vehicles-on match on GS01 stages and mounts the vehicles with a Starter carrying this."
     },
     {
+      "id": "prepared-pack-other-folders",
+      "issues": [
+        938,
+        "T3BackEndServer#1316"
+      ],
+      "summary": "A prepared game holding the whole installed TA-VEH (client_preparation stages every role, Effects/ included) is borrowed for a vehicles-on match: at the top of the vehicle namespace the pack's other role folders (cook.skipped) are accepted beside Beowulf, GravCycle and Shrike, as plain directories only. Every deeper folder is exact as before, so an unknown folder, a missing or extra file in the three vehicle folders, and changed bytes are still refused. Without this every join with vehicles on stopped with 'Prepared vehicle folder changed' once the background installer had finished TA-VEH 2026.12.26.001.",
+      "code": [
+        "vehicle_assets.py"
+      ],
+      "depends_on": [
+        "client_preparation.stage staging every file of an installed pack, whatever its role (asset_packs.model_rows).",
+        "Each cook's skipped naming every other role folder of its pack (ta-veh-effects-skipped).",
+        "The station cook being mounted per folder, so no other role folder sits at the top of its mounts."
+      ],
+      "guards": [
+        "test_vehicle_assets.PreparedPublishedPacksTests.test_guard_the_whole_published_packs_prepare_and_mount",
+        "test_vehicle_assets.PreparedPublishedPacksTests.test_guard_a_prepared_game_still_refuses_unknown_folders_extra_files_and_changed_bytes",
+        "test_vehicle_assets.PreparedPublishedPacksTests.test_guard_vehicles_off_on_then_a_game_without_the_pack_joins"
+      ],
+      "in_game": "pending: a vehicles-on match on GS01 with TA-VEH 2026.12.26.001 installed by the background installer, joined with a Starter carrying this."
+    },
+    {
+      "id": "leftover-pack-other-folders",
+      "issues": [
+        938
+      ],
+      "summary": "When a later preparation stages no TA-VEH (the installed version is not the one this Starter pins), the kept game still holds the earlier pack's folders, emptied: the stable preparation retires files, not directories. The vehicle mount fills that namespace as before and now also leaves an empty other role folder of the pack (cook.skipped) at the top in place. A leftover folder that holds any file, and an unknown folder, still refuse the mount.",
+      "code": [
+        "vehicle_assets.py"
+      ],
+      "depends_on": [
+        "client_preparation.stage staging every file of an installed pack, whatever its role.",
+        "A stable preparation retiring files but not directories.",
+        "Each cook's skipped naming every other role folder of its pack."
+      ],
+      "guards": [
+        "test_vehicle_assets.PreparedPublishedPacksTests.test_guard_vehicles_off_on_then_a_game_without_the_pack_joins"
+      ],
+      "in_game": "pending: not reproduced in game; source guard only."
+    },
+    {
       "id": "vehicle-own-hull-sight",
       "issues": [
         1138
@@ -7329,6 +7370,40 @@
         "test_damnation_water.DamnationWaterContactTests.test_guard_a_map_whose_zones_carry_reverb_gets_no_second_underwater_room"
       ],
       "in_game": "Not heard yet: no published pack carries the table; T2-ENV and TA-ENV are republished only after DeadManWalking's yes."
+    },
+    {
+      "id": "lobby-start-line",
+      "issues": [
+        934,
+        933
+      ],
+      "summary": "#934: from Start until you play, the lobby bar names the running step (server preparing, preparing your game, joining, waiting for other players, countdown) with one clock, worked out from the current state alone so an old message can't stay; a refused start shows until the next start or a lobby, map or phase change; a failed match says 'could not start' or 'stopped' from the host's code (#933).",
+      "code": [
+        "match_start_line.py"
+      ],
+      "depends_on": [
+        "desktop_launcher.lobby_bar_text passing the latest game snapshot, the start refusal and each match's clock origin.",
+        "The host's step text ending in exactly '(Ns elapsed)' (T3BackEndServer match_allocator).",
+        "The host's errorCode, with match_stopped only after the match was ready (T3BackEndServer match_failure.py).",
+        "desktop_launcher.lobby_bar_text passing has_team, join_pending (joining_match, or maybe_auto_join due and not blocked) and join_error (join_game's own failure for this match).",
+        "match_start_line.py listed in RELEASE_FILES, build_desktop_client.py, starter_update.ALLOWED and build_player_release.SOURCE_MEMBERS."
+      ],
+      "guards": [
+        "test_match_start_line.StartLineTests.test_guard_every_stage_of_a_start_has_its_own_text_with_one_clock",
+        "test_match_start_line.StartLineTests.test_guard_your_own_game_is_named_instead_of_zero_players_loaded",
+        "test_match_start_line.StartLineTests.test_guard_preparing_your_game_needs_this_starters_game_for_this_match_as_a_player",
+        "test_match_start_line.StartLineTests.test_guard_the_hosts_own_elapsed_ending_is_removed_exactly",
+        "test_match_start_line.StartLineTests.test_guard_could_not_start_only_before_the_match_began",
+        "test_match_start_line.StartLineTests.test_guard_a_refused_start_shows_until_the_map_changes",
+        "test_match_start_line.StartLineTests.test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one",
+        "test_match_start_line.StartLineTests.test_guard_no_flash_of_select_join_game_before_the_automatic_join",
+        "test_match_start_line.StartLineTests.test_guard_no_team_chosen_says_choose_a_team",
+        "test_match_start_line.StartLineTests.test_guard_a_failed_own_join_takes_the_main_line",
+        "test_match_start_line.StartLineTests.test_guard_an_earlier_matchs_result_and_a_finished_restart_do_not_hide_the_line",
+        "test_match_start_line.ReleaseListTests.test_guard_every_module_the_launcher_imports_ships_in_every_build",
+        "test_match_start_line.JoinClockTests.test_guard_the_automatic_join_keeps_the_clock_and_a_second_join_restarts_it"
+      ],
+      "in_game": "Not seen in a real start yet: Start a pack map on a test server and watch the lobby bar."
     }
   ],
   "replaced": [

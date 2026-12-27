@@ -35,6 +35,7 @@ from community_transport import (
     DEFAULT_SPEED_CAPS, MAX_SPEED_KMH, validated_speed_caps,
     decode_match_rule_preset, read_server_map_options, validated_match_result, validated_match_rule_preset,
 )
+from match_start_line import start_line
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
@@ -837,7 +838,7 @@ class LobbyStart:
     def caption(self):
         if self.cancelled.is_set():
             return 'Cancelling match start…' if self.cancelling else 'Start unconfirmed. Select Cancel to clear.'
-        stage = 'Waiting for server reply' if self.sent.is_set() else 'Sending start request'
+        stage = 'Server is checking the map and players' if self.sent.is_set() else 'Sending start request'
         elapsed = max(0, int(time.monotonic() - self.started_at))
         return f'Match: starting — {stage} ({elapsed}s elapsed)'
 
@@ -1268,10 +1269,18 @@ class Desktop:
         self.map_retry_at = 0
         self.watch_id = None
         self.game_status = 'idle'
+        # The lobby bar while a match starts (#934): this Starter's game state, a refused start, and when each match's
+        # clock starts (Start pressed here, else when this Starter first saw the match).
+        self.last_game_state = None
+        self.start_refusal = None
+        self.match_origins = {}
         self.last_game_error = None
         self.last_preparation_error = None
         self.shown_game_error = None
         self.join_attempted_match = None
+        # #934: the join running now, and the last join that failed, as a match id and (match id, player-safe text).
+        self.joining_match = None
+        self.join_failure = None
         self.current_panel = 'lobbies'
         self.live_targets = {}
         self.live_ping_ms = None
@@ -2544,9 +2553,12 @@ class Desktop:
         self.flush_lobby_choices()
         if completed:
             self.render(self.room)
+        if not self.game:
+            self.last_game_state = None
         if self.game:
             try:
                 state = self.game.snapshot()
+                self.last_game_state = state
                 previous_status=self.game_status
                 self.game_status=state['status']
                 restart = self.room.get('restart') if self.room else None
@@ -2580,6 +2592,8 @@ class Desktop:
                         self.preparation.set(error or preparation.get('progress') or '')
                     self.last_preparation_error = error
             except Exception as exc: self.status.set(str(exc))
+        if self.room:
+            self.refresh_lobby_bar()
         self.maybe_auto_join()
         if (self.map_sync is not None and self.map_sync.cleanup_requested.is_set()
                 and not self.map_sync.lock.locked() and not self.busy and not self.room and self.watch_id is None
@@ -2878,10 +2892,14 @@ class Desktop:
                  if in_room else 'Not in a lobby')
         if self.room_heading.get() != title:
             self.room_heading.set(title)
+        refusal = self.start_refusal
+        if refusal is not None and (not in_room or (room.get('code'), room.get('map'), room.get('phase'))
+                                    != (refusal['room'], refusal['map'], 'setup')):
+            self.start_refusal = None
         if cancelling_match and (starting.waiting or starting.cancelled.is_set()):
             self.phase.set(starting.caption())
         else:
-            self.phase.set(match_phase_text(room))
+            self.phase.set(self.lobby_bar_text(room))
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
         waiting_for_map = lobby_waiting_for_map(room)
@@ -3069,10 +3087,42 @@ class Desktop:
                 self.lobby_start_messages.put((start, completed, result, None, cancel))
         threading.Thread(target=worker, daemon=True).start()
 
+    def lobby_bar_text(self, room):
+        """The lobby bar from the current state alone (#934): match_start_line while a match starts, failed to
+        start or stopped; match_phase_text for everything else."""
+        if not room:
+            return match_phase_text(room)
+        match = room.get('match')
+        origin = None
+        if isinstance(match, dict) and isinstance(match.get('id'), str):
+            origin = self.match_origins.setdefault(match['id'], time.monotonic())
+        has_team = any(p.get('id') == room.get('playerId') and p.get('team') in ('blue', 'red')
+                       for p in room.get('players') or ())
+        match_id = match.get('id') if isinstance(match, dict) else None
+        # The automatic join (maybe_auto_join) is due for this match and nothing blocks it, or it is running.
+        join_pending = has_team and match_id is not None and (
+            self.joining_match == match_id
+            or (match_id != self.join_attempted_match and not self.auto_join_blocked()))
+        failure = self.join_failure
+        join_error = failure[1] if failure and failure[0] == match_id else None
+        line = start_line(room, self.last_game_state, refusal=self.start_refusal, origin=origin,
+                          now=time.monotonic(), has_team=has_team, join_pending=join_pending, join_error=join_error)
+        return line or match_phase_text(room)
+
+    def refresh_lobby_bar(self):
+        """Tick the lobby bar between room updates, only when its text changed."""
+        starting = self.lobby_start
+        if starting is not None and starting.seat is not None and (starting.waiting or starting.cancelled.is_set()):
+            return
+        text = self.lobby_bar_text(self.room)
+        if self.phase.get() != text:
+            self.phase.set(text)
+
     def begin_lobby_start(self, start, work, completed):
         if self.lobby_start is not None:
             return
         self.lobby_start = start
+        self.start_refusal = None
         self.render(self.room)
         self.status.set('Creating lobby…' if start.seat is None else 'Starting match…')
         self.lobby_start_worker(start, work, completed)
@@ -3117,6 +3167,9 @@ class Desktop:
                 continue
             start.waiting = False
             if error is None:
+                match = response.get('match') if isinstance(response, dict) else None
+                if start.seat is not None and isinstance(match, dict) and isinstance(match.get('id'), str):
+                    self.match_origins[match['id']] = start.started_at
                 try:
                     completed(response)
                 except CommunityError as exc:
@@ -3132,9 +3185,17 @@ class Desktop:
                 if isinstance(error, CommunityError) and error.code in ('lobby_missing', 'session_invalid'):
                     start.lobby.code = start.lobby.token = start.lobby.player_id = None
                     self.render(None)
+                    self.status.set(str(error))
+                elif start.seat is not None and self.room and self.room.get('phase') == 'setup':
+                    # A refused start shows on the lobby bar until the next start or a lobby, map or phase change.
+                    self.start_refusal = {'text': str(error), 'room': self.room.get('code'),
+                                          'map': self.room.get('map')}
+                    if self.status.get() == 'Starting match…':
+                        self.status.set('')
+                    self.render(self.room)
                 else:
                     self.render(self.room)
-                self.status.set(str(error))
+                    self.status.set(str(error))
             elif start.seat is None:
                 self.lobby_start = None
                 self.render(self.room)
@@ -3258,7 +3319,12 @@ class Desktop:
             if operation == 'stop':
                 self.stop_setup_match = stop_target
             self.render(room)
-            self.status.set(match_phase_text(room))
+            if operation == 'start':
+                # The lobby bar carries the start from here (#934); clear only the text this start wrote.
+                if self.status.get() == 'Starting match…':
+                    self.status.set('')
+            else:
+                self.status.set(match_phase_text(room))
             self.advance_stop_setup()
 
         if operation == 'start' and self.caps.get('lobbyStartCancellation') is True:
@@ -3504,9 +3570,13 @@ class Desktop:
             if value in ('Side A', 'Side B'):
                 self.call_action('rules', blueSide=value[-1])
 
+    def auto_join_blocked(self):
+        """Why the automatic join can't run, other than a request that is in flight for a moment."""
+        return (self.watch_id is not None or self.game_status not in ('idle', 'stopped', 'finished', 'failed')
+                or self.game_button.cget('state') != 'normal')
+
     def maybe_auto_join(self):
-        if (self.busy or self.watch_id is not None or self.game_status not in ('idle', 'stopped', 'finished', 'failed')
-                or self.game_button.cget('state') != 'normal'):
+        if self.busy or self.auto_join_blocked():
             return
         room = self.room
         match = room.get('match') if room else None
@@ -3529,14 +3599,30 @@ class Desktop:
         selected_map = self.room['map']
         match = self.room.get('match')
         match_id = match.get('id') if isinstance(match, dict) else None
+        self.join_failure = None
         def begin():
-            if not self.game: self.game = self.game_factory(self.lobby)
-            if match_id:
-                return self.game.start(expected_map=selected_map, expected_match_id=match_id)
-            return self.game.start(expected_map=selected_map)
+            try:
+                if not self.game: self.game = self.game_factory(self.lobby)
+                if match_id:
+                    return self.game.start(expected_map=selected_map, expected_match_id=match_id)
+                return self.game.start(expected_map=selected_map)
+            except Exception as exc:
+                # #934: the lobby bar says your own join failed and what to do (one tuple, assigned whole).
+                self.join_failure = (match_id, str(exc))
+                raise
+            finally:
+                self.joining_match = None
+        # A second join of the same match counts from Join game; the automatic first join keeps the clock from Start.
+        rejoin = match_id is not None and match_id == self.join_attempted_match
+        # Set before the worker starts, which clears it when the join ends; taken back if nothing started.
+        self.joining_match = match_id
         if self.run_async(begin,lambda _:self.status.set('Opening game…')):
             self.ignore_departed_game_notices = False
             self.join_attempted_match = match_id
+            if rejoin:
+                self.match_origins[match_id] = time.monotonic()
+        else:
+            self.joining_match = None
 
     def toggle_spectators(self):
         if self.room is not None and self.caps.get('spectateEnabled')is True:
