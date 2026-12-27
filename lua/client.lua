@@ -8645,7 +8645,11 @@ local update_match_music=(function()
                 end
             end
             if stingerRow then
-                sync_stingers(pc,gs,stingerRow,gain,not ended and phase=='GamePhase.GameplayStartPhase',now)
+                -- TA's flag messages play in any phase of play, so overtime and sudden death count; moving between
+                -- these phases keeps the baseline and plays nothing by itself.
+                local inPlay=phase=='GamePhase.GameplayStartPhase' or phase=='GamePhase.OvertimePhase'
+                    or phase=='GamePhase.SuddenDeath'
+                sync_stingers(pc,gs,stingerRow,gain,not ended and inPlay,now)
             else
                 stingerSeen=nil
             end

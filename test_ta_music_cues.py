@@ -363,6 +363,24 @@ class PlaybackTests(unittest.TestCase):
         self.step()
         self.assertEqual(self.stingers(), [])
 
+    def test_guard_overtime_and_sudden_death_play_stingers_and_the_phase_change_plays_nothing(self):
+        # Review of 9e0f33d: a capture in overtime is where the stinger matters most.
+        self.env.use_stingers()
+        self.env.set_flag(1, 'home')
+        self.env.set_flag(2, 'held')
+        self.step()
+        self.env.set_phase('GamePhase.OvertimePhase')
+        self.step()  # the phase change alone: no stinger, the baseline is kept
+        self.assertEqual(self.stingers(), [])
+        self.env.set_scores(2, 0)
+        self.env.set_flag(2, 'home')
+        self.step()
+        self.env.set_phase('GamePhase.SuddenDeath')
+        self.step()
+        self.env.set_flag(1, 'held')
+        self.step()
+        self.assertEqual([name for name, _ in self.stingers()], ['EC', 'FPB'])
+
     def test_guard_music_off_plays_no_stinger_and_a_map_without_stingers_is_unchanged(self):
         self.env.use_stingers()
         self.config.write_text('SavedSettingsConfig=("MusicSoundVolume","0"),("MasterSoundVolume","0.25")\n')
