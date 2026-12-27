@@ -171,6 +171,48 @@ function M.fits(lo,hi)
  end
  return inside(M.SIGHT.probe2)
 end
+-- FIX(vehicle-turret-pack) T3BackEndServer#944 [MUST STAY ACTIVE]: a seat with a turret (vehicle_hover.lua
+-- view.turret) has no stick, and its look goes all the way round, past PACK2's 105 degrees. After the host's 'on' to
+-- PROBE3, its roll carries the boost and the look's yaw beside the heading, -180 to 180 in STEP steps: BLOCKS blocks
+-- (boost off, boost on) at STARTS, inside PACK2's spans, so the view-roll limits leave them as they are, never a
+-- stick, an older reader's boost, the probe band or a limit. A block has CELLS+2 cells of WIDTH (0.05 degrees), one
+-- empty at each end, and 'fine3' asks for a quarter of one: over twice what a 16-bit roll can be off by. PROBE3 lies
+-- in the probe band (an older host takes it for a probe and nothing else), off PROBE's 'fine', PROBE2's 'fine2' and
+-- every byte step, so an older host says 'none' (and 'off') to it, and that Starter drives with its plain words.
+-- unpack3() gives a finite yaw within -180..180 or nothing: no roll outside a block, nor one that isn't a number,
+-- is ever a look.
+-- Depends on: the host saying 'on' to 'fine3' only for a turret seat and unpacking PACK3 only then; the Starter
+-- probing PROBE3 only when fits3() holds and packing PACK3 only after that 'on'.
+local PACK3={starts={-86,16.25},block=72,step=.25}
+PACK3.half=math.floor(180/PACK3.step+.5)
+PACK3.cells=2*PACK3.half+1
+PACK3.width=PACK3.block/(PACK3.cells+2)
+M.PACK3=PACK3
+M.SIGHT.probe3=11.37
+M.SIGHT.fine3=PACK3.width/4
+function M.pack3(on,yaw)
+ if type(yaw)~='number' or yaw~=yaw or math.abs(yaw)==math.huge then return end
+ local k=math.max(-PACK3.half,math.min(PACK3.half,rounded(((yaw+180)%360-180)/PACK3.step)))
+ return PACK3.starts[on and 2 or 1]+(k+PACK3.half+1.5)*PACK3.width
+end
+-- The boost and the look's yaw a PACK3 roll carries, the roll as sent or as the engine wraps it; nil for any other.
+function M.unpack3(roll)
+ if type(roll)~='number' or roll~=roll or math.abs(roll)==math.huge then return end
+ local r=(roll+180)%360-180
+ for i,from in ipairs(PACK3.starts) do
+  if r>=from and r<from+PACK3.block then
+   local c=math.max(0,math.min(PACK3.cells-1,math.floor((r-from)/PACK3.width)-1))
+   return i==2,(c-PACK3.half)*PACK3.step
+  end
+ end
+end
+-- Whether the limits hold every PACK3 roll and PROBE3, as fits() asks for PACK2 (PACK3's blocks lie in its spans).
+function M.fits3(lo,hi)
+ if not M.fits(lo,hi) then return false end
+ local arc=(hi-lo)%360
+ local function inside(x) local a=(x-lo)%360 return a>=LIMIT.room and a<=arc-LIMIT.room end
+ return inside(M.SIGHT.probe3)
+end
 -- Whether a roll is one a Starter sends before it heard 'on': a stick (-1..1), a stick with the boost (read()) or the
 -- probe. Never one at a view-roll limit, nor any packed one.
 function M.plain(roll)
@@ -185,19 +227,25 @@ function M.probe(roll)
 end
 function M.sight(reads)
  local S=M.SIGHT
- local fine,fine2,coarse=0,0,0
+ local fine,fine2,fine3,coarse=0,0,0,0
  local snap=math.floor(S.probe/S.step+.5)*S.step
  local snap2=math.floor(S.probe2/S.step+.5)*S.step
+ local snap3=math.floor(S.probe3/S.step+.5)*S.step
  for _,r in ipairs(type(reads)=='table' and reads or {}) do
   if type(r)=='number' and r==r then
    r=(r+180)%360-180
    if math.abs(r-S.probe)<=S.fine then fine=fine+1
    -- vehicle-sight-pack-limits: PROBE2, from a Starter that packs with PACK2.
    elseif math.abs(r-S.probe2)<=S.fine2 then fine2=fine2+1
-   elseif math.abs(r-snap)<=S.step/64 or math.abs(r-snap2)<=S.step/64 then coarse=coarse+1 end
+   -- vehicle-turret-pack: PROBE3, from a Starter that packs a turret seat's look with PACK3.
+   elseif math.abs(r-S.probe3)<=S.fine3 then fine3=fine3+1
+   elseif math.abs(r-snap)<=S.step/64 or math.abs(r-snap2)<=S.step/64 or math.abs(r-snap3)<=S.step/64 then
+    coarse=coarse+1
+   end
   end
  end
- return fine2>=S.reads and 'fine2' or fine>=S.reads and 'fine' or coarse>=S.reads and 'coarse' or 'none'
+ return fine3>=S.reads and 'fine3' or fine2>=S.reads and 'fine2' or fine>=S.reads and 'fine'
+        or coarse>=S.reads and 'coarse' or 'none'
 end
 -- The last word on a frame's acceleration: what is above the cap (most) is gone at once, down to `to` if that is less.
 function M.held(a,v,dt,most,to)

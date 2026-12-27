@@ -95,7 +95,9 @@ return function(env)
  -- Depends on: vehicle_hover.lua's steepestProblem.
  local steepestTold=false
  env.hoverFactory=function(role,floor,cmPerUnit,rule,lean)
-  local h=hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules,env.flight)
+  -- FIX(vehicle-turret-turns) #944: the map's pack rows reach the hover, for its seats' turns.
+  -- Depends on: asset_pack_contract.role_gameplay carrying seat_turns() on rows.roles[role].turns.
+  local h=hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules,env.flight,env.rows)
   if h.steepestProblem and not steepestTold and env.report then
    steepestTold=true
    env.report('VEHICLE_STEEPEST_DEFAULT|'..role..'|'..h.steepestProblem)

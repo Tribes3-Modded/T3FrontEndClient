@@ -3164,12 +3164,22 @@ local ctfFlagHud=(function()
             local m=math.sqrt((eye.X-at.X)^2+(eye.Y-at.Y)^2+(eye.Z-at.Z)^2)/100
             band=m<25 and 'near' or m<75 and 'mid' or 'far'
         end)
+        local visible=component and state_of(function() return component:IsVisible() end) or '-'
+        local hidden=component and state_of(function() return component.bHiddenInGame end) or '-'
+        local shown=state_of(function() return icon:GetVisibility() end)
+        local okOpacity,opacity=pcall(function() return icon:GetRenderOpacity() end)
+        -- FIX(team-hidden-lines) T3BackEndServer#1138: only a marker that isn't drawn is a line: its component not
+        -- visible or hidden in game, its widget Collapsed (1) or Hidden (2), or its opacity about 0. A drawn marker
+        -- (SelfHitTestInvisible, 4, is drawn) or one whose state can't be read says nothing (#900).
+        -- Depends on: state_of() giving 1 and 0 for true and false and the widget's ESlateVisibility as a number.
+        local faint=okOpacity and type(opacity)=='number' and opacity==opacity and opacity<.01
+        if not (visible==0 or hidden==1 or shown==1 or shown==2 or faint) then return end
         team_line('HUD_TEAM_HIDDEN|bot='..row.bot..'|team='..row.team..'|kind='..tostring(roster.kind)
             ..'|path='..(component and 'overhead' or 'screen')
-            ..'|component_visible='..(component and state_of(function() return component:IsVisible() end) or '-')
-            ..'|hidden_in_game='..(component and state_of(function() return component.bHiddenInGame end) or '-')
-            ..'|widget_visibility='..state_of(function() return icon:GetVisibility() end)
-            ..'|opacity='..state_of(function() return icon:GetRenderOpacity() end)
+            ..'|component_visible='..visible
+            ..'|hidden_in_game='..hidden
+            ..'|widget_visibility='..shown
+            ..'|opacity='..state_of(function() return opacity end)
             ..'|distance='..band)
     end
     local overlayClass='WidgetBlueprintGeneratedClass '..directory..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C'

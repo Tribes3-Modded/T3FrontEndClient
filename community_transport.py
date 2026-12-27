@@ -244,6 +244,8 @@ CLIENT_RULES = {
     'vehicle.scout_flier_empty_hover': (), 'vehicle.scout_flier_key_turn': (),
     'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
     'vehicle.grav_cycle_view_down': (), 'vehicle.grav_cycle_view_up': (),
+    # FIX(vehicle-turret-turns) #944: a driver's turret look limits. Depends on: vehicle_hover.lua turns() reading them.
+    'vehicle.driver_turret_view_down': (), 'vehicle.driver_turret_view_up': (),
     # FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose follows the aim; sent in every vehicle match ('always').
     # Depends on: gameplay_settings.py's three settings; vehicle_hover.lua reading them, with none meaning off.
     'vehicle.grav_cycle_nose_follows_aim': ('on', 'off'),
