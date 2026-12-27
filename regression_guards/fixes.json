@@ -4541,7 +4541,7 @@
       "issues": [
         1112
       ],
-      "summary": "T3BackEndServer#1112: TA's neutral team 255 only on inventory_station, repair_station, base_turret and sensor. Repair stations (any team) and neutral inventory stations, turrets and sensors (255 only) are unlinked plain pack actors this client builds itself and draws with their pack model; only the vehicle station and pad take the vehicle scenery, and plain actors never count as a vehicle station pair. Today's TA-BASE gives the same rows.",
+      "summary": "T3BackEndServer#1112: TA's neutral team 255 only on inventory_station, repair_station, base_turret and sensor. Repair and inventory stations (any team; team inventory stations from T3BackEndServer#1320) and neutral turrets and sensors (255 only) are unlinked plain pack actors this client builds itself and draws with their pack model; only the vehicle station and pad take the vehicle scenery, and plain actors never count as a vehicle station pair. Today's TA-BASE gives the same rows.",
       "code": [
         "asset_pack_contract.py",
         "runtime-fixes/asset_pack_shapes.lua",
@@ -4561,6 +4561,27 @@
         "test_asset_pack_roles.ClientPlacementTest.test_only_the_station_and_pad_take_vehicle_scenery"
       ],
       "in_game": "Not checked in game; needs the full TA-BASE build (Tribes3MapTool#549, #586) and a map placing a neutral station."
+    },
+    {
+      "id": "team-station-gate",
+      "issues": [
+        930
+      ],
+      "summary": "T3BackEndServer#1320, Tribes3MapTool#752: TA's team inventory stations (team 1 or 2) are plain pack actors this Starter keeps and places with their team, in both Lua copies and the shared contract, so its collision matches the host's. Who may use a station (own team, with power) is decided only on the host.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The shared contract and asset_pack_shapes.lua matching the host byte for byte (shared-contracts.json).",
+        "The Map Tool opening its team station gate per index only once that index's hosts and Starters carry this rule."
+      ],
+      "guards": [
+        "test_asset_pack_roles.SharedRulesTest.test_team_stations_are_placed_as_on_the_host",
+        "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role"
+      ],
+      "in_game": "pending: a TA map with team inventory stations on GS01 (Map Tool gate on the test index): each team's station stands with collision on both sides."
     },
     {
       "id": "asset-pack-team-looks",

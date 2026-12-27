@@ -661,13 +661,15 @@ end
 -- measured values (DeadManWalking, Dec 19: decision 1a). Nothing on it takes damage, power or team yet; purchase
 -- and spawn come later (#372). Host and client each build their own: the actor is never replicated.
 local ACTOR_ROLES={vehicle_station='vehicle_pad',vehicle_pad='vehicle_station'}  -- each role and the one it links
--- FIX(asset-pack-neutral-team) #1112: unlinked plain actors. Repair stations (team 1, 2 or the neutral 255) and
--- neutral inventory stations, turrets and sensors (255 only; team ones stay retail placements) carry only the pack's
--- shapes: no damage, health,
--- power or team behaviour until #1103 builds it, and nothing binds an objective bar to them.
+-- FIX(asset-pack-neutral-team) #1112: unlinked plain actors. Repair and inventory stations (team 1, 2 or the
+-- neutral 255) and neutral turrets and sensors (255 only; team ones stay retail placements) carry only the pack's
+-- shapes: no damage or health, and nothing binds an objective bar to them. An inventory station's team and power
+-- rule is the host's station touch (station_touch.lua, #1320).
+-- FIX(team-station-gate) #1320: inventory_station takes team 1, 2 or 255 here, as in asset_pack_contract.
+-- Depends on: the host's station_touch.lua serving a team station only to its own team while it has power.
 -- Depends on: asset_pack_contract.PLAIN_ACTOR_ROLES, NEUTRAL_ONLY_ACTOR_ROLES and NEUTRAL_TEAM naming the same.
 local NEUTRAL_TEAM=255
-local PLAIN_ROLES={inventory_station='neutral',repair_station='any',base_turret='neutral',sensor='neutral'}
+local PLAIN_ROLES={inventory_station='any',repair_station='any',base_turret='neutral',sensor='neutral'}
 local MAX_ACTORS=64
 local function team_allowed(role,team)
  if math.type(team)~='integer' then return false end
