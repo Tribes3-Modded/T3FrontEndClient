@@ -2493,9 +2493,13 @@ class PublicCTFPanel:
             self.tk.Label(self.ballot, textvariable=self.ballot_message, font=('Segoe UI', 15),
                           bg=BG, fg=MUTED).pack(padx=32, pady=(0, 20))
             self.ballot_buttons = {}
+            # FIX(public-vote-label-wrap) T3BackEndServer#1383
+            # Depends on: Tk buttons size to their wrapped text in the shared public vote dialog.
+            label_width = min(600, self.ballot.winfo_screenwidth() - 128)
             for option in state['options']:
                 map_id = option['id']
-                button = self.tk.Button(self.ballot, width=30, pady=12, font=('Segoe UI', 18, 'bold'),
+                button = self.tk.Button(self.ballot, wraplength=label_width, justify='center', anchor='center',
+                    padx=16, pady=12, font=('Segoe UI', 18, 'bold'),
                     bg=PANEL, fg=TEXT, activebackground=ACCENT, activeforeground=BG, relief='flat',
                     command=lambda choice=map_id: self.submit('vote', lambda: self.lobby.public_vote(round_id, choice)))
                 button.pack(fill='x', padx=32, pady=(0, 12))
