@@ -220,6 +220,27 @@ class PlayerTests(unittest.TestCase):
         rows = [{'id': 'h', 'event': event['id'], 'everywhere': True, 'volume': [1, 1], 'pitch': [1, 1], 'mode': 'event'}]
         self.assertAlmostEqual(self.lua({event['id']: compiled}, rows, 'step(0) return spawned[1].volume'), 1.0)
 
+    def test_guard_cue_rows_ask_for_a_voice_below_the_games_own_sounds(self):
+        # Guard for map-sound-priority (#945, #943): every wave a cue row plays asks at Priority 0.1, set before its
+        # one Play restart, like the wave rows beside it.
+        hum = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {},
+               'graph': node('attenuation', node('looping', wave('Hum')), RadiusMin=100.0, RadiusMax=100000.0)}
+        rows = [{'id': f'c{i}', 'event': hum['id'], 'x': 10 * i, 'y': 0, 'z': 0, 'volume': [1, 1], 'pitch': [1, 1],
+                 'mode': 'event'} for i in range(16)]
+        rows += [{'id': f'w{i}', 'choices': [{'asset': f'w{i}.wav', 'weight': 1, 'volume': 1, 'pitch': 1}],
+                  'volume': [1, 1], 'pitch': [1, 1], 'x': 10 * i, 'y': 0, 'z': 0, 'inner': 100, 'outer': 100000,
+                  'mode': 'continuous'} for i in range(16)]
+        result = self.lua({hum['id']: plan(hum)}, rows, r'''
+        step(0);step(1)
+        local low,once=0,0
+        for _,c in ipairs(spawned) do
+            if c.played_priority==0.1 then low=low+1 end
+            if c.replays==1 then once=once+1 end
+        end
+        return #spawned,low,once
+        ''')
+        self.assertEqual(result, (32, 32, 32))
+
     def test_guard_placed_rows_have_no_cue_cap_and_a_dropped_voice_returns(self):
         # Guard for pack-cue-graph-player (#943): 48 rows of one cue capped at 16 (Bella Omega's tree wind) each play
         # when the listener comes near them, and a voice the engine drops comes back while the listener stays.

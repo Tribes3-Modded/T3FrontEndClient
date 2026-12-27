@@ -7500,7 +7500,8 @@
       ],
       "guards": [
         "test_map_sound_player.MapSoundPlayerTests.test_guard_map_rows_ask_for_a_voice_below_the_games_own_sounds",
-        "test_map_sound_player.MapSoundPlayerTests.test_guard_only_map_rows_lower_their_priority"
+        "test_map_sound_player.MapSoundPlayerTests.test_guard_only_map_rows_lower_their_priority",
+        "test_pack_cue_player.PlayerTests.test_guard_cue_rows_ask_for_a_voice_below_the_games_own_sounds"
       ],
       "in_game": "Not checked: a busy fight at the loudest spot of Katabatic and Bella Omega on GS01."
     },

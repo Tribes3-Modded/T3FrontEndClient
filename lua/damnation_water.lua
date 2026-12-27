@@ -724,6 +724,8 @@ local function cue_graph(load,keep,held,name_once)
             if not ok then name_once('spawn:'..row.id,'MAP_SOUNDS_SPAWN_ERROR|id='..row.id..'|'..tostring(component):sub(1,200)) end
             return
         end
+        -- As map-sound-priority: a cue row's wave asks for its voice below the game's own sounds, as wave rows do.
+        if not lower_priority(component) then name_once('priority','MAP_SOUNDS_PRIORITY_NOT_SET') end
         tr.comp,tr.volume=kept,volume
         voice.live=voice.live+1
     end
