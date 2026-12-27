@@ -274,10 +274,97 @@ return function(env,view)
    env.report('VEHICLE_NOZZLES_STATIC|id='..id..'|'..tostring(reason):sub(1,110))
   end
  end
+ -- FIX(vehicle-turret-smooth) T3BackEndServer#944: a turret is drawn turning every frame, for its driver, its gunner
+ -- and everybody watching. A seat's drawn aim glides from where it is drawn to each aim record over AIM_EVERY s (the
+ -- records' spacing, vehicle_host.lua publishPose()), never faster than the seat's turn rates (vehicle_hover.lua
+ -- turns(), as the host turns it), and turns on through a record that does not come.
+ -- This player's own driver seat follows their own look at once (own: the host's law, vehicle_mounts.lua step() at the
+ -- seat's rates with the pitch held on the hull, on the look this Starter sends). The host's aim is the one that counts
+ -- for the shot: once the look and the host's aim have both held still for SETTLE s and still differ, the drawn
+ -- turret turns to the host's at the seat's rates. A shot is drawn from the muzzle of the turret as drawn here.
+ -- Depends on: vehicle_client.lua handing shown() the host's aim records, rate(id,seat) from vehicle_hover.lua
+ -- turns() and own from its ownTurret(); AIM_EVERY and SETTLE matching vehicle_host.lua publishPose()'s record
+ -- spacing and repeat; vehicle_client.lua's muzzleAt() and aiming guide reading what shown() returns.
+ local AIM_EVERY,SETTLE,SAME=.1,.5,.01
+ local seats={'driver','gunner'}
+ local drawnAims,shownAims,shownAt={},{},nil
+ local function wrap(x) return (x+180)%360-180 end
+ local function most(d,limit)
+  if limit and math.abs(d)>limit then return limit*(d>0 and 1 or -1) end
+  return d
+ end
+ local function capped(s,r,yaw,pitch,dt)
+  s.yaw=wrap(s.yaw+most(wrap(yaw-s.yaw),r and r.yawRate*dt))
+  s.pitch=s.pitch+most(pitch-s.pitch,r and r.pitchRate*dt)
+ end
+ local function follow(s,r,now,dt)
+  local u=math.min(1,math.max(0,(now-s.at)/AIM_EVERY))
+  capped(s,r,s.from.yaw+wrap(s.to.yaw-s.from.yaw)*u,s.from.pitch+(s.to.pitch-s.from.pitch)*u,dt)
+ end
+ local function differ(a,b) return math.abs(wrap(a.yaw-b.yaw))>SAME or math.abs(a.pitch-b.pitch)>SAME end
+ local function predict(e,s,r,own,now,dt)
+  local goal=own.target({yaw=s.yaw,pitch=s.pitch})
+  if not goal then return follow(s,r,now,dt) end
+  if not e.goal or differ(goal,e.goal) then e.goal,e.goalAt=goal,now end
+  if now-math.max(e.goalAt,s.changed)>=SETTLE and differ(s.to,goal) then
+   return capped(s,r,s.to.yaw,s.to.pitch,dt)
+  end
+  local n=own.step({yaw=s.yaw,pitch=s.pitch},dt)
+  if n then s.yaw,s.pitch=n.yaw,n.pitch end
+ end
+ local function seatOf(a) return {yaw=a.yaw,pitch=a.pitch} end
+ local function shown(now,aims,rate,own)
+  if type(aims)~='table' then return end
+  if shownAt and now<shownAt then drawnAims,shownAims,shownAt={},{},nil end
+  local dt=shownAt and math.min(1,now-shownAt) or 0
+  -- A new aim's turn starts at the last frame, so the frame that brings it turns on, not stands still.
+  local before=shownAt or now
+  shownAt=now
+  local out={}
+  for id,rec in pairs(aims) do
+   local e=drawnAims[id]
+   if not e then
+    e={rec=rec}
+    for _,k in ipairs(seats) do
+     local a=rec[k]
+     e[k]={yaw=a.yaw,pitch=a.pitch,from=seatOf(a),to=seatOf(a),at=now,changed=now}
+    end
+    drawnAims[id]=e
+   elseif e.rec~=rec then
+    e.rec=rec
+    for _,k in ipairs(seats) do
+     local a,s=rec[k],e[k]
+     if a.yaw~=s.to.yaw or a.pitch~=s.to.pitch then
+      s.from,s.to,s.at,s.changed=seatOf(s),seatOf(a),before,now
+     end
+    end
+   end
+   for _,k in ipairs(seats) do
+    local s,r=e[k],rate and rate(id,k)
+    if own and own.id==id and k=='driver' then predict(e,s,r,own,now,dt) else follow(s,r,now,dt) end
+   end
+   local d,g,was=e.driver,e.gunner,shownAims[id]
+   if was and was.driver.yaw==d.yaw and was.driver.pitch==d.pitch and was.gunner.yaw==g.yaw
+      and was.gunner.pitch==g.pitch then
+    out[id]=was
+   else
+    out[id]={driver=seatOf(d),gunner=seatOf(g)}
+   end
+  end
+  for id in pairs(drawnAims) do if not aims[id] then drawnAims[id]=nil end end
+  shownAims=out
+  return out
+ end
  local function tick(now,aims,poses)
   if last and now<last then close();nextScan=0;nextFrame=0 end
   last=now
-  if now<nextFrame then return end
+  if now<nextFrame then
+   -- vehicle-turret-smooth: a turret already drawn turns every frame; everything else keeps to 30 a second.
+   for id,t in pairs(tracks) do
+    if t.tank and t.hidden and (view.replica(id)==t.row or (poses and poses[id]==t.row)) then visit(t.row,now,aims) end
+   end
+   return
+  end
   nextFrame=now+1/30
   if now>=nextScan then
    nextScan=now+.15
@@ -292,5 +379,5 @@ return function(env,view)
   end
   for id,t in pairs(tracks) do if t.seen~=now then stop(id) end end
  end
- return {tick=tick,close=close}
+ return {tick=tick,close=close,shown=shown}
 end

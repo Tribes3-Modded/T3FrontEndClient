@@ -6009,6 +6009,32 @@
       "in_game": "pending (T3BackEndServer#944): up a slope the camera stops where the gun does."
     },
     {
+      "id": "vehicle-turret-smooth",
+      "issues": [
+        "T3BackEndServer#944"
+      ],
+      "summary": "A turret is drawn turning every frame, for its driver, its gunner and everybody watching (vehicle_nozzles.lua shown()). Each seat's drawn aim glides from where it is drawn to each aim record the host sends, never faster than the seat's turn rates (vehicle_hover.lua turns(), as the host takes them), and turns on through a record that does not come. This player's own driver seat follows their look at once by the host's law (vehicle_mounts.lua step() at the seat's rates, the pitch held on the hull by turretPitch()); once the look and the host's aim have both held still and still differ, the drawn turret turns to the host's at the seat's rates. Shots are drawn from the muzzle of the turret as drawn (muzzleAt()), and the aiming guide follows it too. A drawn turret is redrawn every frame; other moving parts keep 30 a second.",
+      "code": [
+        "runtime-fixes/vehicle_nozzles.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle_nozzles.lua AIM_EVERY and SETTLE matching vehicle_host.lua publishPose()'s aim record spacing and repeat",
+        "vehicle_hover.lua turns() and turretPitch() and vehicle_mounts.lua step() being the host's (shared-contracts.json)",
+        "vehicle_driver.lua turretLook() giving the look the host reads: the held pitch, the heading plus the look's yaw beside it"
+      ],
+      "guards": [
+        "test_vehicle_turret_smooth.TurretSmoothTests.test_guard_records_a_tenth_apart_turn_the_drawn_turret_without_a_step",
+        "test_vehicle_turret_smooth.TurretSmoothTests.test_guard_the_drivers_own_turret_follows_the_look_at_once",
+        "test_vehicle_turret_smooth.TurretSmoothTests.test_guard_a_lasting_difference_from_the_host_is_turned_out",
+        "test_vehicle_turret_smooth.TurretSmoothTests.test_guard_the_drawn_turret_is_what_the_shot_and_the_drawing_take",
+        "test_vehicle_turret_smooth.TurretSmoothTests.test_undo_proof_snapping_to_each_record_fails_the_guard",
+        "test_vehicle_turret_smooth.TurretSmoothTests.test_undo_proof_waiting_for_the_host_fails_the_own_turret_guard",
+        "test_vehicle_turret_smooth.TurretSmoothTests.test_undo_proof_jumping_to_the_host_fails_the_difference_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#944): the Beowulf's turret turns smoothly for its driver, its gunner and a watcher; shots start at the drawn muzzle."
+    },
+    {
       "id": "vehicle-turret-pack",
       "issues": [
         "T3BackEndServer#944"

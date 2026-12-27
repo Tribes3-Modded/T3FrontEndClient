@@ -582,7 +582,17 @@ return function(env,world,view,floor,sweep,crowd,evict)
    sights[id].on=said=='on'
   end
  end
+ -- vehicle-turret-smooth (vehicle_nozzles.lua): the ride this player drives from a turret seat, and the look the host
+ -- aims that seat by: the held pitch, and the heading plus the look's yaw beside it (0 until the host takes PACK3).
+ local function turretLook()
+  local s=session
+  if not (s and s.hover and s.hover.view and s.hover.view.turret and finite(s.yaw)) then return end
+  local pitch=s.lookPitch or 0
+  local yaw=s.yaw+(s.turretYaw or 0)
+  if finite(pitch) and finite(yaw) then return s.id,{Pitch=pitch,Yaw=yaw} end
+ end
  view.turn=turn -- vehicle-turn-adopt
+ view.turretLook=turretLook
  return {tick=tick,current=current,told=count,energy=energy,body=body,sight=sight,turn=turn,
          sighted=function(id) return sights[id] and sights[id].on and (sights[id].two or sights[id].three) end,close=function()closed=true;release() end}
 end
