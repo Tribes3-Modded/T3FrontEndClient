@@ -45,7 +45,7 @@ class UnrealStarter(unittest.TestCase):
             store.return_value = ('/Game/Home',)
             for scene in ('default', 'bridge'):
                 self.assertEqual(retail._home_map(root, root, 'home', scene), ('/Game/Home',))
-                store.assert_called_with(root, root, 'home')
+                store.assert_called_with(root, root, 'home', 'Air Arena')  # #929: the label for its message
             store.side_effect = OSError('failed')
             with self.assertRaises(OSError):
                 retail._home_map(root, root, 'home', 'default')

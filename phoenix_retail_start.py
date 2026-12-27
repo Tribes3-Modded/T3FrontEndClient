@@ -292,7 +292,43 @@ def switch_before_game(root, update, *, popup=None):
         os.environ.pop(SKIP_RELEASE_ENV, None)
 
 
-def _store_map(root, workspace, map_id):
+# The in-game menu plays its home map only on this PC (#929): a server that lacks it does not stop the menu when the
+# Starter has a copy of its own.
+HOME_MAP_MISSING = ("The in-game menu needs the map {label}. This server doesn't have it, and it isn't on this PC yet. "
+                    'Connect once to a server that has it.')
+HOME_COPY_UNUSABLE = ("The in-game menu needs the map {label}. This server doesn't have it, and the copy on this PC "
+                      "couldn't be checked or completed. Try again, or connect to a server that has it.")
+
+
+def _cached_home(sync, map_id, label):
+    """(revision, content hash) of this PC's own copy of the home map, completed from the map store if files are
+    missing; HOME_MAP_MISSING when no recorded version can be used."""
+    from community_transport import CommunityError
+    from map_sync_contract import valid_sha
+
+    package = json.loads((sync.package / 'package-manifest.json').read_bytes())
+    tried = set()
+    for path in sync._receipt_paths(map_id):  # the last synced version first, then each cached version
+        try:
+            with path.open('rb') as stream:
+                receipt = json.loads(stream.read(512))
+            revision, manifest_hash = receipt['revision'], receipt['manifestHash']
+            if not valid_sha(revision) or not valid_sha(manifest_hash) or manifest_hash in tried:
+                continue
+            tried.add(manifest_hash)
+            _, (_, _, catalog, _) = sync._cached_session(revision, package)
+            content_hash = catalog.get(map_id)
+            if not valid_sha(content_hash):
+                continue
+            # The same check as a listed map: files are compared with the recorded list; missing or changed ones
+            # come from the map store. A list it cannot read sends it to the server, which lacks the map.
+            return sync.sync_map(map_id, content_hash, manifest_hash), content_hash
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, CommunityError) as exc:
+            print(f'MENU_HOME_COPY_UNUSABLE|map={map_id}|reason={type(exc).__name__}', flush=True)
+    raise RuntimeError((HOME_COPY_UNUSABLE if tried else HOME_MAP_MISSING).format(label=label))
+
+
+def _store_map(root, workspace, map_id, label=None):
     from direct_client import preferred_group_lobby
     from map_sync import MapSync, load_overlay
     from map_sync_contract import CONTENT_STORE_CAPABILITY
@@ -313,14 +349,18 @@ def _store_map(root, workspace, map_id):
         sync = MapSync(lobby, root, workspace)
         sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
                    content_store=caps.get(CONTENT_STORE_CAPABILITY))
-        if not sync.session_enabled or not sync.store:
-            raise RuntimeError('The community server has not advertised the menu map store.')
-        row = next((row for row in sync.map_index() if row['id'] == map_id), None)
-        if row is None:
-            raise RuntimeError(f'The server map catalog does not contain {map_id}.')
+        # FIX(menu-home-map-local-copy) #929: a server without the home map, or without map sessions, uses this
+        # PC's own copy. Depends on: map_sync keeping a receipt per synced version and sync_map completing a cached
+        # version from the map store by its hashes.
+        listed = sync.session_enabled and sync.store
+        row = next((row for row in sync.map_index() if row['id'] == map_id), None) if listed else None
         start_mark('map-list-read')
         with following('Downloading the menu map', lambda: getattr(sync, 'progress', None)):
-            revision = sync.revision_for(map_id, row['contentHash'], row['manifestHash'])
+            if row is not None:
+                content_hash = row['contentHash']
+                revision = sync.revision_for(map_id, content_hash, row['manifestHash'])
+            else:
+                revision, content_hash = _cached_home(sync, map_id, label or map_id)
         start_mark('menu-map-ready')
         # Limit popup writes and Linux status reports even on a warm cache.
         last_report = None
@@ -345,7 +385,7 @@ def _store_map(root, workspace, map_id):
         except Exception as exc:
             print(f'The map download cache was not trimmed: {exc}', flush=True)
         selected = custom_definitions(definitions).get(map_id, BY_ID.get(map_id))
-        if selected is None or catalog.get(map_id) != row['contentHash']:
+        if selected is None or catalog.get(map_id) != content_hash:
             raise ValueError('The verified menu map definition does not match the server catalog.')
         return package, overlay, catalog, definitions, objectives, selected.package
     finally:
@@ -353,7 +393,9 @@ def _store_map(root, workspace, map_id):
 
 
 def _home_map(root, workspace, default_id, scene):
-    return _store_map(root, workspace, default_id)
+    from phoenix_retail_package import HOME_SCENES
+    label = HOME_SCENES.get(scene, HOME_SCENES['default']).removesuffix(' (default)')
+    return _store_map(root, workspace, default_id, label)
 
 
 def _stage_home(root, game, artifact, map_package, assets, *, scene='default'):
