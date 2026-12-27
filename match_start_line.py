@@ -15,6 +15,7 @@ JOINING = frozenset(PHASES[name] for name in ('connecting', 'loading_match', 'lo
 # Codes a host sends with a failed match (T3BackEndServer match_failure.py). After the match was ready it "stopped";
 # before, it "could not start". A code this Starter doesn't know still shows the host's sentence.
 STOPPED_CODES = frozenset({'match_stopped'})
+ACTIVE_RESTART = frozenset({'countdown', 'draining', 'starting', 'failed'})
 
 
 def host_step(progress):
@@ -66,10 +67,17 @@ def start_line(room, game=None, *, refusal=None, origin=None, now=0.0, has_team=
     has_team: this player is on a team (the automatic join waits for one). join_pending: the automatic join for this
     match is still to come or its check is running, so the game is idle only for a moment. join_error: this
     Starter's own join of this match failed with that player-safe text."""
-    if not isinstance(room, dict) or isinstance(room.get('restart'), dict) or room.get('lastResult'):
+    if not isinstance(room, dict):
+        return None
+    match = room.get('match') if isinstance(room.get('match'), dict) else {}
+    # Restart and final score keep the bar while they are about this match. The host keeps the last result and a
+    # finished restart in the room for the whole next match, so only an active restart or this match's result counts.
+    restart, result = room.get('restart'), room.get('lastResult')
+    if isinstance(restart, dict) and restart.get('stage') in ACTIVE_RESTART:
+        return None
+    if isinstance(result, dict) and match.get('id') is not None and result.get('matchId') == match.get('id'):
         return None
     phase = room.get('phase')
-    match = room.get('match') if isinstance(room.get('match'), dict) else {}
     if phase == 'setup':
         if (isinstance(refusal, dict) and refusal.get('room') == room.get('code')
                 and refusal.get('map') == room.get('map') and refusal.get('text')):
@@ -103,5 +111,10 @@ def start_line(room, game=None, *, refusal=None, origin=None, now=0.0, has_team=
         code = room.get('errorCode')
         if not isinstance(error, str) or not error.strip() or not isinstance(code, str):
             return None
-        return ('Match stopped — ' if code in STOPPED_CODES else 'Match could not start — ') + error.strip()
+        error, low = error.strip(), error.lower()
+        # The host's sentence often says it already ("The match stopped…", "The server could not start…").
+        if code in STOPPED_CODES:
+            return error if 'stopped' in low else 'Match stopped — ' + error
+        said = any(words in low for words in ('could not start', "couldn't start", 'cannot start', "can't start"))
+        return error if said else 'Match could not start — ' + error
     return None

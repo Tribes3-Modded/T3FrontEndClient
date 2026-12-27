@@ -3612,10 +3612,15 @@ class Desktop:
                 raise
             finally:
                 self.joining_match = None
+        # Set before the worker starts, which clears it when the join ends; taken back if nothing started.
+        self.joining_match = match_id
         if self.run_async(begin,lambda _:self.status.set('Opening game…')):
             self.ignore_departed_game_notices = False
             self.join_attempted_match = match_id
-            self.joining_match = match_id
+            if match_id:
+                self.match_origins[match_id] = time.monotonic()  # a later join counts from Join game
+        else:
+            self.joining_match = None
 
     def toggle_spectators(self):
         if self.room is not None and self.caps.get('spectateEnabled')is True:

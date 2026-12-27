@@ -110,7 +110,9 @@ class StartLineTests(unittest.TestCase):
         self.assertEqual(start_line(failed), 'Match could not start — This map changed on the server.')
         stopped = dict(room('failed'), error='The match stopped on the server because of an error.',
                        errorCode='match_stopped')
-        self.assertEqual(start_line(stopped), 'Match stopped — The match stopped on the server because of an error.')
+        self.assertEqual(start_line(stopped), 'The match stopped on the server because of an error.')
+        lost = dict(room('failed'), error='Connection to the game server was lost.', errorCode='match_stopped')
+        self.assertEqual(start_line(lost), 'Match stopped — Connection to the game server was lost.')
 
     def test_an_older_host_without_a_code_keeps_match_phase_text(self):
         self.assertIsNone(start_line(dict(room('failed'), error='The match host reported a problem.')))
@@ -147,6 +149,27 @@ class StartLineTests(unittest.TestCase):
         self.assertIsNone(start_line(room('setup')))
         self.assertIsNone(start_line(None))
 
+    def test_guard_an_earlier_matchs_result_and_a_finished_restart_do_not_hide_the_line(self):
+        # Review: the host keeps lastResult and a 'complete' restart in the room for the whole next match.
+        old = {'lastResult': {'matchId': 'm0'}, 'restart': {'stage': 'complete'}}
+        line = start_line(dict(room('ready', loading=LOADING), **old), game('starting', PHASES['staging_game']),
+                          origin=0, now=4)
+        self.assertTrue(line.startswith('Starting — preparing your game'))
+        refusal = {'text': 'The server is still checking the map files.', 'room': ROOM, 'map': MAP}
+        self.assertEqual(start_line(dict(room('setup'), **old), refusal=refusal),
+                         'Match could not start — The server is still checking the map files.')
+        for stage in ('countdown', 'draining', 'starting', 'failed'):
+            with self.subTest(stage=stage):
+                self.assertIsNone(start_line(dict(room('ready'), restart={'stage': stage})))
+
+    def test_a_sentence_that_already_says_it_is_not_repeated(self):
+        could_not = dict(room('failed'), error='The server could not start this match. The server operator can '
+                         'find the reason in the server log.', errorCode='unknown')
+        self.assertTrue(start_line(could_not).startswith('The server could not start this match.'))
+        stopped = dict(room('failed'), error='The match stopped on the server because of an error.',
+                       errorCode='match_stopped')
+        self.assertEqual(start_line(stopped), 'The match stopped on the server because of an error.')
+
     def test_players_text_covers_every_host_loading_state(self):
         self.assertEqual(players_text(LOADING), 'Waiting for other players — 0/1 loaded')
         self.assertEqual(players_text(COUNTDOWN), 'Match starts in 10 seconds — 2/2 loaded')
@@ -154,6 +177,41 @@ class StartLineTests(unittest.TestCase):
                          'Starting the match — 2/2 loaded')
         self.assertEqual(players_text({'state': 'playing'}), 'Match in progress')
         self.assertIsNone(players_text(None))
+
+
+class ReleaseListTests(unittest.TestCase):
+    def test_guard_every_module_the_launcher_imports_ships_in_every_build(self):
+        # Review of #934: desktop_launcher imports match_start_line at the top; a build without it would not open.
+        import ast
+        from pathlib import Path
+        import starter_update
+        from tools import build_client_release as bcr
+        from tools import build_player_release as bpr
+        root = Path(__file__).resolve().parent
+        # Module-level imports only (also inside a top-level try or if): the launcher can't open without them.
+        # Imports inside functions belong to optional parts that ship on their own (the embedded menu's panels).
+        tree = ast.parse((root / 'desktop_launcher.py').read_text(encoding='utf-8'))
+        nodes, top = list(tree.body), []
+        while nodes:
+            node = nodes.pop()
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                top.append(node)
+            elif isinstance(node, (ast.Try, ast.If)):
+                nodes += node.body + node.orelse + [n for h in getattr(node, 'handlers', ()) for n in h.body]
+        names = {alias.name.split('.')[0] for node in top if isinstance(node, ast.Import) for alias in node.names}
+        names |= {node.module.split('.')[0] for node in top
+                  if isinstance(node, ast.ImportFrom) and node.module and node.level == 0}
+        local = sorted(name + '.py' for name in names if (root / (name + '.py')).is_file())
+        self.assertIn('match_start_line.py', local)
+        shipped = set(bcr.RELEASE_FILES) | set(bpr.SOURCE_MEMBERS) | set(bpr.NEW_SOURCE_MEMBERS) | set(
+            starter_update.ALLOWED)
+        desktop = (root / 'build_desktop_client.py').read_text(encoding='utf-8')
+        for name in local:
+            with self.subTest(module=name):
+                self.assertTrue(name in shipped or 'lib/' + name in shipped, name)
+        for listed in (bcr.RELEASE_FILES, bpr.SOURCE_MEMBERS, starter_update.ALLOWED):
+            self.assertIn('match_start_line.py', listed)
+        self.assertIn("'match_start_line.py'", desktop)
 
 
 if __name__ == '__main__':

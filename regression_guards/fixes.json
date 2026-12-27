@@ -7318,7 +7318,8 @@
         "desktop_launcher.lobby_bar_text passing the latest game snapshot, the start refusal and each match's clock origin.",
         "The host's step text ending in exactly '(Ns elapsed)' (T3BackEndServer match_allocator).",
         "The host's errorCode, with match_stopped only after the match was ready (T3BackEndServer match_failure.py).",
-        "desktop_launcher.lobby_bar_text passing has_team, join_pending (joining_match, or maybe_auto_join due and not blocked) and join_error (join_game's own failure for this match)."
+        "desktop_launcher.lobby_bar_text passing has_team, join_pending (joining_match, or maybe_auto_join due and not blocked) and join_error (join_game's own failure for this match).",
+        "match_start_line.py listed in RELEASE_FILES, build_desktop_client.py, starter_update.ALLOWED and build_player_release.SOURCE_MEMBERS."
       ],
       "guards": [
         "test_match_start_line.StartLineTests.test_guard_every_stage_of_a_start_has_its_own_text_with_one_clock",
@@ -7330,7 +7331,9 @@
         "test_match_start_line.StartLineTests.test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one",
         "test_match_start_line.StartLineTests.test_guard_no_flash_of_select_join_game_before_the_automatic_join",
         "test_match_start_line.StartLineTests.test_guard_no_team_chosen_says_choose_a_team",
-        "test_match_start_line.StartLineTests.test_guard_a_failed_own_join_takes_the_main_line"
+        "test_match_start_line.StartLineTests.test_guard_a_failed_own_join_takes_the_main_line",
+        "test_match_start_line.StartLineTests.test_guard_an_earlier_matchs_result_and_a_finished_restart_do_not_hide_the_line",
+        "test_match_start_line.ReleaseListTests.test_guard_every_module_the_launcher_imports_ships_in_every_build"
       ],
       "in_game": "Not seen in a real start yet: Start a pack map on a test server and watch the lobby bar."
     }

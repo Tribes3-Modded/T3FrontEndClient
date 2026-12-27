@@ -33,7 +33,7 @@ ASSET_PACK_FILES = ('asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/a
 TA_MOVEMENT_FILES = ('runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua')
 ALLOWED = frozenset({
     'bulk_asset_cache.py', 'bulk_verification_receipts.py', 'client.py', 'client_bootstrap.py',
-    'boundary_controls.py', 'client_preparation.py', 'community_game.py', 'community_transport.py', 'desktop_launcher.py',
+    'boundary_controls.py', 'match_start_line.py', 'client_preparation.py', 'community_game.py', 'community_transport.py', 'desktop_launcher.py',
     'map_catalog.py', 'map_sounds.py', 'map_sync.py', 'map_sync_contract.py', 'player_names.py', 'player_profile.py', 'store_transfer.py',
     'runtime_health.py', 'server_access.py', 'server_access_contract.py', 'startup_paths.py',
     'startup_progress.py', 'startup_timing.py', 'steam_identity.py', 'verified_file_cache.py',
