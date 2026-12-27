@@ -3,6 +3,7 @@
 DeadManWalking waited more than a minute after Start with "Match: ready — Waiting for players — 0/1 players loaded;
 match clock held" on the bar while his own game was still preparing, and an old error stayed under "Preparing map
 files (51s elapsed)". The line now names the running step, from the current state alone, with one clock."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import unittest
 
 from match_start_line import HOST_ELAPSED, host_step, players_text, start_line
