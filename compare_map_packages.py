@@ -71,7 +71,7 @@ def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
                 raise CompatibilityError('Unsafe runtime map path.')
     groups={name:{} for name in maps};base=None;seen=set();listed=set();expected_content=set()
     # FIX(package-check-no-resolve-per-file) #1328: each map's prefixes once, and one directory listing per folder
-    # instead of resolve() per file; a 10,000-file map took 19 s of CPU at Start that way.
+    # instead of resolve() per file, which made Start slow on maps with many asset pack files.
     # Depends on: PackageTree.member returning None for links, junctions and unmatched names (they still resolve),
     # and the content census below refusing every link under content/.
     prefixes=[]

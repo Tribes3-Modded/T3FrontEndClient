@@ -176,8 +176,8 @@ def digest(path, *, force=False, resolved=False):
 class PackageTree:
     """Find package members under a resolved root with one directory listing per folder (#1328).
 
-    Path.resolve(strict=True) costs about 0.2 ms a file on Windows, and checking a 10,000-file map that way
-    took 19 s of CPU on GameServer01, so Start timed out. member() takes a path only when every part of it is a
+    Path.resolve(strict=True) is slow per file on Windows, and checking a map with many asset pack files that
+    way made Start time out. member() takes a path only when every part of it is a
     plain folder or regular file in its parent's listing: no link, no junction, nothing outside the root. Then
     root/<the names on disk> is exactly the path resolve() returns. For anything else it returns None and the
     caller resolves as before, so a link, a short name or a missing file is judged the same way as always."""

@@ -1,8 +1,8 @@
 """Start's map check and the match's package check stay cheap per file, and still refuse any change (#1328).
 
-On GameServer01 a start on DMW_Katabatic_TA (about 10,000 files with its asset packs) took 19 to 20 s of CPU with a
-warm digest cache, against a 20 s limit: every file was resolved with Path.resolve(strict=True), about 0.2 ms each
-on Windows, and resolved again by the digest cache. These guards count the work per file instead of timing it."""
+A start on a map with many asset pack files timed out even with a warm digest cache: every file was resolved with
+Path.resolve(strict=True), which is slow per file on Windows, and resolved again by the digest cache. These guards
+count the work per file instead of timing it."""
 import hashlib
 import json
 import os
