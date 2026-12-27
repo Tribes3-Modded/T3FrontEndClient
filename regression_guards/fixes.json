@@ -5947,7 +5947,7 @@
       "issues": [
         "T3BackEndServer#944"
       ],
-      "summary": "A seat whose hover view has a turret (the Beowulf's driver) reads the mouse for its look and never for the hull: A and D turn the hull, the mouse looks all the way round it (the yaw beside the heading, at most 90 degrees a frame) and up and down within the seat's limits. The camera goes with the look (vehicle_view.lua look()). The pitch goes as the control rotation's pitch and the yaw in PACK3 after the host's 'on' to PROBE3; the control rotation's yaw stays the heading. A turret seat whose mouse can't be read says so once per match: VEHICLE_AIM_UNREAD|<vehicle>|<role>|driver. Nothing is logged when the look is read. An older host says 'off' to PROBE3: no yaw is sent and the pitch still goes.",
+      "summary": "A seat whose hover view has a turret (the Beowulf's driver) reads the mouse for its look and never for the hull: A and D turn the hull, the mouse looks all the way round it (the yaw beside the heading, at most 90 degrees a frame) and up and down within the seat's limits. The camera goes with the look (vehicle_view.lua look()). The pitch goes as the control rotation's pitch and the yaw in PACK3 after the host's 'on' to PROBE3; the control rotation's yaw stays the heading. A turret seat whose mouse can't be read says so once per match: VEHICLE_AIM_UNREAD|<vehicle>|<role>|driver. Nothing is logged when the look is read. An older host says 'off' to PROBE3: no yaw is sent and the pitch still goes. Until the host's 'on' to PROBE3 (during the probe, after 'off' or 'none', or when fits3() fails) the look's yaw stays 0, so the camera looks along the heading the host aims at.",
       "must_stay_active": true,
       "code": [
         "runtime-fixes/vehicle_driver.lua",
@@ -5962,6 +5962,7 @@
         "test_vehicle_sight_probe.TurretLookTests.test_guard_the_mouse_looks_round_and_never_turns_the_hull",
         "test_vehicle_sight_probe.TurretLookTests.test_guard_without_on_nothing_is_packed_and_the_pitch_still_goes",
         "test_vehicle_sight_probe.TurretLookTests.test_guard_an_unread_mouse_is_said_once",
+        "test_vehicle_sight_probe.TurretLookTests.test_guard_without_pack3_the_camera_keeps_to_the_heading",
         "test_vehicle_sight_probe.TurretLookTests.test_undo_proof_the_turret_guards_fail_without_the_fix"
       ],
       "in_game": "pending (T3BackEndServer#944): drive the Beowulf; the mouse turns the turret and the camera, A and D the hull."

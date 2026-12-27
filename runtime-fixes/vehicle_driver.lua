@@ -34,7 +34,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
  -- view.turret) reads the mouse for its look and never for the hull: A and D turn the hull, the mouse looks all the way
  -- round it (s.turretYaw, beside the heading) and up and down within the view's limits (s.lookPitch). The camera goes
  -- with the look (vehicle_view.lua look()); the pitch goes as the control rotation's pitch and the yaw in PACK3
- -- (vehicle_flight.lua) after the host's 'on' to PROBE3, while the control rotation's yaw stays the heading. The host
+ -- (vehicle_flight.lua) after the host's 'on' to PROBE3, while the control rotation's yaw stays the heading. Without
+-- that 'on' the look's yaw stays 0: the camera looks along the heading, where the host aims. The host
  -- turns the turret toward the look at its own rate. When this Starter can't read a turret seat's mouse it says so once
  -- per match: VEHICLE_AIM_UNREAD|<vehicle>|<role>|driver. Nothing is logged when the look is read.
  -- Depends on: vehicle_controls.lua's step() taking no dx for a hover's heading without a wheel, and degrees(); the host
@@ -336,11 +337,15 @@ return function(env,world,view,floor,sweep,crowd,evict)
    -- Depends on: vehicle_hover.lua's view; vehicle_view.lua's look(); the host reading the pitch sent below.
    if s.hover.view and command.armed then
     s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+up)
-    -- vehicle-turret-look: the look's yaw beside the heading, all the way round; at most 90 degrees a frame.
-    if turret then
+    -- vehicle-turret-look: the look's yaw beside the heading, all the way round; at most 90 degrees a frame. Only
+    -- while the host takes it (its 'on' to PROBE3): otherwise the host aims at the heading, so the camera stays there
+    -- too (yaw 0), as before, and shows where shots go: during the probe, after 'off' or 'none', or without fits3().
+    if turret and word and word.on and word.three then
      local side=s.degrees and (s.degrees(dx,0)) or dx*.145
      side=math.max(-90,math.min(90,finite(side) and side==side and side or 0))
      s.turretYaw=((s.turretYaw or 0)+side+180)%360-180
+    elseif turret then
+     s.turretYaw=0
     end
    end
    -- FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose leans for the same look the host reads, when the lobby says so.

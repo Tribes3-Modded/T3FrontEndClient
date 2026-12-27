@@ -374,6 +374,17 @@ function looks(n)
 end
 function aimLines() local t={} for _,l in ipairs(events) do if l:find('^VEHICLE_AIM_UNREAD|') then t[#t+1]=l end end
  return table.concat(t,';') end
+-- the yaw beside the hull that each frame's camera was turned to (vehicle_view.lua look())
+looked={}
+local made=modules.view
+modules.view=function(e,w,v,...)
+ local r=made(e,w,v,...)
+ local look=v.look
+ v.look=function(pc,row,degrees,pitch) looked[#looked+1]=degrees;return look(pc,row,degrees,pitch) end
+ return r
+end
+function cameraYaws(n) local o={} for i=math.max(1,#looked-n+1),#looked do o[#o+1]=('%.2f'):format(looked[i]) end
+ return table.concat(o,' ') end
 """
 SEAT_LIMIT = 5000 * 360 / 65536
 
@@ -430,19 +441,46 @@ class TurretLookTests(unittest.TestCase):
                 self.assertEqual({w[0] for w in frames}, {'-'})
                 self.assertAlmostEqual(max(abs(float(w[1])) for w in frames), SEAT_LIMIT, places=2)
 
+    # Bots' review (T3BackEndServer#944): without the host's 'on' to PROBE3 the host aims along the heading, so the camera
+    # does too, whatever the mouse does: the look's yaw stays 0. With it, the camera goes round with the look.
+    # The host's 'off' (an older host says it to PROBE3), the probe still running, and a Starter whose view-roll limits
+    # don't hold PACK3 (fits3() false: it probes PROBE2, and PACK2 carries no turret yaw).
+    # (PACK2's rolls are not read as PACK3 here: the host reads them as PACK2.)
+    WITHOUT = (("service.stationReply(pc,'sight|42|ask');frames(10);service.stationReply(pc,'sight|42|off')", True),
+               ("service.stationReply(pc,'sight|42|ask');frames(3)", True),
+               ("env.flight.fits3=function() return false end;service.stationReply(pc,'sight|42|ask');frames(10)"
+                ";service.stationReply(pc,'sight|42|on')", False))
+
+    def check_the_camera(self, driver=None):
+        for body, plain in self.WITHOUT:
+            g = self.ride(body + ';mx=40;my=-300;a=looks(8);c=cameraYaws(8)', driver)
+            if plain:
+                self.assertEqual({w[0] for w in self.parts(g.a)}, {'-'}, ('no PACK3 is sent', body))
+            self.assertEqual(set(g.c.split()), {'0.00'}, ('the camera left the heading the host aims along', body))
+        g = self.ride(self.LOOK + ';c=cameraYaws(3)', driver)
+        self.assertNotEqual(set(g.c.split()), {'0.00'}, 'with PACK3 the camera goes round with the look')
+
+    def test_guard_without_pack3_the_camera_keeps_to_the_heading(self):
+        self.check_the_camera()
+
     def test_guard_an_unread_mouse_is_said_once(self):
         g = self.ride("for i=1,6 do tick({},.05) end", extra="function pc:GetInputAnalogKeyState() error('none') end\n")
         self.assertEqual(g.aimLines(), 'VEHICLE_AIM_UNREAD|42|assault_tank|driver')
 
     def test_undo_proof_the_turret_guards_fail_without_the_fix(self):
         source = DRIVER.read_text('utf-8')
-        for old, new in (('    if turret then\n     local side=', '    if false then\n     local side='),
+        for old, new in (('    if turret and word and word.on and word.three then\n     local side=',
+                          '    if false then\n     local side='),
                          ('elseif word and word.on and word.three and env.flight and env.flight.pack3 then',
                           'elseif false then')):
             with self.subTest(undo=old):
                 self.assertEqual(source.count(old), 1)
                 with self.assertRaises(AssertionError):
                     self.check_the_look(self.ride(self.LOOK, source.replace(old, new)))
+        old = '    if turret and word and word.on and word.three then\n'
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaises(AssertionError):
+            self.check_the_camera(source.replace(old, '    if turret then\n'))
         old = "  if turret and not aimUnread and (not s.mouse or s.warned) then\n"
         self.assertEqual(source.count(old), 1)
         g = self.ride("for i=1,6 do tick({},.05) end", source.replace(old, '  if false then\n'),
