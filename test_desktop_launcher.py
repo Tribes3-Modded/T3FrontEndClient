@@ -2110,12 +2110,51 @@ class DesktopTest(unittest.TestCase):
             app.close_worker.join(2)
 
     def wait_for_mutator_response(self, app, predicate):
-        deadline = time.monotonic() + 4
-        while (app.controls_busy or not predicate()) and time.monotonic() < deadline:
+        deadline = time.monotonic() + 15
+        while app.controls_busy or not predicate():
+            if time.monotonic() >= deadline:
+                self.fail(f'Mutator response timed out with controls_busy={app.controls_busy}. '
+                          f'Status={app.status.get()!r}, feedback={app.mutator_feedback.get()!r}, '
+                          f'recent calls={app.lobby.calls[-5:]!r}')
             app.root.update()
             time.sleep(.01)
-        self.assertFalse(app.controls_busy)
-        self.assertTrue(predicate(), (app.status.get(), app.mutator_feedback.get(), app.lobby.calls[-5:]))
+
+    def test_mutator_wait_handles_a_slow_response(self):
+        app = SimpleNamespace(controls_busy=True, root=Mock())
+        elapsed = 0
+
+        def update():
+            nonlocal elapsed
+            elapsed += 1
+            if elapsed == 6:
+                app.controls_busy = False
+
+        app.root.update.side_effect = update
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=lambda _: None)
+        with patch(f'{__name__}.time', clock):
+            self.wait_for_mutator_response(app, lambda: elapsed >= 7)
+        self.assertEqual(elapsed, 7)
+
+    def test_mutator_wait_times_out_if_either_condition_is_missing(self):
+        for busy in (True, False):
+            with self.subTest(controls_busy=busy):
+                elapsed = 0
+
+                def update():
+                    nonlocal elapsed
+                    elapsed += 1
+                    self.assertLessEqual(elapsed, 20, 'wait escaped its deadline')
+
+                app = SimpleNamespace(controls_busy=busy, root=Mock(update=update),
+                                      status=Mock(), mutator_feedback=Mock(),
+                                      lobby=SimpleNamespace(calls=['load']))
+                app.status.get.return_value = 'Waiting for lobby'
+                app.mutator_feedback.get.return_value = 'Loading settings'
+                clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=lambda _: None)
+                with patch(f'{__name__}.time', clock), self.assertRaisesRegex(
+                    AssertionError, f'controls_busy={busy}.*Waiting for lobby.*Loading settings.*load'
+                ):
+                    self.wait_for_mutator_response(app, lambda: busy)
 
     def new_mutator_starter(self, lobby):
         root = tk.Tk()

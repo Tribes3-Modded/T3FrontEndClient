@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-24
+- Updated: 2026-12-27
 - Target: not set
 - Repos: client, backend
 
@@ -73,3 +73,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-24: Unit tests make their windows on a hidden Windows desktop; a guard covers every test file that can build one (#825). Static checks only so far; the tests run when the PC is free.
 - 2026-12-24: AI sessions (Tribes3-Modded/T3BackEndServer#1133): AGENTS.md says that one session owns a module, extra work goes to its sub agents, and a person confirms a step once. CI starts the weekly full run where it can. Rules text only.
 - 2026-12-25: Replacement records (Tribes3-Modded/T3BackEndServer#1226): into `test` a complete record is enough; straight at `production` or `main` another admin still approves it, and the check lists new records for the reviewer of a promotion. Unit tests only.
+- 2026-12-27: Refs #805 and #851. Correct Windows CI test expectations for Store Python venv process images and give saved lobby-rule fixtures a bounded wait with useful timeout diagnostics. No Starter runtime changes.
