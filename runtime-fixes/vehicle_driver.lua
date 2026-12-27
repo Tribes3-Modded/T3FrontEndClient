@@ -337,6 +337,13 @@ return function(env,world,view,floor,sweep,crowd,evict)
    -- Depends on: vehicle_hover.lua's view; vehicle_view.lua's look(); the host reading the pitch sent below.
    if s.hover.view and command.armed then
     s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+up)
+    -- FIX(vehicle-turret-pitch-base) T3BackEndServer#944: a turret seat's look is held as the host holds the gun, on
+    -- the hull (TrVehicle_Tank.LimitViewRotation): from the vehicle's own pitch and the look's yaw beside it.
+    -- Depends on: vehicle_hover.lua view.clamp(); the vehicle actor's rotation (level when it can't be read).
+    if turret and s.hover.view.clamp then
+     local ok,hull=pcall(function() return s.pawn:K2_GetActorRotation().Pitch end)
+     s.lookPitch=s.hover.view.clamp(s.lookPitch,ok and hull or 0,s.turretYaw or 0)
+    end
     -- vehicle-turret-look: the look's yaw beside the heading, all the way round; at most 90 degrees a frame. Only
     -- while the host takes it (its 'on' to PROBE3): otherwise the host aims at the heading, so the camera stays there
     -- too (yaw 0), as before, and shows where shots go: during the probe, after 'off' or 'none', or without fits3().

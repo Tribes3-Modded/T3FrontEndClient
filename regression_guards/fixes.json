@@ -5968,6 +5968,26 @@
       "in_game": "pending (T3BackEndServer#944): drive the Beowulf; the mouse turns the turret and the camera, A and D the hull."
     },
     {
+      "id": "vehicle-turret-pitch-base",
+      "issues": [
+        "T3BackEndServer#944"
+      ],
+      "summary": "TA holds a Beowulf seat's pitch once, on the hull (TrVehicle_Tank.ProcessViewRotationBasedOnSeat -> TrVehicle_Tank.LimitViewRotation, both seats): base = the vehicle's Rotation.Pitch x (1 - |view yaw - vehicle yaw| / 90 degrees), the view's pitch within base + the seat's limits; one out of range goes to the upper edge when it is at or above the horizon, else the lower (turretEdge()); the roll plays no part. So up a 20 degree slope the driver's gun rises 27.466 above the hull, 47.466 above the horizon. The Starter holds its look the same way (vehicle_driver.lua, view.clamp()), so the camera stops where the gun does.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "vehicle_hover.lua being the host's too (shared-contracts.json)",
+        "the vehicle actor's rotation on this Starter being the hull's"
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.TurretLookTests.test_guard_up_a_slope_the_look_goes_as_far_as_the_gun",
+        "test_vehicle_sight_probe.TurretLookTests.test_undo_proof_the_slope_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#944): up a slope the camera stops where the gun does."
+    },
+    {
       "id": "vehicle-turret-pack",
       "issues": [
         "T3BackEndServer#944"

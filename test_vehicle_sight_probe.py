@@ -463,6 +463,30 @@ class TurretLookTests(unittest.TestCase):
     def test_guard_without_pack3_the_camera_keeps_to_the_heading(self):
         self.check_the_camera()
 
+    # FIX(vehicle-turret-pitch-base) T3BackEndServer#944: up a slope the look goes as far above the hull as the host
+    # lets the gun (TrVehicle_Tank.LimitViewRotation): 20 degrees up, 27.466 above the hull is 47.466 above the horizon.
+    SLOPE = ("local v=visible[42].pawn;function v:K2_GetActorRotation() return {Yaw=self.yaw or 0,Pitch=HULL,Roll=30} end"
+             ";service.stationReply(pc,'sight|42|ask');frames(10);service.stationReply(pc,'sight|42|on')"
+             ";my=300;up=looks(12);my=-300;down=looks(12)")
+
+    def check_the_slope(self, driver=None):
+        for hull in (20, -20):
+            g = self.ride(self.SLOPE.replace('HULL', str(hull)), driver)
+            up = [float(w[1]) for w in self.parts(g.up)]
+            down = [float(w[1]) for w in self.parts(g.down)]
+            self.assertAlmostEqual(up[-1], hull + SEAT_LIMIT, places=2, msg=hull)
+            self.assertAlmostEqual(down[-1], hull - SEAT_LIMIT, places=2, msg=hull)
+
+    def test_guard_up_a_slope_the_look_goes_as_far_as_the_gun(self):
+        self.check_the_slope()
+
+    def test_undo_proof_the_slope_guard_fails_without_the_fix(self):
+        source = DRIVER.read_text('utf-8')
+        old = '    if turret and s.hover.view.clamp then\n'
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaises(AssertionError):
+            self.check_the_slope(source.replace(old, '    if false then\n'))
+
     def test_guard_an_unread_mouse_is_said_once(self):
         g = self.ride("for i=1,6 do tick({},.05) end", extra="function pc:GetInputAnalogKeyState() error('none') end\n")
         self.assertEqual(g.aimLines(), 'VEHICLE_AIM_UNREAD|42|assault_tank|driver')

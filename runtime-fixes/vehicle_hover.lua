@@ -193,16 +193,44 @@ end
 -- both ways keeps its pitch level, and it still turns.
 -- Depends on: vehicle_driver.lua reading the mouse for view.turret and sending the yaw in PACK3 (vehicle_flight.lua);
 -- vehicle_weapon.lua aiming the seat from the host-held look by the same turns().
+-- FIX(vehicle-turret-pitch-base) T3BackEndServer#944: a turret seat's pitch limits are the hull's, held once, as TA
+-- holds them (TrVehicle_Tank.ProcessViewRotationBasedOnSeat -> TrVehicle_Tank.LimitViewRotation, both Beowulf seats):
+--   base   the vehicle's own Rotation.Pitch x (1 - |view yaw - vehicle yaw| / 90 degrees), the yaw difference
+--          normalised to 0..180 (16384 and 32768 of 65536): the hull's pitch looking ahead, 0 looking aside, minus it
+--          looking back, linear in between; the hull's roll plays no part
+--   limit  the view's pitch within base + low .. base + high (turns()'s limits); one out of that range goes to the edge
+--          turretEdge() picks, by the view's own pitch (TA: (Pitch & 65535) < 32768), not the nearer edge
+-- So up a 20 degree slope the driver's gun rises 27.466 above the hull, 47.466 above the horizon. No other clamp: the
+-- view's limit() only keeps a pitch a pitch.
+-- Depends on: vehicle_weapon.lua calling turretPitch() with the vehicle actor's pitch and the view's yaw beside it,
+-- and handing step() no other pitch limit; vehicle_driver.lua holding the camera's look with view.clamp().
+local function turretBase(hullPitch,dyaw)
+ return hullPitch*(1-math.abs((dyaw+180)%360-180)/90)
+end
+-- The edge a view out of range goes to (TA's LimitViewRotation): at or above the horizon the upper one, else the lower,
+-- even where that is the further one (a steep slope down). One place to change if that is ever decided otherwise.
+local function turretEdge(view,base,low,high)
+ if view>=0 then return base+high end
+ return base+low
+end
+local function turretPitch(view,low,high,hullPitch,dyaw)
+ local function angle(x) x=tonumber(x) if not number(x) then return 0 end return (x+180)%360-180 end
+ view=angle(view)
+ local base=turretBase(angle(hullPitch),angle(dyaw))
+ if view>=base+low and view<=base+high then return view end
+ return turretEdge(view,base,low,high)
+end
 local looking={grav_cycle={down=15000*360/65536,up=16383*360/65536}}
 local function viewOf(role,rules,rows)
  local seat=turns(role,'driver',rows,rules)
  if seat then
   local down,up=-seat.low,seat.high
+  -- vehicle-turret-pitch-base: limit() keeps a pitch a pitch (-90..90); clamp() is the seat's limits on the hull.
   return {down=down,up=up,turret={rate=seat.yawRate,pitchRate=seat.pitchRate},limit=function(pitch)
    pitch=tonumber(pitch)
    if pitch==nil or pitch~=pitch or math.abs(pitch)==math.huge then return 0 end
-   return math.max(-down,math.min(up,(pitch+180)%360-180))
-  end}
+   return math.max(-90,math.min(90,(pitch+180)%360-180))
+  end,clamp=function(pitch,hullPitch,dyaw) return turretPitch(pitch,-down,up,hullPitch,dyaw) end}
  end
  local base=looking[role]
  if not base then return end
@@ -546,6 +574,8 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight,rows)
          view=viewOf(role,rules,rows),
          -- vehicle-turret-turns: this role's seat limits and rates (seat 'driver' or 'gunner:<n>'), or nil.
          turns=function(seat) return turns(role,seat,rows,rules) end,
+         -- vehicle-turret-pitch-base: a seat's pitch within low..high on this hull (TA's LimitViewRotation).
+         turretPitch=turretPitch,
          -- The steepest face a driven hull takes as ground (normal Z), and why it is .65 when a lobby value was unusable.
          steepest=steepest,steepestProblem=steepestProblem,
          -- What the last look found under the hull: {z,slope,cross,hits,normal,grade}, or nil.
