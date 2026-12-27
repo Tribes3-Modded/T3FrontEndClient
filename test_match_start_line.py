@@ -56,6 +56,18 @@ class StartLineTests(unittest.TestCase):
                 self.assertTrue(line.startswith('Match is running. Select Join game.'))
                 self.assertNotIn('(500s)', line)
 
+    def test_guard_no_flash_of_select_join_game_before_the_automatic_join(self):
+        # Lobby mutators' review: between ready and the automatic join the own game is idle for a moment.
+        for local in (None, game('idle')):
+            with self.subTest(local=local):
+                line = start_line(room('ready', loading=LOADING), local, origin=0, now=9, join_pending=True)
+                self.assertEqual(line, 'Starting — joining: Opening game… (9s)')
+
+    def test_guard_no_team_chosen_says_choose_a_team(self):
+        line = start_line(room('ready', loading=LOADING), None, has_team=False, join_pending=False)
+        self.assertTrue(line.startswith('Match is running. Choose a team to join.'))
+        self.assertNotIn('Select Join game', line)
+
     def test_left_the_game_during_a_running_match(self):
         line = start_line(room('ready', loading={'state': 'playing'}), game('stopped'), origin=0, now=900)
         self.assertEqual(line, 'Match is running. Select Join game. (Match in progress)')

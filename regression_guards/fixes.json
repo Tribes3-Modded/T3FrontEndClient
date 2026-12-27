@@ -7317,7 +7317,8 @@
       "depends_on": [
         "desktop_launcher.lobby_bar_text passing the latest game snapshot, the start refusal and each match's clock origin.",
         "The host's step text ending in exactly '(Ns elapsed)' (T3BackEndServer match_allocator).",
-        "The host's errorCode, with match_stopped only after the match was ready (T3BackEndServer match_failure.py)."
+        "The host's errorCode, with match_stopped only after the match was ready (T3BackEndServer match_failure.py).",
+        "desktop_launcher.lobby_bar_text passing has_team and join_pending from maybe_auto_join's own conditions (join_attempted_match, the player's team)."
       ],
       "guards": [
         "test_match_start_line.StartLineTests.test_guard_every_stage_of_a_start_has_its_own_text_with_one_clock",
@@ -7326,7 +7327,9 @@
         "test_match_start_line.StartLineTests.test_guard_the_hosts_own_elapsed_ending_is_removed_exactly",
         "test_match_start_line.StartLineTests.test_guard_could_not_start_only_before_the_match_began",
         "test_match_start_line.StartLineTests.test_guard_a_refused_start_shows_until_the_map_changes",
-        "test_match_start_line.StartLineTests.test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one"
+        "test_match_start_line.StartLineTests.test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one",
+        "test_match_start_line.StartLineTests.test_guard_no_flash_of_select_join_game_before_the_automatic_join",
+        "test_match_start_line.StartLineTests.test_guard_no_team_chosen_says_choose_a_team"
       ],
       "in_game": "Not seen in a real start yet: Start a pack map on a test server and watch the lobby bar."
     }

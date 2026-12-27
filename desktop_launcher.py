@@ -3093,8 +3093,13 @@ class Desktop:
         origin = None
         if isinstance(match, dict) and isinstance(match.get('id'), str):
             origin = self.match_origins.setdefault(match['id'], time.monotonic())
+        has_team = any(p.get('id') == room.get('playerId') and p.get('team') in ('blue', 'red')
+                       for p in room.get('players') or ())
+        match_id = match.get('id') if isinstance(match, dict) else None
+        # The automatic join (maybe_auto_join) is still to come for this match, or its check is running.
+        join_pending = has_team and match_id is not None and (match_id != self.join_attempted_match or self.busy)
         line = start_line(room, self.last_game_state, refusal=self.start_refusal, origin=origin,
-                          now=time.monotonic())
+                          now=time.monotonic(), has_team=has_team, join_pending=join_pending)
         return line or match_phase_text(room)
 
     def refresh_lobby_bar(self):

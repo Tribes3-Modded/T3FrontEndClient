@@ -58,9 +58,12 @@ def own_game(room, game):
 # FIX(lobby-start-line) #934: the lobby bar names the running start step from the current state alone.
 # Depends on: desktop_launcher passing its latest game snapshot, its refusal and each match's clock origin, and
 # the host's step text ending in exactly "(Ns elapsed)" (T3BackEndServer match_allocator).
-def start_line(room, game=None, *, refusal=None, origin=None, now=0.0):
+def start_line(room, game=None, *, refusal=None, origin=None, now=0.0, has_team=True, join_pending=False):
     """The lobby-bar text for a match that is starting, failed to start or stopped; None leaves it to
-    match_phase_text (setup, restart, final score, an older host's failure without a code)."""
+    match_phase_text (setup, restart, final score, an older host's failure without a code).
+
+    has_team: this player is on a team (the automatic join waits for one). join_pending: the automatic join for this
+    match is still to come or its check is running, so the game is idle only for a moment."""
     if not isinstance(room, dict) or isinstance(room.get('restart'), dict) or room.get('lastResult'):
         return None
     phase = room.get('phase')
@@ -86,6 +89,10 @@ def start_line(room, game=None, *, refusal=None, origin=None, now=0.0):
             return players or 'Match in progress'
         if mine and mine.get('error'):
             return f"Match is running — your game stopped: {mine['error']} Select Join game to retry."
+        if not has_team:
+            return 'Match is running. Choose a team to join.' + (f' ({players})' if players else '')
+        if join_pending:
+            return f'Starting — joining: Opening game…{clock(origin, now)}'
         return 'Match is running. Select Join game.' + (f' ({players})' if players else '')
     if phase in ('failed', 'quarantined'):
         error = room.get('error')
