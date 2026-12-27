@@ -7449,6 +7449,28 @@
         "test_vehicle_anim.VehicleAnimationDelayTests.test_guard_bind_reads_no_name_from_an_invalid_owner"
       ],
       "in_game": "Not visible until a pack carrying delay is published and the inventory station or hulls play their pack animation; the station and pad animated today carry no delay."
+    },
+    {
+      "id": "menu-home-map-local-copy",
+      "issues": [
+        929
+      ],
+      "summary": "#929: the in-game menu plays its home map only on this PC. When the connected server doesn't list it, or has no map sessions, the Starter uses its own copy (the last synced version, then each cached one), checked like a listed map and completed from the map store; with no usable copy it says plainly what to do instead of 'The server map catalog does not contain DMW_Airarena_TA.'",
+      "code": [
+        "phoenix_retail_start.py"
+      ],
+      "depends_on": [
+        "map_sync keeping map-<id>.json and map-<id>-<manifest hash>.json receipts with revision and manifestHash, and _receipt_paths listing them.",
+        "MapSync._cached_session returning the cached catalog with the map's content hash.",
+        "MapSync.sync_map using a cached session for those hashes and fetching missing files from the map store."
+      ],
+      "guards": [
+        "test_menu_home_map.HomeMapTests.test_guard_a_server_without_the_home_map_uses_this_pcs_copy",
+        "test_menu_home_map.HomeMapTests.test_guard_a_server_without_map_sessions_uses_this_pcs_copy_too",
+        "test_menu_home_map.HomeMapTests.test_guard_an_older_cached_version_is_tried_when_the_last_one_cannot_be_used",
+        "test_menu_home_map.HomeMapTests.test_guard_no_usable_copy_says_what_to_do"
+      ],
+      "in_game": "Not seen yet: open the in-game menu while connected to a server without DMW_Airarena_TA, on a PC that has it."
     }
   ],
   "replaced": [

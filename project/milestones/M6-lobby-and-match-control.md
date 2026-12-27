@@ -90,6 +90,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #848 Flag markers are not placed after the first match in a game run
 - [ ] #933 Show why a match couldn't start
 - [ ] #934 Starting a match: long waits with no sign of what is happening
+- [ ] #929 In-game menu does not start when the server lacks the menu's home map
 
 ## Progress log
 
@@ -303,3 +304,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-26: T3BackEndServer#740 (dev/aoakeley, Starter): the shot launch picture never ran in a match, because Pawn:GetPawnViewLocation is not a reflected function in retail. The eye now comes from Actor:GetActorEyesViewPoint, else from the body plus BaseEyeHeight. One failing shot no longer switches it off, and kept objects are checked by full name (#1248). New guard: every /Script/ path in the Starter's Lua must be on retail_native_names.json. Offline tests only; not yet seen in a match.
 - 2026-12-26: #931 (dev/aoakeley, Starter): the lobby settings load in their own request when the host offers it (T3BackEndServer#1321), and as before from other hosts. If they can't load, the lobby still works and the button loads them again. Not checked in a lobby on a server yet.
 - 2026-12-27: #934/#933: the lobby bar names the running start step (server preparing, preparing your game, joining, waiting for other players, countdown) with one clock from Start or from when this Starter first saw the match; it shows your own game's step instead of 0/1 players loaded; a refused start shows until the next start or a lobby, map or phase change; a failed match says could not start or stopped from the host's code. New match_start_line.py, table guards. Host half: T3BackEndServer w933. Local w934 commit; not pushed.
+- 2026-12-27: #929: the in-game menu uses this PC's own copy of its home map when the connected server doesn't list it or has no map sessions (last synced version, then each cached one; checked like a listed map, completed from the map store); with no usable copy it says plainly what to do. Design and review on #929 (Lobby mutators: OK). Guards test_menu_home_map. Local w929 commit; not pushed. Not seen in game.
