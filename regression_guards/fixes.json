@@ -6740,6 +6740,36 @@
       "in_game": "pending (T3BackEndServer#1279): on GS01, buy each vehicle while looking away from the pad's direction: the hull leaves the pad the way the pad points, and steers at once after seating; the Starter's events log has no VEHICLE_SEAT line."
     },
     {
+      "id": "vehicle-seat-heading-replicated",
+      "issues": [
+        1279
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: getting back on a vehicle whose row went stale while it stood empty (no row.heading from vehicle_station.lua's scan), the ride starts at the hull's rotation the host last replicated to this Starter (AActor.ReplicatedMovement), not at the hull's own yaw. That yaw follows this controller's, so at seating it is the view on foot: on test .003, Katabatic, the Shrike parked at -57.08 started along 166.30, the rider's view on foot. Taken only at the first start after seating; a ride that starts again in the same seat keeps the hull's own, the driven heading by then. A hull turned further than the vehicle could have turned is turned back through the drive's swept turn, as with row.heading. A rotation never received (the engine sends ReplicatedMovement to simulated proxies only, so a hull first seen here once already this player's, as with a seat taken from far away, keeps the default {0,0,0}: it counts as received only when its Location lies within 3 m of the hull's own) is ordinary: the ride keeps the hull's own and says so once a match with a neutral line (VEHICLE_SEAT_HEADING|<vehicle>|own_yaw). Only a rotation that can't be read is a fault, named once a match (VEHICLE_SEAT_HEADING_FAULT|<vehicle>), and the ride keeps the hull's own; the two lines have their own once-flags. The first start is spent only once start() has returned, so a start that fails on the way and is tried again still takes it.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "AActor.ReplicatedMovement holding the last rotation and location the host sent while the hull was a simulated proxy on this Starter: the engine sends it to simulated proxies only and the Starter never writes it; never sent, it stays {0,0,0}.",
+        "The hull standing within 3 m (SEAT_FAR) of the last replicated location at the ride's first start: held by the host while being seated, no drive yet.",
+        "vehicle_driver.lua tick() noting the pawn this controller is in (seen) before start() runs.",
+        "The existing vehicle-seat-heading room check and swept turn back in start() and tick()."
+      ],
+      "guards": [
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_guard_getting_back_on_with_a_stale_row_does_not_start_along_the_view",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_guard_a_ride_that_starts_again_in_the_same_seat_keeps_the_hulls_own",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_guard_an_unreadable_rotation_is_named_once_and_keeps_the_hulls_own",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_undo_proof_without_the_replicated_heading_the_reentry_guard_fails",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_undo_proof_taking_it_at_every_start_fails_the_restart_guard",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_guard_a_rotation_never_received_is_named_once_and_keeps_the_hulls_own",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_undo_proof_without_the_location_check_the_never_received_guard_fails",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_undo_proof_naming_it_a_fault_fails_the_never_received_guard",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_guard_a_first_start_that_fails_and_is_tried_again_still_takes_the_replicated_heading",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_undo_proof_spending_the_first_start_before_it_returns_fails_the_retry_guard"
+      ],
+      "in_game": "pending (T3BackEndServer#1279): on GS01, get out of a parked Shrike, turn the view well away, get back on: it starts the way it was parked and flies off at once; no VEHICLE_SEAT_HEADING_FAULT line in the Starter's events log."
+    },
+    {
       "id": "vehicle-rider-seat",
       "issues": [
         1288,

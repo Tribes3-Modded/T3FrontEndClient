@@ -85,6 +85,8 @@ function build(role,at)
  function pc:SetControlRotation(r)yaw,roll,pitch=r.Yaw,r.Roll,r.Pitch end
  function pc:GetControlRotation()return {Pitch=0,Yaw=yaw,Roll=roll} end
  function pawn:K2_GetActorRotation()return {Yaw=yaw} end
+ -- The rotation the host last replicated (vehicle-seat-heading-replicated): the hull's own, as nothing turns it here.
+ pawn.ReplicatedMovement=setmetatable({},{__index=function(_,k) if k=='Rotation' then return {Pitch=0,Yaw=yaw,Roll=0} elseif k=='Location' then return me.at end end})
  function pawn:K2_GetActorLocation()return me.at end
  function pawn:GetVelocity()return me.v end
  function pawn:AddMovementInput(d)input=d end
