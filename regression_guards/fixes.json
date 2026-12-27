@@ -7578,7 +7578,7 @@
       "issues": [
         948
       ],
-      "summary": "T3FrontEndClient#948: a MUS pack's optional music_mix carries the source game's fixed music gains (TA TrMusicManager m_fMusicVolume 0.4, m_fStingerVolumeMultiplier 1.1). The Starter multiplies track_volume into every music track the pack plays (music_cues states and music.match); a pack without music_mix, or with a malformed one, plays at exactly today's gain. stinger_volume is carried for when stingers play.",
+      "summary": "T3FrontEndClient#948: a MUS pack's optional music_mix carries the source game's fixed music gains (TA TrMusicManager m_fMusicVolume 0.4, m_fStingerVolumeMultiplier 1.1). The Starter multiplies track_volume into every music track the pack plays (music_cues states and music.match); a pack without music_mix, or with a malformed one, plays at exactly today's gain. stinger_volume applies to the stingers (ta-music-stingers).",
       "code": [
         "client_entry.py"
       ],
@@ -7615,6 +7615,29 @@
         "test_turret_starting_parts.TurretChoiceTest.test_guard_the_starter_binds_the_checked_choice"
       ],
       "in_game": "Not checked in game: no published pack has turret swap groups yet, and the store refuses maps that carry parts until the Starter reads them."
+    },
+    {
+      "id": "ta-music-stingers",
+      "issues": [
+        952
+      ],
+      "summary": "T3FrontEndClient#952: a MUS pack's optional music_stingers names a cue per flag event (TA TrMapMusicInfo.m_MapStingers). The Starter plays the role's cue when a flag's state changes (home, held, dropped), Friendly or Enemy by whose flag it is as TrCTFMessage decides, at the cue's gains times stinger_volume (never track_volume) times the player's music volume. Each stinger is its own sound: no duck, no cut. One change plays once; a new world, a mid-match join, a team change or outside play only takes a baseline. A held flag that goes home is a capture once the other team's score rises within 3 s, else a return. A pack without the table plays as before.",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer validate_sound_pack music_stingers (role names, cue ids among the events); Tribes3MapTool sound_packs.music_stingers writing TA's table into TA-MUS; TopPickup_Flag r_TeamId and GetHeldBy() bReturned/Holder; team_scores."
+      ],
+      "guards": [
+        "test_ta_music_cues.StingerCatalogTests.test_guard_each_role_plays_its_cue_at_the_stinger_volume_not_the_track_volume",
+        "test_ta_music_cues.StingerCatalogTests.test_guard_a_pack_without_a_good_table_has_no_stingers",
+        "test_ta_music_cues.PlaybackTests.test_guard_each_flag_event_plays_its_stinger_once_by_whose_flag",
+        "test_ta_music_cues.PlaybackTests.test_guard_a_carried_flag_that_goes_home_is_a_capture_only_with_a_score",
+        "test_ta_music_cues.PlaybackTests.test_guard_a_join_mid_match_a_new_world_or_a_team_change_hears_nothing_old",
+        "test_ta_music_cues.PlaybackTests.test_guard_music_off_plays_no_stinger_and_a_map_without_stingers_is_unchanged"
+      ],
+      "in_game": "Not reached yet: heard only after a TA-MUS built from Tribes3MapTool 5445bfdc (with music_stingers) is published."
     }
   ],
   "replaced": [
