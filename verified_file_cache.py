@@ -32,17 +32,35 @@ def content_identity(value):
     return value[:4]
 
 
+# FIX(hash-cache-racy-files) #1348: file times move in clock ticks (a few ms on Linux, about 15 ms on Windows), so a
+# file written, hashed and rewritten with the same size within one tick keeps its identity. A hash is kept only for a
+# file whose modified and changed times are both more than RACY_NS away from the moment hashing started (git's "racy"
+# rule); such a file is hashed again on its next use. A time far ahead (kept from an archive made in another time zone)
+# is not racy: a rewrite now would move it.
+# Depends on: identity() returning (device, inode, size, modified ns, changed ns) and the wall clock reading the same
+# time base as the file times.
+RACY_NS = 2_000_000_000
+
+
+def racy(value, hashed_at_ns):
+    """True when a file with this identity may still change within its current clock tick."""
+    return any(abs(changed - hashed_at_ns) <= RACY_NS for changed in (value[3], value[4]))
+
+
 MAX_PACKAGE_FILES = 20_000
 MAX_MERGED_HOST_FILES = 65_536
 MAX_PACKAGE_MANIFEST_BYTES = 8 * 1024 * 1024
 
 class VerifiedFileCache:
-    def __init__(self, *, max_entries=MAX_PACKAGE_FILES, max_age_seconds=86400, clock=time.monotonic):
+    def __init__(self, *, max_entries=MAX_PACKAGE_FILES, max_age_seconds=86400, clock=time.monotonic,
+                 wall=time.time_ns):
         if type(max_entries) is not int or not 1 <= max_entries <= MAX_MERGED_HOST_FILES:
             raise ValueError('Invalid digest cache entry bound.')
         if not 0 < max_age_seconds <= 86400:
             raise ValueError('Invalid digest cache lifetime.')
         self.max_entries, self.max_age_seconds, self.clock = max_entries, max_age_seconds, clock
+        self.wall = wall
+        self.racy_files = 0
         self._entries, self._lock = OrderedDict(), threading.RLock()
         self.hits = self.bytes_hashed = self.files_hashed = 0
         self.receipts = None
@@ -78,6 +96,7 @@ class VerifiedFileCache:
                     return old[1]
                 before = current
             self._entries.pop(key, None)
+            hashed_at = self.wall()
             for attempt in range(2):
                 with path.open('rb') as stream:
                     # Windows stat and fstat can disagree about ctime. Check
@@ -100,9 +119,12 @@ class VerifiedFileCache:
                 # bytes. A write with the original mtime can look the same.
                 # Read once more under the new identity before caching it.
                 before = after
-            self._entries[key] = (before, result, self.clock())
-            if self.receipts is not None:
-                self.receipts.put(path, before, result)
+            if racy(before, hashed_at):
+                self.racy_files += 1  # neither kept nor written as a receipt: hashed again on its next use
+            else:
+                self._entries[key] = (before, result, self.clock())
+                if self.receipts is not None:
+                    self.receipts.put(path, before, result)
             while len(self._entries) > self.max_entries:
                 self._entries.popitem(last=False)
             self.files_hashed += 1
