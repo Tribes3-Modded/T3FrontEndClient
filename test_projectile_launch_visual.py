@@ -1,4 +1,5 @@
 """Fixtures for the shot launch visual (Tribes3-Modded/T3BackEndServer#740, #1174)."""
+import json
 from pathlib import Path
 import re
 import unittest
@@ -9,12 +10,26 @@ ROOT = Path(__file__).resolve().parent
 LIMITS = {}
 MODULE = ROOT / 'runtime-fixes/projectile_launch_visual.lua'
 CLIENT = ROOT / 'lua/client.lua'
+NAMES = json.loads((ROOT / 'retail_native_names.json').read_text(encoding='utf-8'))
+
+
+def retail_signature(path, fields):
+    """The fixture's signature(): like the game's, it refuses a path the retail build does not have (#740)."""
+    if path not in NAMES['paths'] or path in NAMES['refused']:
+        raise ValueError('loaded_identity_required=' + path)
 
 # A small world: one shooter, shots, a projectile root that flies its real path,
 # a non-colliding mesh and a trail below the root, and a colliding root sphere.
 FIXTURE = r"""
 local factory = ...
-local function object(t) t=t or {}; t.GetAddress=function(self) return self end; return t end
+local made = 0
+local function object(t)
+  t=t or {}; made=made+1
+  t.fullName=t.fullName or ('Object /Fixture.Object_'..made)
+  t.GetAddress=function(self) return self end
+  t.GetFullName=t.GetFullName or function(self) return self.fullName end
+  return t
+end
 local function add(a,b,k) k=k or 1; return {X=a.X+b.X*k,Y=a.Y+b.Y*k,Z=a.Z+b.Z*k} end
 local function sub(a,b) return {X=a.X-b.X,Y=a.Y-b.Y,Z=a.Z-b.Z} end
 local function len(a) return math.sqrt(a.X*a.X+a.Y*a.Y+a.Z*a.Z) end
@@ -32,13 +47,19 @@ local S = {}
 function S.new(opts)
   local world = object()
   local env = {world=world, valid=function(o) return o~=nil and not o.dead end, scope=function() end,
-    signature=opts.signature or function() end, report=function(line) reports[#reports+1]=line end}
+    signature=opts.signature or RETAIL_SIGNATURE, report=function(line) reports[#reports+1]=line end}
   local pawn = object({world=world, loc=opts.shooter, vel=opts.shooterVel, aim=opts.aimRot})
   pawn.GetWorld=function(self) return self.world end
   pawn.IsA=function(_,c) return c==class('/Script/Engine.Character') end
   pawn.K2_GetActorLocation=function(self) return self.loc end
   pawn.GetVelocity=function(self) return self.vel end
-  pawn.GetPawnViewLocation=function(self) return add(self.loc,{X=0,Y=0,Z=60}) end
+  -- No GetPawnViewLocation: the retail build has none (#740). The eye is the body's place plus 60 cm.
+  pawn.BaseEyeHeight=opts.eyeHeight or 60
+  pawn.GetActorEyesViewPoint=function(self,l,r)
+    if opts.eyesFail then error('eyes_view_point_failed') end
+    if opts.eyesEmpty then return end
+    local e=add(self.loc,{X=0,Y=0,Z=60}); l.X,l.Y,l.Z=e.X,e.Y,e.Z; r.Pitch,r.Yaw,r.Roll=0,0,0
+  end
   pawn.GetBaseAimRotation=function(self) return self.aim end
   if opts.muzzle then
     -- The third-person gun: its muzzle socket follows the shooter as shown here.
@@ -137,6 +158,7 @@ def lua_world(module_text=None):
     lua = LuaRuntime()
     sys_table = lua.execute('return {}')
     lua.globals().SYS = sys_table
+    lua.globals().RETAIL_SIGNATURE = retail_signature
     factory = lua.execute(module_text if module_text is not None else MODULE.read_text(encoding='utf-8'))
     return lua, lua.execute(FIXTURE, factory)
 
@@ -477,7 +499,7 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
     def test_guard_catches_a_module_that_starts_others_at_the_eye(self):
         # CAUGHT: the eye-only start (ce76f4d) puts another player's shot about half a metre off their gun.
         eye_only = MODULE.read_text(encoding='utf-8').replace(
-            'point,from,reason=start_point(pawn)', "point,from,reason=vec(pawn:GetPawnViewLocation()),'eye','undeclared'")
+            'point,from,reason=start_point(pawn)', "point,from,reason=eye_of(pawn),'eye','undeclared'")
         self.assertNotEqual(eye_only, MODULE.read_text(encoding='utf-8'))
         samples, _, _ = run_shot(eye_only, own=False, direction='right', speed=3000, ping=0.14, muzzle=MUZZLE)
         self.assertGreater(dist(samples[0]['visual'], MUZZLE), 40)
@@ -543,19 +565,128 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
             lines = fire()
             self.assertEqual(len(lines), 0 if shot < 32 else 1, shot)
         self.assertEqual(lines[0], 'PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=32|eye=0|'
-                                   'reasons=no_mesh:0,no_socket:0,far:0,error:0,undeclared:0')
+                                   'reasons=no_mesh:0,no_socket:0,far:0,error:0,undeclared:0|eyeFrom=view:32,height:0')
         s.pawn.gun.owner = lua.execute('return {GetAddress=function(self) return self end}')
         fire()
         s.service.retire()
         lines = [line for line in S.reports().values() if 'MUZZLE|' in line]
         self.assertEqual(lines[-1], 'PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=32|eye=1|'
-                                    'reasons=no_mesh:1,no_socket:0,far:0,error:0,undeclared:0')
+                                    'reasons=no_mesh:1,no_socket:0,far:0,error:0,undeclared:0|eyeFrom=view:33,height:0')
         for reason, gun in (('no_socket', {'noSocket': True}), ('far', {'unposed': True})):
             with self.subTest(reason=reason):
                 lua, S, s, fire = self.other_world(**gun)
                 fire()
                 s.service.retire()
                 self.assertTrue(any(f'{reason}:1' in line for line in S.reports().values()))
+
+
+    # --- #740: the eye from retail names, kept objects by full name, one bad shot never switches it all off ---
+
+    def eye_world(self, module_text=None, signature=None, **opts):
+        lua, S = lua_world(module_text)
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *args: False
+        options = {'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 3000, 0),
+                   'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.14}
+        options.update(opts)
+        if signature is not None:
+            options['signature'] = signature
+        s = S.new(lua.table_from(options))
+
+        def fire():
+            return S.shot(s, vec(lua, LAUNCH / 30, 0, 60), vec(lua, LAUNCH, 0, 0),
+                          lua.table_from({'authority': False, 'launch': LAUNCH}))
+        return lua, S, s, fire
+
+    def test_guard_the_module_asks_only_for_retail_names(self):
+        # CAUGHT (#740): asking for Pawn:GetPawnViewLocation, which the retail build does not have, switched the
+        # module off at load in every match while the old stub answered it. This fixture refuses such a path.
+        lua, S, s, fire = self.eye_world()
+        self.assertIn('PROJECTILE_LAUNCH_VISUAL_READY|parts=non_colliding|root=unchanged|eye=view',
+                      list(S.reports().values()))
+        old = MODULE.read_text(encoding='utf-8').replace(
+            ' local NO_COLOUR=', " signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})\n local NO_COLOUR=", 1)
+        with self.assertRaisesRegex(Exception, 'loaded_identity_required=/Script/Engine.Pawn:GetPawnViewLocation'):
+            self.eye_world(old)
+
+    def test_others_eye_comes_from_the_view_point_else_the_eye_height(self):
+        def no_view_point(path, fields):
+            if path == '/Script/Engine.Actor:GetActorEyesViewPoint':
+                raise ValueError('loaded_identity_required=' + path)
+            retail_signature(path, fields)
+        for why, opts, signature, source in (
+                ('view point', {}, None, 'view:1,height:0'),
+                ('view point throws', {'eyesFail': True}, None, 'view:0,height:1'),
+                ('out tables left empty', {'eyesEmpty': True}, None, 'view:0,height:1'),
+                ('view point not in this build', {}, no_view_point, 'view:0,height:1')):
+            with self.subTest(why=why):
+                lua, S, s, fire = self.eye_world(signature=signature, **opts)
+                p = fire()
+                self.assertLess(dist(dict(S.visual(p)), (0, 0, 60)), 1.0, why)
+                s.service.retire()
+                lines = list(S.reports().values())
+                self.assertTrue(any(line.endswith('|eyeFrom=' + source) for line in lines), lines)
+                self.assertFalse(any('UNAVAILABLE' in line for line in lines), lines)
+        lua, S, s, fire = self.eye_world(signature=no_view_point)
+        self.assertTrue(any(line.endswith('|eye=height') for line in S.reports().values()))
+
+    def test_guard_one_failing_shot_leaves_the_rest_working(self):
+        def run(module_text=None):
+            lua, S, s, fire = self.eye_world(module_text)
+            vel = s.pawn.vel
+            s.pawn.vel = None  # the shooter's velocity can't be read for this one shot
+            fire()
+            s.pawn.vel = vel
+            p = fire()
+            S.frame(s, p, 1 / 60)
+            return list(S.reports().values()), p
+        lines, p = run()
+        self.assertTrue(any(line.startswith('PROJECTILE_LAUNCH_VISUAL_SKIPPED|reason=begin|') for line in lines))
+        self.assertFalse(any('UNAVAILABLE' in line for line in lines), lines)
+        self.assertTrue(any(line.startswith('PROJECTILE_LAUNCH_VISUAL|who=other|') for line in lines), lines)
+        self.assertGreater(p.mesh.writes, 0)
+        # CAUGHT: the old rule switched the whole module off on the first failing shot.
+        old = MODULE.read_text(encoding='utf-8').replace('   if failed<FAILS_OFF then', '   if false then')
+        self.assertNotEqual(old, MODULE.read_text(encoding='utf-8'))
+        lines, p = run(old)
+        self.assertTrue(any('UNAVAILABLE' in line for line in lines))
+        self.assertEqual(p.mesh.writes, 0)
+
+    def test_many_failing_shots_switch_it_off_once(self):
+        lua, S, s, fire = self.eye_world()
+        s.pawn.vel = None
+        for _ in range(20):
+            fire()
+        lines = list(S.reports().values())
+        self.assertEqual(sum('UNAVAILABLE' in line for line in lines), 1, lines)
+        self.assertIn('UNAVAILABLE|failures=16|', next(line for line in lines if 'UNAVAILABLE' in line))
+        self.assertLessEqual(sum('SKIPPED' in line for line in lines), 8)
+
+    def held_run(self, module_text=None, reuse='shot'):
+        lua, S, s, fire = self.eye_world(module_text)
+        p = fire()
+        S.frame(s, p, 1 / 60)
+        mesh, trail = p.mesh.writes, p.trail.writes
+        # The slot comes back as another object that valid() still accepts.
+        target = {'shot': p, 'part': p.mesh}[reuse]
+        target.fullName = 'Object /Fixture.SomethingElse'
+        S.frame(s, p, 1 / 60)
+        S.frame(s, p, 1 / 60)
+        return S, p, mesh, trail
+
+    def test_guard_a_reused_shot_or_part_is_never_touched(self):
+        S, p, mesh, trail = self.held_run()
+        self.assertEqual(p.mesh.writes, mesh)
+        self.assertTrue(any(line.startswith('PROJECTILE_LAUNCH_VISUAL_DONE|who=other|reason=gone|')
+                            for line in S.reports().values()))
+        S, p, mesh, trail = self.held_run(reuse='part')
+        self.assertEqual(p.mesh.writes, mesh)
+        self.assertGreater(p.trail.writes, trail)
+        # CAUGHT: held() without the full-name check keeps writing to whatever now sits in the slot.
+        old = MODULE.read_text(encoding='utf-8').replace('valid(k.o) and name_of(k.o)==k.name', 'valid(k.o)')
+        self.assertNotEqual(old, MODULE.read_text(encoding='utf-8'))
+        for reuse in ('shot', 'part'):
+            S, p, mesh, trail = self.held_run(old, reuse)
+            self.assertGreater(p.mesh.writes, mesh, reuse)
 
 
 if __name__ == '__main__':
