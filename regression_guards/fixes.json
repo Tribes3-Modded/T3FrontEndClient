@@ -7591,6 +7591,30 @@
         "test_ta_music_cues.CatalogTests.test_guard_a_packs_match_track_takes_its_track_volume"
       ],
       "in_game": "Not reached yet: no published TA-MUS carries music_mix; heard only after the TA-MUS rebuild from Tribes3MapTool fb5592de is published."
+    },
+    {
+      "id": "turret-starting-parts",
+      "issues": [
+        661,
+        "T3BackEndServer#1189",
+        "T3BackEndServer#1187"
+      ],
+      "summary": "A turret's starting parts (its layout entry's parts = {barrel = ...}) are checked in the Starter as the host checks them: lua/client.lua turret_choice runs the shared asset_pack_shapes.starting_parts on the map's runtime rows and gives bind_turns only the kept choice. A bad or missing choice is logged with the host's ASSET_PACK_PART_SKIPPED line and leaves only that part off; parts outside a swap group still mount. An id that is not plain is printed as '?'. #1187's turret settings are meant to be read in the same function.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "runtime-fixes/asset_pack_shapes.lua (byte for byte the host's) giving starting_parts (asset-pack-starting-parts).",
+        "client_entry.py giving the map's runtime rows as asset_pack_gameplay, passed to await_pose.",
+        "runtime-fixes/turret_anim.lua chosen_parts mounting a swap group's part by the choice's part id."
+      ],
+      "guards": [
+        "test_turret_starting_parts.TurretChoiceTest.test_guard_a_good_choice_is_mounted",
+        "test_turret_starting_parts.TurretChoiceTest.test_guard_a_bad_or_missing_choice_leaves_only_that_part_off",
+        "test_turret_starting_parts.TurretChoiceTest.test_guard_an_id_never_adds_a_field_to_the_line",
+        "test_turret_starting_parts.TurretChoiceTest.test_guard_the_starter_binds_the_checked_choice"
+      ],
+      "in_game": "Not checked in game: no published pack has turret swap groups yet, and the store refuses maps that carry parts until the Starter reads them."
     }
   ],
   "replaced": [
