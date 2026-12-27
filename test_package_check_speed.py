@@ -3,6 +3,7 @@
 A start on a map with many asset pack files timed out even with a warm digest cache: every file was resolved with
 Path.resolve(strict=True), which is slow per file on Windows, and resolved again by the digest cache. These guards
 count the work per file instead of timing it."""
+from time import time_ns
 import hashlib
 import json
 import os
@@ -89,8 +90,11 @@ class PackageCheckSpeedTest(unittest.TestCase):
         cls._temporary.cleanup()
 
     def setUp(self):
-        # A fresh process cache per test, so one test's hashes never answer for another's files.
-        cache = VerifiedFileCache(max_entries=verified_file_cache.MAX_MERGED_HOST_FILES)
+        # A fresh process cache per test, so one test's hashes never answer for another's files. It hashes "a minute
+        # after writing", as on a server: files hashed within 2 s of being written are not kept (#1348), and the
+        # warm-cache guards must not depend on how long the tests before them took.
+        cache = VerifiedFileCache(max_entries=verified_file_cache.MAX_MERGED_HOST_FILES,
+                                  wall=lambda: time_ns() + 60_000_000_000)
         patcher = patch.object(verified_file_cache, '_PROCESS_CACHE', cache)
         patcher.start()
         self.addCleanup(patcher.stop)
