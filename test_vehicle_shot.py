@@ -556,7 +556,7 @@ class ShotFromGunTests(unittest.TestCase):
             ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'shot',
              "  sound('shot',shot.row,shot.from,shot.seat)\n", "  sound('shot',shot.row,shot.s,shot.seat)\n"),
             ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'client',
-             'row.hull.body,barrel-1,1,aims[row.id])', 'row.hull.body,barrel-1,1,nil)'),
+             'row.hull.body,barrel-1,1,turretShown[row.id] or aims[row.id])', 'row.hull.body,barrel-1,1,nil)'),
             ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'audio',
              "  if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then", '  if false then'),
             ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',

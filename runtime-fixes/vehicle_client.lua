@@ -27,10 +27,10 @@ return function(env)
  local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
- local loaded,ray,_,_,sighted,holds=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
+ local loaded,ray,turnStep,_,sighted,holds=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
  local weapons=loaded and type(ray)=='function'
  if not weapons then
-  ray=nil
+  ray,turnStep=nil,nil
   env.report('VEHICLE_WEAPON_UNAVAILABLE|no_mounts')
  end
  local fx=cosmetic(weapons,'shot')
@@ -710,6 +710,7 @@ return function(env)
  -- FIX(beowulf-seat-aim) #258 (backend #944)
  -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
  local aims={}
+ local turretShown={} -- vehicle-turret-smooth: each turret's seats as drawn this frame (vehicle_nozzles.lua shown())
  -- FIX(vehicle-shot-from-shown-gun) #674 (backend #926): where a seat's barrel is on the hull as this player shows it,
  -- for drawing that seat's shots from it: the mount data's ray(), as the aiming guide uses it, with the seat's aim.
  -- Depends on: vehicle_mounts ray() returning the barrel's start and its 1-based number for shot numbers 0, 1, ...
@@ -734,8 +735,49 @@ return function(env)
  muzzleAt=function(row,seat,barrel)
   if closed or not ray or type(row)~='table' or type(row.hull)~='table' or not valid(row.hull.body)
      or (seat~=0 and seat~=1) or math.type(barrel)~='integer' or barrel<1 then return end
-  local _,start,_,b=drawn(row,row.role,seat==1,row.hull.body,barrel-1,1,aims[row.id])
+  -- vehicle-turret-smooth: from the turret as drawn (vehicle_nozzles.lua shown()), else the host's aim.
+  local _,start,_,b=drawn(row,row.role,seat==1,row.hull.body,barrel-1,1,turretShown[row.id] or aims[row.id])
   if start and b==barrel then return {X=start.X,Y=start.Y,Z=start.Z} end
+ end
+ -- FIX(vehicle-turret-smooth) T3BackEndServer#944: each seat's turret limits and rates as the host takes them
+ -- (vehicle_weapon.lua profileOf(): vehicle_hover.lua turns() for the role, with turretPitch() to hold the pitch on
+ -- the hull), and this player's own driver seat turned by the host's law (vehicle_weapon.lua advance()) on the look
+ -- this Starter sends (vehicle_driver.lua turretLook()). No limit or rate of its own.
+ -- Depends on: env.hoverFactory being the host's (vehicle_runtime.lua); vehicle_mounts.lua step() as the host's;
+ -- row.hull.body being the driven ride's query body, leaned by the hull's own attitude.
+ local hulls={}
+ local function seatTurns(role,seat)
+  if hulls[role]==nil then
+   local ok,made=pcall(env.hoverFactory,role,nil,env.rows and env.rows.cm_per_unit)
+   hulls[role]=ok and type(made)=='table' and type(made.turns)=='function' and made or false
+  end
+  local h=hulls[role]
+  local t=h and h.turns(seat)
+  if t then return {low=t.low,high=t.high,yawRate=t.yawRate,pitchRate=t.pitchRate,clamp=h.turretPitch} end
+ end
+ local function turnRate(id,seat)
+  local row=view.replica(id) or poses[id]
+  if type(row)=='table' and type(row.role)=='string' then
+   return seatTurns(row.role,seat=='driver' and 'driver' or 'gunner:1')
+  end
+ end
+ local WHOLE=1000 -- seconds: any turn is done within it, so step() gives where the look leads
+ local function ownTurret(row,passenger)
+  if passenger or type(row)~='table' or type(turnStep)~='function' or not view.turretLook then return end
+  local id,look=view.turretLook()
+  if id~=row.id or type(look)~='table' or not valid(row.pawn) or not valid(row.hull.body) then return end
+  local p=seatTurns(row.role,'driver')
+  if not p then return end
+  local hull=row.pawn:K2_GetActorRotation()
+  local v={Pitch=look.Pitch,Yaw=look.Yaw}
+  local profile=p
+  if p.clamp then
+   v.Pitch=p.clamp(v.Pitch,p.low,p.high,hull.Pitch,(tonumber(v.Yaw) or 0)-(tonumber(hull.Yaw) or 0))
+   profile={low=-90,high=90,yawRate=p.yawRate,pitchRate=p.pitchRate}
+  end
+  local body=row.hull.body
+  return {id=id,step=function(state,dt) return turnStep(profile,state,body,v,dt) end,
+          target=function(state) return turnStep(profile,state,body,v,WHOLE) end}
  end
  local function spawned(controller,text,tag)
   if tag=='t3vehicleposev1' then
@@ -1259,13 +1301,16 @@ return function(env)
    showingPicker=picker~=nil
    due=now+(picker and .05 or .10)
   end
+  -- vehicle-turret-smooth: the turrets as drawn this frame; without the drawing, the host's aims as they come.
+  local read,mine=pcall(function() return row and not view.destroyed(row) and ownTurret(row,passenger) or nil end)
+  turretShown=nozzles('shown',now,aims,turnRate,read and mine or nil) or aims
   if guide then
    -- FIX(vehicle-sight) #863, T3BackEndServer#1205: a seat whose gun aims at the screen's centre gets no mark of ours: the
    -- game's own crosshair there is the one reticle, and the shots go to it (the host aims there).
    -- Depends on: vehicle_mounts.lua sighted() naming the seats the host's vehicle_weapon.lua aims by sight().
    local own=row and sighted and sighted(row.role,passenger)
    guide(showFire and not own and row or nil,not not passenger,ray and function(...) return drawn(row,...) end,
-         row and serial[row.id] or 0,now,row and aims[row.id])
+         row and serial[row.id] or 0,now,row and (turretShown[row.id] or aims[row.id])) -- vehicle-turret-smooth
   end
   local driving=ok and row~=nil and not passenger and action~='exit' and not view.destroyed(row)
   sound('tick',now,driving and boost and row,wrecked)
@@ -1273,7 +1318,7 @@ return function(env)
   lights('tick',now)
   anim('tick',now)
   debris('tick',now)
-  nozzles('tick',now,aims,poses)
+  nozzles('tick',now,turretShown,poses)
   return driving
  end
  -- The map boundary sampler runs on its own timer. Resolve possession
