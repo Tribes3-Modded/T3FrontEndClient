@@ -79,13 +79,39 @@ class PlanTests(unittest.TestCase):
         self.assertIsNone(plan({'id': 'x', 'properties': {}, 'graph': wave('Missing')}))
         self.assertIsNone(client_entry.pack_cue_plan(cracking(), {}, DURATIONS))  # no class defaults
 
+    def test_guard_a_looping_random_of_several_choices_plays_once_and_picks_again(self):
+        # Guard for pack-cue-graph-player (#943): 'hold' follows the Map Tool's import rule exactly; a looping Random
+        # of several choices is played once per pass (picked again), one of a single choice is held.
+        several = {'id': 'x', 'properties': {}, 'graph': node('looping', node('random', wave('Left'), wave('Right'),
+                                                                                   Weights=[1.0, 1.0]))}
+        self.assertEqual([w['hold'] for w in plan(several)['root']['c']['c']], [False, False])
+        one = {'id': 'x', 'properties': {}, 'graph': node('looping', node('random', wave('Left'), Weights=[1.0]))}
+        self.assertTrue(plan(one)['root']['c']['c'][0]['hold'])
+
+    def test_guard_a_cue_without_a_plan_says_why_and_the_map_names_it_once(self):
+        # Guard for pack-cue-graph-player (#943): nothing is left out unnamed; one MAP_SOUND_CUE_PLANS line per map
+        # counts the rows not played, by reason, and the nodes played through.
+        for graph, reason in ((node('soundnodefuture', wave('Hum')), 'node:soundnodefuture'),
+                              ({'kind': 'SoundNodeMixer', 'note': 'Node is outside this package.'}, 'node:SoundNodeMixer'),
+                              (node('attenuation', None), 'empty_input'),
+                              (wave('Missing'), 'wave_without_asset_or_length')):
+            why = set()
+            self.assertIsNone(client_entry.pack_cue_plan({'id': 'x', 'properties': {}, 'graph': graph}, DEFAULTS,
+                                                         DURATIONS, why))
+            self.assertIn(reason, why)
+        import inspect
+        text = inspect.getsource(client_entry._map_sound_calls)
+        self.assertIn("MAP_SOUND_CUE_PLANS|map={map_id}|rows={len(cue_rows)}|cues={len(used)}", text)
+        self.assertIn("|not_played=", text)
+        self.assertIn("|not_modelled=", text)
+
     def test_guard_only_a_pack_with_class_defaults_gives_plans(self):
         # Guard for pack-cue-graph-player (#943): an older pack (no node_defaults) keeps today's event table and no
         # plans, so a Starter never plays a modulator or a wave with values the pack does not carry.
         import inspect
         text = inspect.getsource(client_entry.packaged_sounds)
         self.assertIn("isinstance(document.get('node_defaults'), dict)", text)
-        self.assertIn("pack_cue_plan(event, document['node_defaults'], durations)", text)
+        self.assertIn("pack_cue_plan(event, document['node_defaults'], durations, why)", text)
 
 
 RUNNER = r'''
