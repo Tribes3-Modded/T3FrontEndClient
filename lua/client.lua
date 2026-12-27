@@ -5354,6 +5354,14 @@ local force_field_access=function(env)
  end
  local function configure(entry)
   local box,gate=entry.actor.Box,entry.gate
+  -- FIX(neutral-field-depth) #963: Match the authored world depth without stretching the other axes.
+  -- Depends on: the validated neutral rows from client_entry.py and the replicated field scale.
+  if gate.team==0 and gate.half_depth_cm then
+   local scaled=box:GetScaledBoxExtent().X
+   local extent=box:GetUnscaledBoxExtent()
+   assert(scaled>0 and extent.X>0,'neutral_field_invalid_box_scale')
+   box:SetBoxExtent({X=gate.half_depth_cm*(extent.X/scaled),Y=extent.Y,Z=extent.Z},false)
+  end
   box:SetCollisionObjectType(0)
   if gate.shots=='none' then
    box:SetCollisionResponseToAllChannels(2)

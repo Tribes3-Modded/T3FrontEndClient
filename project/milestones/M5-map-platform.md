@@ -225,3 +225,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-27: 2026-12-27: #952 Starter plays TA's flag stingers from a MUS pack's music_stingers (Friendly/Enemy per TrCTFMessage, stinger_volume, no duck or cut, one play per change, nothing old on join); dev/aoakeley. Local tests only; not heard in game.
 - 2026-12-27: #960 dev/t24085 reads 64 lift zones. All 11 lift tests passed, including the final piece. Match pending.
 - 2026-12-27: #949 dev/t24085 counts map voices from the last playback check and new starts. The Lua simulation previously reported four voices with two playing. No audio scheduling change or native run.
+- 2026-12-27: #963 dev/t24085 keeps independent T2 fields and applies their authored depth once. All 59 map and access tests passed. Scarabrae and Broadside still need a native run.
