@@ -189,8 +189,12 @@ def pack_cue_plan(event, defaults, durations, why=None):
             ends_loop = kind == 'concatenator' or kind == 'random' and len(children) > 1
             compiled = [compile_node(child, looped and not ends_loop, depth + 1) for child in children]
             if kind == 'concatenator':
-                kept = [item for item in compiled if item]
-                return {'k': 'seq', 'c': kept} if kept else None
+                # Each input's InputVolume, 1.0 for one none saved (UE 5.3 SoundNodeConcatenator.cpp:100-101).
+                volumes = value(node, 'concatenator', 'InputVolume')
+                if not isinstance(volumes, list) or len(volumes) != len(children):
+                    volumes = [1.0] * len(children)
+                pairs = [(child, volume) for child, volume in zip(compiled, volumes) if child and _number(volume)]
+                return {'k': 'seq', 'c': [child for child, _ in pairs], 'iv': [v for _, v in pairs]} if pairs else None
             if kind == 'random':
                 weights = value(node, 'random', 'Weights')
                 if not isinstance(weights, list) or len(weights) != len(children):
@@ -204,7 +208,7 @@ def pack_cue_plan(event, defaults, durations, why=None):
             if kind == 'mixer':
                 volumes = value(node, 'mixer', 'InputVolume')
                 if not isinstance(volumes, list) or len(volumes) != len(children):
-                    volumes = [1.0] * len(children)  # none saved: each input unscaled
+                    volumes = [1.0] * len(children)  # none saved: 1.0 per input (UE 5.3 SoundNodeMixer.cpp)
                 pairs = [(child, volume) for child, volume in zip(compiled, volumes) if child and _number(volume)]
                 return {'k': 'mix', 'c': [child for child, _ in pairs], 'iv': [v for _, v in pairs]} if pairs else None
             bands = value(node, 'distancecrossfade', 'CrossFadeInput')
@@ -255,7 +259,8 @@ def pack_cue_plan(event, defaults, durations, why=None):
     gains = [value(event, 'cue', name) for name in ('VolumeMultiplier', 'PitchMultiplier', 'MaxConcurrentPlayCount')]
     if not root or not all(_number(item) for item in gains):
         return None
-    plan = {'root': root, 'v': gains[0], 'p': gains[1], 'max': int(gains[2])}
+    # A cap below 1 counts as 1, as UE 5.3 upgrades it (SoundBase.cpp:210); TA saves only 32 and 64.
+    plan = {'root': root, 'v': gains[0], 'p': gains[1], 'max': max(1, int(gains[2]))}
     if passed:
         plan['passed'] = sorted(passed)
     return plan

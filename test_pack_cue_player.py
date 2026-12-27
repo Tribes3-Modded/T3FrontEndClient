@@ -214,6 +214,50 @@ class PlayerTests(unittest.TestCase):
                 for n in ('one', 'two')]
         self.assertEqual(self.lua({hum['id']: plan(hum)}, rows, 'step(0);step(1);return playing()'), 1)
 
+    def test_guard_a_row_over_the_cap_at_start_never_plays(self):
+        # Guard for pack-cue-graph-player (#943): MaxConcurrentPlayCount is checked when a row starts, in row order;
+        # a row refused then stays silent even when the first is far away or gone (UE refuses it at start).
+        hum = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {'MaxConcurrentPlayCount': 1},
+               'graph': node('attenuation', node('looping', wave('Hum')), RadiusMin=100.0, RadiusMax=1000.0)}
+        rows = [{'id': 'near_later', 'event': hum['id'], 'x': 50000, 'y': 0, 'z': 0, 'volume': [1, 1], 'pitch': [1, 1],
+                 'mode': 'event'},
+                {'id': 'here', 'event': hum['id'], 'x': 0, 'y': 0, 'z': 0, 'volume': [1, 1], 'pitch': [1, 1],
+                 'mode': 'event'}]
+        result = self.lua({hum['id']: plan(hum)}, rows, r'''
+        step(0);step(1)
+        local here=playing()
+        x=50000;step(1)
+        local first=playing()
+        local named=0
+        for _,line in ipairs(reports) do if line:find('MAP_SOUNDS_CUE_CAP',1,true) then named=named+1 end end
+        return here,first,named
+        ''')
+        self.assertEqual(result, (0, 1, 1))
+
+    def test_a_counted_loop_plays_its_count_plus_the_first_pass(self):
+        event = {'id': 'AUD_ENV_Demo.Cues.Twice', 'properties': {},
+                 'graph': node('looping', node('delay', wave('Hum'), DelayMin=1.0, DelayMax=1.0),
+                               bLoopIndefinitely=False, LoopCountMin=2.0, LoopCountMax=2.0)}
+        rows = [{'id': 't', 'event': event['id'], 'everywhere': True, 'volume': [1, 1], 'pitch': [1, 1], 'mode': 'event'}]
+        self.assertEqual(self.lua({event['id']: plan(event)}, rows, 'for _=1,200 do step(0.25) end return #spawned'), 3)
+
+    def test_pitch_is_held_to_ues_range_and_a_sequence_keeps_its_input_volumes(self):
+        event = {'id': 'AUD_ENV_Demo.Cues.Seq', 'properties': {},
+                 'graph': node('modulator', node('concatenator', wave('Left'), wave('Right'), InputVolume=[1.0, 0.5]),
+                               PitchMin=3.0, PitchMax=3.0, VolumeMin=1.0, VolumeMax=1.0)}
+        rows = [{'id': 's', 'event': event['id'], 'everywhere': True, 'volume': [1, 1], 'pitch': [1, 1], 'mode': 'event'}]
+        result = self.lua({event['id']: plan(event)}, rows, r'''
+        step(0)
+        local p1,v1=spawned[1].pitch,spawned[1].volume
+        step(0.75)   -- 2 s at pitch 2.0 lasts 1 s
+        local early=#spawned
+        step(0.5)
+        return p1,v1,early,#spawned,spawned[2].volume
+        ''')
+        self.assertAlmostEqual(result[0], 2.0)
+        self.assertEqual(result[2:4], (1, 2))
+        self.assertAlmostEqual(result[4], result[1] * 0.5)
+
     def test_guard_cue_voices_stop_at_the_match_end_and_a_map_change(self):
         # Guard for pack-cue-graph-player (#943): nothing of a cue plays on after the match or the map.
         hum = {'id': 'AUD_ENV_Demo.Cues.Hum', 'properties': {}, 'graph': node('looping', wave('Hum'))}
@@ -235,6 +279,7 @@ class PlayerTests(unittest.TestCase):
     def test_waiting_cues_cost_nothing_between_their_due_times(self):
         # Bella Omega has 50 cue rows that loop over a delay: 50 waiting voices are not resumed between due times.
         event = cracking()
+        event['properties']['MaxConcurrentPlayCount'] = 64  # a cap TA saves on some cues, so all 50 start
         rows = [{'id': f'r{i}', 'event': event['id'], 'x': 0, 'y': 0, 'z': 0, 'volume': [1, 1], 'pitch': [1, 1],
                  'mode': 'event'} for i in range(50)]
         result = self.lua({event['id']: plan(event)}, rows, r'''
