@@ -381,6 +381,26 @@ class PlaybackTests(unittest.TestCase):
         self.step()
         self.assertEqual([name for name, _ in self.stingers()], ['EC', 'FPB'])
 
+    def test_guard_battle_music_plays_on_through_overtime_and_ends_at_the_match_end(self):
+        # FIX(ta-music-cues-overtime): TA's music state has no overtime branch.
+        low = self.step()
+        self.assertEqual(self.name(low), 'Low')
+        low.marked = True
+        spawned = len(self.env.playing)
+        self.env.set_phase('GamePhase.OvertimePhase')
+        self.assertTrue(self.step().marked)
+        self.env.set_phase('GamePhase.SuddenDeath')
+        self.assertTrue(self.step().marked)
+        self.assertEqual(len(self.env.playing), spawned)  # not restarted at either phase change
+        self.assertIsNone(low.fading_out)
+        self.assertNotEqual(self.env.mute_level(), 0)  # the bus stays open, so a stinger is heard
+        self.env.set_scores(6, 2)
+        self.env.end_match(True)
+        self.assertEqual(self.name(self.step()), 'Win')
+        self.env.set_phase('GamePhase.PostGame')
+        self.env.end_match(False)
+        self.assertIsNone(self.step())  # any other phase: as before
+
     def test_guard_music_off_plays_no_stinger_and_a_map_without_stingers_is_unchanged(self):
         self.env.use_stingers()
         self.config.write_text('SavedSettingsConfig=("MusicSoundVolume","0"),("MasterSoundVolume","0.25")\n')

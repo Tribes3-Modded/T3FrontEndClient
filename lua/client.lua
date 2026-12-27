@@ -8352,6 +8352,15 @@ local update_match_music=(function()
         return scores
     end
 
+    -- FIX(ta-music-cues-overtime) T3FrontEndClient#952: TA's TrMusicManager.SetStateBasedOnGameState has no overtime
+    -- branch (it reads scores, the goal, Arena's warmup and the game class), so battle music plays on through overtime
+    -- and sudden death. Moving between these phases keeps the same role, so the track is not restarted; the match end
+    -- still takes over. Only cue maps read this: a map without cues keeps its own phase rule.
+    -- Depends on: the native phase tags GamePhase.GameplayStartPhase, OvertimePhase and SuddenDeath; sync_cues keeping
+    -- a track whose role is unchanged.
+    local CUE_PLAY_PHASES={['GamePhase.GameplayStartPhase']=true,['GamePhase.OvertimePhase']=true,
+                           ['GamePhase.SuddenDeath']=true}
+
     local function cue_role(pc,gs,row,phase,ended,now)
         local sounds,cues=row.music_cue_sounds,row.music_cues
         local ps=pc.PlayerState
@@ -8367,7 +8376,7 @@ local update_match_music=(function()
         end
         if sounds.death and valid(ps) and ps.r_bDead==true then return 'death' end
         if sounds.flag and carries_flag(pc) then return 'flag' end
-        if phase~='GamePhase.GameplayStartPhase' then return sounds.ambient and 'ambient' or nil end
+        if not CUE_PLAY_PHASES[phase] then return sounds.ambient and 'ambient' or nil end
         local level='low'
         local rule=cues.intensity
         local goal=gs.r_ScoreToWin
@@ -8647,9 +8656,7 @@ local update_match_music=(function()
             if stingerRow then
                 -- TA's flag messages play in any phase of play, so overtime and sudden death count; moving between
                 -- these phases keeps the baseline and plays nothing by itself.
-                local inPlay=phase=='GamePhase.GameplayStartPhase' or phase=='GamePhase.OvertimePhase'
-                    or phase=='GamePhase.SuddenDeath'
-                sync_stingers(pc,gs,stingerRow,gain,not ended and inPlay,now)
+                sync_stingers(pc,gs,stingerRow,gain,not ended and CUE_PLAY_PHASES[phase]==true,now)
             else
                 stingerSeen=nil
             end

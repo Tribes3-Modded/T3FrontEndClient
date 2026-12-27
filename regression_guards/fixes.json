@@ -7639,6 +7639,23 @@
         "test_ta_music_cues.PlaybackTests.test_guard_overtime_and_sudden_death_play_stingers_and_the_phase_change_plays_nothing"
       ],
       "in_game": "Not reached yet: heard only after a TA-MUS built from Tribes3MapTool 5445bfdc (with music_stingers) is published."
+    },
+    {
+      "id": "ta-music-cues-overtime",
+      "issues": [
+        952
+      ],
+      "summary": "T3FrontEndClient#952: TA's TrMusicManager.SetStateBasedOnGameState has no overtime branch, so on a map with music_cues the Starter keeps the battle state through the overtime and sudden-death phases without restarting the track, and the match end still plays won or lost. Before, the cue player stopped in overtime and the music bus was muted, which also silenced the flag stingers there. Maps without cues and retail maps are unchanged.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Native phase tags GamePhase.GameplayStartPhase, GamePhase.OvertimePhase and GamePhase.SuddenDeath; sync_cues keeping a track whose role is unchanged."
+      ],
+      "guards": [
+        "test_ta_music_cues.PlaybackTests.test_guard_battle_music_plays_on_through_overtime_and_ends_at_the_match_end"
+      ],
+      "in_game": "Not reached yet: heard once a TA map with music_cues goes to overtime on GS01."
     }
   ],
   "replaced": [
