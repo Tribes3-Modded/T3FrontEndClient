@@ -32,9 +32,14 @@ driverFactory=function(env,world,view,floor,sweep,...)
   if seat and not seat.done then
    seat.done=true;row.heading=seat.heading;yaw=seat.look
    -- The rotation the host last replicated here, kept as it was (the engine sends none to the controlling Starter);
-   -- 'unreadable': none can be read.
+   -- 'unreadable': none can be read; 'default': none was received (the engine's {0,0,0}, at the world's origin).
    if seat.replicated=='unreadable' then p.ReplicatedMovement=nil
-   elseif seat.replicated then p.ReplicatedMovement={Rotation={Pitch=0,Yaw=seat.replicated,Roll=0}} end
+   elseif seat.replicated=='default' then
+    p.ReplicatedMovement={Location={X=0,Y=0,Z=0},Rotation={Pitch=0,Yaw=0,Roll=0}}
+   elseif seat.replicated then
+    local at=p:K2_GetActorLocation()
+    p.ReplicatedMovement={Location={X=at.X,Y=at.Y,Z=at.Z},Rotation={Pitch=0,Yaw=seat.replicated,Roll=0}}
+   end
   end
   return row,root
  end
@@ -242,6 +247,69 @@ class StarterReplicatedHeadingTests(unittest.TestCase):
         self.assertEqual(self.lines(vm, self.STALE), ['VEHICLE_SEAT_HEADING_FAULT|1'])
         vm.execute('now=now+1/60;driver.tick(pc,now,false);run(.1,60)')
         self.assertEqual(len(self.lines(vm, self.STALE)), 1, 'named more than once')
+
+    # A hull first seen here once already this player's: the engine never sent it ReplicatedMovement, which keeps its
+    # default {0,0,0} at the world's origin. The flier rides 20 m above it, and a yaw of 0 is not the hull's heading.
+    def never_received(self, driver=None):
+        vm = ride('scout_flier', 2000, None, 'nil', 90, driver, extra="seat.replicated='default'\n")
+        self.assertLess(vm.eval('off(90)'), 1e-6, 'the ride started at the default rotation')
+        self.assertEqual(self.lines(vm, self.STALE), ['VEHICLE_SEAT_HEADING_FAULT|1'])
+        vm.execute('now=now+1/60;driver.tick(pc,now,false);run(.1,60)')
+        self.assertEqual(len(self.lines(vm, self.STALE)), 1, 'named more than once')
+
+    def test_guard_a_rotation_never_received_is_named_once_and_keeps_the_hulls_own(self):
+        self.never_received()
+
+    def test_undo_proof_without_the_location_check_the_never_received_guard_fails(self):
+        text = DRIVER.read_text('utf-8')
+        old = '   if finite(d) and d<=SEAT_FAR then return m.Rotation.Yaw end\n'
+        self.assertEqual(text.count(old), 1)
+        with self.assertRaises(AssertionError):
+            self.never_received(text.replace(old, '   return m.Rotation.Yaw\n'))
+
+    # The first start fails on the way, after the heading is chosen (here the flight's pilot, once), and is tried again
+    # at the next tick: that start is still the seat's first and takes the replicated heading.
+    RETRIED = """
+    local made=driverFactory
+    driverFactory=function(...)
+     local d=made(...)
+     local tick=d.tick
+     d.tick=function(...)
+      local ok,a,b,c=pcall(tick,...)
+      if ok then return a,b,c end
+      failures=(failures or 0)+1
+     end
+     return d
+    end
+    local of=flight.of
+    flight.of=function(...)
+     local f=of(...)
+     if f and f.pilot then
+      local pilot=f.pilot
+      f.pilot=function(...) if not thrown then thrown=true;error('pilot_once') end return pilot(...) end
+     end
+     return f
+    end
+    seat.replicated=-57.08
+    """
+
+    def retried(self, driver=None):
+        vm = ride('scout_flier', 2000, FULL, 'nil', 166.3, driver, extra=self.RETRIED)
+        self.assertEqual(vm.eval('failures'), 1, 'the first start did not fail once')
+        self.assertLess(vm.eval('off(-57.08)'), 1e-6, 'the start tried again lost the replicated heading')
+
+    def test_guard_a_first_start_that_fails_and_is_tried_again_still_takes_the_replicated_heading(self):
+        self.retried()
+
+    def test_undo_proof_spending_the_first_start_before_it_returns_fails_the_retry_guard(self):
+        text = DRIVER.read_text('utf-8')
+        first = '  local first=seen and seen.key==key and not seen.started\n'
+        spent = '  if first then seen.started=true end\n'
+        self.assertEqual(text.count(first), 1)
+        self.assertEqual(text.count(spent), 1)
+        undone = text.replace(spent, '').replace(first, first + spent)
+        with self.assertRaises(AssertionError):
+            self.retried(undone)
 
 
 # The Starter's scan (vehicle_station.lua refresh()), with one replicated hull. The same file as the host's.

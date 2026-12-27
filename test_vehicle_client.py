@@ -132,7 +132,7 @@ function vehicle(id,role)
  v.CharacterMovement.MovementMode=5
  function v:K2_GetActorRotation() return {Yaw=self.yaw or 0} end
  -- The rotation the host last replicated (vehicle-seat-heading-replicated): the hull's own, as nothing turns it here.
- v.ReplicatedMovement=setmetatable({},{__index=function(_,k) if k=='Rotation' then return {Pitch=0,Yaw=v.yaw or 0,Roll=0} end end})
+ v.ReplicatedMovement=setmetatable({},{__index=function(_,k) if k=='Rotation' then return {Pitch=0,Yaw=v.yaw or 0,Roll=0} elseif k=='Location' then return v:K2_GetActorLocation() end end})
  function v.CharacterMovement:StopMovementImmediately() self.stopped=true end
  function v:K2_GetActorLocation() return {X=100,Y=200,Z=130} end
  function v:GetVelocity() return {X=0,Y=0,Z=0} end

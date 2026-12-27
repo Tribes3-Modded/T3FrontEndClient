@@ -141,9 +141,21 @@ return function(env,world,view,floor,sweep,crowd,evict)
  end
  -- vehicle-seat-heading-replicated: the hull's rotation the host last replicated to this Starter, or nil. One that
  -- can't be read is named once a match (VEHICLE_SEAT_HEADING_FAULT|<vehicle>) and the ride keeps the hull's own.
+ -- The engine sends ReplicatedMovement to simulated proxies only, so a hull first seen here once already this player's
+ -- (not relevant here before seating: a far pad, beyond the cull distance) keeps the default, {0,0,0} at the world's
+ -- origin. It counts as received only when its Location lies within SEAT_FAR of the hull's own: the hull stands where
+ -- the host last sent it (held while being seated, no drive yet), and 3 m is far above the replicated location's
+ -- rounding (1 cm at most) and an empty hull's drift between two updates, and far below any hull's distance from the
+ -- origin that a default would show.
+ local SEAT_FAR=300
  local headingFault
  local function replicated(pawn,id)
-  local ok,yaw=pcall(function() return pawn.ReplicatedMovement.Rotation.Yaw end)
+  local ok,yaw=pcall(function()
+   local m=pawn.ReplicatedMovement
+   local at,here=m.Location,pawn:K2_GetActorLocation()
+   local d=math.sqrt((at.X-here.X)^2+(at.Y-here.Y)^2+(at.Z-here.Z)^2)
+   if finite(d) and d<=SEAT_FAR then return m.Rotation.Yaw end
+  end)
   if ok and finite(yaw) then return (yaw+180)%360-180 end
   if not headingFault then headingFault=true;env.report('VEHICLE_SEAT_HEADING_FAULT|'..tostring(id)) end
  end
@@ -187,11 +199,11 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- seating takes the hull's rotation the host last replicated here instead (replicated()). The hull's own yaw
   -- follows this controller's, so it is the view on foot, not the hull's heading (test .003, Katabatic: 136 degrees
   -- off). A ride that starts again in the same seat keeps the hull's own: it is the driven heading by then.
-  -- Depends on: AActor.ReplicatedMovement holding the last rotation the host sent while the hull was a simulated proxy
-  -- here (it is not sent to the controlling Starter, nor written on it); tick() noting this seat (seen).
+  -- Depends on: AActor.ReplicatedMovement holding the last rotation and location the host sent while the hull was a
+  -- simulated proxy here (it is not sent to the controlling Starter, nor written on it; never sent, it stays {0,0,0});
+  -- the hull standing within SEAT_FAR of that location at the first start; tick() noting this seat (seen).
   local key=row.pawn:GetAddress()
   local first=seen and seen.key==key and not seen.started
-  if seen and seen.key==key then seen.started=true end
   if type(before)~='number' and first then before=replicated(row.pawn,row.id) end
   if type(before)=='number' then
    local rate=flight and flight.rate or hover and hover.turn or env.motion.simpleTurn
@@ -200,9 +212,13 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if math.abs((yaw-before+180)%360-180)>room then yaw=before end
   end
   local drive=flight or hover and hover.drive
-  return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
+  local s={pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
           wheel=hover and hover.wheel and hover.wheel(yaw),fuel=drive and drive.pool(),drive=drive,flight=flight,pilot=flight and flight.pilot(yaw,0),role=row.role,team=row.team,mouse=mouse,degrees=degrees,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
           yaw=yaw}
+  -- vehicle-seat-heading-replicated: this seat's first start is spent only once it has returned, so a start that
+  -- fails on the way and is tried again on a later tick still takes the replicated heading.
+  if first then seen.started=true end
+  return s
  end
  local function matches(s,pc,row)
   return s and row and s.id==row.id and s.role==row.role and s.team==row.team
