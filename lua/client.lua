@@ -2137,8 +2137,8 @@ local lastScoreBoundary
 local function same_object(a,b)
     return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
 end
--- FIX(music-objects-held) T3FrontEndClient#922: the match music keeps its spawned components, the game's own music
--- components it paused, and the music bus from one tick to a later one, and uses each only while it is still that
+-- FIX(music-objects-held) T3FrontEndClient#922: the match music keeps its world, its spawned components, the game's
+-- own music components it paused, and the music bus from one tick to a later one, and uses each only while it is still that
 -- object: valid and with the same full name, as runtime-fixes/vehicle_audio.lua does. A collected object's slot can
 -- come back as another object that valid() accepts (T3BackEndServer#1248); such an object counts as gone.
 -- Depends on: full object names being unique; every kept music object going through keep_object and every use
@@ -8130,8 +8130,8 @@ local update_match_music=(function()
     local function pause_retail(keep, fading)
         for _,component in ipairs(FindAllOf('AudioComponent') or {}) do
             if valid(component) and not same_object(component,keep) and not same_object(component,fading)
-                and same_object(component:GetWorld(),world)
-                and not paused[component:GetAddress()] and component:IsPlaying() then
+                and same_object(component:GetWorld(),held_object(world))
+                and not held_object(paused[component:GetAddress()]) and component:IsPlaying() then
                 local sound=component.Sound
                 if valid(sound) and valid(sound.SoundSubmixObject)
                     and sound.SoundSubmixObject:GetFullName()=='SoundSubmix '..busPath then
@@ -8246,7 +8246,7 @@ local update_match_music=(function()
         local pawn=pc.Pawn
         if not valid(pawn) then return false end
         for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
-            if valid(flag) and same_object(flag:GetWorld(),world) then
+            if valid(flag) and same_object(flag:GetWorld(),held_object(world)) then
                 local ok,held=pcall(function() return flag:GetHeldBy() end)
                 if ok and held and held.bReturned==false and valid(held.Holder) and same_object(held.Holder,pawn) then
                     return true
@@ -8414,7 +8414,7 @@ local update_match_music=(function()
         if not pc or not gs then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
         local current=pc:GetWorld()
         if not valid(current) then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
-        local worldChanged=not same_object(current,world)
+        local worldChanged=not same_object(current,held_object(world))
         if worldChanged then
             release_native()
             release_cue()
@@ -8422,7 +8422,7 @@ local update_match_music=(function()
             local previousRequest=request
             set_request(nil,os.time())
             if request then return end
-            world,failures=current,0
+            world,failures=keep_object(current),0
             if previousRequest then return end
         end
         if failures>=3 then return end

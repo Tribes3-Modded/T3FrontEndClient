@@ -216,6 +216,37 @@ class HeldMusicObjectTests(unittest.TestCase):
         first, _ = self.reused_cue(undo=True)
         self.assertNotEqual(first.gain, -1)
 
+    def reused_world(self, undo=False):
+        step, g = self.start(undo)
+        step()
+        first = g.playing[1]
+        g.pc.GetWorld(g.pc).full_name = 'World Elsewhere'  # the world's slot now holds another world
+        step()
+        return first, g
+
+    def test_guard_a_reused_world_slot_counts_as_a_new_world(self):
+        first, _ = self.reused_world()
+        self.assertFalse(first.active)  # the old world's music is stopped
+
+    def test_undo_proof_the_music_world(self):
+        first, _ = self.reused_world(undo=True)
+        self.assertTrue(first.active)
+
+    def reused_paused(self, undo=False):
+        step, g = self.start(undo)
+        step()
+        stock = g.stock
+        self.assertTrue(stock.paused)  # the game's own music pauses under the map's track
+        stock.full_name, stock.paused = 'AudioComponent Another', False  # its slot is another playing component
+        step()
+        return stock
+
+    def test_guard_a_reused_paused_slot_is_paused_again(self):
+        self.assertTrue(self.reused_paused().paused)
+
+    def test_undo_proof_the_paused_slot(self):
+        self.assertFalse(self.reused_paused(undo=True).paused)
+
 
 if __name__ == '__main__':
     unittest.main()
