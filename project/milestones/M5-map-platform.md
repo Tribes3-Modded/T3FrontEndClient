@@ -52,6 +52,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #920 Play a map's reverb zones from preset numbers in the sound packs (design)
 - [ ] #922 Check kept sound objects by full name in every client sound player
 - [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
+- [ ] #930 TA team inventory stations: the Starter keeps and places them with their team (host + client, backend #1320)
 - [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
 - [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
 - [ ] #822 Asset packs: draw a vehicle pad with no station as dressing (TA Whiteout) (host + client, backend #1125)
@@ -212,3 +213,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-26: #901 on dev/aoakeley: the Starter plays a sounds.json zone's looping sound while the camera is inside the zone's hull (highest priority decides, fade_s, stops with the map, bounded check). Reverb waits: the T2-ENV and TA-ENV packs carry no reverb presets. Tests written; not run yet; nothing played.
 - 2026-12-26: #922 on dev/aoakeley: every client sound player (ambience, emitters, zones, underwater loops and reverb, match music) checks a kept engine object by full name before each use (#1248 rule). Found by reading; no crash traced to it. Guards with undo proofs; not played in a game.
 - 2026-12-26: #922 follow-up (Bots' #923 nits): the match music keeps its world by full name, and pause_retail pauses again a paused slot that now holds another component; guards with undo proofs. Local commit; goes up with the TA-BASE pin.
+- 2026-12-26: #930 on a local commit (not pushed): the shared asset_pack_contract.py and asset_pack_shapes.lua take backend #1320's bytes, so this Starter keeps TA's team inventory stations with their team as the host does; pins updated, guard test_team_stations_are_placed_as_on_the_host. Targeted tests and check_source --peer pass; no match.
