@@ -792,6 +792,13 @@ def _scenery_hold(hold):
     raise AssetPackError('A trigger holds a random position for above 0 to 60 s.')
 
 
+def _scenery_delay(delay):
+    """A trigger's checked delay for the player, in seconds: above 0, up to 60 (T3BackEndServer#1330)."""
+    if finite(delay, 60) and delay > 0:
+        return delay
+    raise AssetPackError('A trigger waits above 0 to 60 s before it plays.')
+
+
 def _scenery_animation(entry):
     """The client player's part of a station or pad's model.animation (#889, T3FrontEndClient#638), or None.
 
@@ -807,7 +814,11 @@ def _scenery_animation(entry):
         # Depends on: validate_asset_pack.check_animation having checked both before publishing.
         triggers = [dict(event=row['event'], play=row['play'],
                          **{key: row[key] for key in ('spin', 'direction', 'resume') if key in row},
-                         **({'hold': _scenery_hold(row['hold'])} if 'hold' in row else {}))
+                         **({'hold': _scenery_hold(row['hold'])} if 'hold' in row else {}),
+                         # FIX(asset-pack-trigger-delay) T3BackEndServer#1330: delay reaches the client player only
+                         # when the row has it, so a row without it is passed on exactly as before.
+                         # Depends on: validate_asset_pack.check_animation having checked delay before publishing.
+                         **({'delay': _scenery_delay(row['delay'])} if 'delay' in row else {}))
                     for row in animation['triggers']]
         if any(row.get('direction', 'forward') not in ('forward', 'reverse')
                or type(row.get('resume', False)) is not bool for row in triggers):
