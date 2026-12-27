@@ -7344,6 +7344,24 @@
         "test_package_check_speed.PackageCheckSpeedTest.test_guard_a_missing_file_still_refuses"
       ],
       "in_game": "Host side first (a Start on a map with asset packs); the Starter's own package checks use the same code."
+    },
+    {
+      "id": "asset-pack-trigger-delay",
+      "issues": [
+        1330
+      ],
+      "summary": "The client's copy of the shared contract passes a trigger's delay, in seconds above 0 and up to 60, only when the pack carries it; a bad delay leaves the static model (T3BackEndServer#1330, Tribes3MapTool#746).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "vehicle_anim.lua playing a delayed row when its wait ends (T3BackEndServer#1330 part B)."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_a_delay_reaches_the_player_only_when_the_pack_carries_it"
+      ],
+      "in_game": "pending: no published pack carries delay yet, and vehicle_anim.lua does not play it yet (part B)"
     }
   ],
   "replaced": [
