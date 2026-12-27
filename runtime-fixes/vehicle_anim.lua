@@ -360,9 +360,11 @@ return function(env)
  end
  local function bind(item,c,now)
   item.source,item.owner=c,c:GetOwner()
-  -- Kept with their full names, so a queued delayed row can tell later whether they are still the same objects.
-  item.sourceName,item.ownerName=c:GetFullName(),item.owner:GetFullName()
   assert(valid(item.owner) and item.owner.bReplicates==false and c:GetCollisionEnabled()==0,'anim_owner')
+  -- Kept with their addresses and full names, read only once the owner is known valid, so a queued delayed row
+  -- can tell later whether they are still the same objects.
+  item.sourceAddress,item.ownerAddress=c:GetAddress(),item.owner:GetAddress()
+  item.sourceName,item.ownerName=c:GetFullName(),item.owner:GetFullName()
   item.anims,item.threads={},{}
   for _,row in ipairs(item.spec.sequences) do
    load(row.asset) -- validate every sequence before enabling the station
@@ -473,10 +475,12 @@ return function(env)
    or row.direction=='reverse' and '|reverse' or ''))
  end
  -- The engine-object rule (T3BackEndServer#1248): the mesh and its owner are used after the wait only while each is
- -- still valid with the full name it had at bind; a freed slot can come back as another object that valid() accepts.
+ -- still valid with the address and full name it had at bind; a freed slot can come back as another object that valid() accepts.
  local function kept(item)
-  return valid(item.source) and item.source:GetFullName()==item.sourceName
-   and valid(item.owner) and item.owner:GetFullName()==item.ownerName
+  return valid(item.source) and item.source:GetAddress()==item.sourceAddress
+   and item.source:GetFullName()==item.sourceName
+   and valid(item.owner) and item.owner:GetAddress()==item.ownerAddress
+   and item.owner:GetFullName()==item.ownerName
  end
  local function playDue(item,now)
   local queued,left=item.delayed,{}

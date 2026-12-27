@@ -1023,6 +1023,19 @@ return table.concat(log,'\n')
                 assert(#stationMesh.plays==1,'a queued row reached a replaced object: '..table.concat(stationMesh.plays,','))
             """, self.DELAYED)
 
+    def test_guard_bind_reads_no_name_from_an_invalid_owner(self):
+        # FIX(vehicle-anim-trigger-delay) guard (T3BackEndServer#1330, engine-object rule T3BackEndServer#1248):
+        # bind checks the owner is valid before it reads the owner's full name; a call on an object that is no
+        # longer valid is the crash the rule prevents, and pcall cannot catch it in the game.
+        self.run_lua("""
+            stationActor.dead=true
+            local read=false
+            local name=stationActor.GetFullName
+            stationActor.GetFullName=function(self) if self.dead then read=true end return name(self) end
+            ready()
+            assert(not read,'bind read the full name of an owner that is no longer valid')
+        """, self.DELAYED)
+
 
 if __name__ == '__main__':
     unittest.main()
