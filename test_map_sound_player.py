@@ -17,7 +17,7 @@ from client_preparation import MAP_SOUNDS_STAGED
 
 ROOT = Path(__file__).parent
 SOURCE = (ROOT / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
-PLAYER = SOURCE[SOURCE.index('local function held_objects'):SOURCE.index('local function pack_ambience')] + SOURCE[SOURCE.index('local function map_sound_player'):SOURCE.index('-- The pack has paired waves')]
+PLAYER = SOURCE[SOURCE.index('local function held_objects'):SOURCE.index('local function pack_ambience')] + SOURCE[SOURCE.index('-- FIX(pack-cue-graph-player)'):SOURCE.index('-- The pack has paired waves')]
 
 FAKES = r'''
 spawned,reports={},{}

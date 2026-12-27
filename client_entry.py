@@ -129,6 +129,126 @@ def pack_event_sound(graph):
         return {'choices': choices}
 
 
+# FIX(pack-cue-graph-player) T3FrontEndClient#943: a pack cue plays by its own graph, as UE3 plays it: Looping runs
+# its subtree again (endless or its counted passes), Delay waits a new time each pass (the first included), Random
+# picks again by its weights (without replacement when the cue or the class says so), Concatenator plays in order,
+# Mixer and DistanceCrossFade play together, Modulator rolls volume and pitch each pass, Attenuation fades by the
+# cue's own distance model. Every value is the pack's: what a node saved, else the game's class default the pack
+# carries (node_defaults); a pack without class defaults gets no plans and its cues play as before.
+# Depends on: the ENV pack's node_defaults and graphs (Tribes3MapTool#773); a wave asset imported looping exactly when
+# a looping node replays it with no delay or concatenator between (sound-pack-loop-semantics), here 'hold'.
+CUE_PLAN_DEPTH, CUE_PLAN_NODES = 32, 512
+CUE_DISTANCE_MODELS = {'ATTENUATION_Linear': 'linear', 'ATTENUATION_Logarithmic': 'log',
+                       'ATTENUATION_Inverse': 'inverse', 'ATTENUATION_LogReverse': 'logreverse',
+                       'ATTENUATION_NaturalSound': 'natural'}
+CUE_PASS_NODES = {'oscillator', 'modulatorcontinuous'}  # played through; named, not modelled
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def pack_cue_plan(event, defaults, durations):
+    """The Lua plan for one pack event's graph, or None when the pack can't play it as UE3 does."""
+    if not isinstance(event, dict) or not isinstance(defaults, dict):
+        return None
+    budget, passed = [CUE_PLAN_NODES], set()
+
+    def value(node, kind, name):
+        saved = node.get('properties') if isinstance(node.get('properties'), dict) else {}
+        found = saved.get(name, (defaults.get(kind) or {}).get(name))
+        return found
+
+    def numbers(node, kind, *names):
+        found = [value(node, kind, name) for name in names]
+        return found if all(_number(item) for item in found) else None
+
+    def compile_node(node, looped, depth):
+        budget[0] -= 1
+        if budget[0] < 0 or depth > CUE_PLAN_DEPTH or not isinstance(node, dict):
+            return None
+        kind = node.get('kind')
+        children = node.get('children') if isinstance(node.get('children'), list) else []
+        if kind == 'wave':
+            asset = pack_asset_path(node.get('asset'))
+            duration = durations.get(node.get('asset'))
+            gains = numbers(node, 'wave', 'Volume', 'Pitch')
+            if not asset or not _number(duration) or duration <= 0 or not gains:
+                return None
+            return {'k': 'wave', 'a': asset, 'd': duration, 'v': gains[0], 'p': gains[1], 'hold': looped}
+        if kind in ('concatenator', 'mixer', 'random', 'distancecrossfade'):
+            # A concatenator ends a seamless loop (sound-pack-loop-semantics); the others keep their parent's.
+            compiled = [compile_node(child, looped and kind != 'concatenator', depth + 1) for child in children]
+            if kind == 'concatenator':
+                kept = [item for item in compiled if item]
+                return {'k': 'seq', 'c': kept} if kept else None
+            if kind == 'random':
+                weights = value(node, 'random', 'Weights')
+                if not isinstance(weights, list) or len(weights) != len(children):
+                    return None
+                pairs = [(child, weight) for child, weight in zip(compiled, weights)
+                         if child and _number(weight) and weight > 0]
+                if not pairs:
+                    return None
+                return {'k': 'rand', 'c': [child for child, _ in pairs], 'w': [weight for _, weight in pairs],
+                        'norep': value(node, 'random', 'bRandomizeWithoutReplacement') is True}
+            if kind == 'mixer':
+                volumes = value(node, 'mixer', 'InputVolume')
+                if not isinstance(volumes, list) or len(volumes) != len(children):
+                    volumes = [1.0] * len(children)  # none saved: each input unscaled
+                pairs = [(child, volume) for child, volume in zip(compiled, volumes) if child and _number(volume)]
+                return {'k': 'mix', 'c': [child for child, _ in pairs], 'iv': [v for _, v in pairs]} if pairs else None
+            bands = value(node, 'distancecrossfade', 'CrossFadeInput')
+            if not isinstance(bands, list) or len(bands) != len(children):
+                return None
+            keys = ('FadeInDistanceStart', 'FadeInDistanceEnd', 'FadeOutDistanceStart', 'FadeOutDistanceEnd', 'Volume')
+            pairs = [(child, [band.get(key, 1.0 if key == 'Volume' else 0.0) for key in keys])
+                     for child, band in zip(compiled, bands) if child and isinstance(band, dict)]
+            pairs = [(child, band) for child, band in pairs if all(_number(item) for item in band)]
+            return {'k': 'xfade', 'c': [child for child, _ in pairs], 'b': [band for _, band in pairs]} if pairs else None
+        if not children:
+            return None
+        if kind in CUE_PASS_NODES:
+            passed.add(kind)
+            return compile_node(children[0], looped, depth + 1)
+        if kind == 'looping':
+            child = compile_node(children[0], True, depth + 1)
+            if not child:
+                return None
+            if value(node, 'looping', 'bLoopIndefinitely') is not False:
+                return {'k': 'loop', 'n': -1, 'c': child}
+            counts = numbers(node, 'looping', 'LoopCountMin', 'LoopCountMax')
+            return {'k': 'loop', 'n': counts, 'c': child} if counts else None
+        if kind == 'delay':
+            child = compile_node(children[0], False, depth + 1)
+            times = numbers(node, 'delay', 'DelayMin', 'DelayMax') or [0.0, 0.0]  # unsaved and no default: no wait
+            return {'k': 'delay', 'lo': times[0], 'hi': max(times), 'c': child} if child else None
+        if kind == 'modulator':
+            child = compile_node(children[0], looped, depth + 1)
+            ranges = numbers(node, 'modulator', 'VolumeMin', 'VolumeMax', 'PitchMin', 'PitchMax')
+            return {'k': 'mod', 'v': ranges[:2], 'p': ranges[2:], 'c': child} if child and ranges else None
+        if kind == 'attenuation':
+            child = compile_node(children[0], looped, depth + 1)
+            radii = numbers(node, 'attenuation', 'RadiusMin', 'RadiusMax')
+            model = CUE_DISTANCE_MODELS.get(value(node, 'attenuation', 'DistanceAlgorithm') or 'ATTENUATION_Linear')
+            db = value(node, 'attenuation', 'dBAttenuationAtMax')
+            if not child or not radii or not model or (model == 'natural' and not _number(db)):
+                return None
+            return {'k': 'att', 'c': child, 'r': radii, 'm': model, 'db': db if _number(db) else 0,
+                    'on': value(node, 'attenuation', 'bAttenuate') is not False,
+                    'spatial': value(node, 'attenuation', 'bSpatialize') is not False}
+        return None  # a node kind this player does not know: the cue keeps today's path
+
+    root = compile_node(event.get('graph'), False, 0)
+    gains = [value(event, 'cue', name) for name in ('VolumeMultiplier', 'PitchMultiplier', 'MaxConcurrentPlayCount')]
+    if not root or not all(_number(item) for item in gains):
+        return None
+    plan = {'root': root, 'v': gains[0], 'p': gains[1], 'max': int(gains[2])}
+    if passed:
+        plan['passed'] = sorted(passed)
+    return plan
+
+
 # FIX(ta-music-cue-gains) T3BackEndServer#657: a MUS pack's source cues keep their own mix: the cue's
 # VolumeMultiplier as 'gain', and a fixed-volume modulator under a looping wave (TA's flag cues) as the choice's
 # 'gain'. Only the music player reads them; any other node leaves the event to pack_event_sound as before.
@@ -274,7 +394,7 @@ def apply_t2_vehicle_sounds(bindings, document, waves):
 
 
 def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None, wave_index=None,
-                    reverb_index=None):
+                    reverb_index=None, cue_index=None):
     from hashlib import sha256
 
     row = files.get(path)
@@ -372,6 +492,15 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
         wave_index.update(sound_waves(document.get('waves')))
     if reverb_index is not None and kind == 'pack' and pack_type == 'ENV':
         reverb_index.update(pack_reverb(document.get('reverb')))
+    if cue_index is not None and kind == 'pack' and pack_type == 'ENV' and isinstance(document.get('node_defaults'), dict):
+        durations = {row['asset']: row['properties'].get('Duration') for row in document.get('waves') or ()
+                     if isinstance(row, dict) and isinstance(row.get('asset'), str)
+                     and isinstance(row.get('properties'), dict)}
+        for event in event_rows:
+            if (isinstance(event, dict) and isinstance(event.get('id'), str)
+                    and SOURCE_SOUND_EVENT.fullmatch(event['id'])
+                    and (plan := pack_cue_plan(event, document['node_defaults'], durations))):
+                cue_index[event['id']] = plan
     sounds = {'events': events, 'bindings': bindings, 'ambients': ambients}
     if cue_events:
         sounds['cue_events'] = cue_events
@@ -740,7 +869,8 @@ def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_r
 
     With ``wave_index`` (a dict), each ENV pack's waves fill ``wave_index[set]`` and each map override's fill
     ``wave_index['map:' + id]`` ({source id: asset}), kept out of the Lua catalog. Each ENV pack's reverb table fills
-    ``wave_index['reverb:' + set]`` ({casefolded preset: ReverbEffect fields})."""
+    ``wave_index['reverb:' + set]`` ({casefolded preset: ReverbEffect fields}) and its cue plans
+    ``wave_index['cues:' + set]`` ({event id: pack_cue_plan})."""
     downloaded = {row['path']: row for row in downloaded or ()
                   if isinstance(row, dict) and isinstance(row.get('path'), str)}
 
@@ -760,7 +890,8 @@ def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_r
             packs[name] = {kind: pack for kind, path in paths.items()
                            if (pack := optional(path, 'pack', sound_set=name, pack_type=kind,
                                                 **({'wave_index': wave_index.setdefault(name, {}),
-                                                    'reverb_index': wave_index.setdefault('reverb:' + name, {})}
+                                                    'reverb_index': wave_index.setdefault('reverb:' + name, {}),
+                                                    'cue_index': wave_index.setdefault('cues:' + name, {})}
                                                    if wave_index is not None and kind == 'ENV' else {})))}
         elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name,
                               **({'wave_index': wave_index.setdefault(name, {})} if wave_index is not None else {})):
@@ -987,6 +1118,12 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
         # sounds.json replaces the override's runtime ambients, so no placed sound plays twice.
         lines.append(f'do local row=maps[{target}]; if row then row.map_sounds={pack_lua(rows)}; '
                      f'row.ambient_sounds=nil end end')
+        # As pack-cue-graph-player: only the plans this map's cue rows name go to Lua.
+        plans = waves.get('cues:' + document['set'], {})
+        used = {row['event']: plans[row['event']] for row in rows if row.get('event') in plans}
+        if used:
+            print(f'MAP_SOUND_CUE_PLANS|map={map_id}|cues={len(used)}', flush=True)
+            lines.append(f'do local row=maps[{target}]; if row then row.map_sound_plans={pack_lua(used)} end end')
     else:
         # Nothing the Starter can play (every row left out, a missing pack for instance): keep today's sounds.
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=no_rows|left_out={summary or "none"}', flush=True)
