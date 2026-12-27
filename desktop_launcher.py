@@ -1281,6 +1281,7 @@ class Desktop:
         self.connected_server_name = tk.StringVar(value=server_label)
         self.server_connection_text = tk.StringVar(value='Connecting…')
         self.caps = {'matchStartEnabled': False, 'gameClientReady': False}
+        self.settings_wait = None  # the lobby whose saved gameplay choices wait for the settings list
         self.map_info_block, self.map_info, self.map_info_docs = None, {}, {}
         self.capabilities_loaded = False
         self.busy = False
@@ -2590,6 +2591,21 @@ class Desktop:
             self.render_map_controls()
         if not self.closing: self.poll_handle=self.root.after(150,self.poll)
 
+    # FIX(settings-list-request) T3BackEndServer#1321
+    # Depends on: community_transport marking a list that did not load with gameplaySettingsFailed.
+    def take_settings(self, caps):
+        """Use the settings list of a later capabilities reply, and give a waiting lobby the player's choices."""
+        fresh = {key: caps[key] for key in ('gameplaySettings', 'gameplaySettingsFailed') if key in caps}
+        kept = {key: value for key, value in self.caps.items() if key not in ('gameplaySettings', 'gameplaySettingsFailed')}
+        if {**kept, **fresh} == self.caps:
+            return
+        self.caps = {**kept, **fresh}
+        room = self.room
+        self.render(room)
+        if 'gameplaySettings' in fresh and room is not None and room['code'] == self.settings_wait:
+            self.settings_wait = None
+            self.want_lobby_choices(room, 'settings loaded')
+
     def set_capabilities(self, caps):
         self.caps = caps
         self.render_lobby_map_credit()
@@ -3554,6 +3570,15 @@ class Desktop:
 
     def open_gameplay_settings(self):
         room = self.room
+        if self.caps.get('gameplaySettingsFailed'):
+            def loaded(caps):
+                self.take_settings(caps)
+                if self.caps.get('gameplaySettingsFailed'):
+                    self.show_rule_set_status('The gameplay settings could not load. Try again in a moment.')
+
+            if not self.gameplay_button.instate(['disabled']):
+                self.run_async(self.lobby.capabilities, loaded)
+            return
         rows, choices = lobby_gameplay(room, self.caps)
         if not rows or not lobby_setup_leader(room) or self.gameplay_button.instate(['disabled']):
             return
@@ -3673,6 +3698,11 @@ class Desktop:
             # Unless the player chose otherwise, turn flag indicators on even when an older host
             # created the room with them off.
             chosen.setdefault('flagIndicators', DEFAULT_LOBBY_RULES['flagIndicators'])
+        if caps.get('gameplaySettingsFailed'):
+            # Without the list nothing says what this server takes, so these choices wait for it.
+            if due['previous'] is None or room['code'] == self.choices_code or len(room['players']) == 1:
+                self.settings_wait = room['code']
+            chosen = {name: value for name, value in chosen.items() if not name.startswith('gameplay.')}
         todo, unused = plan_choices(chosen, current, rows, flags=room_has_flags(room),
                                     rules=caps.get('matchRulesEnabled') is True)
 
@@ -3891,7 +3921,9 @@ class Desktop:
                     del preset['gameplay']
             if preset.keys() - {'version'}:
                 self.call_action('rules', preset=preset)
-            if left_out:
+            if left_out and self.caps.get('gameplaySettingsFailed'):
+                self.show_rule_set_status('The gameplay settings could not load, so the ones in this rule set were left out.')
+            elif left_out:
                 names = ', '.join(key.replace('_', ' ') for key in left_out)
                 self.show_rule_set_status(f'This server does not have these settings, so they were left out: {names}.')
                 self.show_choices_notice([
@@ -3997,8 +4029,15 @@ class Desktop:
             self.gameplay_button.configure(state='normal' if editable else 'disabled')
             self.gameplay_sections.set(gameplay_sections(settings, room))
             self.gameplay_text.set(gameplay_summary(choices, settings, room))
+        elif room is not None and self.caps.get('gameplaySettingsFailed'):
+            self.gameplay_row.grid()
+            self.gameplay_button.configure(state='normal' if editable else 'disabled')
+            self.gameplay_sections.set('The gameplay settings could not load.')
+            self.gameplay_text.set('This lobby keeps the ones it has.')
         else:
             self.gameplay_row.grid_remove()
+        self.gameplay_button.configure(text='Load settings again' if self.caps.get('gameplaySettingsFailed')
+                                       else 'Gameplay settings…')
         supports_presets = room is not None and (match_rules or balance or type(wait_for_all) is bool
                                                 or self.confirmed_speed_caps is not None or bool(settings)
                                                 or self.caps.get('matchLimitsEnabled') is True
@@ -4520,6 +4559,8 @@ class Desktop:
         def loaded(caps, _error):
             self.lobby_map_catalog_busy = False
             maps = caps.get('maps') if caps is not None and caps.get('mapFileSync') == CATALOG_VERSION else None
+            if caps is not None:
+                self.take_settings(caps)
             self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
             self.render_map_controls()
             if maps is not None:
