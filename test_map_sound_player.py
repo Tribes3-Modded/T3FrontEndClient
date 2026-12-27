@@ -2,6 +2,7 @@
 from hashlib import sha256
 import io
 import json
+import re
 from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
@@ -17,17 +18,19 @@ from client_preparation import MAP_SOUNDS_STAGED
 
 ROOT = Path(__file__).parent
 SOURCE = (ROOT / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
-PLAYER = SOURCE[SOURCE.index('local function held_objects'):SOURCE.index('local function pack_ambience')] + SOURCE[SOURCE.index('local function map_sound_player'):SOURCE.index('-- The pack has paired waves')]
+PLAYER = SOURCE[SOURCE.index('local function held_objects'):SOURCE.index('local function pack_ambience')] + SOURCE[SOURCE.index('-- FIX(pack-cue-graph-player)'):SOURCE.index('-- The pack has paired waves')]
 
 FAKES = r'''
-spawned,reports={},{}
+spawned,reports,calls={},{},0
 local game={}
 local function voice(kind,asset,volume,pitch,location)
-    local v={kind=kind,asset=asset,volume=volume,pitch=pitch,location=location,playing=true}
-    function v:Stop() self.playing=false end
-    function v:GetFullName() return 'AudioComponent '..tostring(self) end
-    function v:IsPlaying() return self.playing end
-    function v:SetVolumeMultiplier(value) self.volume=value end
+    calls=calls+1
+    local v={kind=kind,asset=asset,volume=volume,pitch=pitch,location=location,playing=true,born=now}
+    function v:Stop() calls=calls+1;self.playing=false end
+    function v:GetFullName() calls=calls+1;return 'AudioComponent '..tostring(self) end
+    function v:IsPlaying() calls=calls+1;return self.playing end
+    function v:SetVolumeMultiplier(value) calls=calls+1;self.volume=value end
+    function v:Play(start) self.replays=(self.replays or 0)+1;self.played_priority=self.bOverridePriority and self.Priority end
     spawned[#spawned+1]=v
     return v
 end
@@ -89,6 +92,90 @@ class MapSoundPlayerTests(unittest.TestCase):
         clear()
         assert(playing()==0, 'clear() left a voice playing')
         ''')
+
+    def test_guard_map_rows_ask_for_a_voice_below_the_games_own_sounds(self):
+        # Guard for map-sound-priority (#945): with all 32 voices asked for, every placed row's component asks at
+        # Priority 0.1, set before its one Play restart; the player keeps and updates that same component, and nothing
+        # else is spawned for it.
+        self.run_lua(r'''
+        local rows={}
+        for i=1,16 do rows[#rows+1]=row('w'..i) end
+        for i=1,16 do rows[#rows+1]=row('e'..i,{everywhere=true,x=nil,y=nil,z=nil}) end
+        local map={map_sounds=rows}
+        tick(gs,pc,map)
+        assert(#spawned==32 and playing()==32)
+        for _,c in ipairs(spawned) do
+            assert(c.played_priority==0.1, 'a map row asked at the default priority')
+            assert(c.replays==1, 'a map row was restarted more than once')
+        end
+        x=550;now=1;tick(gs,pc,map)
+        assert(#spawned==32, 'a restarted row was spawned again')
+        assert(math.abs(spawned[1].volume-0.5)<1e-9, 'the kept component is no longer the one updated')
+        ''')
+
+    def test_guard_engine_calls_are_spread_over_the_frames_of_an_update(self):
+        # Guard for map-sound-update-slices (#945): 92 live loops (Katabatic's busiest spot) at 144 frames a second,
+        # listener still and then moving: no frame after the first makes more than a slice's share of engine calls
+        # (12 voices x 3), against 92 x 3 in one frame before; standing still, a loop costs two calls a second.
+        self.run_lua(r'''
+        local rows={}
+        for i=1,92 do rows[#rows+1]=row('w'..i,{x=i,outer=100000,inner=10}) end
+        local map={map_sounds=rows}
+        tick(gs,pc,map)
+        assert(#spawned==92 and playing()==92)
+        local most,still=0,0
+        for frame=1,144*3 do
+            now=now+1/144
+            if frame>144 then x=x+5 end      -- the last two seconds the listener walks
+            calls=0
+            tick(gs,pc,map)
+            if calls>most then most=calls end
+            if frame<=144 then still=still+calls end
+        end
+        -- Standing still, each loop is checked once in the second (held's GetFullName and IsPlaying), no volume sent.
+        assert(still<=92*2+8, 'calls in a still second: '..still)
+        assert(#spawned==92, 'a live loop was spawned again')
+        assert(most<=36, 'most calls in one frame: '..most)
+        assert(math.abs(spawned[1].volume-(100000-(x-1))/(100000-10))<0.03, 'a moving listener is not followed')
+        ''')
+
+    def test_guard_no_row_waits_longer_than_its_update(self):
+        # Guard for map-sound-update-slices (#945): entering range starts every row within 0.25 s plus one frame, at
+        # 144 and at 10 frames a second, and a loop the engine dropped comes back within its check and an update.
+        for fps in (144, 10):
+            with self.subTest(fps=fps):
+                self.run_lua(r'''
+                local fps=%d
+                local rows={}
+                for i=1,40 do rows[#rows+1]=row('w'..i,{x=5000,outer=1000,inner=10}) end
+                local map={map_sounds=rows}
+                for frame=1,fps do now=now+1/fps;tick(gs,pc,map) end
+                assert(#spawned==0)
+                x=5000
+                local entered=now
+                for frame=1,fps do now=now+1/fps;tick(gs,pc,map) end
+                assert(#spawned==40, 'rows started: '..#spawned)
+                for _,c in ipairs(spawned) do
+                    assert(c.born-entered<=0.25+1/fps+1e-9, 'a row waited '..(c.born-entered))
+                end
+                spawned[1].playing=false
+                local dropped=now
+                for frame=1,2*fps do now=now+1/fps;tick(gs,pc,map) end
+                assert(#spawned==41 and spawned[41].born-dropped<=1.25+1/fps+1e-9, 'a dropped loop did not return')
+                ''' % fps)
+
+    def test_guard_only_map_rows_lower_their_priority(self):
+        # Guard for map-sound-priority (#945): vehicle, weapon, event, music and splash sounds keep theirs: the
+        # priority is set in one place, on map-row components, and on no sound asset.
+        self.assertEqual(len(re.findall(r'bOverridePriority\s*=', SOURCE)), 1)
+        self.assertEqual(len(re.findall(r'[.:]Priority\s*=', SOURCE)), 1)
+        # The map players only: placed wave rows (map_sound_player) and placed cue rows (cue_graph, #943).
+        players = (SOURCE[SOURCE.index('local function cue_graph'):SOURCE.index('local function map_sound_player')]
+                   + SOURCE[SOURCE.index('local function map_sound_player'):SOURCE.index('local function map_zone_player')])
+        self.assertEqual(SOURCE.count('lower_priority(component)'), 1 + players.count('lower_priority(component)'))
+        for name in sorted((ROOT / 'lua').glob('*.lua')) + sorted((ROOT / 'runtime-fixes').glob('*.lua')):
+            if name.name != 'damnation_water.lua':
+                self.assertNotIn('Priority', name.read_text(encoding='utf-8').replace('SubtitlePriority', ''), name.name)
 
     def test_distance_fades_between_inner_and_outer_and_stops_beyond(self):
         self.run_lua(r'''

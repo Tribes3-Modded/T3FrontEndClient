@@ -459,6 +459,25 @@ local function held_objects(valid)
     return keep,held
 end
 
+-- FIX(map-sound-priority) T3FrontEndClient#945: placed map sounds ask the engine for a voice at a priority below the
+-- game's own sounds. A TA map has about 100 looping sounds in range at its busiest spots and the game has 32 voices,
+-- so when they run short, map ambience gives way first and weapon, flag and vehicle sounds keep playing. UE weighs
+-- each voice by final volume x Priority (UE 5.3 Audio.cpp:1070-1090, AudioDevice.cpp:4183-4277). A component uses its
+-- own Priority only with bOverridePriority, read at Play (AudioComponent.cpp:736-742), so it is set on the spawned
+-- component and Play(0) restarts it in the same call; a restart keeps an auto-destroy component and the same object
+-- (AudioComponent.cpp:652-664). Only our components change, never a sound asset, so vehicle, weapon, music and splash
+-- sounds from the same packs keep theirs (the engine default 1.0, SoundBase.cpp:16). 0.1 is our own number: a game
+-- sound at 1.0 loses a voice to a map sound only when it is over 20 dB quieter at the listener.
+-- Depends on: the map players spawning through SpawnSoundAtLocation/SpawnSound2D; T3's own sounds left at 1.0 or above.
+local MAP_SOUND_PRIORITY=0.1
+local function lower_priority(component)
+    return pcall(function()
+        component.bOverridePriority=true
+        component.Priority=MAP_SOUND_PRIORITY
+        component:Play(0)
+    end)
+end
+
 local function pack_ambience(env,load)
     local valid,report=env.valid,env.report
     local keep,held=held_objects(valid)
@@ -571,6 +590,236 @@ local function pack_ambience(env,load)
     end, clear
 end
 
+-- FIX(pack-cue-graph-player) T3FrontEndClient#943: a map row naming a pack cue plays the cue's own graph
+-- (client_entry.pack_cue_plan) as UE3 does: each track is a coroutine that yields a wait, a wave to play for its
+-- length, a wave to hold (an asset imported looping) or a fork (Mixer, DistanceCrossFade). A waiting cue costs one
+-- comparison per update, nothing per frame. A wave due while out of range plays silently (its time still passes, as
+-- UE3's virtual sounds). A placed row has no cue cap: TA's MaxConcurrentPlayCount check in the exe belongs to
+-- one-shot sounds, and TA's placed ambient sounds save bShouldRemainActiveIfDropped, so only the engine's own voice
+-- limit applies and a dropped voice comes back (T3FrontEndClient#943 comment 8116736156). Not proven: whether TA
+-- counts out-of-range components against its voices, and TA's MaxChannels.
+-- Pitch is held to UE's 0.4..2.0 (UE 5.3 AudioDevice.cpp:398-399, applied at :7274), for play and for play time.
+-- All cue voices stop at the match end, a map change and clear(); a kept component goes through keep()/held() (#1248).
+-- When the engine's own voice limit refuses or virtualizes a wave, the player sees it as not playing: a one-shot
+-- still waits out its length, a held loop is spawned again on a later update while in range.
+-- Depends on: client_entry giving descriptor.map_sound_plans only for packs with node_defaults; plan waves marked
+-- 'hold' exactly when their asset loops (sound-pack-loop-semantics in the Map Tool).
+local function cue_graph(load,keep,held,name_once)
+    local function pick(lo,hi) return lo+(hi-lo)*math.random() end
+    local function clamp_pitch(p) return math.max(0.4,math.min(2.0,p)) end
+    -- UE3 SoundNodeAttenuation: full inside RadiusMin, silent from RadiusMax, the cue's distance model between.
+    local function attenuation(att,distance)
+        if not att or not att.on or distance<=att.r[1] then return 1 end
+        if distance>=att.r[2] or att.r[2]<=att.r[1] then return 0 end
+        local f=(distance-att.r[1])/(att.r[2]-att.r[1])
+        local m,g=att.m,1-f
+        if m=='log' then g=-0.5*math.log(f)
+        elseif m=='inverse' then g=0.02/f
+        elseif m=='logreverse' then g=1+0.5*math.log(1-f)
+        elseif m=='natural' then g=10^(f*att.db/20) end
+        return math.max(0,math.min(1,g))
+    end
+    -- DistanceCrossFade: one input's volume at this distance.
+    local function band(xf,distance)
+        if not xf then return 1 end
+        local b=xf.band
+        local g=b[5]*band(xf.outer,distance)  -- a crossfade inside another multiplies
+        if distance<b[1] or distance>b[4] then return 0 end
+        if distance<b[2] and b[2]>b[1] then g=g*(distance-b[1])/(b[2]-b[1]) end
+        if distance>b[3] and b[4]>b[3] then g=g*(b[4]-distance)/(b[4]-b[3]) end
+        return g
+    end
+    local function with(ctx,changes)
+        local copy={v=ctx.v,p=ctx.p,att=ctx.att,xf=ctx.xf}
+        for k,v in pairs(changes) do copy[k]=v end
+        return copy
+    end
+    -- One pass of a node; true when it took time (played a wave or waited).
+    local function run(node,ctx,state)
+        local k=node.k
+        if k=='wave' then
+            coroutine.yield(node.hold and 'hold' or 'play',node,ctx)
+            return true
+        elseif k=='loop' then
+            -- A counted loop plays its count plus the first pass (UE 5.3 SoundNodeLooping.cpp:58).
+            local passes=node.n==-1 and math.huge or math.floor(pick(node.n[1],node.n[2]))+1
+            local took=false
+            local i=0
+            while i<passes do
+                i=i+1
+                if not run(node.c,ctx,state) then break end  -- a pass with nothing to play ends the loop
+                took=true
+            end
+            return took
+        elseif k=='delay' then
+            local wait=pick(node.lo,node.hi)
+            if wait>0 then coroutine.yield('wait',wait) end
+            return run(node.c,ctx,state) or wait>0
+        elseif k=='rand' then
+            local used=state[node] or {}
+            state[node]=used
+            local total=0
+            for i,w in ipairs(node.w) do if not used[i] then total=total+w end end
+            if total<=0 then used={};state[node]=used;for _,w in ipairs(node.w) do total=total+w end end
+            local roll,chosen=math.random()*total,#node.c
+            for i,w in ipairs(node.w) do
+                if not used[i] then roll=roll-w;if roll<=0 then chosen=i;break end end
+            end
+            if node.norep then used[chosen]=true end
+            return run(node.c[chosen],ctx,state)
+        elseif k=='seq' then
+            local took=false
+            for i,child in ipairs(node.c) do took=run(child,with(ctx,{v=ctx.v*node.iv[i]}),state) or took end
+            return took
+        elseif k=='mix' or k=='xfade' then
+            local branches={}
+            for i,child in ipairs(node.c) do
+                branches[i]={node=child,ctx=k=='mix' and with(ctx,{v=ctx.v*node.iv[i]})
+                    or with(ctx,{xf={band=node.b[i],outer=ctx.xf}})}
+            end
+            return coroutine.yield('fork',branches)
+        elseif k=='mod' then
+            return run(node.c,with(ctx,{v=ctx.v*pick(node.v[1],node.v[2]),p=ctx.p*pick(node.p[1],node.p[2])}),state)
+        elseif k=='att' then
+            return run(node.c,with(ctx,{att=node}),state)
+        end
+        return false
+    end
+    local function track(node,ctx,state,parent,now)
+        return {co=coroutine.create(function() return run(node,ctx,state) end),due=now,parent=parent}
+    end
+    local function level(row,tr,listener)
+        if row.everywhere then return 1,true end
+        local x,y,z=row.x-listener.X,row.y-listener.Y,row.z-listener.Z
+        local distance=math.sqrt(x*x+y*y+z*z)
+        local g=attenuation(tr.ctx.att,distance)*band(tr.ctx.xf,distance)
+        return g,g>0
+    end
+    local function stop_track(voice,tr)
+        local c=held(tr.comp)
+        if c then pcall(c.Stop,c) end
+        if tr.comp then
+            tr.comp=nil
+            voice.live=voice.live-1
+        end
+    end
+    local function spawn(gameplay,gs,row,voice,tr,listener)
+        local g,audible=level(row,tr,listener)
+        if not audible then return end
+        local sound=load(tr.wave.a,'/Script/Engine.SoundBase')
+        if not sound then name_once('sound:'..row.id,'MAP_SOUNDS_NO_ASSET|id='..row.id);return end
+        -- FIX(pack-wave-gain-once) #943: no wave volume or pitch here; the SoundWave asset carries its own.
+        -- Depends on: sound-pack-wave-gain (the pack's waves imported at their own Volume and Pitch).
+        local volume=voice.volume*voice.plan.v*tr.ctx.v
+        local pitch=clamp_pitch(voice.pitch*voice.plan.p*tr.ctx.p)
+        local ok,component
+        if row.everywhere or (tr.ctx.att and not tr.ctx.att.spatial) then
+            ok,component=pcall(gameplay.SpawnSound2D,gameplay,gs,sound,volume*g,pitch,0,nil,true,true)
+        else
+            ok,component=pcall(gameplay.SpawnSoundAtLocation,gameplay,gs,sound,
+                {X=row.x,Y=row.y,Z=row.z},{Pitch=0,Yaw=0,Roll=0},volume*g,pitch,0,nil,nil,true)
+        end
+        local kept=ok and keep(component)
+        if not kept then
+            if not ok then name_once('spawn:'..row.id,'MAP_SOUNDS_SPAWN_ERROR|id='..row.id..'|'..tostring(component):sub(1,200)) end
+            return
+        end
+        -- As map-sound-priority: a cue row's wave asks for its voice below the game's own sounds, as wave rows do.
+        if not lower_priority(component) then name_once('priority','MAP_SOUNDS_PRIORITY_NOT_SET') end
+        tr.comp,tr.volume=kept,volume
+        voice.live=voice.live+1
+    end
+    local finish
+    local function advance(gameplay,gs,row,voice,tr,now,listener,...)
+        local ok,what,a,b=coroutine.resume(tr.co,...)
+        if not ok then
+            name_once('cue:'..row.id,'MAP_SOUNDS_CUE_ERROR|id='..row.id..'|'..tostring(what):sub(1,200))
+            return finish(gameplay,gs,row,voice,tr,now,listener,false)
+        end
+        if coroutine.status(tr.co)=='dead' then return finish(gameplay,gs,row,voice,tr,now,listener,what) end
+        if what=='wait' then
+            tr.due,tr.wave=now+a,nil
+        elseif what=='play' or what=='hold' then
+            tr.wave,tr.ctx,tr.hold=a,b,what=='hold'
+            spawn(gameplay,gs,row,voice,tr,listener)
+            local pitch=clamp_pitch(voice.pitch*voice.plan.p*a.tp*b.p)  -- the engine plays at the asset's pitch too
+            tr.due=tr.hold and math.huge or now+a.d/pitch
+        elseif what=='fork' then
+            tr.due,tr.wave,tr.pending,tr.took=math.huge,nil,#a,false
+            for _,branch in ipairs(a) do
+                local child=track(branch.node,branch.ctx,voice.state,tr,now)
+                voice.tracks[#voice.tracks+1]=child
+                advance(gameplay,gs,row,voice,child,now,listener)
+            end
+            if #a==0 then return advance(gameplay,gs,row,voice,tr,now,listener,false) end
+        end
+    end
+    finish=function(gameplay,gs,row,voice,tr,now,listener,took)
+        tr.done=true
+        stop_track(voice,tr)
+        local parent=tr.parent
+        if parent then
+            parent.took=parent.took or took
+            parent.pending=parent.pending-1
+            if parent.pending==0 then return advance(gameplay,gs,row,voice,parent,now,listener,parent.took) end
+        end
+    end
+    -- A new cue voice for a row: its own volume and pitch roll, root track due now.
+    local function start(row,plan,now,pick_range)
+        local voice={event=row.event,plan=plan,state={},tracks={},live=0,wake=now,
+            volume=pick_range(row.volume),pitch=pick_range(row.pitch)}
+        voice.tracks[1]=track(plan.root,{v=1,p=1},voice.state,nil,now)
+        for _,kind in ipairs(plan.passed or {}) do
+            name_once('pass:'..kind,'MAP_SOUNDS_CUE_NODE_NOT_MODELLED|kind='..kind)
+        end
+        return voice
+    end
+    -- One update of a cue voice: due tracks advance; live components follow the listener's distance.
+    local function update(gameplay,gs,row,voice,now,listener)
+        if voice.live>0 or voice.holding then
+            voice.holding=false
+            for _,tr in ipairs(voice.tracks) do
+                if not tr.done and tr.wave then
+                    local c=held(tr.comp)
+                    if tr.comp and not (c and c:IsPlaying()) then stop_track(voice,tr);c=nil end
+                    if c then
+                        local g,audible=level(row,tr,listener)
+                        if audible then c:SetVolumeMultiplier(g*tr.volume) else stop_track(voice,tr) end
+                    elseif tr.hold then
+                        spawn(gameplay,gs,row,voice,tr,listener)  -- a held loop comes back in range
+                    end
+                    if tr.hold then voice.holding=true end
+                end
+            end
+        end
+        if now<voice.wake then return end
+        local i=1
+        while i<=#voice.tracks do
+            local tr=voice.tracks[i]
+            if not tr.done and now>=tr.due then
+                if tr.wave and not tr.hold then stop_track(voice,tr) end  -- its time is over
+                advance(gameplay,gs,row,voice,tr,now,listener)
+            end
+            i=i+1
+        end
+        local wake,kept=math.huge,{}
+        for _,tr in ipairs(voice.tracks) do
+            if not tr.done then
+                kept[#kept+1]=tr
+                if tr.due<wake then wake=tr.due end
+                if tr.hold then voice.holding=true end
+            end
+        end
+        voice.tracks,voice.wake=kept,wake
+    end
+    local function stop(voice)
+        for _,tr in ipairs(voice.tracks) do stop_track(voice,tr) end
+        voice.tracks,voice.wake,voice.holding={},math.huge,false
+    end
+    local function reset() end
+    return start,update,stop,reset
+end
+
 -- Placed map sounds from the map's sounds.json (T3BackEndServer#657, step 2). client_entry turns the checked file
 -- into descriptor.map_sounds rows; each plays whenever its map's world is loaded (TA bAutoPlay, a T2 mission's
 -- emitters), at its own position, volume, pitch and play rule, faded over its own inner and outer distance. No voice
@@ -581,18 +830,44 @@ end
 local function map_sound_player(env,load)
     local valid,report=env.valid,env.report
     local keep,held=held_objects(valid)
-    local world,voices,next_update,peak,named=nil,{},0,0,{}
+    local world,voices,slice_due,peak,named=nil,{},nil,0,{}
     local rotation={Pitch=0,Yaw=0,Roll=0}
-    local function stop(voice)
-        local c=held(voice.component)
-        if c then pcall(c.Stop,c) end
-    end
-    local function clear()
-        for _,voice in pairs(voices) do stop(voice) end
-        world,voices,next_update,peak,named=nil,{},0,0,{}
+    -- FIX(map-sound-update-slices) T3FrontEndClient#945: a busy TA spot keeps about 90 voices live, and checking and
+    -- fading each of them in one frame every 0.25 s is a regular burst of engine calls. Rows are split into SLICES
+    -- groups, each due every PERIOD and staggered over the frames between, so no row waits longer than its PERIOD
+    -- (frames coarser than PERIOD/SLICES take several groups at once). A looping voice in range is checked (held,
+    -- IsPlaying) only once a CHECK_S, and SetVolumeMultiplier is sent only when its level moved by more than 2%
+    -- (about 0.17 dB). A loop the engine dropped is spawned again within CHECK_S + PERIOD.
+    -- Depends on: the factory calling this every frame; row modes 'continuous' (an endless loop), 'repeat', 'once',
+    -- 'event'; held_objects (map-zone-sound-held) before any call on a kept component.
+    local SLICES,PERIOD,CHECK_S=8,0.25,1
+    local function moved(sent,level)
+        return not sent or math.abs(level-sent)>0.02*math.max(sent,level)+1e-4
     end
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
+    end
+    local cue_start,cue_update,cue_stop,cue_reset=cue_graph(load,keep,held,function(...) return name_once(...) end)
+    local ended_signed
+    local function stop(voice)
+        local c=held(voice.component)
+        if c then pcall(c.Stop,c) end
+        if voice.cue then cue_stop(voice.cue) end
+    end
+    local function clear()
+        for _,voice in pairs(voices) do stop(voice) end
+        world,voices,slice_due,peak,named=nil,{},nil,0,{}
+        cue_reset()
+    end
+    -- As pack-cue-graph-player: cue voices end with the match.
+    local function match_ended(gs)
+        if ended_signed==nil then
+            ended_signed=not env.signature or pcall(env.signature,'/Script/Engine.GameStateBase:HasMatchEnded',
+                {{'ReturnValue','BoolProperty',0}})
+        end
+        if not ended_signed then return false end
+        local ok,ended=pcall(function() return gs:HasMatchEnded() end)
+        return ok and ended==true
     end
     local function pick(range)
         return range[1]+(range[2]-range[1])*math.random()
@@ -636,6 +911,8 @@ local function map_sound_player(env,load)
                 end
                 local kept=ok and keep(component)
                 if kept then
+                    -- As map-sound-priority: the same component, kept above, restarts at the lower priority.
+                    if not lower_priority(component) then name_once('priority','MAP_SOUNDS_PRIORITY_NOT_SET') end
                     voice.component,voice.volume,voice.plays=kept,volume,(voice.plays or 0)+1
                     return true
                 end
@@ -654,21 +931,58 @@ local function map_sound_player(env,load)
         local current=game_world:GetAddress()
         if world~=current then clear();world=current end
         local now=gs:GetServerWorldTimeSeconds()
-        if now<next_update then return end
-        next_update=now+0.25
+        if not slice_due then
+            -- All groups are due on the first frame, then PERIOD/SLICES apart.
+            slice_due={}
+            for s=1,SLICES do slice_due[s]=now-(s-1)*PERIOD/SLICES end
+        end
+        local due={}
+        for s=1,SLICES do
+            if now>=slice_due[s] then
+                due[s]=true
+                repeat slice_due[s]=slice_due[s]+PERIOD until slice_due[s]>now
+            end
+        end
+        if not next(due) then return end
         local camera=pc.PlayerCameraManager
         if not valid(camera) then clear();return end
         -- Looked up each tick, not kept (#922).
         local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
         if not valid(gameplay) then clear();return end
         local listener=camera:GetCameraLocation()
-        local playing=0
+        local plans=descriptor.map_sound_plans
+        local ended=plans and match_ended(gs)
         for index,row in ipairs(rows) do
+          if due[(index-1)%SLICES+1] then
             local voice=voices[index] or {due=0}
             voices[index]=voice
+            local plan=plans and row.event and plans[row.event]
+            if plan then
+                if ended then
+                    if voice.cue then cue_stop(voice.cue) end
+                elseif not voice.cue or voice.cue.world~=current then
+                    voice.cue=cue_start(row,plan,now,pick)
+                    voice.cue.world=current
+                end
+                if not ended then cue_update(gameplay,gs,row,voice.cue,now,listener) end
+                goto next_row
+            end
             local level,audible=gain(row,listener)
+            if audible and voice.component and row.mode=='continuous' and now<(voice.check or 0) then
+                -- As map-sound-update-slices: a loop between checks costs a call only when its level moved.
+                if not row.everywhere and moved(voice.sent,level*voice.volume) then
+                    local component=held(voice.component)
+                    if component then
+                        component:SetVolumeMultiplier(level*voice.volume);voice.sent=level*voice.volume
+                    else
+                        voice.component,voice.check=nil,nil
+                    end
+                end
+                goto next_row
+            end
             local component=held(voice.component)
             local active=component and component:IsPlaying()
+            voice.check=now+CHECK_S
             if not audible then
                 if active then stop(voice) end
                 if voice.component and row.mode=='repeat' and not voice.waiting then
@@ -677,15 +991,16 @@ local function map_sound_player(env,load)
                 end
                 voice.component=nil
             elseif active then
-                if not row.everywhere then component:SetVolumeMultiplier(level*voice.volume) end
-                playing=playing+1
+                if not row.everywhere and moved(voice.sent,level*voice.volume) then
+                    component:SetVolumeMultiplier(level*voice.volume);voice.sent=level*voice.volume
+                end
             elseif not voice.done and now>=voice.due then
                 if voice.component and row.mode=='repeat' and not voice.waiting then
                     voice.waiting,voice.due=true,now+pick(row.gap)
                 else
                     voice.waiting=nil
                     if spawn(gameplay,gs,row,descriptor,voice,level) then
-                        playing=playing+1
+                        voice.sent=not row.everywhere and level*voice.volume or nil
                         if row.mode=='once' or row.mode=='event'
                             or row.mode=='repeat' and row.count>=0 and voice.plays>=row.count then voice.done=true end
                     else
@@ -693,6 +1008,13 @@ local function map_sound_player(env,load)
                     end
                 end
             end
+          end
+          ::next_row::
+        end
+        local playing=0
+        for _,voice in pairs(voices) do
+            if voice.component then playing=playing+1 end
+            if voice.cue then playing=playing+voice.cue.live end
         end
         if playing>peak then peak=playing;report('MAP_SOUNDS_VOICES|playing='..playing) end
     end, clear

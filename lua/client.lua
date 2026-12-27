@@ -549,7 +549,26 @@ local asset_pack_runtime=function(env)
   return cm,turn,count
  end
  local function await_pose(component,actor,retail,id,role,model,gameplay,parts)
-  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0,parts=parts}
+  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0,parts=parts,
+                     gameplay=gameplay}
+ end
+ -- FIX(turret-starting-parts) T3BackEndServer#1189: a turret's starting parts (its layout entry's parts = {barrel = ...})
+ -- are checked as the host checks them, by the shared asset_pack_shapes.starting_parts on the same runtime rows: a
+ -- good choice is mounted; a bad or missing one is logged as the host logs it (ASSET_PACK_PART_SKIPPED) and only that
+ -- part is left off, so the Starter never mounts a part the host did not keep. #1187's turret settings are read here
+ -- too when they come, so a turret's choice and its settings stay in one place.
+ -- Depends on: runtime-fixes/asset_pack_shapes.lua (byte for byte the host's) giving starting_parts; client_entry.py
+ -- giving the map's runtime rows as asset_pack_gameplay; turret_anim.lua chosen_parts mounting by swap_group.
+ local function turret_choice(item)
+  local check=module().starting_parts
+  if type(check)~='function' then return nil end
+  local chosen,skipped=check(item.gameplay,item.role,{parts=item.parts})
+  local id=tostring(item.id)
+  id=id:match('^[%w_:-]+$') and id or '?'
+  for _,skip in ipairs(skipped or {}) do
+   report('ASSET_PACK_PART_SKIPPED|id='..id..'|group='..skip.group..'|reason='..skip.reason)
+  end
+  return chosen
  end
  -- Show each pending skeletal model once its pose matches, or remove it (retail look) when it never does.
  -- FIX(turret-pose-clock) #640
@@ -607,11 +626,11 @@ local asset_pack_runtime=function(env)
      if type(item.model.aim)=='table' then
       turret_aim().bind(item.id,item.component,item.owner,item.model.aim,item.role)
      -- FIX(turret-pack-turns) #661 (Tribes3MapTool#430): a turret model without TA's model.aim turns from the pack's
-     -- gameplay.turns, with the part its layout entry starts it with (parts = {barrel = ...}).
+     -- gameplay.turns, with the part its layout entry starts it with (parts = {barrel = ...}), as the host kept it.
      -- Depends on: asset_packs._model giving turns only without aim; turret_anim.lua bind_turns; an older
-     -- turret_anim.lua without bind_turns leaving the model still.
+     -- turret_anim.lua without bind_turns leaving the model still; turret_choice (turret-starting-parts).
      elseif type(item.model.turns)=='table' and turret_aim().bind_turns then
-      turret_aim().bind_turns(item.id,item.component,item.owner,item.model.turns,item.role,item.parts)
+      turret_aim().bind_turns(item.id,item.component,item.owner,item.model.turns,item.role,turret_choice(item))
      elseif item.model.turret then
       -- A turret with turns but a turret_anim.lua without bind_turns says so, apart from one with neither.
       report('ASSET_PACK_TURRET_STATIC|id='..tostring(item.id)..'|role='..item.role..'|reason='

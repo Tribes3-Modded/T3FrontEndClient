@@ -549,6 +549,113 @@ def seat_turns(gameplay):
             if seat not in refused and {'yaw_rate', 'pitch_rate'} <= got.keys()]
 
 
+# FIX(asset-pack-starting-parts) #1189: the shared runtime rows carry the gameplay half of a role's mounted parts
+# and turns, so host and Starter read one form: per role its gameplay.turns, per part id, swap_group, parent,
+# parent_socket, child_socket, offset and turn_speed. Looks (mesh, materials, animation) stay on the Starter's model
+# row. Source citations are left out. A row out of shape is left out, never the role: the role keeps its collision.
+# Depends on: tools/validate_asset_pack.py checking gameplay.turns and gameplay.parts before publishing (#1070);
+# vehicle seat roles keeping their own turns rows (vehicle-turret-turns, #944); asset_pack_shapes reading role rows
+# by named fields, so a reader that doesn't know turns or parts ignores them.
+PART_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}')
+MAX_ROLE_TURNS = 8
+MAX_ROLE_PARTS = 16
+TURN_SPEED_LIMITS = {'constant': 3600, 'approach': 100}
+
+
+def _turn_speed(speed):
+    """{kind, value} of a constant or approach speed in range, else None."""
+    if not isinstance(speed, dict) or speed.get('kind') not in TURN_SPEED_LIMITS:
+        return None
+    value = speed.get('value')
+    if not finite(value) or not 0 < value <= TURN_SPEED_LIMITS[speed['kind']]:
+        return None
+    return {'kind': speed['kind'], 'value': value}
+
+
+def role_turns(gameplay):
+    """A role's gameplay.turns rows as runtime rows, or [] when there are none or one is out of shape."""
+    listed = gameplay.get('turns') if isinstance(gameplay, dict) else None
+    if not isinstance(listed, list) or not 1 <= len(listed) <= MAX_ROLE_TURNS:
+        return []
+    rows, ids = [], set()
+    for turn in listed:
+        if not isinstance(turn, dict):
+            return []
+        ident, part, bone = turn.get('id'), turn.get('part', 'role'), turn.get('bone')
+        axis, direction, seat = turn.get('axis'), turn.get('axis_vector'), turn.get('seat')
+        if not (isinstance(ident, str) and PART_NAME.fullmatch(ident)) or ident in ids:
+            return []
+        if not (isinstance(part, str) and PART_NAME.fullmatch(part) and isinstance(bone, str)
+                and PART_NAME.fullmatch(bone)) or axis not in ('yaw', 'pitch'):
+            return []
+        if not vector(direction) or abs(sum(value * value for value in direction) - 1.0) > 1e-3:
+            return []
+        if seat is not None and not (isinstance(seat, str) and TURN_SEAT.fullmatch(seat)):
+            return []
+        low, high, rest = turn.get('min'), turn.get('max'), turn.get('rest', 0)
+        span = 90 if axis == 'pitch' else 180
+        if axis == 'yaw' and low is None and high is None:
+            if not finite(rest, 180):
+                return []
+        elif not (finite(low) and finite(high) and -span <= low <= high <= span):
+            return []
+        elif not (finite(rest) and low <= rest <= high):
+            return []
+        speed = None
+        if turn.get('speed') is not None:
+            speed = _turn_speed(turn['speed'])
+            if speed is None:
+                return []
+        ids.add(ident)
+        rows.append({'id': ident, 'part': part, 'bone': bone, 'axis': axis, 'axis_vector': list(direction),
+                     'seat': seat, 'min': low, 'max': high, 'rest': rest, 'speed': speed})
+    return rows
+
+
+def role_parts(gameplay):
+    """A role's gameplay.parts as {part id: {swap_group, parent, parent_socket, child_socket, offset, turn_speed}},
+    keyed by part id like the Starter's model row; a part out of shape is left out."""
+    listed = gameplay.get('parts') if isinstance(gameplay, dict) else None
+    if not isinstance(listed, list):
+        return {}
+    parts = {}
+    for part in listed[:MAX_ROLE_PARTS]:
+        if not isinstance(part, dict):
+            continue
+        ident, parent = part.get('id'), part.get('parent')
+        socket, child = part.get('parent_socket'), part.get('child_socket')
+        group, offset = part.get('swap_group'), part.get('offset')
+        if not (isinstance(ident, str) and PART_NAME.fullmatch(ident)) or ident == 'role' or ident in parts:
+            continue
+        if not (isinstance(parent, str) and PART_NAME.fullmatch(parent) and isinstance(socket, str)
+                and PART_NAME.fullmatch(socket)):
+            continue
+        if child is not None and not (isinstance(child, str) and PART_NAME.fullmatch(child)):
+            continue
+        if group is not None and not (isinstance(group, str) and PART_NAME.fullmatch(group)):
+            continue
+        if (not isinstance(offset, dict) or not vector(offset.get('location'))
+                or not vector(offset.get('rotation'), limit=360)):
+            continue
+        speeds = {}
+        raw = part.get('turn_speed')
+        if raw is not None and not isinstance(raw, dict):
+            continue
+        bad = False
+        for turn, speed in (raw or {}).items():
+            checked = _turn_speed(speed)
+            if not (isinstance(turn, str) and PART_NAME.fullmatch(turn)) or checked is None:
+                bad = True
+                break
+            speeds[turn] = checked
+        if bad:
+            continue
+        parts[ident] = {'swap_group': group, 'parent': parent, 'parent_socket': socket, 'child_socket': child,
+                        'offset': {'location': list(offset['location']), 'rotation': list(offset['rotation'])},
+                        'turn_speed': speeds}
+    return parts
+
+
 def role_gameplay(role, entry):
     """(runtime row, None) for a role whose gameplay data host and client can build, else (None, reason)."""
     if role not in ROLES:
@@ -588,6 +695,16 @@ def role_gameplay(role, entry):
         turns = seat_turns(entry['gameplay'])
         if turns:
             row['turns'] = turns
+    elif role in BUILT_TURRET_ROLES:
+        # asset-pack-starting-parts: a base turret's own turns, as gameplay.turns writes them.
+        turns = role_turns(entry['gameplay'])
+        if turns:
+            row['turns'] = turns
+    if role in BUILT_TURRET_ROLES:
+        # asset-pack-starting-parts: the role's mounted parts, gameplay fields only.
+        parts = role_parts(entry['gameplay'])
+        if parts:
+            row['parts'] = parts
     if role in OWN_RECEIVER_ROLES:
         row['receiver'] = 'template'
     # asset-pack-model-variants: each variant's own shapes (the role's scale and pivot). A variant that can't be
