@@ -68,6 +68,27 @@ class MapSoundPlayerTests(unittest.TestCase):
         end
         ''' + body)
 
+    def test_peak_excludes_finished_once_and_waiting_repeat(self):
+        self.run_lua(r'''
+        local map={map_sounds={row('bell',{mode='once'}),row('drip',{mode='repeat',count=2,gap={3,3}}),
+                              row('wind',{x=1200}),row('rain',{x=1200})}}
+        local function peaks()
+            local values={}
+            for _,line in ipairs(reports) do
+                local count=line:match('^MAP_SOUNDS_VOICES|playing=(%d+)$')
+                if count then values[#values+1]=count end
+            end
+            return table.concat(values,',')
+        end
+        tick(gs,pc,map)
+        assert(playing()==2 and peaks()=='2')
+        spawned[1].playing,spawned[2].playing=false,false
+        x=500;now=1;tick(gs,pc,map)
+        assert(playing()==2 and peaks()=='2','silent components raised the peak to '..peaks())
+        now=4.5;tick(gs,pc,map)
+        assert(playing()==3 and peaks()=='2,3','repeat did not rejoin the count')
+        ''')
+
     def test_nothing_keeps_playing_after_a_map_change(self):
         # The first guard of step 2: a new world, a lost controller or a map without rows stops every voice.
         self.run_lua(r'''

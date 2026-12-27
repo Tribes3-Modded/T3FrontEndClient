@@ -224,3 +224,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-27: 2026-12-27: T3FrontEndClient#948 Starter half: a MUS pack's checked music_mix scales every TA music track by its track_volume (TA's 0.4); no music_mix plays exactly as before; stinger_volume carried, stingers not played yet (dev/aoakeley, not pushed). Source tests only; not heard in game.
 - 2026-12-27: 2026-12-27: #952 Starter plays TA's flag stingers from a MUS pack's music_stingers (Friendly/Enemy per TrCTFMessage, stinger_volume, no duck or cut, one play per change, nothing old on join); dev/aoakeley. Local tests only; not heard in game.
 - 2026-12-27: #960 dev/t24085 reads 64 lift zones. All 11 lift tests passed, including the final piece. Match pending.
+- 2026-12-27: #949 dev/t24085 counts map voices from the last playback check and new starts. The Lua simulation previously reported four voices with two playing. No audio scheduling change or native run.

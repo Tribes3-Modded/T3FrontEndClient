@@ -975,13 +975,16 @@ local function map_sound_player(env,load)
                     if component then
                         component:SetVolumeMultiplier(level*voice.volume);voice.sent=level*voice.volume
                     else
-                        voice.component,voice.check=nil,nil
+                        voice.component,voice.check,voice.playing=nil,nil,nil
                     end
                 end
                 goto next_row
             end
             local component=held(voice.component)
             local active=component and component:IsPlaying()
+            -- FIX(map-sound-voice-peak) #949: a retained component may be silent between plays.
+            -- Depends on: the slice's IsPlaying sample and successful spawns updating the last known state.
+            voice.playing=audible and active
             voice.check=now+CHECK_S
             if not audible then
                 if active then stop(voice) end
@@ -1000,6 +1003,7 @@ local function map_sound_player(env,load)
                 else
                     voice.waiting=nil
                     if spawn(gameplay,gs,row,descriptor,voice,level) then
+                        voice.playing=true
                         voice.sent=not row.everywhere and level*voice.volume or nil
                         if row.mode=='once' or row.mode=='event'
                             or row.mode=='repeat' and row.count>=0 and voice.plays>=row.count then voice.done=true end
@@ -1013,7 +1017,7 @@ local function map_sound_player(env,load)
         end
         local playing=0
         for _,voice in pairs(voices) do
-            if voice.component then playing=playing+1 end
+            if voice.playing then playing=playing+1 end
             if voice.cue then playing=playing+voice.cue.live end
         end
         if playing>peak then peak=playing;report('MAP_SOUNDS_VOICES|playing='..playing) end
