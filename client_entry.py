@@ -933,14 +933,14 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
 
 
 def _underwater_reverb_calls(map_id, waves):
-    """The Lua line giving a map T2-ENV's UNDERWATER numbers for the built-in underwater room, when the pack has them."""
+    """The Lua line giving a T2 map T2-ENV's UNDERWATER numbers for its built-in underwater room, when the pack has them."""
     # FIX(zone-reverb-from-pack) T3FrontEndClient#920: a T2 map's built-in underwater room takes T2-ENV's UNDERWATER
     # numbers when the pack carries its reverb table; without one the room keeps today's numbers.
     # Depends on: lua/damnation_water.lua underwater_room reading row.underwater_reverb.
     underwater = (waves or {}).get('reverb:T2', {}).get('underwater')
     if not underwater:
         return []
-    return [f'do local row=maps[{json.dumps(map_id)}]; if row then row.underwater_reverb={pack_lua(underwater)} end end']
+    return [f'do local row=maps[{json.dumps(map_id)}]; if row and row.sound_set=="T2" then row.underwater_reverb={pack_lua(underwater)} end end']
 
 
 def _map_sound_calls(map_id, run, row, waves, weather_off):

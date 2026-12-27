@@ -130,7 +130,7 @@ class ZoneRowsTests(unittest.TestCase):
         # without a table (or for TA alone) no line is written and the room keeps today's numbers.
         table = pack_table()
         lines = client_entry._underwater_reverb_calls('Damnation', {'reverb:T2': table})
-        self.assertEqual(lines, ['do local row=maps["Damnation"]; if row then row.underwater_reverb='
+        self.assertEqual(lines, ['do local row=maps["Damnation"]; if row and row.sound_set=="T2" then row.underwater_reverb='
                                  + client_entry.pack_lua(table['underwater']) + ' end end'])
         self.assertEqual(client_entry._underwater_reverb_calls('Damnation', {'reverb:T2': {}}), [])
         self.assertEqual(client_entry._underwater_reverb_calls('Damnation', {'reverb:TA': pack_table('TA-ENV')}), [])
