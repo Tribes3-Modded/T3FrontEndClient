@@ -3612,13 +3612,15 @@ class Desktop:
                 raise
             finally:
                 self.joining_match = None
+        # A second join of the same match counts from Join game; the automatic first join keeps the clock from Start.
+        rejoin = match_id is not None and match_id == self.join_attempted_match
         # Set before the worker starts, which clears it when the join ends; taken back if nothing started.
         self.joining_match = match_id
         if self.run_async(begin,lambda _:self.status.set('Opening game…')):
             self.ignore_departed_game_notices = False
             self.join_attempted_match = match_id
-            if match_id:
-                self.match_origins[match_id] = time.monotonic()  # a later join counts from Join game
+            if rejoin:
+                self.match_origins[match_id] = time.monotonic()
         else:
             self.joining_match = None
 

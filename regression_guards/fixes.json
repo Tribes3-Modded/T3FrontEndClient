@@ -7374,7 +7374,8 @@
         "test_match_start_line.StartLineTests.test_guard_no_team_chosen_says_choose_a_team",
         "test_match_start_line.StartLineTests.test_guard_a_failed_own_join_takes_the_main_line",
         "test_match_start_line.StartLineTests.test_guard_an_earlier_matchs_result_and_a_finished_restart_do_not_hide_the_line",
-        "test_match_start_line.ReleaseListTests.test_guard_every_module_the_launcher_imports_ships_in_every_build"
+        "test_match_start_line.ReleaseListTests.test_guard_every_module_the_launcher_imports_ships_in_every_build",
+        "test_match_start_line.JoinClockTests.test_guard_the_automatic_join_keeps_the_clock_and_a_second_join_restarts_it"
       ],
       "in_game": "Not seen in a real start yet: Start a pack map on a test server and watch the lobby bar."
     }

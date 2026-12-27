@@ -179,6 +179,37 @@ class StartLineTests(unittest.TestCase):
         self.assertIsNone(players_text(None))
 
 
+class JoinClockTests(unittest.TestCase):
+    """Review of #934: the automatic join keeps the clock from Start; a second Join game restarts it."""
+
+    def desktop(self):
+        from types import SimpleNamespace
+        import desktop_launcher
+        fake = SimpleNamespace(
+            controls_busy=False, closing=False, room={'map': MAP, 'match': {'id': 'm1'}}, pending_map=None,
+            watch_id=None, clear_match_messages=lambda: None, status=SimpleNamespace(set=lambda _text: None),
+            join_failure=None, game=None, game_factory=None, lobby=None, joining_match=None,
+            ignore_departed_game_notices=True, join_attempted_match=None, match_origins={'m1': 100.0},
+            run_async=lambda work, success: True)
+        return fake, desktop_launcher
+
+    def test_guard_the_automatic_join_keeps_the_clock_and_a_second_join_restarts_it(self):
+        from unittest.mock import patch
+        fake, launcher = self.desktop()
+        with patch.object(launcher.time, 'monotonic', return_value=170.0):
+            launcher.Desktop.join_game(fake)  # the automatic join after Start
+        self.assertEqual((fake.match_origins['m1'], fake.join_attempted_match), (100.0, 'm1'))
+        with patch.object(launcher.time, 'monotonic', return_value=900.0):
+            launcher.Desktop.join_game(fake)  # Join game again later in the same match
+        self.assertEqual(fake.match_origins['m1'], 900.0)
+
+    def test_a_join_that_did_not_start_clears_joining(self):
+        fake, launcher = self.desktop()
+        fake.run_async = lambda work, success: False
+        launcher.Desktop.join_game(fake)
+        self.assertIsNone(fake.joining_match)
+
+
 class ReleaseListTests(unittest.TestCase):
     def test_guard_every_module_the_launcher_imports_ships_in_every_build(self):
         # Review of #934: desktop_launcher imports match_start_line at the top; a build without it would not open.
@@ -203,12 +234,12 @@ class ReleaseListTests(unittest.TestCase):
                   if isinstance(node, ast.ImportFrom) and node.module and node.level == 0}
         local = sorted(name + '.py' for name in names if (root / (name + '.py')).is_file())
         self.assertIn('match_start_line.py', local)
-        shipped = set(bcr.RELEASE_FILES) | set(bpr.SOURCE_MEMBERS) | set(bpr.NEW_SOURCE_MEMBERS) | set(
-            starter_update.ALLOWED)
         desktop = (root / 'build_desktop_client.py').read_text(encoding='utf-8')
+        # The release itself must carry each one; the Starter update list alone is not enough.
+        release = set(bcr.RELEASE_FILES) | set(bpr.SOURCE_MEMBERS) | set(bpr.NEW_SOURCE_MEMBERS)
         for name in local:
             with self.subTest(module=name):
-                self.assertTrue(name in shipped or 'lib/' + name in shipped, name)
+                self.assertTrue(name in release or 'lib/' + name in release, name)
         for listed in (bcr.RELEASE_FILES, bpr.SOURCE_MEMBERS, starter_update.ALLOWED):
             self.assertIn('match_start_line.py', listed)
         self.assertIn("'match_start_line.py'", desktop)
