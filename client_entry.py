@@ -528,7 +528,30 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
     sounds = {'events': events, 'bindings': bindings, 'ambients': ambients}
     if cue_events:
         sounds['cue_events'] = cue_events
+    if kind == 'pack' and pack_type == 'MUS' and (mix := pack_music_mix(document.get('music_mix'))):
+        sounds['music_mix'] = mix
     return sounds
+
+
+# FIX(music-pack-fixed-gains) T3FrontEndClient#948: a MUS pack's optional music_mix (T3BackEndServer
+# validate_sound_pack, Tribes3MapTool sound_packs.music_mix) carries the source game's fixed music gains: TA's
+# TrMusicManager plays every track at m_fMusicVolume (0.4) and every stinger a further m_fStingerVolumeMultiplier
+# (1.1). A pack without it, or with a malformed one, plays exactly as before (gain 1).
+# Depends on: validate_sound_pack.MAX_MUSIC_GAIN (4) and its two field names; apply_pack multiplying track_volume
+# into the pack's music tracks.
+MAX_MUSIC_GAIN = 4.0
+
+
+def pack_music_mix(mix):
+    """{'track_volume', 'stinger_volume'} from a MUS pack's music_mix, or None when it is absent or malformed."""
+    if not isinstance(mix, dict) or not {'track_volume', 'stinger_volume'} <= set(mix) <= {
+            'track_volume', 'stinger_volume', 'source'}:
+        return None
+    gains = {key: mix[key] for key in ('track_volume', 'stinger_volume')}
+    if not all(type(value) in (int, float) and math.isfinite(value) and 0 < value <= MAX_MUSIC_GAIN
+               for value in gains.values()):
+        return None
+    return {key: float(value) for key, value in gains.items()}
 
 
 # FIX(zone-reverb-from-pack) T3FrontEndClient#920: an ENV pack's optional reverb table (T3BackEndServer#1333,
@@ -1405,6 +1428,11 @@ local function apply_pack(id, authored)
   if kept and #named>0 then table.sort(named);print('MUSIC_CUES_IGNORED|map='..id..'|keys='..table.concat(named,',')) end
  end
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
+ -- FIX(music-pack-fixed-gains) T3FrontEndClient#948: the selected MUS pack's track_volume (TA's 0.4) scales every
+ -- music track it plays, as TA's CreateNewTrack does; no music_mix leaves the gain at exactly 1.
+ -- Depends on: packaged_sounds keeping only a checked music_mix on a MUS pack.
+ local track_gain=music and music.music_mix and music.music_mix.track_volume or 1
+ for _,candidate in ipairs(row.music_candidates or {}) do candidate.volume=candidate.volume*track_gain end
  -- FIX(ta-music-cues-play) T3BackEndServer#657: each music state the map names (TrMapMusicInfo's cues) is looked
  -- up by its source id in the map override, then the selected MUS pack, with the cue's own gains. A cue neither
  -- holds is named once and that state stays silent; the map's other states still play.
@@ -1420,10 +1448,10 @@ local function apply_pack(id, authored)
    local gain,options=sound.gain or 1,{}
    if sound.choices then
     for _,choice in ipairs(sound.choices) do
-     options[#options+1]={asset=choice.asset,weight=choice.weight,volume=gain*(choice.gain or 1)}
+     options[#options+1]={asset=choice.asset,weight=choice.weight,volume=gain*(choice.gain or 1)*track_gain}
     end
    else
-    options[1]={asset=sound.asset,weight=1,volume=gain}
+    options[1]={asset=sound.asset,weight=1,volume=gain*track_gain}
    end
    found[role]=options
   end
