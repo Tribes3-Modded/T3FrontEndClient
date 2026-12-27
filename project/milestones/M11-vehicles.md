@@ -47,6 +47,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #852 Vehicles: the drive prediction stops at turrets and other non-player bodies
 - [ ] T3BackEndServer#1279 Vehicles leave the pad facing where the player looks, not the pad's direction (host + client)
 - [ ] T3BackEndServer#1288 Vehicles: the rider's body rides on its seat (host + client)
+- [ ] T3BackEndServer#1316 Pin TA-VEH 2026.12.26.001 on the host and the Starter (host + client)
 
 ## Progress log
 
@@ -183,3 +184,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-26: T3BackEndServer#1308 client half: the shared asset_pack_contract.py gets bomber, hapc and mobile_base (Grok's patch, same bytes as the backend); a guard shows this Starter builds none of them, so maps naming them are refused, and VEHICLE_SEATS is unchanged. Local commit; goes up with the TA-BASE pin.
 - 2026-12-26: T3BackEndServer#944 review fix (local branch reference/vehicles-944-turret-client-2): the camera keeps to the heading until the host takes the turret look (its 'on' to PROBE3), as the host aims along the heading until then. Guard with undo proof; not checked in game.
 - 2026-12-26: T3BackEndServer#944 slope (local branch reference/vehicles-944-turret-client-2, a separate last commit): the turret look's pitch is held on the hull as the host holds the gun (vehicle-turret-pitch-base, shared vehicle_hover.lua view.clamp()), so up a slope the camera goes as far above the hull as the gun. Guard with undo proof; not checked in game.
+- 2026-12-26: T3BackEndServer#1316: Starter pins TA-VEH 2026.12.26.001 (Map Tool 88534a3): VERSION, pack.json and store manifest in vehicle_assets.py, the shared asset_pack_contract.py and vehicle_mounts.lua digest; the vehicle cook skips the pack's new Effects/ folder by name (ta-veh-effects-skipped). Branch reference/vehicles-taveh-repin-client. Source tests only.

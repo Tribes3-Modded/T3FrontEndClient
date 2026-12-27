@@ -2380,13 +2380,13 @@
       "issues": [
         648
       ],
-      "summary": "The client's station cook is TA-BASE 2026.12.26.002 exactly as published (pack.json c1978433, store manifest 40b58312, 72 station files; earlier 2026.12.21.002, pack.json 179cb0f6), paired with TA-VEH 2026.12.21.001 (pack.json 4bd12a0a, store manifest ab7d5680, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
+      "summary": "The client's station cook is TA-BASE 2026.12.26.002 exactly as published (pack.json c1978433, store manifest 40b58312, 72 station files; earlier 2026.12.21.002, pack.json 179cb0f6), paired with TA-VEH 2026.12.26.001 (pack.json fd4fdf34, store manifest aefeabbc, 128 vehicle files; earlier 2026.12.21.001, pack.json 4bd12a0a): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
       "code": [
         "vehicle_assets.py",
         "runtime-fixes/vehicle_mounts.lua"
       ],
       "depends_on": [
-        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.26.002 and TA-VEH 2026.12.21.001 with the same pack.json sha256.",
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.26.002 and TA-VEH 2026.12.26.001 with the same pack.json sha256.",
         "Tribes3MapTool fbx-bind-equals-time-0 (#460): the packs' FBX bind equal to each bone's time-0 transform, so Unreal cooks the meshes as TA drew them (checked by asset_pack_skin_probe on both builds)."
       ],
       "guards": [
@@ -2400,7 +2400,7 @@
         "test_vehicle_assets.VehicleAssetsTests.test_both_station_exports_mount_as_published_without_changing_gameplay",
         "test_asset_packs.PlainActorClientTest.test_the_rebuilt_terminal_keeps_its_own_render_bounds"
       ],
-      "in_game": "pending: TA-BASE 2026.12.21.002 and TA-VEH 2026.12.21.001 on the test store gated to 2026.12.21.003; check the terminal, pad and Beowulf drawn whole with no repair on a 2026.12.21.003 Starter with Blueshift, and every station weapon mounted."
+      "in_game": "pending: TA-BASE 2026.12.26.002 and TA-VEH 2026.12.26.001 on the test store; check the terminal, pad and Beowulf drawn whole with no repair on a Starter of the release that ships these pins, with Blueshift, and every station weapon mounted."
     },
     {
       "id": "asset-pack-turret-receiver",
@@ -5525,7 +5525,7 @@
         "runtime-fixes/vehicle_mounts.lua"
       ],
       "depends_on": [
-        "TA-VEH 2026.12.21.001's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
+        "TA-VEH 2026.12.26.001's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
         "vehicle_view.lua's place(), look(), flight() and clearance() all measuring from boomFor's pivot and boomArm."
       ],
       "guards": [
@@ -6885,6 +6885,26 @@
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook"
       ],
       "in_game": "pending: a TA-BASE with inventory stations on the test store, joined with a Starter carrying this."
+    },
+    {
+      "id": "ta-veh-effects-skipped",
+      "issues": [
+        "T3BackEndServer#944"
+      ],
+      "summary": "The Starter's vehicle cook is TA-VEH 2026.12.26.001 as published: its new Effects/ folder is skipped by name (each cook carries its own skipped folders; the station cook keeps TA-BASE's other roles), and an unknown folder still refuses the cook. Without this the published 2026.12.26.001 manifest refuses the whole vehicle cook, so no match could stage vehicles.",
+      "code": [
+        "vehicle_assets.py"
+      ],
+      "depends_on": [
+        "The vehicle cook's own folders staying Beowulf, GravCycle and Shrike.",
+        "_inventory skipping each cook's skipped folders before the cooked-name check.",
+        "No Starter reading the vehicle pack's model.effects yet; a release that does mounts Effects/ instead of skipping it."
+      ],
+      "guards": [
+        "test_vehicle_assets.VehicleVersionTests.test_guard_the_vehicle_cook_skips_effects_by_name_only",
+        "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook"
+      ],
+      "in_game": "pending: TA-VEH 2026.12.26.001 on the test store; a vehicles-on match on GS01 stages and mounts the vehicles with a Starter carrying this."
     },
     {
       "id": "vehicle-own-hull-sight",

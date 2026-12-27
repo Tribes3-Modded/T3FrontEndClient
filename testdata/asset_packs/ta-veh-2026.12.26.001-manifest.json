@@ -1,0 +1,1896 @@
+{
+  "format": 1,
+  "kind": "assetpack",
+  "id": "TA-VEH",
+  "version": "2026.12.26.001",
+  "source_sha": "88534a3d815b1343095c246b0ba1461c31ec75b7",
+  "created": "2026-12-27T02:06:23Z",
+  "total_bytes": 124876681,
+  "files": [
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Idle.uasset",
+      "bytes": 2136,
+      "sha256": "e801a5b0ca51b49d72d19e0aa53594cf1b2cc6db84a85e3a33c8cfd2bba2ec37"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Idle.uexp",
+      "bytes": 517,
+      "sha256": "8926e5d0373bcc36690352fb6b0cbc1da14d7b2a5c8155d5a8dda79b736fff85"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Idle_Base.uasset",
+      "bytes": 1773,
+      "sha256": "7b21f764b1b6243bed18836113f5f5aba686380604e054462a70025a0cf33464"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Idle_Base.uexp",
+      "bytes": 3266,
+      "sha256": "5f427f5c56f1a98474fa1f9388c614fe64f08dfac0ac80f658f3d644b626307d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveB.uasset",
+      "bytes": 2141,
+      "sha256": "abe86f93449cdb13af9ed867835b5b698dc856d4974ebb709124d687d6d778a5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveB.uexp",
+      "bytes": 1541,
+      "sha256": "1289ed654d8f4120d5028bcf3435bbbc1b7ae4be01fe74a34a3ab03054b029a5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveB_Base.uasset",
+      "bytes": 1776,
+      "sha256": "4db947138e8ce30783eb6719f40daee40b15a834fd8e98c9b34c91fe2c74c418"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveB_Base.uexp",
+      "bytes": 3266,
+      "sha256": "5f427f5c56f1a98474fa1f9388c614fe64f08dfac0ac80f658f3d644b626307d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBL.uasset",
+      "bytes": 2146,
+      "sha256": "0da46180ec892b3a6c58e3d337672be974c2b050318cf07c957208aef33b8786"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBL.uexp",
+      "bytes": 1541,
+      "sha256": "b7ae75b2f494e0eae600b0595bc981c36cf3b7825e3826d0070f77641dcb8409"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBL_Base.uasset",
+      "bytes": 1779,
+      "sha256": "8ce8ac061edbd212215ea1754fd44acbc0b65f90d181d1335ed1739c0cce3d5a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBL_Base.uexp",
+      "bytes": 3266,
+      "sha256": "5f427f5c56f1a98474fa1f9388c614fe64f08dfac0ac80f658f3d644b626307d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBR.uasset",
+      "bytes": 2146,
+      "sha256": "44a2f6a0f3e831604d0367a530dd84fb71f9ea5c8dc5e7660fa5ea16450a69e1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBR.uexp",
+      "bytes": 1541,
+      "sha256": "47900fe4ad9057ea8c9e8832e1442cc72a537efa36c00b4b3e0cf5c478309a17"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBR_Base.uasset",
+      "bytes": 1779,
+      "sha256": "05dad2a15941b8a78a6432b0cc40e8732f775e54c7c1690fa21e76150ac30ac2"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveBR_Base.uexp",
+      "bytes": 3266,
+      "sha256": "5f427f5c56f1a98474fa1f9388c614fe64f08dfac0ac80f658f3d644b626307d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveF.uasset",
+      "bytes": 2141,
+      "sha256": "1c0227fd97313623b56241e98320d6cb8ab55dc5794bb5b01aa9b62ffb382ab5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveF.uexp",
+      "bytes": 1509,
+      "sha256": "89363cdaa2dfa272464b42a9a9e64787501ffa7baef968bcbdea7adad21d2415"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveF_Base.uasset",
+      "bytes": 1776,
+      "sha256": "62b5b987ee19e27952f911df3e841e8f1ba405e8fa19d0aa89feba6858790168"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveF_Base.uexp",
+      "bytes": 3266,
+      "sha256": "5f427f5c56f1a98474fa1f9388c614fe64f08dfac0ac80f658f3d644b626307d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveL.uasset",
+      "bytes": 2141,
+      "sha256": "bec9b3dd4d9ebf74a49d78c91818eee6a97fed2e514acb55014ab85798fbfd7d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveL.uexp",
+      "bytes": 1385,
+      "sha256": "6b7a09aba6308e4ac411b8102244f459fbab20fcf0b5e57b9ef09f57b5e98fc4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveL_Base.uasset",
+      "bytes": 1776,
+      "sha256": "fa18da80df300457f29654e4a46741a6565cc1f0dbb6db9083eb977fa3e6d72b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_MoveL_Base.uexp",
+      "bytes": 3266,
+      "sha256": "5f427f5c56f1a98474fa1f9388c614fe64f08dfac0ac80f658f3d644b626307d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Mover.uasset",
+      "bytes": 2141,
+      "sha256": "ceb0995f3d0f668b87e99f71c3fddd92e218ae4f005fbb57bf57525537702e99"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Mover.uexp",
+      "bytes": 1509,
+      "sha256": "d076793b876c49cb177ce684d50875c1e0228cc4a8c6214df7795632212d5108"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Mover_Base.uasset",
+      "bytes": 1776,
+      "sha256": "e0e4561d65af319126406a220ec81b059469ec469d55c64e78dcee23ecb8ba63"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_ADD_Mover_Base.uexp",
+      "bytes": 3266,
+      "sha256": "5f427f5c56f1a98474fa1f9388c614fe64f08dfac0ac80f658f3d644b626307d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_IdleMotion.uasset",
+      "bytes": 1848,
+      "sha256": "0d12de2e9b941cf74fefef62b77cd36209cc55f96a7205b707ca81d7798d06da"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/A_VEH_Beowulf_IdleMotion.uexp",
+      "bytes": 6619,
+      "sha256": "5ced1b07a8fa4aeb37e2eeb65ffce2eca64bfd85c7bd1ba10cc97d708e6025c7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Beowulf.uasset",
+      "bytes": 2799,
+      "sha256": "bd77398a01d88abda527240d8d2017f99960161e95b09da424c7f3be3968c731"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Beowulf.uexp",
+      "bytes": 45089,
+      "sha256": "2902c68656d68af79b25b4a9028d5da97703b273b74f83700a53553d8d120b32"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Chaingun_1P.uasset",
+      "bytes": 2845,
+      "sha256": "b2b4251d402cac15726713d6c300ea2ca91a1636919a1c7faa10a0a33408b21b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Chaingun_1P.uexp",
+      "bytes": 45181,
+      "sha256": "d4697d2a05f71d8ca581cb9f6cec5e0e2b55268450df358bdf1d6276b241e12c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Beowulf.uasset",
+      "bytes": 2248,
+      "sha256": "3ad6d31a80b107327f9b22614f9361d71029558b51bfed9cedf8bb75d0f49cb7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Beowulf.uexp",
+      "bytes": 1082,
+      "sha256": "e5ad5e7d2745706961c7a2b757f5e2ab39c429a0a8dda4465831e8df60aaf278"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Chaingun_1P.uasset",
+      "bytes": 2319,
+      "sha256": "f4a5108db9260a3e18036ed222d8c98e731627db7b2aaf065f81ee5bf5ab8224"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Chaingun_1P.uexp",
+      "bytes": 1082,
+      "sha256": "5f406e4f254da196a124de4bee940011e3c34b312968e25ef3cd07bcd1b9ee3d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uasset",
+      "bytes": 6563,
+      "sha256": "e2e3c549ef34e128928c9f92e161dae3573c9af01e6da93e3139e4d377047304"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uexp",
+      "bytes": 996548,
+      "sha256": "0edebf420dc5d15162fe4ba142481214192192ee8e8ddaec10eefc2497c49077"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf_Skeleton.uasset",
+      "bytes": 3655,
+      "sha256": "e35f17176d8bf14c18cf1e14e69e5197a533c7451dd43bccc8926ba538332e3a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf_Skeleton.uexp",
+      "bytes": 16052,
+      "sha256": "ff0d40b973bad6da9f497e6f494e9670dfa6bc7d511fce3f909a260536dcd50a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Dif.uasset",
+      "bytes": 1390,
+      "sha256": "ed8bd5c0ac851f2c39c78f7f874e22c9f439746148607ec141b6fe38be13478b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Dif.ubulk",
+      "bytes": 2793472,
+      "sha256": "989c0e9cbe2fafdaec072bc4238c113787f1f9fb0dc99f78df5f4e777d3a3827"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Dif.uexp",
+      "bytes": 3162,
+      "sha256": "019b583235575a7149b460ac540f8b5b27922ccb1e68d03b6eb93c235dc02bf5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Nrm.uasset",
+      "bytes": 1525,
+      "sha256": "7abcce6fd2d03ea4a020e60292a3ff38fa7faee7dedc45d4960f5b8e1748879e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Nrm.ubulk",
+      "bytes": 5586944,
+      "sha256": "cf6d143bb41a27040c071afbebf2475580b21d72a2cec6b7a676706fc118d731"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Nrm.uexp",
+      "bytes": 5973,
+      "sha256": "b1d9aed0e6a4e45d5aee0f4d65560242953c7765dd751db2e78f34805141d6ed"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Spc.uasset",
+      "bytes": 1390,
+      "sha256": "8a0c5d9a339c728c9b82413c2a673e3ae6cc6121437bf3add6e5423f24158519"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Spc.ubulk",
+      "bytes": 5586944,
+      "sha256": "f9a92d18d13192c02bed93ac734ead30af7b84e00bd5f2b31b00a876e3996386"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Spc.uexp",
+      "bytes": 5906,
+      "sha256": "fbba8536d57ca5bc891bb4f7374b75f8d4cc75b769c34bff6a25b505bb8b86d2"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Dif.uasset",
+      "bytes": 1405,
+      "sha256": "7033dbf4db9fe6dc58968cfb63bbe37f23918f588c18a77d79689890a7b99849"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Dif.ubulk",
+      "bytes": 2793472,
+      "sha256": "b983faebf33a152e07e37cb420adb9c8fb08a028c101928418d7981943d3c61c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Dif.uexp",
+      "bytes": 3162,
+      "sha256": "00b9eb7dd979d64f6a03a6fc6e56a9511a4064cacd6975b968680d23e7c1d209"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Norm.uasset",
+      "bytes": 1617,
+      "sha256": "d290b7f3b1c06d46e1e2a3eab492fda906428c8a8fc86066715e70d77e7655e2"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Norm.ubulk",
+      "bytes": 2793472,
+      "sha256": "b0837087fd03403ea4cebce7d3b7958c03b32930fae0764f8d759f355974892f"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Norm.uexp",
+      "bytes": 3270,
+      "sha256": "349eecdebbe571d8c999c3dfc1fd11e9747fa8aae9ccac038818c59bbae73b9d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Spec.uasset",
+      "bytes": 1408,
+      "sha256": "3c91ae122787b5ff1376d16678af2716ad4f89917340efaac2f9550346c1c2a8"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Spec.ubulk",
+      "bytes": 2793472,
+      "sha256": "0179a04e363158916353ff5816fc4ae22dd50ff6d7139a9421c9fab691302d94"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Spec.uexp",
+      "bytes": 3162,
+      "sha256": "dad9e07ed0216d6bc22a5887470564c55c925aa8e8f4d051eb925b74c3e76e49"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_0.uasset",
+      "bytes": 4120,
+      "sha256": "cb0df95076e04247d75a3eca82dfe04dc4dcab1bbd57d736acfcc05917b76b17"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_0.uexp",
+      "bytes": 37023,
+      "sha256": "e0ef5fd7aeb9bd68a96fa6e7faa20734bbb0a22ebbd97b42624fda419190161d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_1.uasset",
+      "bytes": 4120,
+      "sha256": "245070ee4e29e3df9a934311abd61a51db83af32dc25a8e80f1f224227e3ffca"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_1.uexp",
+      "bytes": 37023,
+      "sha256": "174cdb6cb3d717368d370baa93409f08e71f4f0efdb5ea49d98f78d09c3859f1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_2.uasset",
+      "bytes": 4120,
+      "sha256": "d56c89b8c100dc7b197254e5332c699fa61e789ca8d4aa5663e5c753fbe2bd9b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_2.uexp",
+      "bytes": 37024,
+      "sha256": "2f959044e1377a38366ca40d74c4db7cac97fca9c2c88f25b957346f20fa275b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_3.uasset",
+      "bytes": 4120,
+      "sha256": "3908acbd80bcf401aef3f712078b82f6b1b68cdb9cf409e9de05fdfb3b0c7748"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_3.uexp",
+      "bytes": 37024,
+      "sha256": "7f8584f0c4b1d4def84847f42f72c9fef93070bed8e6086f33ad2db4082be2d6"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_4.uasset",
+      "bytes": 4120,
+      "sha256": "126574c773bfd1b15f96127fbac17d64acbd988d955fa5c42fdbb5527b005e36"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_4.uexp",
+      "bytes": 37005,
+      "sha256": "33b82e7394a30137b405e251b6220da6be5e580a0f53ae41709f7203243e4fe4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_5.uasset",
+      "bytes": 4120,
+      "sha256": "f8a0bff5af6ebf63ed922221967c5e70cc3f29d659230df5ac3ca662844b94ae"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_5.uexp",
+      "bytes": 37024,
+      "sha256": "d43f5fc94d804ce89e97ce9d4d1f6b07ab28a5bb40f763bf106c0fa1091087c7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_6.uasset",
+      "bytes": 3583,
+      "sha256": "d6e846dc4c27e55eafacfd6c6bef1cc5fabc8974c8051cf43fea6982129775b1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_00c34c6dd3_6.uexp",
+      "bytes": 32138,
+      "sha256": "a077b4216cd3b432a8dec1001016db460daf46d77f98624dc1885225e58c1eeb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_0.uasset",
+      "bytes": 3583,
+      "sha256": "132a7ac5fea65744119efeb2bfbe1b0379a129137ea3b8c143a20d8c0d2f8fc3"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_0.uexp",
+      "bytes": 32138,
+      "sha256": "fc2b665295658dcb9209056abeb839c85badbc4314170660701e3ea8bfdf9b3d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_1.uasset",
+      "bytes": 4120,
+      "sha256": "d92a3188a85787695dc62c64d122b7066c5118938c4a479dd1a90ce17e3c28e9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_1.uexp",
+      "bytes": 37017,
+      "sha256": "510052048ea93a3f13833e9ae67f5cb97259e8f568190852b212f458b78e67a5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_2.uasset",
+      "bytes": 4120,
+      "sha256": "58d47d3247684da9f0866c23619dee9833fc21443bc39921ca59ad2e50a572d0"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_2.uexp",
+      "bytes": 36999,
+      "sha256": "4049de7ac197e0488778d77774108d25bb141bea548de10f983ef096200ee39e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_3.uasset",
+      "bytes": 4120,
+      "sha256": "e6351e7929f42a880e12026afba07740f2c2ac5139fa2f89bc67275fefa35a47"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_3.uexp",
+      "bytes": 37016,
+      "sha256": "7f8ae47f2fefad7d47c630dc60a6ad1f53652bea5c248b8c42803b7996e77256"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_4.uasset",
+      "bytes": 4120,
+      "sha256": "5aebc56babbe068e21d5eb9da27cc5fa744451e768f50580d54c34bb8631cc1c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_4.uexp",
+      "bytes": 37015,
+      "sha256": "392873305b0283197472627ad215a2a13f6ede10a4b161f1a32177c0e76458c0"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_5.uasset",
+      "bytes": 4120,
+      "sha256": "ad1ff4a2784ba1e4cc57386f1b60a649a3855abca2069bc714b33eb5c3637360"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_5.uexp",
+      "bytes": 37015,
+      "sha256": "6f14a6b169143367d4a6439039c8c2a35a395b4fbe3137ac8c89be2f2e893005"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_6.uasset",
+      "bytes": 4120,
+      "sha256": "3f204da063c8414d7eaed4e8a3b5295163f8176e5e985001be7249a2a2c0fb8c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_58fdcabb07_6.uexp",
+      "bytes": 37013,
+      "sha256": "151f96ed37083530837ea5dc4b06a50bc7b464721cf252e8164ec0e6521fea2c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_737e8e30c8_0.uasset",
+      "bytes": 3440,
+      "sha256": "188893e1fdc580c7f4b53793481e7115e54950a59b6edbdc3e66b698da841548"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_737e8e30c8_0.uexp",
+      "bytes": 32675,
+      "sha256": "c70fc25c71b65b802a98190641e9b2ca0b9bd69ee1b5f5d13e6267d33f9c69da"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_0.uasset",
+      "bytes": 4120,
+      "sha256": "691ba37d4c492fc80c43adfd88d443d6977931d124c07c9a22d25175fe1147f1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_0.uexp",
+      "bytes": 37163,
+      "sha256": "65cb9793d904bc9487749070852d0e971831567c593e2d8b03810eb78bfac2cd"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_1.uasset",
+      "bytes": 3583,
+      "sha256": "587eab90de70a129a115c9bff5e84624b3563b16b0eee90a1d1138f1bd56a644"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_1.uexp",
+      "bytes": 32491,
+      "sha256": "37ea484e5495b3749e61e89830424276ca4a175e5570ab91b03654e850c37c04"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_2.uasset",
+      "bytes": 3583,
+      "sha256": "c9f7bb2763a37c4cfa10148137cfe2c3c38d903edc0cdcfa76f613857ac2da2c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_2.uexp",
+      "bytes": 32510,
+      "sha256": "0c1797549616119e9159efddd8cad0965724756a40fae465b4d7e9022be39dd9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_3.uasset",
+      "bytes": 4120,
+      "sha256": "223aae94f41e4ae6f994b68fa32264b199c5855951d34e4ae25ba74262d90e20"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_f2de0bb96e_3.uexp",
+      "bytes": 37170,
+      "sha256": "3ad342f6cdbf555c5d1d9d8256eae74ac266c7a6beb44a20bf9e0cd10a51b1e6"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_0.uasset",
+      "bytes": 4120,
+      "sha256": "4daab45cb4bbe53da2296e77cac34e8fb9200c7daf66f49c5477d758f00f092e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_0.uexp",
+      "bytes": 37063,
+      "sha256": "0b179c356485feeb540893fc78f9a9cdbbf71abe728a14b9b5f6972fd39715c7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_1.uasset",
+      "bytes": 3583,
+      "sha256": "d1d23a2071bbd7bc418eef9a0595f9bb5161d57832dd83932300bb1a404b40fa"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_1.uexp",
+      "bytes": 32512,
+      "sha256": "c94be6e47d1479a296f188d024a6ebbfcb47c175f6afd8726b3ed53969878611"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_2.uasset",
+      "bytes": 3583,
+      "sha256": "7126c4965a3a61fca75aaa1e7163a8578dea556b3ca871d84a13d2ed3932d4a6"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_2.uexp",
+      "bytes": 32531,
+      "sha256": "d67a243c93a080e0eca7022c448962cd2d214acacd7b977f044cfc91bef35638"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_3.uasset",
+      "bytes": 4120,
+      "sha256": "5b80ae9dd19c2cbd4dbfd9d7a879e6df5281450d31e1b4f23bfe0ada229b4ee4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_fc2ec1a7fd_3.uexp",
+      "bytes": 37060,
+      "sha256": "a954b3527e7b857d44e847387253086885a71ec9236b803f6ec4d950aaf0a39c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_49236e0bf6_0.uasset",
+      "bytes": 3790,
+      "sha256": "9dc96861dd7f16483eaf60ba3274c82bd771b7c95b21bdd5a92bf51c4bc3e0b9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_49236e0bf6_0.uexp",
+      "bytes": 32452,
+      "sha256": "efb676d168eeda841ac743236b9cd2067234e127f933c1237d3f988815214324"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_49236e0bf6_1.uasset",
+      "bytes": 3790,
+      "sha256": "a7baa92888e7088cc378818ab41cbd1acb87b181e80950fa0472576cf9c00fb3"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_49236e0bf6_1.uexp",
+      "bytes": 32476,
+      "sha256": "7ffce51d0217f217769cba57c756adc34e697f6130b3e0cf64995694cb79d542"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_52e81a4c35_0.uasset",
+      "bytes": 3790,
+      "sha256": "defdf7ac9526700964239e32b96966ba7f0a87575828873bd9c7e3f93a5d0567"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_52e81a4c35_0.uexp",
+      "bytes": 32452,
+      "sha256": "5eb0aad83ba545cd320182817a9b59c505a9e5a0466cf40355caf079b8b0fda9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_52e81a4c35_1.uasset",
+      "bytes": 3790,
+      "sha256": "c3a834a3443b046533f68f6cc5ebb743fd969ae636d9684c8f46e929a749ef61"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_52e81a4c35_1.uexp",
+      "bytes": 32476,
+      "sha256": "93bbabb738a8e334f7b4a8f59f45242252b15af6933c25c3d5e3f4b0c14ffea4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_5b01ecc536_0.uasset",
+      "bytes": 3790,
+      "sha256": "d73a0bbe6c92e60ad8a236dc05e31dc62faf2a2bbadcf6feef3c0340a99fbe21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_5b01ecc536_0.uexp",
+      "bytes": 32452,
+      "sha256": "37e83f91f47060994f62fa35ecab6675d9b94cce09c3d5470e134f2001607c60"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_5b01ecc536_1.uasset",
+      "bytes": 3790,
+      "sha256": "6f2ed5091c83aa519c8e3b57219348264e253cd47c5c791955ad6bc7f682a236"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_5b01ecc536_1.uexp",
+      "bytes": 32476,
+      "sha256": "31b3bdb7173c2339424fe72e3a1456ce29c004eb9a3efd4c59ff245b313a9b5c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_998471421e_0.uasset",
+      "bytes": 3790,
+      "sha256": "ca2f7baa72bfc1723e224308684c4ce6415b2d013fd12602d30c0e3ae1576f95"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_998471421e_0.uexp",
+      "bytes": 32452,
+      "sha256": "ccb087ac1ac948921d0e16052a764a58eaa594fa4516157d872c7dddec1189da"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_998471421e_1.uasset",
+      "bytes": 3790,
+      "sha256": "9aa631147792fcf838c85cbf0859b5e76d11df8f419ee0d453a555698b579771"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_998471421e_1.uexp",
+      "bytes": 32476,
+      "sha256": "ca5751cf00c2271fae1c4c3be44ab27dd4efa079f984b5bc61e4430a52c7c3dc"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_fa8420cbea_0.uasset",
+      "bytes": 3790,
+      "sha256": "f562e15f59ac4a14d3d155bb41356bd470097d52012251635986486edae85625"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_fa8420cbea_0.uexp",
+      "bytes": 32452,
+      "sha256": "b7fa6bbdbf49b67bef2836f275d81c847f84f21ebe47502f16237cbf5fed67c9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_fa8420cbea_1.uasset",
+      "bytes": 3790,
+      "sha256": "29e2960ea0aa34a9ec8766ae5f84f8c6746e4fa1ac76eb58b05b2f089928b1af"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_fa8420cbea_1.uexp",
+      "bytes": 32476,
+      "sha256": "16d455457044c3ca02e498b0e7c3c507f3dade17929d1c6f9b9fd23b25f6cb49"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-0b3146aaaa808e4c.uasset",
+      "bytes": 1317,
+      "sha256": "8a08734b0efc9fbfa7ee49d0d218dc6e150ea81eff1b36f276654138144d35f1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-0b3146aaaa808e4c.uexp",
+      "bytes": 44124,
+      "sha256": "bc912004fc30ac47f5205644199984111e855668995a9a7cd4cf221e92e25660"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-2808a1ef3163f55d.uasset",
+      "bytes": 1317,
+      "sha256": "62642628f4c243848428e3cbd87196eb7f1d6a95be022b73789aff174e83e344"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-2808a1ef3163f55d.uexp",
+      "bytes": 87804,
+      "sha256": "89159b698330eede16c594452fc03ec6333d5dd1ce0cacf04b77e05c8aaea93a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-5115f00ec6cac1d7.uasset",
+      "bytes": 1361,
+      "sha256": "26dddeb2fc44781c4c47fcf0f80905f6e1dda0dad27ea824b337a6b8434c4ed1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-5115f00ec6cac1d7.uexp",
+      "bytes": 175212,
+      "sha256": "8cce04587e3f0c7535499cca1fc7026ba99e59945498ee06a77315c9b44e554d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-8542ef1079a3ae67.uasset",
+      "bytes": 1361,
+      "sha256": "f49970b4361981762cb690280e7b7cadfdb4cfcffebf9d751a7824e7f781aa57"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-8542ef1079a3ae67.uexp",
+      "bytes": 175188,
+      "sha256": "f6543cc0edbf8a3bc93b4a1aa9067971903d219f4ccbbfd173d1f17b15b57b48"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-b537799425da4dce.uasset",
+      "bytes": 1361,
+      "sha256": "bad927781e903c6cde13218da17c783889bd7f2fb647d4060fbab1a51d8d8928"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-b537799425da4dce.uexp",
+      "bytes": 349964,
+      "sha256": "70122aab00bc4c981168ed09d38113249fdd64cc2bd6a6a5e53787b443661a27"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-c3a125fcf814a614.uasset",
+      "bytes": 1317,
+      "sha256": "201818e8026c659fd0fa24e799cd1bc9f4227e50a3d14e48c9c9663d5303e841"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-c3a125fcf814a614.uexp",
+      "bytes": 44100,
+      "sha256": "52b0d66b08708cc151ff9282665df52484b6367c3478c6c761e7e851b52ed177"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-c4d7e2f5348c3a57.uasset",
+      "bytes": 1412,
+      "sha256": "d0ddd8dc065a9e46861ee685f61319c5ec3227e8f6a6e745ada2fdbdb9f36ec7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-c4d7e2f5348c3a57.uexp",
+      "bytes": 87886,
+      "sha256": "666bd62fe325d88594f7dd0a19ec6c1169aaab3d1ee113db0c12d0ea10f49aba"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-f6a79893fe9fa5ea.uasset",
+      "bytes": 1317,
+      "sha256": "d7ead51aa8d4e75e725d22c78488a8aeda39e0fa839b59e6af07dcf6a500835d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/particle-f6a79893fe9fa5ea.uexp",
+      "bytes": 22300,
+      "sha256": "3575b9e67ece6ed207a93e5b446cc55af893e610e0277815f92a80c42c3fa07e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_0.uasset",
+      "bytes": 2642,
+      "sha256": "b34232744f3f3ba4dc7ae8a39763a37bc26390c4415c6607754d1dd3f265b77e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_0.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_0.uexp",
+      "bytes": 5843,
+      "sha256": "85e0a567c8d9c05f6b074ae0c6acb92a5a9faf34fffac52615c613dfc25bf2c7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_1.uasset",
+      "bytes": 2642,
+      "sha256": "34a84fc45c6316fb94c33f693d97dc5db494998bca2a2093c7cbc3b173b9c4b4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_1.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_1.uexp",
+      "bytes": 5843,
+      "sha256": "80e158ca4c28638c142f45af08227f4096cdade4b50e33b79f174a9e85f853e6"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_2.uasset",
+      "bytes": 2642,
+      "sha256": "8c092ffd769c72c373c033770724ccb2182efeff278031d05aa3c18df2ff29db"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_2.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_2.uexp",
+      "bytes": 5843,
+      "sha256": "e52824c46a5f463475bd6acc8644d58239700f4264893534a6ba44190bfc728e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_3.uasset",
+      "bytes": 2642,
+      "sha256": "799cb24b16486465f893495fa0bc893de72344ab04254548d34cb4a7556235b5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_3.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_3.uexp",
+      "bytes": 5843,
+      "sha256": "486316187f4b4088529c7370a51652b167df11a9be359855fa3364cc05046f22"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_4.uasset",
+      "bytes": 2642,
+      "sha256": "7c21dbf729bc3a77ca5d4dbef75f70fd0a26c3e9e903a7abcb76fe35cb2d973c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_4.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_4.uexp",
+      "bytes": 5843,
+      "sha256": "605db5214faca664a2c8c45ac060e24088973480d1ee1fe7788cf153ee58e36f"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_5.uasset",
+      "bytes": 2642,
+      "sha256": "9af46d3cbd8e445cda3a1b5092360422355408e0ea734810e64d896c48b034eb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_5.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_5.uexp",
+      "bytes": 5843,
+      "sha256": "6227b2459b9520df7a622ed19c0cc3c2064944aa7d9c27924a55c3615cbfcfac"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_6.uasset",
+      "bytes": 2642,
+      "sha256": "bf50b5a52121c52f918a9b8ce7c03b12160b9753af01a7dd5756a9f884d7e4da"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_6.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_00c34c6dd3_6.uexp",
+      "bytes": 7955,
+      "sha256": "3d5fef46e1be45db573317944bf8e268fa8d1d82b270ca16841ebb1e6550fe41"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_0.uasset",
+      "bytes": 2642,
+      "sha256": "91c5226f1435efedba06457776b5dddeb8c68db825432ff3a9b24aa522eb3a92"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_0.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_0.uexp",
+      "bytes": 7955,
+      "sha256": "2e1c94b066b62827dbdc10db4e4347db8cc173882a99ed0047725bd721a034a6"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_1.uasset",
+      "bytes": 2642,
+      "sha256": "5e7c2bdb63fb53a79ce182dbdb9d04b926b094189ad32c31f83a6d97b8cd689e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_1.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_1.uexp",
+      "bytes": 4787,
+      "sha256": "30e71cbd20eebbf3ce273f9ec1821216fcd65896a36ff68893db5e02cf7856bb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_2.uasset",
+      "bytes": 2642,
+      "sha256": "6fe1471dce8f24092c66a2f0fb9489712f40bbc49e141e07cb1454e5e734f328"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_2.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_2.uexp",
+      "bytes": 4787,
+      "sha256": "4ffdf9d3f0a592288888b60d934b78fc5482614cd869f0ba8a2b5c207d62c230"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_3.uasset",
+      "bytes": 2642,
+      "sha256": "bba587b760910e5820aadb39ef95f02ba4f0f14e39a5087e7fb612a79d5b1e52"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_3.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_3.uexp",
+      "bytes": 4787,
+      "sha256": "84f5c05e75c953dc91fe3aa497acefe0de40e717db11862a31a867e21f13ad0e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_4.uasset",
+      "bytes": 2642,
+      "sha256": "89eb6e48407450ef82ae7f180d865cadcd23db11fb30a0cf3bb6e1ce101a1e7c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_4.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_4.uexp",
+      "bytes": 4787,
+      "sha256": "bacc0b43561f4a95057da16af5d9f21ffc5c68dea96e07c35c045dbe456ef9aa"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_5.uasset",
+      "bytes": 2642,
+      "sha256": "3a5f23b9c05516a47796e636999c490701e0c499f2b7d0a51c6aa468204c59f8"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_5.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_5.uexp",
+      "bytes": 4787,
+      "sha256": "afba6293736c1fda09b2c6a2271a606b8905839da27a72a0c6d3e6b3def7ddc9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_6.uasset",
+      "bytes": 2642,
+      "sha256": "78dba7e8e8e4cdf34df16c8676381e806507a47fb346f9967d8b8b104633439c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_6.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_58fdcabb07_6.uexp",
+      "bytes": 4787,
+      "sha256": "5ba80a078f4ced476f4d95c6622de7242f0fd08d3dd2e7852324a06a11d92e9f"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_737e8e30c8_0.uasset",
+      "bytes": 2642,
+      "sha256": "67943b735b595d7046869c2f9f277e2036786c4418695036f7c316caa9455d00"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_737e8e30c8_0.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_737e8e30c8_0.uexp",
+      "bytes": 3995,
+      "sha256": "8b17bb1a53d7b8e2a83cfc9dc5ad3300444bb574c4c765dacb37bdceabafe006"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_0.uasset",
+      "bytes": 2642,
+      "sha256": "b6d40aeff1934c1055f93af76367d1e3703c5de657ac625c77d30cd5512450a6"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_0.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_0.uexp",
+      "bytes": 10595,
+      "sha256": "eb69f30abcf29c0b14d60fecf64cb4cbffb9501ee4a4d34bd73f2cfb99f731b5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_1.uasset",
+      "bytes": 2642,
+      "sha256": "8ce69efa8ab0bc579a4fb5cee3705a8b36469213b742e967b923afea298fbcaf"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_1.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_1.uexp",
+      "bytes": 5315,
+      "sha256": "e284ab1dea3c51fa91e0e36fe85313c368f199dc75b6c5326dd52c9ab2ca7bf0"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_2.uasset",
+      "bytes": 2642,
+      "sha256": "b22260860e5d62d5e19f3a2628c95ed1fa53bfac3e01f45a8643719603f5dd07"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_2.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_2.uexp",
+      "bytes": 5315,
+      "sha256": "7a566cd68922487dd209c99c63d32ac67bace54328e43f003b9fb5077330bc0c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_3.uasset",
+      "bytes": 2642,
+      "sha256": "5977ef35ffcb7c957b1306fc1c59d285a6817de313e81fe6cb1103e7ffe046bc"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_3.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_f2de0bb96e_3.uexp",
+      "bytes": 10595,
+      "sha256": "3d54568e62cff16e403abbfa90d51aab92ce98932684da9f7f74941f7c591785"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_0.uasset",
+      "bytes": 2642,
+      "sha256": "985fa261fb688010bb8a53b2ef7dfe2394855f52dae3d1311757d005e8cf1184"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_0.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_0.uexp",
+      "bytes": 10595,
+      "sha256": "140cfbd11fb38d384c04fb742cf0f15e24152c3bd0799abe3b5e0282e7bed2b5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_1.uasset",
+      "bytes": 2642,
+      "sha256": "5a5589ccb3f1cfb88cd59a96f8ed5315d420b0533e1f54d902b16eb7190cb67b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_1.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_1.uexp",
+      "bytes": 5315,
+      "sha256": "a54edfce5fc7626004ee4250f0ed83d50777158ffce7e4efba034edc8deb5e2e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_2.uasset",
+      "bytes": 2642,
+      "sha256": "0a2f47e7f31f7280e17a71fdb478a75ab1b54c55d6deed1121b195796351660e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_2.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_2.uexp",
+      "bytes": 5315,
+      "sha256": "d7802604c99971b7567e06add607118d6716434a22bc88d9bdd4fd1e83c29608"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_3.uasset",
+      "bytes": 2642,
+      "sha256": "ceec3951ac2d048fa78298a87da82a3825f39c97ea7db27cf7e894df3f3b455f"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_3.ubulk",
+      "bytes": 1032,
+      "sha256": "38a335ed87b916b0b853e51c915678b7f72b625f361b25a02f626ec67a1efb21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_fc2ec1a7fd_3.uexp",
+      "bytes": 10595,
+      "sha256": "caf4c3b82c7bb9d6df7007cfc03dda20e0b7e0f75b4405a5031e9f709e2246a9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_49236e0bf6_0.uasset",
+      "bytes": 2654,
+      "sha256": "737643b247a9eb51d4a1c9d9ffb22edb5f626d9190dfcae19f5c3ec25c9a05b2"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_49236e0bf6_0.ubulk",
+      "bytes": 37152,
+      "sha256": "750cd7571988e7f63b305de629bd9ededa6348633f67ac422cdb5399bfb2f04a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_49236e0bf6_0.uexp",
+      "bytes": 17793,
+      "sha256": "db2e8a654e12f76b064d5037d54fe5eccdba3df500820a6bd5511ab79dbb1a57"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_49236e0bf6_1.uasset",
+      "bytes": 2654,
+      "sha256": "e3d1aefcba4e9b532cc887415cb878a7d16e2617c9f3984814bf58e72a4e0945"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_49236e0bf6_1.ubulk",
+      "bytes": 37152,
+      "sha256": "750cd7571988e7f63b305de629bd9ededa6348633f67ac422cdb5399bfb2f04a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_49236e0bf6_1.uexp",
+      "bytes": 31121,
+      "sha256": "c3d6f3f2bfb7632bc987fafb6b3ea62941c454cc2a4fee203d04f096d2436d89"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_52e81a4c35_0.uasset",
+      "bytes": 2654,
+      "sha256": "9ac39fcd0dc6fd059ebc894c3d3fcf20142a94915d6278640364f7462f6937bb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_52e81a4c35_0.ubulk",
+      "bytes": 8256,
+      "sha256": "e7fa4319c75c21115ee7ed6de37c76d3122bb58a7c6616388f2eee901dbc5dcb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_52e81a4c35_0.uexp",
+      "bytes": 13885,
+      "sha256": "2f4e6c21d9513f081bb3a3f20ba5ee7a3ec7e2f3a9f164d8ce237157db5f4486"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_52e81a4c35_1.uasset",
+      "bytes": 2654,
+      "sha256": "a01c6c270ba263c1411e43c518377eda8caa2a134149562424008a4e31a09289"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_52e81a4c35_1.ubulk",
+      "bytes": 8256,
+      "sha256": "e7fa4319c75c21115ee7ed6de37c76d3122bb58a7c6616388f2eee901dbc5dcb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_52e81a4c35_1.uexp",
+      "bytes": 24125,
+      "sha256": "5e0c396982dd5759b4dbb7071c477f061dad478cf3a2ecfb0e7a26657090c308"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_5b01ecc536_0.uasset",
+      "bytes": 2654,
+      "sha256": "b538c75ece5799f97d2681a8052f9db0f709a4f37eab3e2b18563841557e4efa"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_5b01ecc536_0.ubulk",
+      "bytes": 21672,
+      "sha256": "ed8d4363239f3b0a9c1da2a3be59b0164c8c8bccc74759640d3aed8abf7a98f7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_5b01ecc536_0.uexp",
+      "bytes": 17793,
+      "sha256": "b93cf0687a2c076efba98d877bc15bca55fda807f44068438937b38755f84d75"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_5b01ecc536_1.uasset",
+      "bytes": 2654,
+      "sha256": "9a58323f8368ef670c2ff4f8f087adf27edb75a865842dda59cc0ee41e4377a8"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_5b01ecc536_1.ubulk",
+      "bytes": 21672,
+      "sha256": "ed8d4363239f3b0a9c1da2a3be59b0164c8c8bccc74759640d3aed8abf7a98f7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_5b01ecc536_1.uexp",
+      "bytes": 31121,
+      "sha256": "5df0437e614c310121b6885d5116bfc94c665bcfa71de4537bdf19692b76e95c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_998471421e_0.uasset",
+      "bytes": 2654,
+      "sha256": "4d5ec0dbdb2865f1978d0f572c86d65b9285fd91e32cec1b7e6300b844795e19"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_998471421e_0.ubulk",
+      "bytes": 8256,
+      "sha256": "e7fa4319c75c21115ee7ed6de37c76d3122bb58a7c6616388f2eee901dbc5dcb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_998471421e_0.uexp",
+      "bytes": 13885,
+      "sha256": "44292d3f84f14744b90e4c5e540229139903610fd7d031b9a6ddc711a9c56bef"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_998471421e_1.uasset",
+      "bytes": 2654,
+      "sha256": "46659e9837d6d06f35a5e900bdeb17c73bdfe087e3559fd520928bb0d9de7ebf"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_998471421e_1.ubulk",
+      "bytes": 8256,
+      "sha256": "e7fa4319c75c21115ee7ed6de37c76d3122bb58a7c6616388f2eee901dbc5dcb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_998471421e_1.uexp",
+      "bytes": 24125,
+      "sha256": "f070a5b57436253b458cbe452019e3737e03103c8b21e9fd21081a1b0b297b0e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_fa8420cbea_0.uasset",
+      "bytes": 2654,
+      "sha256": "4495b60e57a0ffad70a6b4624d0028ef0929796e21f16a0b4eb43e85f0f762fb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_fa8420cbea_0.ubulk",
+      "bytes": 21672,
+      "sha256": "ed8d4363239f3b0a9c1da2a3be59b0164c8c8bccc74759640d3aed8abf7a98f7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_fa8420cbea_0.uexp",
+      "bytes": 17793,
+      "sha256": "1644f99b5ef25fc4f87a244258956f49eee917f62926468d435076296205dcc3"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_fa8420cbea_1.uasset",
+      "bytes": 2654,
+      "sha256": "c12bbdecb1bc48384948df4e2d5fc3a3272029d731cb2399cd022febeaa59f43"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_fa8420cbea_1.ubulk",
+      "bytes": 21672,
+      "sha256": "ed8d4363239f3b0a9c1da2a3be59b0164c8c8bccc74759640d3aed8abf7a98f7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_fa8420cbea_1.uexp",
+      "bytes": 31121,
+      "sha256": "1f59c2a0d1fab7985bc4b082646e72722be2a7ff952fd088122b2d7e80f2bd9b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveB.uasset",
+      "bytes": 1765,
+      "sha256": "94ec4dc71f992f212491e7ac30ff2a8de802b9d5c37392927f449307251fe3b5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveB.uexp",
+      "bytes": 878,
+      "sha256": "ad710bdb22c1b9ed8e3924c9ef38f6d9b21883887efb1ac8506fcb24be051af8"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveBL.uasset",
+      "bytes": 1768,
+      "sha256": "273cac76a59f1d24c3abc2151d1eb4b8ea4a95903e9be4f57fa3d142a684cbd0"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveBL.uexp",
+      "bytes": 882,
+      "sha256": "f92293aed748f14be79235879942783937decf1c7f0d0715ed72e9c8d5c06091"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveBR.uasset",
+      "bytes": 1768,
+      "sha256": "7c18fe271eba45547131f3cd1d185c5d1283fcd101922965623b162c32b8e376"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveBR.uexp",
+      "bytes": 882,
+      "sha256": "5e08390814215ba736253117e1af63b23d747d4aeabeebe5037a93979457be3b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveF.uasset",
+      "bytes": 1765,
+      "sha256": "5a67e3a092402ae9952df49b77ef6e23dd5d918045f57cdd57d5d22005c16a21"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveF.uexp",
+      "bytes": 878,
+      "sha256": "8dc7204fd92602235d087cec288637628338f9af5e848aec3a3a02a254679d59"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveL.uasset",
+      "bytes": 1765,
+      "sha256": "b0d081670bfa97281e94bbf1305292a3d4aad255bd83d87ad6b2d394d07b8be2"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_MoveL.uexp",
+      "bytes": 874,
+      "sha256": "532b0ad67cce605dd8b8c4ce803265b6db9ff9555237cd4065e84db2e11e5495"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_Mover.uasset",
+      "bytes": 1765,
+      "sha256": "92dc1ca4360f9e2667cab6ae4089e216695609383e87814361f4701c58b89571"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/A_VEH_GravCycle_Mover.uexp",
+      "bytes": 874,
+      "sha256": "b20ae0f3db684927171cc1764bdcca4b28bae3a074b6b8897099f7b24f32f067"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/M_VEH_GravCycle.uasset",
+      "bytes": 2847,
+      "sha256": "bb231a84c9a3bcd56493de2b11b79e09c03c13a2d276cfeac3240dc23427d28e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/M_VEH_GravCycle.uexp",
+      "bytes": 47031,
+      "sha256": "856bdbe9ca57a803793002d27a71241facfc705aa01d0d603c16e9680f796f22"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/MI_VEH_GravCycle.uasset",
+      "bytes": 2395,
+      "sha256": "e10458693cbd0b8052ff0e859bea09523ab3784b6fd3704cc1db9b3dedb3a7bb"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/MI_VEH_GravCycle.uexp",
+      "bytes": 1606,
+      "sha256": "09069501ac94a123b77e86d485d268801c82c638cbc558eab73afa7c4f3d1357"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle.uasset",
+      "bytes": 4749,
+      "sha256": "29138a2f5474a66f5b1abe4eae2d6cee32a36a6ef5444cfe73bc0b9ce80b269d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle.uexp",
+      "bytes": 327742,
+      "sha256": "8292f9e48bfdb2e1d2c65fb5e461ba1b4e392c34a55d436e68b042706592fea0"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle_Skeleton.uasset",
+      "bytes": 1877,
+      "sha256": "4c923be89b57ccf95ba8e1923d791a08634534a1519233dab8c451c27680e50c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle_Skeleton.uexp",
+      "bytes": 3364,
+      "sha256": "894750ef9b580184f953c018d9f625bec1571399fbdb0d80857d4de1ac0e1a7a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/T_GravCycle_Nrm.uasset",
+      "bytes": 1535,
+      "sha256": "d6708093e0e13fb5acb78b0d80d39fd58dd56819bd8f98512ddc14b9aee88b62"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/T_GravCycle_Nrm.ubulk",
+      "bytes": 5586944,
+      "sha256": "37eeaa7857063e6989ff5924977e3d41488c728d71232e08639bead11fc77e8c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/T_GravCycle_Nrm.uexp",
+      "bytes": 5973,
+      "sha256": "d306fa47e10d54fd34bc6d3a30ce13bd225a6ff6f076afc08175028f4b1cf565"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Dif.uasset",
+      "bytes": 1406,
+      "sha256": "a7508325e79e2d6d4c79575a476cddafd5094f3a13ea4b99771315ff70a70072"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Dif.ubulk",
+      "bytes": 2793472,
+      "sha256": "e6d7601247c86c894aa5120b7934632f0f39d904b0f3d6a08572788afeb0f858"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Dif.uexp",
+      "bytes": 3162,
+      "sha256": "0520e348aa91960ab0fec05c21ebe0037eee18cc3a5f4a06305be41c67cad97e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Spc.uasset",
+      "bytes": 1406,
+      "sha256": "ab4577cb4d4ebab1a245329e27f2bb847f5c73b1318552762af9cf511416c2d1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Spc.ubulk",
+      "bytes": 2793472,
+      "sha256": "2daceeced78bb1291ed5de7d97430e5602e434360980981e31503579970437f4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Spc.uexp",
+      "bytes": 3162,
+      "sha256": "b8e1e3cf539f8c088bfe64bac2e68cf4317e11ae1684fdda4757d144d1a9a987"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Idle.uasset",
+      "bytes": 2125,
+      "sha256": "69ff764a7deb764d06e3ba02b5573d1f8d9520a143443eef3837cd9d13c0c0ae"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Idle.uexp",
+      "bytes": 517,
+      "sha256": "66812fbf88a4c119cf0e78aefd2cd35152265d86d329bab34ca5f2a3f3032f54"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Idle_Base.uasset",
+      "bytes": 1765,
+      "sha256": "f69ce28b27964e1bee8f1f55b80231b59ce6be9561b83e5994ed054109a7c8d5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Idle_Base.uexp",
+      "bytes": 974,
+      "sha256": "553f728593d3130aa726f343ebcbd340668f3df46e4748234786e7d016ee8cb9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_IdleEngine.uasset",
+      "bytes": 2155,
+      "sha256": "c79b4b67faf102592d389d51954ed293d7908ded50b08d56ae19a42f12dcfa57"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_IdleEngine.uexp",
+      "bytes": 1109,
+      "sha256": "7a67c738b7635b007922e2c45671f52cedae6407ae21dd33563bb0663bf4c596"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_IdleEngine_Base.uasset",
+      "bytes": 1783,
+      "sha256": "b908d17c9407ff74c7f8be8be5205bcf2c918c8e671b80c8c4402bb9fae7420f"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_IdleEngine_Base.uexp",
+      "bytes": 974,
+      "sha256": "ff0c7daa882fa51f50d4792e76c468719fef6e66a2b10e4c87b8ae81e63ca0d8"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_MoveL.uasset",
+      "bytes": 2130,
+      "sha256": "25a15a2260211fcd89b184597855d9328ba6f2083d30055a58943aedecee3106"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_MoveL.uexp",
+      "bytes": 757,
+      "sha256": "70c2fd3a42ad5c5782ecf657ab790ea4a53a7e83aca88976d8831f81e12bd173"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_MoveL_Base.uasset",
+      "bytes": 1768,
+      "sha256": "daa021e58e76397775f6127f8ce59b4f48781533305d63653adfef86ecb514a7"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_MoveL_Base.uexp",
+      "bytes": 910,
+      "sha256": "946bdd7966b8ab77f678830b0a85b996ee421402800751f0093a1b688aa214d5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Mover.uasset",
+      "bytes": 2130,
+      "sha256": "65c6354100e2eea4c67511c722f68fdb38a38ed87bb4de1e4168228d1b38f941"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Mover.uexp",
+      "bytes": 757,
+      "sha256": "b381e393426049293d29cecdb193d8ebe846f3038d5d726ef8f49ffc745f2c72"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Mover_Base.uasset",
+      "bytes": 1768,
+      "sha256": "33a59bf3032d910b2bddcf64c7b0e5460afa657d754e3c92733ba7e4b58b03d4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_ADD_Mover_Base.uexp",
+      "bytes": 910,
+      "sha256": "946bdd7966b8ab77f678830b0a85b996ee421402800751f0093a1b688aa214d5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_Idle.uasset",
+      "bytes": 1738,
+      "sha256": "b63f40d9c3798c55a0d1e19188aefde0f11a6282acd0c88a719e35de9ee191b0"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_Idle.uexp",
+      "bytes": 974,
+      "sha256": "553f728593d3130aa726f343ebcbd340668f3df46e4748234786e7d016ee8cb9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_MoveB.uasset",
+      "bytes": 1741,
+      "sha256": "f37a8cdfd51bf57c05a7225b8e45b399a59e8dc8f8dde97f71adeae34a374937"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_MoveB.uexp",
+      "bytes": 990,
+      "sha256": "8a0df0c23a729f9f99c5c235492dd15b46779d865186083953d8b9a7b985ef5e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_MoveF.uasset",
+      "bytes": 1741,
+      "sha256": "8b24075c002366db3a652723c75d10bd85649ee4a8904f014aa8e1122d0416c1"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/A_VEH_Shrike_MoveF.uexp",
+      "bytes": 958,
+      "sha256": "5a4e3e325a6846aa7d427f190e32191441bcd4bd7ba3beb54c984d4d3b27abad"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/M_Shrike.uasset",
+      "bytes": 2785,
+      "sha256": "55e03d296e886867bddefa268ecbb314091b9631857f4c1df0591833fa44e13e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/M_Shrike.uexp",
+      "bytes": 45181,
+      "sha256": "62ef6b15f93318f2135a12693e80c508294ebc61e6f79df6ee34cb6db6d53ae4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/MI_Shrike.uasset",
+      "bytes": 2228,
+      "sha256": "24e2b855c2e587ad5300467463671601c29748ca8016bcd39e4de364dd6779b5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/MI_Shrike.uexp",
+      "bytes": 1082,
+      "sha256": "3ed464cd2acb84257ee4739dc8d82a7ee4ee6f4843300d72b8332c71aff84ad9"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike.uasset",
+      "bytes": 4311,
+      "sha256": "a5981d38c4c122e94a15ba1c90b42562baa1b2c725c141f68762b8d9933d63e5"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike.uexp",
+      "bytes": 283551,
+      "sha256": "833cca4e134f4f2bc4a10e1719b46659a7cc8a43b89b95867fe39d99b95d5648"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike_Skeleton.uasset",
+      "bytes": 1590,
+      "sha256": "13882dcf4678bb26070ca940a884b4535d603491e8bf6d160b3e1f6c0c915390"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike_Skeleton.uexp",
+      "bytes": 3812,
+      "sha256": "26bb11be807f639e5c7b42a5028c243b02f8d532414cec0963406a136e1a5c1e"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Dif.uasset",
+      "bytes": 1385,
+      "sha256": "1fa576a58af184601d8653f75b5444028ffa31e5f4e639e2bd21d5096d3549ad"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Dif.ubulk",
+      "bytes": 2793472,
+      "sha256": "d05cd9afe0253b818ab3dc936c3a63b42b01c50cc8fb54a0fb00722e389e427b"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Dif.uexp",
+      "bytes": 3162,
+      "sha256": "edab2d869bca0e333ed07480f10ee73e63d61dde9ed4a4837c66cfc29e8cccf4"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Nrm.uasset",
+      "bytes": 1520,
+      "sha256": "229d7eeec59fd56f7f19f23e22524e64ae6fe6592c4e09df835eabaf1b0b4818"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Nrm.ubulk",
+      "bytes": 5586944,
+      "sha256": "797ca7fb8d2c9ed42ef377a5ee9d1da7957852bcd6c7ac5002a0e834f725aa57"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Nrm.uexp",
+      "bytes": 5973,
+      "sha256": "1c586e8e68b7875583fb44fefef1f4eccdaaa31db46b7eea59e2bc9172b10345"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Spc.uasset",
+      "bytes": 1385,
+      "sha256": "75be4047ddd3e84279deb5a4db24ada46269fe9f86b333f101a5f1cb98aad3ce"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Spc.ubulk",
+      "bytes": 5586944,
+      "sha256": "36b3dc433b07ebfcbcd17aaeb6cda7cfba359f4f1e7f66ff2c62d84c93bbd5dc"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Spc.uexp",
+      "bytes": 5906,
+      "sha256": "ef96d3d2e6bbaee17c1d6413bf4e6870838adfd62837383031764e15fb680315"
+    },
+    {
+      "path": "pack.json",
+      "bytes": 174971,
+      "sha256": "fd4fdf34311696630070687557cf58925727fb572ff29e5edb30bb3593c220fa"
+    },
+    {
+      "path": "source/effects/assault_tank.json",
+      "bytes": 172200,
+      "sha256": "bd40f6f7bb84cbef99b4f5e1d0b8d14acc8451281fb89a6cfcb66863b0526f39"
+    },
+    {
+      "path": "source/effects/grav_cycle.json",
+      "bytes": 68742,
+      "sha256": "081a5a4a8f4c44e0612f210d09332fa5cc646bec277f47d6c9e10cfc6179d18c"
+    },
+    {
+      "path": "source/effects/particle-0b3146aaaa808e4c.png",
+      "bytes": 18829,
+      "sha256": "0b3146aaaa808e4cbc6d7c9306446a0fc2a2347617f804e2ae586c5eaccbdf56"
+    },
+    {
+      "path": "source/effects/particle-0da741d2e0474f43.json",
+      "bytes": 8075,
+      "sha256": "0da741d2e0474f4327b9e64abc8d8381652d79ddb4dd9547f9a440de17ec6446"
+    },
+    {
+      "path": "source/effects/particle-2808a1ef3163f55d.png",
+      "bytes": 70589,
+      "sha256": "2808a1ef3163f55d48567c146006617baa7f965a78cdada1806c98561ae3dce5"
+    },
+    {
+      "path": "source/effects/particle-5115f00ec6cac1d7.png",
+      "bytes": 107617,
+      "sha256": "5115f00ec6cac1d761e44ac5840231b489ec9bcf37ad729337b3faa1b7f63e99"
+    },
+    {
+      "path": "source/effects/particle-8542ef1079a3ae67.png",
+      "bytes": 175646,
+      "sha256": "8542ef1079a3ae67785666d8661fb522f0a8f0cb3b4a1522ef1bbdc637a4016e"
+    },
+    {
+      "path": "source/effects/particle-a750a44e3d4a8407.json",
+      "bytes": 10937,
+      "sha256": "a750a44e3d4a8407866a971098466d003cdca1b18264135d3d5ff907769ce3c7"
+    },
+    {
+      "path": "source/effects/particle-b537799425da4dce.png",
+      "bytes": 530375,
+      "sha256": "b537799425da4dce1407304c3ea269c815c11225615234ac9a98cb01ccb4279f"
+    },
+    {
+      "path": "source/effects/particle-c3a125fcf814a614.png",
+      "bytes": 30041,
+      "sha256": "c3a125fcf814a614429d979d566aa03443b7c72c1fa8be647e90d953ac89327f"
+    },
+    {
+      "path": "source/effects/particle-c4d7e2f5348c3a57.png",
+      "bytes": 32315,
+      "sha256": "c4d7e2f5348c3a57651aab076dde035a33e7f8b874fcded9b494729150aeb7f3"
+    },
+    {
+      "path": "source/effects/particle-c6ed3cfcf16cb259.json",
+      "bytes": 10922,
+      "sha256": "c6ed3cfcf16cb259b97eb698bf90482bb47b36a142e04736e5ec12324546db60"
+    },
+    {
+      "path": "source/effects/particle-f6a79893fe9fa5ea.png",
+      "bytes": 7091,
+      "sha256": "f6a79893fe9fa5ead4f304ee232db4543b0bf429eab90b395fb5c884b59068e6"
+    },
+    {
+      "path": "source/effects/scout_flier.json",
+      "bytes": 161720,
+      "sha256": "b1d016639d129b62da6774858700363f9ab0784ad184cbf1fbefd8a8a8150054"
+    },
+    {
+      "path": "source/materials.json",
+      "bytes": 6079,
+      "sha256": "e0e69a258dc3ef785e5f8c50f2fa61529c17a7b152cc0d8a830823aee85627f7"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_Idle.fbx",
+      "bytes": 314210,
+      "sha256": "6a1815bdae1555dfe30b1fb84b9fc1166c5efd6105cea4d5d1082c89ab74ab3d"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_Idle_Base.fbx",
+      "bytes": 314220,
+      "sha256": "5f65a573cef9332bb7a18b693a71ca8de2d7e25f095bfce7dd49aaa86d1e9870"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveB.fbx",
+      "bytes": 314509,
+      "sha256": "23d5d9cc1e68b5a341d00815fdd6d69d58e79aa370eb4c65547a1131f6e52de7"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveB_Base.fbx",
+      "bytes": 314222,
+      "sha256": "c2d5f2dd9c4ed7f16465d03d6b1c020b456afe7a4db839d2df9055791337c7ce"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveBL.fbx",
+      "bytes": 314049,
+      "sha256": "66c496507952a8bb786ec057f938ec370c8f83806110134b1f22e7417a517963"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveBL_Base.fbx",
+      "bytes": 314224,
+      "sha256": "350d5f5f2bc8980a89aa337f6119b829626362aa9278e2701749476d84b14ac0"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveBR.fbx",
+      "bytes": 313926,
+      "sha256": "f799ad6a7b45bbfa8b8c71fe8cebdd4b7a99fe128540bb1b6e50101ed7e0508a"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveBR_Base.fbx",
+      "bytes": 314224,
+      "sha256": "cd3272d4b6e3e4f785176083aa450530edcc1f3de2fd62441911d37c9ece0d8d"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveF.fbx",
+      "bytes": 314272,
+      "sha256": "525a1d8d9f4a35d67492f1c604282f8439005ce5e3b22f152da1851d4190ddfc"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveF_Base.fbx",
+      "bytes": 314222,
+      "sha256": "812f6add25de125acf96e58d89b76181e21a99cc56d06b5af4a5e9fc6b3a0e36"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveL.fbx",
+      "bytes": 314296,
+      "sha256": "5fa7e3f0a667cd211173dcd660e5c5305ec179d276b815f664b6664080e9f3b6"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_MoveL_Base.fbx",
+      "bytes": 314222,
+      "sha256": "051a541eed93e29bb9a3bea7482a93b31e07187c4847ffff4bcc1ccea7402695"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_Mover.fbx",
+      "bytes": 314383,
+      "sha256": "512e08c34e5381fd1378fa56656bfa68bca8c4387c68bcb5ca8b3ceef4356c13"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_ADD_Mover_Base.fbx",
+      "bytes": 314222,
+      "sha256": "6878cba95ecdb44a3dd3f6647a444f8e9e1983c2413ce463731523c8d536fe01"
+    },
+    {
+      "path": "source/models/A_VEH_Beowulf_IdleMotion.fbx",
+      "bytes": 730794,
+      "sha256": "6b283b1fe11afd4854394049dc62bed996b2b4fa22b4b073dacc4e46ae7f9621"
+    },
+    {
+      "path": "source/models/A_VEH_GravCycle_MoveB.fbx",
+      "bytes": 43059,
+      "sha256": "d68a2ab7e8989de9f85600db1f1e9a053f0af36c4baf2d1ee9a5b2e0ec660b5a"
+    },
+    {
+      "path": "source/models/A_VEH_GravCycle_MoveBL.fbx",
+      "bytes": 43295,
+      "sha256": "1d39c8f25825fbfc39ef7d5c3f93f3ff1751e7d77482d7fe0b4719afc032b38e"
+    },
+    {
+      "path": "source/models/A_VEH_GravCycle_MoveBR.fbx",
+      "bytes": 43322,
+      "sha256": "3eeb43220574120b06a50a9ace0d0f76788de454c9102dcf7e9a03ee29a82975"
+    },
+    {
+      "path": "source/models/A_VEH_GravCycle_MoveF.fbx",
+      "bytes": 43053,
+      "sha256": "995f4a402fb9dfc3ed4c03d7003b49956247b3a6bc378e11305971b069f44c0a"
+    },
+    {
+      "path": "source/models/A_VEH_GravCycle_MoveL.fbx",
+      "bytes": 43332,
+      "sha256": "801f83fe16e6c05683b39f8b575b72464719118b9c00687d121a396754b08ac7"
+    },
+    {
+      "path": "source/models/A_VEH_GravCycle_Mover.fbx",
+      "bytes": 43341,
+      "sha256": "d121dca8c7130ccf6b25581df5e3d412b0fefc11a909827efb94679b5a8dea66"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_Idle.fbx",
+      "bytes": 73435,
+      "sha256": "afd78f95b0502e62bfe82af13f80e68f6fbc8ae6823836c4f5cf31b5798d71ad"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_Idle_Base.fbx",
+      "bytes": 73445,
+      "sha256": "8fcf3ab2999e6cc8ffb60fe9a2125049ba99eba238d3363197ccab5241e412ed"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_IdleEngine.fbx",
+      "bytes": 278712,
+      "sha256": "797579d07aac6dce7882a9d3851039a8f9ffb807e97b59bf7223b52abf0f8235"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_IdleEngine_Base.fbx",
+      "bytes": 73664,
+      "sha256": "fddc8ba5afdabdc035e1fa60231b4477a27639dc23db3a45f70a298f4ac0860b"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_MoveL.fbx",
+      "bytes": 73410,
+      "sha256": "fca427f862365c4735508ab91fe09192f0b0a7fe875c227d9eb409b468bac42b"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_MoveL_Base.fbx",
+      "bytes": 73291,
+      "sha256": "15d191ebc752c4079b757e43df993ca4a87d07a98339bf63198d4e7d623ef5cb"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_Mover.fbx",
+      "bytes": 73404,
+      "sha256": "86bf13bce3cd1d251f8f2c1a312e565facdb45eae2f262640844054567f6322a"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_ADD_Mover_Base.fbx",
+      "bytes": 73291,
+      "sha256": "a6112adf767be87faace97b6602df5b144ac30e1d0edb1902d24aecf047b8db3"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_Idle.fbx",
+      "bytes": 73427,
+      "sha256": "32554d553431b0baa5318f605951ddefa6ec87bb681217909a62ccb5cb171fcd"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_MoveB.fbx",
+      "bytes": 73555,
+      "sha256": "3cd44cb21c2c8ff2480ccd5b69f58fb0daf0b6a36f6822602b374ce2693db91d"
+    },
+    {
+      "path": "source/models/A_VEH_Shrike_MoveF.fbx",
+      "bytes": 73354,
+      "sha256": "01e37d9031c86d3dc0e30b1adc837302b5d4ae25ef18e07546231ebed61a4b6d"
+    },
+    {
+      "path": "source/models/SK_VEH_Beowulf.fbx",
+      "bytes": 6146328,
+      "sha256": "b77db5324873a075798263770679d5320e03fba2007695062dfea6d37356a0b6"
+    },
+    {
+      "path": "source/models/SK_VEH_Beowulf.glb",
+      "bytes": 1947472,
+      "sha256": "eb68221192d9eb2b4a7a6c488705712181e9cfbef9ba43cfd3ef51b77032cd58"
+    },
+    {
+      "path": "source/models/SK_VEH_GravCycle.fbx",
+      "bytes": 1905769,
+      "sha256": "d79e3e9e68524aefe56292b37b17e268e6ab53d51f8f28da73473e03ebb8977d"
+    },
+    {
+      "path": "source/models/SK_VEH_GravCycle.glb",
+      "bytes": 1180600,
+      "sha256": "f534a78d1111a6fcf2daa2b0d2532db4c44b0f954f916a5040c32963164b5ea4"
+    },
+    {
+      "path": "source/models/SK_VEH_Shrike.fbx",
+      "bytes": 1726987,
+      "sha256": "f684c2273bafd471da526d22ac196eb21ce3fd9a7c520c543ae36b7310a9e53d"
+    },
+    {
+      "path": "source/models/SK_VEH_Shrike.glb",
+      "bytes": 544936,
+      "sha256": "e70548a5be1c8ca69832d2858d02351d456f5848a03e89d4e43a5ca0237491c3"
+    },
+    {
+      "path": "source/stage.json",
+      "bytes": 42184,
+      "sha256": "72e45a4a7442f787a761fa4d913288bf7f4be4d186482ab6a1974a0fbbe678f4"
+    },
+    {
+      "path": "source/textures/T_Beowulf_Dif.png",
+      "bytes": 3969776,
+      "sha256": "9d6e32e4ff3a38f3718a2e577f7a233b9b8ed89676fddc101ddaa7df5f5eddf1"
+    },
+    {
+      "path": "source/textures/T_Beowulf_Nrm.png",
+      "bytes": 2589347,
+      "sha256": "dbe0bf855d9b5dc1f63cab00fae8e4792318c427a00435b83827a208d7f69b54"
+    },
+    {
+      "path": "source/textures/T_Beowulf_Spc.png",
+      "bytes": 6652431,
+      "sha256": "45e6f7c4b88ece5724aa0c7906ab98cd0ac0ccc3973ce87bcb9c2b129f939322"
+    },
+    {
+      "path": "source/textures/T_GravCycle_Nrm.png",
+      "bytes": 2759446,
+      "sha256": "bcab5bfd171e150c5122623db7ade9d829dd517820becad15b37df125ac56cbc"
+    },
+    {
+      "path": "source/textures/T_Shrike_Dif.png",
+      "bytes": 5185228,
+      "sha256": "9b1e43e64dea9383678ad156d91b4878c94be8c59250732fe643e147543d2275"
+    },
+    {
+      "path": "source/textures/T_Shrike_Nrm.png",
+      "bytes": 5399464,
+      "sha256": "7a8485b36dc54abccac1ade0f20461d080c671139c9dce8dd6ebe7a23a58e599"
+    },
+    {
+      "path": "source/textures/T_Shrike_Spc.png",
+      "bytes": 9776428,
+      "sha256": "97e8a6eb0fb20b15d3c0f24ef1b81540d95abcffa01cc038b4935f1054f0007d"
+    },
+    {
+      "path": "source/textures/T_Wep_ChainGun_Dif.png",
+      "bytes": 3110907,
+      "sha256": "e244b5737c39e53b1c4557b285fea7b65bf2200ef6608df38955d5b69dd81df7"
+    },
+    {
+      "path": "source/textures/T_Wep_ChainGun_Norm.png",
+      "bytes": 2197481,
+      "sha256": "165804ddf2793d0542ded2f9845d2c1da8a85a89a374e5ed05113bdaa2e98f96"
+    },
+    {
+      "path": "source/textures/T_Wep_ChainGun_Spec.png",
+      "bytes": 3752111,
+      "sha256": "3ee1ce55ba441fdc015ef74b3e31a19db24c53a5bbbd22bfea10d6a54046461f"
+    },
+    {
+      "path": "source/textures/textures.json",
+      "bytes": 2162,
+      "sha256": "9e7c9b119b2f0d3e95b314b55158bb5963109f1410bf68973bcbe6837056fdd0"
+    },
+    {
+      "path": "source/textures/VEH_GravCycle_Dif.png",
+      "bytes": 2701733,
+      "sha256": "a1d7d6871a880d0cbceccdcb109e4c97f3ca4605ff3f4d18dd6697a67bac0b1c"
+    },
+    {
+      "path": "source/textures/VEH_GravCycle_Spc.png",
+      "bytes": 2817004,
+      "sha256": "bc93ffebc61fdbe50b23bd3d0c5e897785b5e19da191c008f631b08a698bc0ab"
+    }
+  ]
+}
