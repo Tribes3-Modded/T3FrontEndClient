@@ -7507,6 +7507,29 @@
         "test_map_sound_player.MapSoundPlayerTests.test_guard_no_row_waits_longer_than_its_update"
       ],
       "in_game": "Not checked: frame times at the busiest spots of Katabatic and Bella Omega on GS01 with the new TA-ENV."
+    },
+    {
+      "id": "asset-pack-starting-parts",
+      "issues": [
+        "T3BackEndServer#1189",
+        661
+      ],
+      "summary": "The Starter's copies of the shared asset_pack_contract.py and asset_pack_shapes.lua (byte for byte the host's): the runtime rows carry a base turret role's gameplay.turns and, per part id, swap_group, parent, parent_socket, child_socket, offset and turn_speed (gameplay only; the part's look stays on the Starter's model row), and starting_parts checks a placement's choice the host's way, keeping a good one and skipping only the part for a bad or missing one. A pack without turns or parts gives exactly the rows it gave before.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py and runtime-fixes/asset_pack_shapes.lua staying byte-identical with the host's copies (shared-contracts.json), and lua/asset_pack_shapes.lua with runtime-fixes/asset_pack_shapes.lua.",
+        "T3BackEndServer's validate_asset_pack checking gameplay.turns, gameplay.parts and a placement's part choice before publishing (#1070)."
+      ],
+      "guards": [
+        "test_asset_pack_starting_parts.StarterRowsTest.test_guard_the_rows_carry_turns_and_parts_as_gameplay_only",
+        "test_asset_pack_starting_parts.StarterRowsTest.test_guard_a_pack_without_parts_gives_exactly_todays_rows",
+        "test_asset_pack_starting_parts.StarterChoiceTest.test_guard_both_lua_copies_check_the_choice_the_hosts_way"
+      ],
+      "in_game": "Not checked in game: the Starter does not read the choice yet (turret_turns, a later change), and the store refuses a map that carries parts until it does."
     }
   ],
   "replaced": [
