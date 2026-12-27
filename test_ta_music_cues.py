@@ -71,14 +71,17 @@ class CatalogTests(unittest.TestCase):
         path.write_bytes(raw)
         return {'path': name, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
 
-    def definitions(self, cues):
+    def fresh_run(self):
+        self.run = Path(tempfile.mkdtemp(dir=self.root))
+
+    def definitions(self, cues, **pack_fields):
         world = f'{MAP.package}.{MAP.level}:'
         objectives = (f'return {{format=1,map_id="{MAP.id}",package="{MAP.package}",world="{world}",'
                       f'sound_set="TA",music_cues={cues}}}')
         flag = {'kind': 'random', 'properties': {'Weights': [1.0, 1.0]},
                 'children': [modulated('SW_MUS_Flag_01', 1.5), looping('SW_MUS_Flag_03')]}
         pack = {'format': 1, 'kind': 'pack', 'set': 'TA', 'pack': 'TA-MUS', 'pack_type': 'MUS',
-                'events': [event(LOW, looping('SW_MUS_Katabatic_Low'), 0.6), event(FLAG, flag, 0.5)]}
+                'events': [event(LOW, looping('SW_MUS_Katabatic_Low'), 0.6), event(FLAG, flag, 0.5)], **pack_fields}
         files = [self.row(f'lua/{MAP.id}/objectives.lua', objectives.encode()),
                  self.row('sound-packs/TA-MUS/pack.json', json.dumps(pack).encode())]
         path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files})
@@ -95,6 +98,44 @@ class CatalogTests(unittest.TestCase):
         flag = row.music_cue_sounds.flag
         self.assertEqual([round(flag[i].volume, 3) for i in (1, 2)], [0.75, 0.5])
         self.assertFalse(any('MUSIC_CUES' in line for line in said), said)
+
+    def test_guard_the_packs_track_volume_scales_every_music_state(self):
+        # T3FrontEndClient#948: TA plays every track at TrMusicManager.m_fMusicVolume (0.4), from the TA-MUS pack.
+        mix = {'track_volume': 0.4000000059604645, 'stinger_volume': 1.100000023841858,
+               'source': 'TribesGame.u Default__TrMusicManager'}
+        row, _ = self.definitions(f'{{battle={{low="{LOW}"}},flag="{FLAG}"}}', music_mix=mix)
+        self.assertAlmostEqual(row.music_cue_sounds['battle.low'][1].volume, 0.6 * 0.4)
+        self.assertEqual([round(row.music_cue_sounds.flag[i].volume, 3) for i in (1, 2)], [0.3, 0.2])
+
+    def test_guard_without_a_music_mix_the_gain_is_exactly_todays(self):
+        # T3FrontEndClient#948: T2, T3 and older packs carry no music_mix; a malformed one is ignored the same way.
+        for fields in ({}, {'music_mix': {'track_volume': 0.4}}, {'music_mix': {'track_volume': 0,
+                       'stinger_volume': 1.1}}, {'music_mix': {'track_volume': 5, 'stinger_volume': 1.1}},
+                       {'music_mix': {'track_volume': True, 'stinger_volume': 1.1}}):
+            self.fresh_run()
+            row, _ = self.definitions(f'{{battle={{low="{LOW}"}},flag="{FLAG}"}}', **fields)
+            self.assertEqual(row.music_cue_sounds['battle.low'][1].volume, 0.6, fields)
+            self.assertEqual([row.music_cue_sounds.flag[i].volume for i in (1, 2)], [0.75, 0.5], fields)
+
+    def test_guard_a_packs_match_track_takes_its_track_volume(self):
+        # T3FrontEndClient#948: a map without music_cues plays the pack's music.match; TA scales that track too.
+        pack = {'format': 1, 'kind': 'pack', 'set': 'TA', 'pack': 'TA-MUS', 'pack_type': 'MUS',
+                'bindings': {'music.match': {'asset': FOLDER + 'SW_MUS_Match.SW_MUS_Match'}}}
+        volumes = []
+        for mix in (None, {'track_volume': 0.4, 'stinger_volume': 1.1}):
+            self.fresh_run()
+            fields = dict(pack, music_mix=mix) if mix else pack
+            row = self.row('sound-packs/TA-MUS/pack.json', json.dumps(fields).encode())
+            sounds = packaged_sounds(self.root, {row['path']: row}, row['path'], 'pack', sound_set='TA',
+                                     pack_type='MUS')
+            self.assertEqual(sounds.get('music_mix'), mix and {'track_volume': 0.4, 'stinger_volume': 1.1})
+            objectives = (f'return {{format=1,map_id="{MAP.id}",package="{MAP.package}",'
+                          f'world="{MAP.package}.{MAP.level}:",sound_set="TA"}}')
+            files = [self.row(f'lua/{MAP.id}/objectives.lua', objectives.encode()), row]
+            path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files})
+            candidates = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id].music_candidates
+            volumes.append(candidates[1].volume)
+        self.assertEqual(volumes, [1, 0.4])
 
     def test_guard_cue_gains_reach_only_the_state_player(self):
         # Review of 7546e7f: a music.match binding on a modulated cue must not start resolving through the gains.

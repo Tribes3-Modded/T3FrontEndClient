@@ -7572,6 +7572,25 @@
         "test_asset_pack_starting_parts.StarterChoiceTest.test_guard_both_lua_copies_check_the_choice_the_hosts_way"
       ],
       "in_game": "Not checked in game: the Starter does not read the choice yet (turret_turns, a later change), and the store refuses a map that carries parts until it does."
+    },
+    {
+      "id": "music-pack-fixed-gains",
+      "issues": [
+        948
+      ],
+      "summary": "T3FrontEndClient#948: a MUS pack's optional music_mix carries the source game's fixed music gains (TA TrMusicManager m_fMusicVolume 0.4, m_fStingerVolumeMultiplier 1.1). The Starter multiplies track_volume into every music track the pack plays (music_cues states and music.match); a pack without music_mix, or with a malformed one, plays at exactly today's gain. stinger_volume is carried for when stingers play.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "T3BackEndServer validate_sound_pack.MAX_MUSIC_GAIN (4) and the field names track_volume and stinger_volume; Tribes3MapTool sound_packs.music_mix writing them into TA-MUS."
+      ],
+      "guards": [
+        "test_ta_music_cues.CatalogTests.test_guard_the_packs_track_volume_scales_every_music_state",
+        "test_ta_music_cues.CatalogTests.test_guard_without_a_music_mix_the_gain_is_exactly_todays",
+        "test_ta_music_cues.CatalogTests.test_guard_a_packs_match_track_takes_its_track_volume"
+      ],
+      "in_game": "Not reached yet: no published TA-MUS carries music_mix; heard only after the TA-MUS rebuild from Tribes3MapTool fb5592de is published."
     }
   ],
   "replaced": [
