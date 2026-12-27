@@ -11,7 +11,7 @@ from tools.match_runtime_files import RELEASE_ONLY
 from starter_update import ASSET_PACK_FILES, TA_MOVEMENT_FILES, VEHICLE_FILES
 SOURCE_MEMBERS={name:name for name in (
  'server_access.py','server_access_contract.py',
- 'desktop_launcher.py','boundary_controls.py','community_transport.py','community_game.py','client_preparation.py',
+ 'desktop_launcher.py','boundary_controls.py','match_start_line.py','community_transport.py','community_game.py','client_preparation.py',
  'bulk_asset_cache.py','community_starter.pyw','map_catalog.py','compare_map_packages.py',
  'community_maps.py','steam_identity.py','player_names.py','runtime_health.py','startup_progress.py',
  'verified_file_cache.py','startup_timing.py','startup_paths.py','client_bootstrap.py',

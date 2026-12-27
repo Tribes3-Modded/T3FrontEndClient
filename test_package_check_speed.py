@@ -18,7 +18,11 @@ from map_catalog import verified_catalog
 import verified_file_cache
 from verified_file_cache import PackageTree, VerifiedFileCache, verify_package
 
-FILES = 10_000
+# Big enough that per-file work dwarfs fixed work (one more call per file adds 1,500 against a fixed allowance
+# of 200, and the old resolve-per-file code makes over 3,000 realpath calls against a limit of 20), small
+# enough that CI builds it in seconds.
+FILES = 1_500
+LAST = FILES - 1
 PACK = 'content/Community/PackShared/'
 
 
@@ -106,9 +110,10 @@ class PackageCheckSpeedTest(unittest.TestCase):
         with Counted() as counted:
             self.assertEqual(verified_catalog(self.root, only='PackMap'), first)
         self.assertGreaterEqual(self.cache.hits, FILES)
-        # resolve() per file was 2 realpath calls per hashed file and 1 per other file: 20,000+ here.
+        # resolve() per file was 2 realpath calls per hashed file and 1 per other file: over 2 * FILES here.
         self.assertLess(counted.realpath, 20, 'Start resolves package files one by one again (#1328).')
-        # A fresh size stat per file plus the digest cache's 2 identity stats per hashed file; more is new work.
+        # A fresh size stat per file plus the digest cache's 2 identity stats per hashed file; one more call per
+        # file would add FILES, far above the fixed 200.
         self.assertLess(counted.stat, 3 * FILES + 200, 'Start does more file system work per file (#1328).')
 
     def test_guard_match_package_check_does_not_resolve_each_file_with_a_warm_cache(self):
@@ -127,7 +132,7 @@ class PackageCheckSpeedTest(unittest.TestCase):
         root = self.copy()
         verified_catalog(root, only='PackMap')
         verify_package(root)
-        target = root / PACK / 'Folder7/Asset1800.uasset'
+        target = root / PACK / f'Folder{800 // 250}/Asset800.uasset'
         data = target.read_bytes()
         target.write_bytes(b'X' * len(data))
         with self.assertRaisesRegex(CompatibilityError, 'digest mismatch'):
@@ -155,7 +160,7 @@ class PackageCheckSpeedTest(unittest.TestCase):
     def test_guard_a_missing_file_still_refuses(self):
         root = self.copy()
         verified_catalog(root, only='PackMap')
-        (root / PACK / 'Folder39/Asset9999.uasset').unlink()
+        (root / PACK / f'Folder{LAST // 250}/Asset{LAST}.uasset').unlink()
         with self.assertRaises((CompatibilityError, OSError)):
             verified_catalog(root, only='PackMap')
         with self.assertRaises((ValueError, OSError)):
@@ -167,12 +172,12 @@ class PackageCheckSpeedTest(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'directory junctions are Windows only')
     def test_guard_a_junctioned_content_folder_still_refuses(self):
         root = self.copy()
-        folder = root / PACK / 'Folder5'
+        folder = root / PACK / f'Folder{LAST // 250}'
         moved = root.parent / 'outside'
         folder.rename(moved)
         subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(folder), str(moved)],
                        check=True, capture_output=True)
-        self.assertIsNone(PackageTree(root).member(f'{PACK}Folder5/Asset1250.uasset'))
+        self.assertIsNone(PackageTree(root).member(f'{PACK}Folder{LAST // 250}/Asset{LAST}.uasset'))
         with self.assertRaises((CompatibilityError, OSError)):
             verified_catalog(root, only='PackMap')
 

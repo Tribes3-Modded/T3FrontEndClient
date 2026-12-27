@@ -116,7 +116,8 @@ RELEASE_FILES = {
     'compare_map_packages.py': 'compare_map_packages.py',
     'lib/compare_map_packages.py': 'compare_map_packages.py',
     'group_connect.py': 'experimental/direct-hosting/src/group_connect.py',
-    'boundary_controls.py': 'boundary_controls.py', 'map_soundtracks.py': 'map_soundtracks.py',
+    'boundary_controls.py': 'boundary_controls.py', 'match_start_line.py': 'match_start_line.py',  # #934
+    'map_soundtracks.py': 'map_soundtracks.py',
     'armor_viewport.py': 'experimental/direct-hosting/src/armor_viewport.py',
     'branding/phoenix.ico': 'branding/phoenix.ico',
     # T3BackEndServer's build_direct.py replaces these in every Direct Starter (its `replaced` map).
