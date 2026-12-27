@@ -21,14 +21,19 @@ from asset_packs import AssetPackRefused
 
 
 PACK_ID = 'TA-VEH'
-VERSION = '2026.12.21.001'
-PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 91439,
-        'sha256': '4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9'}
-MANIFEST = {'bytes': 17129, 'sha256': 'ab7d568048c4d2fcf93bc82cf1bbe46a0072db6d1958390960097fa1fb195617'}
+VERSION = '2026.12.26.001'
+PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 174971,
+        'sha256': 'fd4fdf34311696630070687557cf58925727fb572ff29e5edb30bb3593c220fa'}
+MANIFEST = {'bytes': 76694, 'sha256': 'aefeabbc5529609dc09e715b9002fb17c417b37ae452913ccee4ee81fc751bdf'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-# TA-BASE 2026.12.26.002 (Map Tool 914a408) and TA-VEH 2026.12.21.001: their store manifests as published.
-# Both are cooked from FBX whose bind equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal holds the
-# terminal, pad and Beowulf as TA drew them, and every cooked file is mounted exactly as published.
+# TA-BASE 2026.12.26.002 (Map Tool 914a408) and TA-VEH 2026.12.26.001 (Map Tool 88534a3): their store manifests as
+# published. Both are cooked from FBX whose bind equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal
+# holds the terminal, pad and Beowulf as TA drew them, and every cooked file is mounted exactly as published.
+# FIX(ta-veh-effects-skipped) T3BackEndServer#944: TA-VEH 2026.12.26.001 adds an Effects/ folder (model.effects); no
+# Starter reads vehicle effects yet, so the vehicle cook skips that folder by name, and an unknown folder still
+# refuses the cook.
+# Depends on: the vehicle cook's own folders staying Beowulf, GravCycle and Shrike; _inventory skipping cook.skipped.
+VEH_OTHER_ROLES = ('Effects/',)
 BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.26.002', 'bytes': 440766,
              'sha256': 'c1978433a94996089e9852b9ba1765e0e683071a1709c936a1fd79748e578dee'}
 BASE_MANIFEST = {'bytes': 93801, 'sha256': '40b58312a326b6ac79d2c2776a4a15deb56b6b3e1be85b08b1785b05938ffb2c'}
@@ -51,6 +56,7 @@ class _Cook:
     folders: tuple
     count: int
     size: int
+    skipped: tuple = ()  # other role folders of the pack, skipped by name
 
     @property
     def key(self):
@@ -61,9 +67,9 @@ class _Cook:
         return self.manifest['sha256'] + '.json'
 
 
-VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike'), 64, 49419983)
+VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike'), 128, 49534820, VEH_OTHER_ROLES)
 STATION = _Cook(BASE_PACK, BASE_MANIFEST, 'Community/AssetPacks/TA/BASE',
-                ('VehiclePad', 'VehicleStation'), 72, 29597625)
+                ('VehiclePad', 'VehicleStation'), 72, 29597625, BASE_OTHER_ROLES)
 
 
 def _required(announcement, workspace):
@@ -119,7 +125,7 @@ def _inventory(raw, cook):
         if name.startswith('source/'):
             continue  # Editor sources are never downloaded or mounted.
         relative = name.removeprefix('content/' + cook.namespace + '/')
-        if cook.pack['id'] == 'TA-BASE' and relative.startswith(BASE_OTHER_ROLES):
+        if cook.skipped and relative.startswith(cook.skipped):
             continue
         match = COOKED.fullmatch(relative)
         if (name == relative or not match or match[1] not in cook.folders or relative.casefold() in seen

@@ -48,14 +48,36 @@ class VehicleVersionTests(unittest.TestCase):
             self.assertEqual(rows[mesh]['sha256'], self.REBUILT[mesh])
 
     def test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook(self):
-        # Guard for ta-base-station-repin: the exact store manifest of TA-VEH 2026.12.21.001 passes the vehicle
+        # Guard for ta-base-station-repin: the exact store manifest of TA-VEH 2026.12.26.001 passes the vehicle
         # inventory, and its Beowulf is the rebuilt mesh.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.21.001-manifest.json').read_bytes()
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.26.001-manifest.json').read_bytes()
         self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
                          (vehicles.VEHICLE.manifest['bytes'], vehicles.VEHICLE.manifest['sha256']))
         rows = vehicles._inventory(raw, vehicles.VEHICLE)
-        self.assertEqual(len(rows), 64)
+        self.assertEqual(len(rows), 128)
         self.assertEqual(rows['Beowulf/SK_VEH_Beowulf.uexp']['sha256'], self.REBUILT['Beowulf/SK_VEH_Beowulf.uexp'])
+
+    def test_guard_the_vehicle_cook_skips_effects_by_name_only(self):
+        # Guard for ta-veh-effects-skipped (#944): the published TA-VEH 2026.12.26.001 manifest carries Effects/ rows;
+        # the vehicle cook skips them and nothing else, and an unknown folder still refuses the cook.
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.26.001-manifest.json').read_bytes()
+        document = json.loads(raw)
+        root = 'content/' + vehicles.VEHICLE.namespace + '/'
+        self.assertTrue(any(row['path'].startswith(root + 'Effects/') for row in document['files']))
+        self.assertEqual(vehicles.VEHICLE.skipped, ('Effects/',))
+        self.assertEqual(vehicles.STATION.skipped, vehicles.BASE_OTHER_ROLES)
+        rows = vehicles._inventory(raw, vehicles.VEHICLE)
+        self.assertFalse(any(name.startswith('Effects/') for name in rows))
+        unskipped = replace(vehicles.VEHICLE, skipped=())
+        with self.assertRaisesRegex(asset_packs.AssetPackRefused, 'Invalid TA-VEH cooked file'):
+            vehicles._inventory(raw, unskipped)
+        stray = dict(document, files=document['files'] + [
+            {'path': root + 'Unknown/SK_X.uasset', 'bytes': 1, 'sha256': '0' * 64}])
+        changed = json.dumps(stray).encode()
+        cook = replace(vehicles.VEHICLE, manifest={'bytes': len(changed),
+                                                   'sha256': hashlib.sha256(changed).hexdigest()})
+        with self.assertRaisesRegex(asset_packs.AssetPackRefused, 'Invalid TA-VEH cooked file'):
+            vehicles._inventory(changed, cook)
 
     def test_the_mount_profile_names_the_pinned_ta_veh(self):
         # Guard for ta-base-station-repin: vehicle_mounts.lua admits only the pinned TA-VEH pack.json.

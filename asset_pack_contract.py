@@ -616,10 +616,12 @@ def role_gameplay(role, entry):
 
 # Only this verified pair defines a playable fleet. An unrelated vehicle pack
 # cannot acquire another game's hull, input mapping or socket semantics.
-# TA-VEH 2026.12.21.001 (Map Tool 071441f, built by asset_pack_build.py): 2026.12.20.001's gameplay data unchanged
-# (skeletons, muzzles, collision flags), its skeletal FBX written with each bone's bind equal to its time-0
-# transform (Map Tool #460, fbx-bind-equals-time-0), so Unreal no longer applies the bind twice.
-TA_VEHICLE_PACK = ('2026.12.21.001', '4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9')
+# TA-VEH 2026.12.26.001 (Map Tool 88534a3, built by asset_pack_build.py): 2026.12.21.001's skeletons, sockets,
+# collision and meshes unchanged; adds model.driven, model.effects and gameplay.seats for all three vehicles, and the
+# Beowulf's gameplay.turns and model.seat_aim (Map Tool #729). Its pack.json bytes hash to this sha256. Earlier
+# 2026.12.21.001 (pack.json 4bd12a0a), whose skeletal FBX first wrote each bone's bind equal to its time-0 transform
+# (Map Tool #460, fbx-bind-equals-time-0).
+TA_VEHICLE_PACK = ('2026.12.26.001', 'fd4fdf34311696630070687557cf58925727fb572ff29e5edb30bb3593c220fa')
 # TA-BASE 2026.12.26.002 (Map Tool 914a408, built by asset_pack_build.py from a clean checkout): the Map Tool's pack
 # changes since 2026.12.21.002, with repair stations and the repair tool left out until a release reads them
 # (Tribes3MapTool#705). Its pack.json bytes hash to this sha256. Published to the store without an index row; the
