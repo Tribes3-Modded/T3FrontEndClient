@@ -109,11 +109,13 @@ class StartLineTests(unittest.TestCase):
 
     def test_guard_no_text_from_an_earlier_stage_stands_in_a_later_one(self):
         refusal = {'text': 'Refused for a reason.', 'room': ROOM, 'map': MAP}
-        later = [room('starting', progress='Preparing map files (1s elapsed)'),
-                 room('ready', loading=LOADING), room('ready', loading=COUNTDOWN)]
+        later = [(room('starting', progress='Preparing map files (1s elapsed)'), None),
+                 (room('ready', loading=LOADING), game('starting', PHASES['staging_content'])),
+                 (room('ready', loading=LOADING), game('starting', PHASES['loading_match'])),
+                 (room('ready', loading=COUNTDOWN), game('playing'))]
         seen = []
-        for value in later:
-            line = start_line(value, game('starting', PHASES['staging_content']), refusal=refusal, origin=0, now=5)
+        for value, local in later:
+            line = start_line(value, local, refusal=refusal, origin=0, now=5)
             self.assertNotIn('Refused for a reason.', line)
             self.assertTrue(line)
             seen.append(line)

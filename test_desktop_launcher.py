@@ -223,7 +223,9 @@ class DesktopTest(unittest.TestCase):
                 app.render(lobby.room)
                 self.assertIn('Server is checking the map and players', app.phase.get())
                 reply.set()
-                wait_for(lambda: 'Checking server files (2s elapsed)' in app.phase.get())
+                # #934: the host's own elapsed ending is replaced by the Starter's single clock.
+                wait_for(lambda: 'Starting — server: Checking server files (' in app.phase.get())
+                self.assertNotIn('elapsed', app.phase.get())
                 self.assertEqual(conn.request.call_count, 1)
                 log.assert_not_called()
         finally:
