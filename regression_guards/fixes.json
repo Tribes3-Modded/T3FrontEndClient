@@ -5841,7 +5841,7 @@
       "issues": [
         1138
       ],
-      "summary": "An enemy player's marker that holds Enemy and is in the viewer's clear sight (PlayerController.LineOfSightTo) is checked once a second: one line, once per distinct line, gives the path (overhead component or screen marker), the component's visibility and hidden flag, the widget's visibility and opacity, the distance band and the viewer's pawn kind. GS01 .004: enemy bots showed no marker or health bar although every marker held the right relation; this names why. Bounded by the team lines' cap.",
+      "summary": "An enemy player's marker that holds Enemy and is in the viewer's clear sight (PlayerController.LineOfSightTo) is checked once a second: one line, once per distinct line, gives the path (overhead component or screen marker), the component's visibility and hidden flag, the widget's visibility and opacity, the distance band and the viewer's pawn kind. GS01 .004: enemy bots showed no marker or health bar although every marker held the right relation; this names why. Bounded by the team lines' cap. Since #944's pair only a marker that isn't drawn is a line (component not visible or hidden in game, widget Collapsed 1 or Hidden 2, opacity under 0.01): GS01 test .003 logged every enemy in sight with drawn values (visibility 4, SelfHitTestInvisible, is drawn), a success line (#900).",
       "code": [
         "lua/client.lua"
       ],
@@ -5852,9 +5852,79 @@
       "guards": [
         "test_restored_hud.FlagHudTest.test_guard_an_enemy_in_sight_logs_its_marker_state",
         "test_restored_hud.FlagHudTest.test_guard_an_enemy_out_of_sight_logs_nothing",
-        "test_restored_hud.FlagHudTest.test_undo_proof_the_hidden_and_turret_guards_fail_without_their_fixes"
+        "test_restored_hud.FlagHudTest.test_undo_proof_the_hidden_and_turret_guards_fail_without_their_fixes",
+        "test_restored_hud.FlagHudTest.test_guard_a_drawn_marker_in_sight_logs_nothing_and_a_faint_one_does",
+        "test_restored_hud.FlagHudTest.test_undo_proof_a_drawn_marker_logs_without_the_drawn_test"
       ],
-      "in_game": "pending: next test release, a match with enemy bots, on foot and riding: HUD_TEAM_HIDDEN lines appear for enemies in sight."
+      "in_game": "pending: next test release, a match with enemy bots, on foot and riding: no HUD_TEAM_HIDDEN line while enemy markers show; one names a marker that doesn't."
+    },
+    {
+      "id": "vehicle-turret-turns",
+      "issues": [
+        "T3BackEndServer#944",
+        "T3BackEndServer#1070"
+      ],
+      "summary": "A vehicle seat's turret limits and turn rates come from one place, the same in the Starter as on the host (vehicle_hover.lua turns()): the pack's gameplay.turns rows for that seat, checked by asset_pack_contract.seat_turns into rows.roles[role].turns, else the source game's values in one table (TA_TURNS), with the lobby's per-seat settings on top (default -1: the vehicle's own). The driver's look limits in the Starter are these. It works with no turns rows at all. Only gameplay.turns is read, never the pack's raw model.seat_aim.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_runtime.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "the Map Tool exporting gameplay.turns with a seat, a yaw row with no limits and a pitch row in degrees, each with a constant speed (Tribes3MapTool#729)",
+        "asset_packs.match_rows building asset_pack_contract.runtime_rows, and vehicle_runtime.lua passing env.rows to the hover factory",
+        "vehicle_hover.lua, vehicle_runtime.lua and asset_pack_contract.py being the host's too (shared-contracts.json)"
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.TurretTurnsTests.test_guard_the_starter_reads_the_packs_rows_else_tas_with_the_lobby_on_top",
+        "test_vehicle_sight_probe.TurretTurnsTests.test_undo_proof_the_turns_guard_fails_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#944): the Beowulf driver's look stops where the host's turret does."
+    },
+    {
+      "id": "vehicle-turret-look",
+      "issues": [
+        "T3BackEndServer#944"
+      ],
+      "summary": "A seat whose hover view has a turret (the Beowulf's driver) reads the mouse for its look and never for the hull: A and D turn the hull, the mouse looks all the way round it (the yaw beside the heading, at most 90 degrees a frame) and up and down within the seat's limits. The camera goes with the look (vehicle_view.lua look()). The pitch goes as the control rotation's pitch and the yaw in PACK3 after the host's 'on' to PROBE3; the control rotation's yaw stays the heading. A turret seat whose mouse can't be read says so once per match: VEHICLE_AIM_UNREAD|<vehicle>|<role>|driver. Nothing is logged when the look is read. An older host says 'off' to PROBE3: no yaw is sent and the pitch still goes.",
+      "must_stay_active": true,
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "vehicle_controls.lua's step() taking no dx for a hover without a wheel, and degrees()",
+        "The host turning the turret toward the look at its own rate and holding it to the seat's limits (T3BackEndServer vehicle_weapon.lua, vehicle-turret-look)",
+        "vehicle_hover.lua and vehicle_flight.lua being the host's too (shared-contracts.json)"
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.TurretLookTests.test_guard_the_mouse_looks_round_and_never_turns_the_hull",
+        "test_vehicle_sight_probe.TurretLookTests.test_guard_without_on_nothing_is_packed_and_the_pitch_still_goes",
+        "test_vehicle_sight_probe.TurretLookTests.test_guard_an_unread_mouse_is_said_once",
+        "test_vehicle_sight_probe.TurretLookTests.test_undo_proof_the_turret_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#944): drive the Beowulf; the mouse turns the turret and the camera, A and D the hull."
+    },
+    {
+      "id": "vehicle-turret-pack",
+      "issues": [
+        "T3BackEndServer#944"
+      ],
+      "summary": "PACK3 (vehicle_flight.lua) carries a turret seat's boost and look yaw, -180..180 in 0.25 degree steps, in two 72-degree blocks inside PACK2's spans and so inside the view-roll limits; PROBE3 (11.37) asks for it, and an older host says 'off'. The Starter probes PROBE3 only for a turret seat whose limits hold it (fits3()) and packs PACK3 only after 'on'. The rule's own guards are the host's (T3BackEndServer test_vehicle_sight_probe.TurretPackRuleTests); the file is the same in both.",
+      "must_stay_active": true,
+      "code": [
+        "runtime-fixes/vehicle_flight.lua"
+      ],
+      "depends_on": [
+        "vehicle-sight-pack-limits: PACK2's spans within the engine's view-roll limits",
+        "The host saying 'on' to 'fine3' only for a turret seat and reading PACK3 only then (T3BackEndServer vehicle_host.lua)"
+      ],
+      "guards": [
+        "test_vehicle_sight_probe.TurretLookTests.test_guard_the_mouse_looks_round_and_never_turns_the_hull",
+        "test_vehicle_sight_probe.TurretLookTests.test_guard_without_on_nothing_is_packed_and_the_pitch_still_goes",
+        "test_vehicle_sight_probe.TurretLookTests.test_undo_proof_the_turret_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#944): VEHICLE_SIGHT|<id>|fine3 on the host for the Beowulf's driver."
     },
     {
       "id": "team-lines-no-turrets",

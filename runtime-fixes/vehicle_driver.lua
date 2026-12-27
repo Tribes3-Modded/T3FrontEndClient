@@ -30,6 +30,16 @@ return function(env,world,view,floor,sweep,crowd,evict)
  -- never a wrong one) and logs VEHICLE_SIGHT_LIMIT|<min>|<max> once per match. It never sends PACK.
  -- Depends on: vehicle_flight.lua's fits(), SIGHT.probe2 and pack2(); the host reading PACK2 only after 'fine2'.
  local limitSaid
+ -- FIX(vehicle-turret-look) T3BackEndServer#944 [MUST STAY ACTIVE]: a seat with a turret (vehicle_hover.lua
+ -- view.turret) reads the mouse for its look and never for the hull: A and D turn the hull, the mouse looks all the way
+ -- round it (s.turretYaw, beside the heading) and up and down within the view's limits (s.lookPitch). The camera goes
+ -- with the look (vehicle_view.lua look()); the pitch goes as the control rotation's pitch and the yaw in PACK3
+ -- (vehicle_flight.lua) after the host's 'on' to PROBE3, while the control rotation's yaw stays the heading. The host
+ -- turns the turret toward the look at its own rate. When this Starter can't read a turret seat's mouse it says so once
+ -- per match: VEHICLE_AIM_UNREAD|<vehicle>|<role>|driver. Nothing is logged when the look is read.
+ -- Depends on: vehicle_controls.lua's step() taking no dx for a hover's heading without a wheel, and degrees(); the host
+ -- unpacking PACK3 only after its 'on' to 'fine3' for a turret seat; fits3() at the ask.
+ local aimUnread
  local function rollLimits(pc)
   local ok,lo,hi=pcall(function()
    local m=pc.PlayerCameraManager
@@ -223,6 +233,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if ok and finite(x) and finite(y) then dx,dy=x,y
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
   end
+  -- vehicle-turret-look: a turret seat whose mouse isn't read has no look to aim with.
+  local turret=s.hover and s.hover.view and s.hover.view.turret
+  if turret and not aimUnread and (not s.mouse or s.warned) then
+   aimUnread=true
+   env.report('VEHICLE_AIM_UNREAD|'..s.id..'|'..s.role..'|driver')
+  end
   local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy,s.pilot,s.wheel)
   -- FIX(vehicle-exit-first) T3FrontEndClient#856: the exit goes out before anything else the frame does. An exit's
   -- command carries nothing but the action; the full drive's energy step read its thrust and broke off the Starter's
@@ -244,8 +260,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
   if word and word.ask and word.from==nil then
    -- vehicle-sight-pack-limits: once, at the first frame after the ask.
    local lo,hi=rollLimits(pc)
-   word.two=probing.probe2~=nil and env.flight.pack2~=nil and env.flight.fits~=nil and env.flight.fits(lo,hi)
-   if not word.two then
+   -- vehicle-turret-look: a turret seat probes PROBE3 and packs with PACK3 when the limits hold them.
+   word.three=turret~=nil and probing.probe3~=nil and env.flight.pack3~=nil and env.flight.fits3~=nil
+              and env.flight.fits3(lo,hi)
+   word.two=not word.three and probing.probe2~=nil and env.flight.pack2~=nil
+            and env.flight.fits~=nil and env.flight.fits(lo,hi)
+   if not (word.two or word.three) then
     word.ask=nil
     if not limitSaid then
      limitSaid=true
@@ -260,6 +280,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
   if word and word.from and not word.ask and not word.told then starved(s.id,word) end
   if not (word and word.ask) then probing=nil end
+  local probe=probing and (word.three and probing.probe3 or probing.probe2)
   if s.hover then
    if not command.armed or probing then s.stick=0
    elseif s.hover.control=='throttle' then s.stick=-command.thrust
@@ -273,6 +294,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
    -- Depends on: vehicle_hover.lua's view; vehicle_view.lua's look(); the host reading the pitch sent below.
    if s.hover.view and command.armed then
     s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+up)
+    -- vehicle-turret-look: the look's yaw beside the heading, all the way round; at most 90 degrees a frame.
+    if turret then
+     local side=s.degrees and (s.degrees(dx,0)) or dx*.145
+     side=math.max(-90,math.min(90,finite(side) and side==side and side or 0))
+     s.turretYaw=((s.turretYaw or 0)+side+180)%360-180
+    end
    end
    -- FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose leans for the same look the host reads, when the lobby says so.
    -- Depends on: vehicle_hover.lua's nose; the host's vehicle_pose.lua reading the pitch sent below.
@@ -299,8 +326,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
    -- neither stick nor boost; settle() clearing s.sent afterwards.
    if probing and not wrecked then
     local r=pc:GetControlRotation()
-    pc:SetControlRotation({Pitch=r.Pitch,Yaw=r.Yaw,Roll=probing.probe2})
-    s.sent,s.boosted=probing.probe2,false
+    pc:SetControlRotation({Pitch=r.Pitch,Yaw=r.Yaw,Roll=probe})
+    s.sent,s.boosted=probe,false
     word.frames=(word.frames or 0)+1
    else
     settle(s)
@@ -443,8 +470,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
   -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera looks where the driver looks, not where the hull points.
   -- Depends on: vehicle_view.lua's look(); vehicle_hover.lua's wheel.
-  if (s.wheel or s.lookPitch) and view.look then
-   view.look(pc,row,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0,s.lookPitch or 0)
+  -- vehicle-turret-look: a turret seat's camera goes round with its look.
+  if (s.wheel or s.lookPitch or s.turretYaw) and view.look then
+   view.look(pc,row,s.wheel and (s.wheel.look-command.heading+180)%360-180 or s.turretYaw or 0,s.lookPitch or 0)
   end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
@@ -452,11 +480,15 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local on=drive and (command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or false
   s.sent=drive and drive.signal(s.stick,on) or s.stick
   s.boosted=s.sent>1
-  if probing then s.sent,s.boosted=probing.probe2,false;word.frames=(word.frames or 0)+1
+  if probing then s.sent,s.boosted=probe,false;word.frames=(word.frames or 0)+1
   -- FIX(vehicle-sight-pack) T3BackEndServer#1205 [MUST STAY ACTIVE]: after the host's 'on' for this ride, the roll
   -- carries the stick, the boost and the look's yaw beside the heading together (vehicle_flight.lua pack2(), within the
   -- view-roll limits); the shot goes where the camera looks.
   -- Depends on: the host unpacking only after its 'on'; an ask (a new ride or a reseat) ending the 'on' (sight()).
+  -- vehicle-turret-look: a turret seat with PACK3, only after it probed PROBE3 (word.three): the boost and its look.
+  elseif word and word.on and word.three and env.flight and env.flight.pack3 then
+   local packed=env.flight.pack3(s.boosted,s.turretYaw or 0)
+   if packed then s.sent=packed end
   -- vehicle-sight-pack-limits: with PACK2, and only after this Starter probed PROBE2 (word.two).
   elseif word and word.on and word.two and env.flight and env.flight.pack2 then
    local packed=env.flight.pack2(s.stick,s.boosted,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0)
@@ -498,5 +530,5 @@ return function(env,world,view,floor,sweep,crowd,evict)
  end
  view.turn=turn -- vehicle-turn-adopt
  return {tick=tick,current=current,told=count,energy=energy,body=body,sight=sight,turn=turn,
-         sighted=function(id) return sights[id] and sights[id].on and sights[id].two end,close=function()closed=true;release() end}
+         sighted=function(id) return sights[id] and sights[id].on and (sights[id].two or sights[id].three) end,close=function()closed=true;release() end}
 end

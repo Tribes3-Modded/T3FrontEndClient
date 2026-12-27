@@ -354,6 +354,26 @@ return {foe=foeIcon.CachedTeamRelation,mate=mateIcon.CachedTeamRelation,foeWrite
         lines = self.neutral_markers_while_riding(self.RIGHT, setup=self.SIGHT.replace('SEEN', 'false'))['reports'].split(';')
         self.assertFalse([l for l in lines if l.startswith('HUD_TEAM_HIDDEN|')])
 
+    # Only a marker that isn't drawn is a line (#1138, #900): SelfHitTestInvisible (4) at full opacity is drawn.
+    DRAWN = "function foeIcon:GetVisibility() return 4 end;function foeIcon:GetRenderOpacity() return OPACITY end"
+
+    def hidden_lines(self, opacity, mutate=None):
+        setup = self.SIGHT.replace('SEEN', 'true') + ';' + self.DRAWN.replace('OPACITY', opacity)
+        lines = self.neutral_markers_while_riding(self.RIGHT, mutate, setup)['reports'].split(';')
+        return [l for l in lines if l.startswith('HUD_TEAM_HIDDEN|')]
+
+    def test_guard_a_drawn_marker_in_sight_logs_nothing_and_a_faint_one_does(self):
+        self.assertEqual(self.hidden_lines('1'), [])
+        self.assertEqual(self.hidden_lines('0'), ['HUD_TEAM_HIDDEN|bot=0|team=2|kind=hull|path=screen|component_visible=-'
+                                                  '|hidden_in_game=-|widget_visibility=4|opacity=0|distance=near'])
+
+    def test_undo_proof_a_drawn_marker_logs_without_the_drawn_test(self):
+        def every_enemy(source):
+            old = '        if not (visible==0 or hidden==1 or shown==1 or shown==2 or faint) then return end\n'
+            self.assertEqual(source.count(old), 1)
+            return source.replace(old, '', 1)
+        self.assertEqual(len(self.hidden_lines('1', every_enemy)), 1)
+
     # FIX(team-lines-no-turrets) guard (#1138): a base turret's PlayerState is on a team, but no team line names it.
     def test_guard_base_turrets_are_left_out_of_the_team_lines(self):
         turret = ("foe.bIsABot=true;function foe.PawnPrivate:GetClass() return {GetFName=function() return "

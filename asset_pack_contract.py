@@ -503,6 +503,43 @@ def _shape(shape, role=None, cylinder=False):
     return row
 
 
+# FIX(vehicle-turret-turns) #944: a vehicle seat's turret limits and turn rates come from the pack's gameplay.turns rows
+# (written by the Map Tool from the source game, Tribes3MapTool#729), one row a seat for the host's and the Starter's
+# Lua: {seat, low, high, yaw_rate, pitch_rate}, degrees and degrees a second. A seat counts only when it has one yaw row
+# that turns all the way round and one pitch row within -90..90 through 0, each at a constant speed (checked like the
+# drawn model's turns, asset_packs._turn). Without one, vehicle_hover.lua turns() uses its TA_TURNS. model.seat_aim
+# (the source's raw record, pitch inverted) is never read: the turns rows are already corrected.
+# Depends on: vehicle_hover.lua packTurns() reading these names; role_gameplay carrying them for VEHICLE_SEATS roles.
+TURN_SEAT = re.compile(r'driver|gunner:[1-9]')
+
+
+def seat_turns(gameplay):
+    """[{seat, low, high, yaw_rate, pitch_rate}] from gameplay.turns, one per seat with a usable yaw and pitch row."""
+    listed = gameplay.get('turns') if isinstance(gameplay, dict) else None
+    if not isinstance(listed, list):
+        return []
+    seats, refused = {}, set()
+    for row in listed:
+        if not isinstance(row, dict) or row.get('part', 'role') != 'role':
+            continue
+        seat, axis, speed = row.get('seat'), row.get('axis'), row.get('speed')
+        if not (isinstance(seat, str) and TURN_SEAT.fullmatch(seat)) or axis not in ('yaw', 'pitch'):
+            continue
+        rate = speed.get('value') if isinstance(speed, dict) and speed.get('kind') == 'constant' else None
+        low, high = row.get('min'), row.get('max')
+        got = seats.setdefault(seat, {})
+        if not (finite(rate, 3600) and rate > 0) or f'{axis}_rate' in got:
+            refused.add(seat)
+        elif axis == 'yaw' and low is None and high is None:
+            got['yaw_rate'] = float(rate)
+        elif axis == 'pitch' and finite(low, 90) and finite(high, 90) and low <= 0 <= high:
+            got.update(low=float(low), high=float(high), pitch_rate=float(rate))
+        else:
+            refused.add(seat)
+    return [dict(seat=seat, **got) for seat, got in sorted(seats.items())
+            if seat not in refused and {'yaw_rate', 'pitch_rate'} <= got.keys()]
+
+
 def role_gameplay(role, entry):
     """(runtime row, None) for a role whose gameplay data host and client can build, else (None, reason)."""
     if role not in ROLES:
@@ -538,6 +575,10 @@ def role_gameplay(role, entry):
     blocks = entry['gameplay'].get('blocks')
     if isinstance(blocks, dict) and blocks.get('players') is False:
         row['players'] = False
+    if role in VEHICLE_SEATS:
+        turns = seat_turns(entry['gameplay'])
+        if turns:
+            row['turns'] = turns
     if role in OWN_RECEIVER_ROLES:
         row['receiver'] = 'template'
     # asset-pack-model-variants: each variant's own shapes (the role's scale and pivot). A variant that can't be
