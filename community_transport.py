@@ -212,7 +212,13 @@ CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'i
 
 # FIX(gameplay-field) T3BackEndServer#992
 # Depends on: the host checking keys and values itself (its gameplay_settings.py); here only the shape is known.
-MAX_GAMEPLAY_SETTINGS = 256
+MAX_GAMEPLAY_SETTINGS = 1024
+# The settings list has its own request (T3BackEndServer#1321). The Starter sends this header with '1', or with the
+# SHA-256 of the list it has loaded; the host then leaves the list out of capabilities and offers it by SHA-256.
+SETTINGS_LIST_HEADER = 'X-T3-Settings-List'
+SETTINGS_LIST_CAPABILITY = 'gameplaySettingsList'
+SETTINGS_LIST_ROUTE = 'gameplay-settings'
+SETTINGS_LIST_BYTES = 512 * 1024
 GAMEPLAY_KEY = re.compile('[a-z][a-z0-9_]{0,47}')
 
 
@@ -461,6 +467,7 @@ class CommunityClient:
                 MATCH_ROSTER_HEADER: '1', SETUP_LOBBIES_HEADER: '1',
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION, SOUNDS_HEADER: SOUNDS_VERSION,
                 WEATHER_HEADER: '1',
+                SETTINGS_LIST_HEADER: self.settings_list[0] if self.settings_list else '1',
                 **({CLIENT_RULES_HEADER: client_rules_header(CLIENT_RULES)} if CLIENT_RULES else {}),
                 **({STARTER_RELEASE_HEADER: self.starter_release} if self.starter_release else {})}
 
@@ -493,7 +500,8 @@ class CommunityClient:
             response = conn.getresponse()
             studio = (path in ('weapon-finishes', 'spectator-weapon-finishes')
                       and isinstance(data, dict) and data.get('studio') is True)
-            limit = 512 * 1024 if studio else 65536
+            limit = (512 * 1024 if studio else SETTINGS_LIST_BYTES if path == SETTINGS_LIST_ROUTE and data is None
+                     else 65536)
             raw = response.read(limit + 1)
             if len(raw) > limit or response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
                 raise CommunityError('Invalid lobby response.')
@@ -531,7 +539,33 @@ class CommunityClient:
                                     if caps.get('mapFileSync') == CATALOG_VERSION else None)
             except (ValueError, KeyError) as exc:
                 raise CommunityError('Invalid server map catalog.') from exc
+            self._add_settings_list(caps)
             return caps
+
+    # FIX(settings-list-request) T3BackEndServer#1321: a list that can't load never stops a login.
+    # Depends on: the host naming the same SHA-256 in capabilities and in the list's own reply.
+    settings_list = None  # (SHA-256, rows) of the list this server last sent
+
+    def _add_settings_list(self, caps):
+        """Put the settings list into ``caps`` where an older host sends it, or mark that it could not load."""
+        offer = caps.get(SETTINGS_LIST_CAPABILITY)
+        if offer is None:
+            self.settings_list = None
+            return
+        wanted = offer.get('sha256') if isinstance(offer, dict) else None
+        if self.settings_list is None or self.settings_list[0] != wanted:
+            self.settings_list = None
+            try:
+                value = self._request(SETTINGS_LIST_ROUTE)
+            except CommunityError:
+                value = {}
+            if (isinstance(wanted, str) and re.fullmatch('[0-9a-f]{64}', wanted) and value.get('format') == 1
+                    and value.get('sha256') == wanted and isinstance(value.get('settings'), list)):
+                self.settings_list = wanted, value['settings']
+        if self.settings_list is None:
+            caps['gameplaySettingsFailed'] = True
+        else:
+            caps['gameplaySettings'] = self.settings_list[1]
 
     def map_label(self, name):
         if not isinstance(name, str):

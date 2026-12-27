@@ -214,12 +214,13 @@ class BoundaryDialog:
         self.apply(override)
 
 
-# Gameplay settings (T3BackEndServer#992). The host lists the settings it applies in the capabilities reply
-# (``gameplaySettings``), and the lobby's changes travel in ``gameplay``. Nothing here names a setting, so a new one needs
+# Gameplay settings (T3BackEndServer#992). The host lists the settings it applies in their own request, or an older one in
+# its capabilities reply; community_transport puts both into ``gameplaySettings``, and the lobby's changes travel in ``gameplay``. Nothing here names a setting, so a new one needs
 # no Starter change, and an older host shows none.
 # FIX(gameplay-field) T3BackEndServer#992
 # Depends on: the host checking every key and value itself.
 MAX_ROWS = 256
+MAX_SETTINGS = 1024  # rows in the host's list
 
 
 def _number(value):
@@ -240,7 +241,7 @@ def gameplay_rows(caps):
     # Depends on: the host describing vehicle_empty_seconds in gameplaySettings (its gameplay_settings.py).
     rows = (caps or {}).get('gameplaySettings')
     result = []
-    for row in rows[:MAX_ROWS] if isinstance(rows, list) else ():
+    for row in rows[:MAX_SETTINGS] if isinstance(rows, list) else ():
         if (not isinstance(row, dict) or not _setting_text(row.get('key'), 48) or not _setting_text(row.get('label'))
                 or not _setting_text(row.get('section')) or not _setting_value(row.get('default'))
                 or not isinstance(row.get('choices'), list) or not 1 <= len(row['choices']) <= MAX_ROWS

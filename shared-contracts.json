@@ -5,7 +5,7 @@
     "testdata/team_switch.json": "001ba26046273636410d205d96d0ea9f2ac6336fe88f32076c2b7a7b18ed8e1b",
     "community_maps.py": "239cc37ddfe02d964b2c3b880672e157ec6954675ed98b174c435c7bd99c9909",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
-    "community_transport.py": "7ae63768739edbcc004dff6ad29d6a5da3d492404b65abeeed2b8da65f090c76",
+    "community_transport.py": "6482a2c522fbf05bf8dd455d2bc4313eda55f2f8e3f2b238df8a459e5de0aa25",
     "compare_map_packages.py": "e1eab396128e872c9e030dd6cb53d1b8236c8a370a80e90a08bc9398836af52e",
     "map_catalog.py": "6e38203be5f274dcbbd75cd8a939cdf4d323f3066d6745a3bf8b55b15280c464",
     "player_names.py": "cd8667b6f015bcf12de9f9053e00bcc168d6e2b8bcbc8072bb60fe7ee2b18ea4",

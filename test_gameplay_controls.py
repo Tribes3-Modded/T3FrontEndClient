@@ -1,6 +1,7 @@
 """FIX(gameplay-field) T3BackEndServer#992: the Starter draws the settings its host lists, and only those."""
 import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
+import threading
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from boundary_controls import (
     GameplayDialog, gameplay_default, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_text, gameplay_unused, parse_gameplay, plan_choices,
     supported_gameplay,
 )
-from community_transport import CommunityClient, CommunityError, validated_gameplay_choices
+from community_transport import SETTINGS_LIST_HEADER, CommunityClient, CommunityError, validated_gameplay_choices
 from desktop_launcher import lobby_rule_snapshot, lobby_values, room_has_flags, room_has_outposts
 import test_desktop_launcher
 from test_desktop_launcher import MutatorLobby
@@ -33,6 +34,34 @@ class LogicTests(unittest.TestCase):
         bad = (None, {}, dict(EMPTY, key=''), dict(EMPTY, label='two\nlines'), dict(EMPTY, choices=[]), dict(EMPTY, choices=[[1]]),
                dict(EMPTY, low=None), dict(EMPTY, low=9, high=1), dict(EMPTY, default=float('nan')), dict(DRAG, decimals=9), dict(DRAG, high=float('inf')), dict(EMPTY, unit='x' * 13))
         self.assertEqual(gameplay_rows({'gameplaySettings': [*bad, SAMPLE, SAMPLE]}), [SAMPLE])
+
+    def test_a_long_list_is_drawn_whole(self):
+        rows = [dict(SAMPLE, key=f'sample_{n}') for n in range(400)]
+        self.assertEqual(gameplay_rows({'gameplaySettings': rows}), rows)
+
+    def test_the_list_comes_from_its_own_request_or_from_an_older_host(self):
+        sha, rows = 'b' * 64, [EMPTY, SAMPLE]
+        offer = {'gameplaySettingsList': {'version': 1, 'sha256': sha}}
+        good = {'format': 1, 'sha256': sha, 'settings': rows}
+        client = object.__new__(CommunityClient)
+        client.lock, client.server_maps, client.authority, client.starter_release = threading.RLock(), None, 'h', None
+        asked = []
+
+        def capabilities(*replies):
+            replies = list(replies)
+            with patch.object(client, '_request', side_effect=lambda path: (asked.append(path), replies.pop(0))[1]):
+                return client.capabilities()
+
+        self.assertEqual(gameplay_rows(capabilities(dict(CAPS))), rows)
+        self.assertEqual(client.request_headers()[SETTINGS_LIST_HEADER], '1')
+        failed = capabilities(dict(offer), dict(good, sha256='c' * 64))
+        self.assertTrue(failed['gameplaySettingsFailed'])
+        self.assertEqual(gameplay_rows(failed), [])
+        self.assertEqual(gameplay_rows(capabilities(dict(offer), good)), rows)
+        self.assertEqual(client.request_headers()[SETTINGS_LIST_HEADER], sha)
+        asked.clear()
+        self.assertEqual(gameplay_rows(capabilities(dict(offer))), rows)
+        self.assertEqual(asked, ['capabilities'], 'an unchanged list is not asked for again')
 
     def test_text_becomes_a_value_and_back(self):
         self.assertEqual(gameplay_default(EMPTY), 'Default (60 s)')
@@ -299,6 +328,36 @@ class LauncherTests(unittest.TestCase):
                 app = self.new_mutator_starter(lobby)
                 app.render(lobby.create('One'))
                 self.assertEqual(bool(app.gameplay_row.winfo_manager()), bool(caps))
+
+    # FIX(settings-list-request) T3BackEndServer#1321
+    def test_settings_that_did_not_load_can_be_loaded_again(self):
+        lobby = GameplayLobby(gameplaySettingsFailed=True)
+        app = self.new_mutator_starter(lobby)
+        app.write_lobby_preferences(app.lobby_rules_path, {'version': 1, 'gameplay': {'vehicle_empty_seconds': 15}})
+        with patch.object(app, 'show_choices_notice') as notice:
+            app.create()
+            self.wait_for_mutator_response(app, lambda: app.room is not None)
+            self.assertEqual(app.gameplay_button['text'], 'Load settings again')
+            self.assertIn('could not load', app.gameplay_sections.get())
+            self.assertTrue(app.gameplay_row.winfo_manager())
+            # The saved choice waits: it is not sent, and the player isn't told that this server lacks it.
+            self.assertFalse(any('gameplay' in call[1].get('preset', call[1]) for call in lobby.calls if call[0] == 'rules'))
+            self.assertFalse(any(call.args[0] for call in notice.call_args_list))
+        lobby.caps = {**{key: value for key, value in lobby.caps.items() if key != 'gameplaySettingsFailed'}, **CAPS}
+        app.gameplay_button.invoke()
+        self.wait_for_mutator_response(app, lambda: (app.room.get('gameplay') or {}) == {'vehicle_empty_seconds': 15})
+        self.assertEqual(app.gameplay_button['text'], 'Gameplay settings\u2026')
+        self.assertIn('15 s', app.gameplay_text.get())
+
+    def test_a_rule_set_waits_for_the_list_too(self):
+        lobby = GameplayLobby(gameplaySettingsFailed=True)
+        app = self.new_mutator_starter(lobby)
+        app.render(lobby.create('One'))
+        path = app.lobby_rules_path.with_name('set.json')
+        path.write_text(json.dumps({'version': 1, 'gameplay': {'vehicle_empty_seconds': 15}}), encoding='utf-8')
+        with patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)):
+            app.load_rule_preset()
+        self.assertIn('could not load', app.mutator_feedback.get())
 
     def test_a_choice_is_saved_restored_and_left_out_where_unknown(self):
         lobby = GameplayLobby(**CAPS)
