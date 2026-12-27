@@ -1542,12 +1542,20 @@ local function apply_force_fields(row,layout,id)
   if math.type(index)~='integer' or index<1 or index>#gates then return end
  end
  local function problem(gate)
-  if type(gate)~='table' or (gate.team~=1 and gate.team~=2)
+  if type(gate)~='table' or (gate.team~=1 and gate.team~=2 and gate.team~=0)
       or type(gate.power_group)~='string' or layout.power_groups[gate.power_group]==nil then return 'identity' end
   if not in_range(gate.yaw_degrees,-360,360)
       or (gate.pitch_degrees~=nil and not in_range(gate.pitch_degrees,-360,360))
       or (gate.roll_degrees~=nil and not in_range(gate.roll_degrees,-360,360)) then return 'rotation' end
   if gate.passable~=nil and modes[gate.passable]~=true then return 'passable' end
+  -- FIX(neutral-field-depth) #963: Only independently powered barriers may belong to neither side.
+  -- Depends on: the map's power group and the collision depth used by client.lua.
+  if gate.team==0 then
+   local group=layout.power_groups[gate.power_group]
+   if type(group)~='table' or group.team~=0 or group.mode~='always_on' or gate.passable==nil
+      or (gate.on_power_loss~=nil and gate.on_power_loss~='drop') then return 'identity' end
+   if not in_range(gate.half_depth_cm,0,1000) or gate.half_depth_cm==0 then return 'extent' end
+  end
   local point,half=gate.position_cm,gate.half_size_cm
   if type(point)~='table' or #point~=3 or not in_range(point[1],-2e6,2e6) or not in_range(point[2],-2e6,2e6)
       or not in_range(point[3],-2e6,2e6) then return 'position' end

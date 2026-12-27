@@ -3724,6 +3724,26 @@
       "in_game": "Not gameplay: syntax only."
     },
     {
+      "id": "neutral-field-depth",
+      "issues": [
+        963
+      ],
+      "summary": "Read independent neutral T2 barriers and apply their world depth once.",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "T2 map fields with independent power and depth in centimetres"
+      ],
+      "guards": [
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_neutral_barriers_need_independent_power_and_authored_depth",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_no_neutral_gate_on_a_team_circuit",
+        "test_force_field_access.ForceFieldAccessTest.test_neutral_field_depth_applied_once"
+      ],
+      "in_game": "pending: Scarabrae and Broadside"
+    },
+    {
       "id": "client-field-row-isolated",
       "issues": [
         764

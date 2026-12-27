@@ -25,6 +25,9 @@ local function field(x,y,team,opts)
  opts=opts or {}
  local name=opts.name or '?'
  local box=object({
+  GetScaledBoxExtent=function()return {X=10,Y=300,Z=200}end,
+  GetUnscaledBoxExtent=function()return {X=5,Y=200,Z=160}end,
+  SetBoxExtent=function(_,v)log[#log+1]=('extent %s %.3f %d %d'):format(name,v.X,v.Y,v.Z)end,
   SetCollisionObjectType=function(self,v) log[#log+1]=('type %s %d'):format(name,v) end,
   SetCollisionResponseToAllChannels=function(self,v) log[#log+1]=('all %s %d'):format(name,v) end,
   SetCollisionResponseToChannel=function(self,c,v) log[#log+1]=('channel %s %d %d'):format(name,c,v) end,
@@ -126,6 +129,14 @@ class ForceFieldAccessTest(unittest.TestCase):
     def speed(self):
         v = self.fakes.movement.Velocity
         return (v.X ** 2 + v.Y ** 2 + v.Z ** 2) ** 0.5
+
+    def test_neutral_field_depth_applied_once(self):
+        step = self.start([gate('Lava', 0, 'none', 0, depth=268.406), gate('Team', 1, 'team', 1000, depth=31)],
+                          [self.field(0, 0, 0, {'name': 'lava'}), self.field(1000, 0, 1, {'name': 'team'})])
+        step()
+        step()
+        self.assertEqual([v for v in self.lines() if v.startswith('extent ')], ['extent lava 134.203 200 160'])
+        self.assertIn('channel lava 2 2', self.lines())
 
     def test_each_field_blocks_like_the_hosts_and_an_all_field_blocks_no_player(self):
         step = self.start([gate('T2Object77', 1, 'all', 0), gate('B', 1, 'team', 1000)],

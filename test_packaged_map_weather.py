@@ -332,15 +332,31 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         color_fields(other_state)
         self.assertEqual(actors[1].CachedMID.writes, 2)
 
-    def field_catalog(self, rows):
+    def field_catalog(self, rows, group="mode='always'"):
         world = f'{KATA.package}.{KATA.level}:'
         adapter = self.add_adapter(f'''return {{editor_layout={{format=1,map_id={KATA.id!r},
             package={KATA.package!r},world={world!r},layout={{
-                power_groups={{T2Group1={{mode='always'}}}}, powered_shields={{{','.join(rows)}}}
+                power_groups={{T2Group1={{{group}}}}}, powered_shields={{{','.join(rows)}}}
             }} }} }}''')
         printed = []
         self.lua.globals().print = lambda *items: printed.append(' '.join(str(item) for item in items))
         return self.catalog([adapter]), printed
+
+    def test_neutral_barriers_need_independent_power_and_authored_depth(self):
+        gate = ("{team=0,power_group='T2Group1',passable='none',position_cm={0,0,0},"
+                "half_size_cm={269,1034},half_depth_cm=268.406,yaw_degrees=0}")
+        maps, printed = self.field_catalog([gate, gate.replace('268.406', '0'), gate.replace('268.406', '1001')],
+                                           "team=0,mode='always_on'")
+        fields = maps[KATA.id].shield_access
+        self.assertEqual(len(fields), 1)
+        self.assertEqual(fields[1].half_depth_cm, 268.406)
+        self.assertEqual(sum(line.startswith('FORCE_FIELD_ROW_SKIPPED|') for line in printed), 2)
+
+    def test_no_neutral_gate_on_a_team_circuit(self):
+        gate = ("{team=0,power_group='T2Group1',passable='none',position_cm={0,0,0},"
+                "half_size_cm={269,1034},half_depth_cm=268.406,yaw_degrees=0}")
+        maps, _ = self.field_catalog([gate], "team=1,mode='generators'")
+        self.assertIsNone(maps[KATA.id].shield_access)
 
     def test_a_bad_field_row_is_left_out_alone(self):
         # FIX(client-field-row-isolated) #764, T3BackEndServer#1014: one bad row never drops the map's other fields.
