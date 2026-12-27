@@ -48,8 +48,9 @@ class VerifiedFileCache:
         self.receipts = None
         self.receipt_hits = 0
 
-    def digest(self, value, *, force=False, archive_progress=None):
-        path = Path(value).resolve(strict=True)
+    def digest(self, value, *, force=False, archive_progress=None, resolved=False):
+        # resolved=True: the caller found the path through PackageTree.member, which is what resolve() returns.
+        path = Path(value) if resolved else Path(value).resolve(strict=True)
         # The resolved path remains in the key: another hardlink is not proof of
         # the caller-selected source path. stat follows resolve, on every use.
         key = str(path)
@@ -168,8 +169,97 @@ def archive_progress(line):
     return f'Checking game archive ({int(match[1])}%)' if match else None
 
 
-def digest(path, *, force=False):
-    return _PROCESS_CACHE.digest(path, force=force)
+def digest(path, *, force=False, resolved=False):
+    return _PROCESS_CACHE.digest(path, force=force, resolved=resolved)
+
+
+class PackageTree:
+    """Find package members under a resolved root with one directory listing per folder (#1328).
+
+    Path.resolve(strict=True) is slow per file on Windows, and checking a map with many asset pack files that
+    way made Start time out. member() takes a path only when every part of it is a
+    plain folder or regular file in its parent's listing: no link, no junction, nothing outside the root. Then
+    root/<the names on disk> is exactly the path resolve() returns. For anything else it returns None and the
+    caller resolves as before, so a link, a short name or a missing file is judged the same way as always."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self._folders = {}
+
+    @staticmethod
+    def _key(name):
+        return name.lower() if os.name == 'nt' else name
+
+    def _listing(self, parts):
+        found = self._folders.get(parts)
+        if found is None:
+            found = {}
+            try:
+                with os.scandir(self.root.joinpath(*parts)) as entries:
+                    for entry in entries:
+                        # Two names one key (case-sensitive folders on Windows): leave both to resolve().
+                        key = self._key(entry.name)
+                        found[key] = None if key in found else entry
+            except OSError:
+                pass
+            self._folders[parts] = found
+        return found
+
+    def member(self, relative):
+        """(path as resolve() gives it, its DirEntry) for a plain regular file, else None."""
+        names = relative.split('/')
+        actual = ()
+        for index, name in enumerate(names):
+            entry = self._listing(actual).get(self._key(name))
+            # Only the exact name: lower() is not NTFS's own comparison (Kelvin sign, case-sensitive folders),
+            # so any other spelling is left to resolve(), which judges it the way Windows does.
+            if entry is None or entry.name != name or name in ('', '.', '..'):
+                return None
+            try:
+                if entry.is_symlink() or entry.is_junction():
+                    return None
+                plain = (entry.is_file(follow_symlinks=False) if index == len(names) - 1
+                         else entry.is_dir(follow_symlinks=False))
+            except OSError:
+                return None
+            if not plain:
+                return None
+            actual += (entry.name,)
+        return self.root.joinpath(*actual), entry
+
+    def walk(self, top):
+        """Yield (relative parts, DirEntry) for every entry below top, depth first, from the same listings."""
+        pending = [tuple(top)]
+        while pending:
+            parts = pending.pop()
+            listing = self._listing_or_raise(parts)
+            for entry in listing:
+                yield parts + (entry.name,), entry
+                try:
+                    if (not entry.is_symlink() and not entry.is_junction()
+                            and entry.is_dir(follow_symlinks=False)):
+                        pending.append(parts + (entry.name,))
+                except OSError:
+                    pass
+
+    def _listing_or_raise(self, parts):
+        """Every entry of one folder; an unreadable folder raises, as os.walk's onerror did."""
+        with os.scandir(self.root.joinpath(*parts)) as entries:
+            listed = list(entries)
+        found = {}
+        for entry in listed:
+            key = self._key(entry.name)
+            found[key] = None if key in found else entry
+        self._folders.setdefault(parts, found)
+        return listed
+
+
+def member_size_is(path, expected):
+    """True when the file is still a regular file of the expected size, from a fresh stat.
+
+    Never from the listing: NTFS updates a folder listing's size lazily, for example after a write through
+    another hard link, so the listing can show the old size of a changed file."""
+    return identity(path)[2] == expected
 
 
 def metrics():
@@ -207,6 +297,10 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False,
         if total:
             progress(0, total)
     seen = set()
+    # FIX(package-check-no-resolve-per-file) #1328: one listing per folder instead of resolve() per file.
+    # Depends on: PackageTree.member returning None for links, junctions and unmatched names, so those still
+    # take resolve(strict=True) and the containment check below.
+    tree = PackageTree(root)
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get('path'), str):
             raise ValueError('Invalid package inventory entry.')
@@ -223,10 +317,16 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False,
             raise ValueError('Invalid package member digest.')
         if skip_cooked and name.startswith('content/'):
             continue  # Session staging verifies the selected cooked assets against their map manifest.
-        path = root.joinpath(*rel.parts).resolve(strict=True)
-        if root not in path.parents or identity(path)[2] != size:
-            raise ValueError('Missing, escaped or changed package file: ' + name)
-        if digest(path, force=force) != expected:
+        found = tree.member(name)
+        if found is not None:
+            path = found[0]
+            if not member_size_is(path, size):
+                raise ValueError('Missing, escaped or changed package file: ' + name)
+        else:
+            path = root.joinpath(*rel.parts).resolve(strict=True)
+            if root not in path.parents or identity(path)[2] != size:
+                raise ValueError('Missing, escaped or changed package file: ' + name)
+        if digest(path, force=force, resolved=found is not None) != expected:
             raise ValueError('Package file failed verification: ' + name)
         if progress is not None:
             done += 1

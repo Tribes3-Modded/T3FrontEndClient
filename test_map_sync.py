@@ -1114,7 +1114,7 @@ class MapSyncTest(unittest.TestCase):
         from community_transport import CommunityClient
         from map_sync_contract import SOUNDS_HEADER, SOUNDS_VERSION
 
-        headers = CommunityClient.request_headers(Mock(authority="host", starter_release=None))
+        headers = CommunityClient.request_headers(Mock(authority="host", starter_release=None, settings_list=None))
         self.assertEqual(headers[SOUNDS_HEADER], SOUNDS_VERSION)
 
     def test_catalog_uses_etag_and_reuses_rows_while_a_download_holds_its_lock(self):

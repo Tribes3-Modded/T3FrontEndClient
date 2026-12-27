@@ -3462,6 +3462,28 @@
       "in_game": "pending (host side)"
     },
     {
+      "id": "settings-list-request",
+      "issues": [
+        931
+      ],
+      "summary": "The lobby settings load in their own request (T3BackEndServer#1321), and from the capabilities reply on an older host. When they can't load, logging in and lobbies still work, saved choices wait, and the button loads them again.",
+      "code": [
+        "community_transport.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The host naming the same SHA-256 in capabilities and in the list's own reply.",
+        "community_transport marking a list that did not load with gameplaySettingsFailed."
+      ],
+      "guards": [
+        "test_gameplay_controls.LogicTests.test_the_list_comes_from_its_own_request_or_from_an_older_host",
+        "test_gameplay_controls.LogicTests.test_a_long_list_is_drawn_whole",
+        "test_gameplay_controls.LauncherTests.test_settings_that_did_not_load_can_be_loaded_again",
+        "test_gameplay_controls.LauncherTests.test_a_rule_set_waits_for_the_list_too"
+      ],
+      "in_game": "pending: open Gameplay settings in a lobby on a test server and change a detailed vehicle setting."
+    },
+    {
       "id": "vehicle-crowd-clear",
       "issues": [
         1036
@@ -7258,6 +7280,29 @@
         "test_asset_packs.T2VehicleRolesTest.test_guard_t2_vehicle_roles_are_contract_only"
       ],
       "in_game": "Not played; pack contract only until T2-VEH driving and Starter support."
+    },
+    {
+      "id": "package-check-no-resolve-per-file",
+      "issues": [
+        1328
+      ],
+      "summary": "T3BackEndServer#1328: the shared compare_map_packages.py and verified_file_cache.py find package files from one folder listing per folder instead of Path.resolve per file, which is slow per file on Windows and made Start time out on maps with many asset pack files. Links, junctions and names that do not match exactly still resolve; sizes come from a fresh stat; the selected files are still hashed, so a changed, added or missing file still refuses.",
+      "code": [
+        "compare_map_packages.py",
+        "verified_file_cache.py"
+      ],
+      "depends_on": [
+        "T3BackEndServer compare_map_packages.py and verified_file_cache.py carrying the same bytes (shared-contracts.json).",
+        "PackageTree.member returning None for links, junctions and unmatched names, so they take resolve(strict=True)."
+      ],
+      "guards": [
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_start_check_does_not_resolve_each_file_with_a_warm_cache",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_match_package_check_does_not_resolve_each_file_with_a_warm_cache",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_a_changed_file_still_refuses_with_a_warm_cache",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_an_added_file_still_refuses",
+        "test_package_check_speed.PackageCheckSpeedTest.test_guard_a_missing_file_still_refuses"
+      ],
+      "in_game": "Host side first (a Start on a map with asset packs); the Starter's own package checks use the same code."
     }
   ],
   "replaced": [

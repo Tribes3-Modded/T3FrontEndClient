@@ -6,11 +6,11 @@ the installed base game. It is not yet a client/server version handshake.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 import re
 from community_maps import LEGACY_MAPS, declared_definitions, declared_map_shared, declared_maps, declared_shared_content, shared_owners
 from verified_file_cache import MAX_MERGED_HOST_FILES, MAX_PACKAGE_FILES, MAX_PACKAGE_MANIFEST_BYTES
+from verified_file_cache import PackageTree, member_size_is
 from verified_file_cache import digest as verified_digest
 
 
@@ -70,6 +70,20 @@ def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
                     or rel.is_absolute() or '..' in rel.parts or ':' in path or '\\' in path):
                 raise CompatibilityError('Unsafe runtime map path.')
     groups={name:{} for name in maps};base=None;seen=set();listed=set();expected_content=set()
+    # FIX(package-check-no-resolve-per-file) #1328: each map's prefixes once, and one directory listing per folder
+    # instead of resolve() per file, which made Start slow on maps with many asset pack files.
+    # Depends on: PackageTree.member returning None for links, junctions and unmatched names (they still resolve),
+    # and the content census below refusing every link under content/.
+    prefixes=[]
+    for name in maps:
+        definition=definitions[name]
+        # Clear/weather levels share one asset family, but retain distinct
+        # level identities and include only their own level package files.
+        owned=('content/Maps/Community/'+definition.asset_group+'/'+definition.level+'.',
+               'content/Community/'+definition.asset_group+'/')
+        if definition.shared_group: owned+=('content/Community/'+definition.shared_group+'/',)
+        prefixes.append((name,owned,frozenset(runtime[name])))
+    tree=PackageTree(root)
     for item in items:
         if not isinstance(item,dict) or not isinstance(item.get('path'),str): raise CompatibilityError('Invalid inventory entry.')
         path=item['path'];rel=PurePosixPath(path)
@@ -78,16 +92,7 @@ def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
             raise CompatibilityError('Unsafe or duplicate inventory path.')
         seen.add(normalized)
         listed.add(path)
-        owners=[]
-        for name in maps:
-            definition=definitions[name]
-            # Clear/weather levels share one asset family, but retain distinct
-            # level identities and include only their own level package files.
-            level='content/Maps/Community/'+definition.asset_group+'/'+definition.level+'.'
-            assets='content/Community/'+definition.asset_group+'/'
-            shared='content/Community/'+definition.shared_group+'/' if definition.shared_group else None
-            if path.startswith((level,assets)) or (shared and path.startswith(shared)) or path in runtime[name]:
-                owners.append(name)
+        owners=[name for name,owned,scripts in prefixes if path.startswith(owned) or path in scripts]
         owners.extend(name for name in shared_owners(path,shared_content,map_shared) if name not in owners)
         if path.startswith('content/'):
             if not owners: raise CompatibilityError('Unrecognized staged content: '+path)
@@ -96,11 +101,19 @@ def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
         length,digest=item.get('bytes'),item.get('sha256')
         if type(length) is not int or length<0 or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):
             raise CompatibilityError('Invalid content digest.')
-        target=root.joinpath(*rel.parts).resolve(strict=True)
-        if root not in target.parents or not target.is_file() or target.stat().st_size!=length:
-            raise CompatibilityError('Missing, escaped, or changed content: '+path)
+        found=tree.member(path)
+        if found is not None:
+            target=found[0]
+            try: same=member_size_is(target,length)
+            except (OSError,ValueError): same=False  # Gone or no longer a regular file: the specific refusal.
+            if not same:
+                raise CompatibilityError('Missing, escaped, or changed content: '+path)
+        else:
+            target=root.joinpath(*rel.parts).resolve(strict=True)
+            if root not in target.parents or not target.is_file() or target.stat().st_size!=length:
+                raise CompatibilityError('Missing, escaped, or changed content: '+path)
         if only is not None and owners and only not in owners: continue
-        actual=verified_digest(target)
+        actual=verified_digest(target,resolved=found is not None)
         if actual!=digest: raise CompatibilityError('Content digest mismatch: '+path)
         if not owners: base=digest
         else:
@@ -113,19 +126,19 @@ def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
     if content.is_symlink() or content.is_junction() or (not present and (expected_content or content.exists())):
         raise CompatibilityError('Content root is missing or is a link.')
     actual_content=set()
-    def walk_error(error): raise CompatibilityError('Content directory could not be inspected.') from error
-    walk=os.walk(content,followlinks=False,onerror=walk_error) if present else ()
-    for directory, directories, files in walk:
-        for name in directories+files:
-            target=Path(directory)/name
-            if target.is_symlink() or target.is_junction():
-                raise CompatibilityError('Linked content is not supported: '+str(target.relative_to(root)))
-        for name in files:
-            target=Path(directory)/name
-            if not target.is_file(): raise CompatibilityError('Unsupported content entry.')
-            relative=target.relative_to(root).as_posix().casefold()
+    # The census reads the same folder listings as the members above, so each folder is listed once (#1328).
+    walk=tree.walk(('content',)) if present else ()
+    try:
+        for parts, entry in walk:
+            if entry.is_symlink() or entry.is_junction():
+                raise CompatibilityError('Linked content is not supported: '+'/'.join(parts))
+            if entry.is_dir(follow_symlinks=False): continue
+            if not entry.is_file(follow_symlinks=False): raise CompatibilityError('Unsupported content entry.')
+            relative='/'.join(parts).casefold()
             if relative in actual_content: raise CompatibilityError('Duplicate staged content path.')
             actual_content.add(relative)
+    except OSError as error:
+        raise CompatibilityError('Content directory could not be inspected.') from error
     # Sound packs share the cooked content tree but are never map content (docs/SOUND_PACKS.md); the content
     # sync places them and verifies them against sound-packs/<id>/pack.json. Links there are still refused above.
     actual_content={path for path in actual_content
