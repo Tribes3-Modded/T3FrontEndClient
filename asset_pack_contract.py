@@ -20,11 +20,16 @@ PACK_ID = re.compile(r'(T1|T2|TV|TA)-(BASE|VEH)')
 VERSION = re.compile(r'\d{4}\.\d{2}\.\d{2}\.\d{3}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 # The role table in docs/ASSET_PACKS.md, "Role names". New roles are added there first.
+# FIX(asset-pack-t2-vehicle-roles) #1308: add bomber, hapc and mobile_base to the pack contract so T2-VEH
+# packs carrying the Thundersword, Havoc and mobile base validate; no driving, guns or station menu entries.
+# Depends on: docs/ASSET_PACKS.md "Role names" listing the same roles, and validate_asset_pack.SKELETAL_ROLES
+# treating every VEH role as skeletal.
 ROLES = {
     'generator': 'BASE', 'sensor': 'BASE', 'base_turret': 'BASE', 'sentry_turret': 'BASE',
     'inventory_station': 'BASE', 'vehicle_station': 'BASE', 'vehicle_pad': 'BASE', 'flag_stand': 'BASE',
     'flag': 'BASE', 'repair_station': 'BASE', 'repair_tool': 'BASE',
     'grav_cycle': 'VEH', 'assault_tank': 'VEH', 'scout_flier': 'VEH',
+    'bomber': 'VEH', 'hapc': 'VEH', 'mobile_base': 'VEH',
 }
 # FIX(asset-pack-held-role) #1112: a held role (TA's repair tool) is carried by a player, never placed. It has a
 # model and no gameplay part, so neither the host nor the client builds shapes or an actor for it.
@@ -574,14 +579,14 @@ def role_gameplay(role, entry):
 # (skeletons, muzzles, collision flags), its skeletal FBX written with each bone's bind equal to its time-0
 # transform (Map Tool #460, fbx-bind-equals-time-0), so Unreal no longer applies the bind twice.
 TA_VEHICLE_PACK = ('2026.12.21.001', '4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9')
-# TA-BASE 2026.12.21.002 (Map Tool 071441f, built by asset_pack_build.py): 2026.12.21.001's gameplay data unchanged,
-# rebuilt with the same FBX bind fix; the station and pad now cook as TA drew them (Map Tool #444).
-# Its pack.json bytes hash to this sha256.
-# FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to
-# 2026.12.21.003.
-# Depends on: the client's vehicle_assets.STATION pinning the same pack.json; the store's index gates keeping
-# .007 hosts and Starters on TA-BASE 2026.12.19.002.
-TA_STATION_PACK = ('2026.12.21.002', '179cb0f6e65bbe50628674d9dec70899ce903abc66c4adce8bb66edcecfd4137')
+# TA-BASE 2026.12.26.002 (Map Tool 914a408, built by asset_pack_build.py from a clean checkout): the Map Tool's pack
+# changes since 2026.12.21.002, with repair stations and the repair tool left out until a release reads them
+# (Tribes3MapTool#705). Its pack.json bytes hash to this sha256. Published to the store without an index row; the
+# release that carries this pin lists it on the test index.
+# FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE.
+# Depends on: the client's vehicle_assets pinning the same pack.json; the test index listing TA-BASE 2026.12.26.002
+# in the release that ships this pin.
+TA_STATION_PACK = ('2026.12.26.002', 'c1978433a94996089e9852b9ba1765e0e683071a1709c936a1fd79748e578dee')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 
