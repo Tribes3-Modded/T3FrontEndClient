@@ -1336,6 +1336,23 @@ class SceneryAnimationTest(unittest.TestCase):
         self.assertNotIn('rest_hold', apc._scenery_animation(broken))
 
 
+    def test_a_delay_reaches_the_player_only_when_the_pack_carries_it(self):
+        # FIX(asset-pack-trigger-delay) guard (T3BackEndServer#1330).
+        entry = self.entry()
+        before = apc._scenery_animation(entry)
+        self.assertFalse(any('delay' in row for row in before['triggers']))
+        for delay in (0.533334, 5, 60):
+            entry = self.entry()
+            entry['model']['animation']['triggers'][0]['delay'] = delay
+            spec = apc._scenery_animation(entry)
+            self.assertEqual(spec['triggers'][0]['delay'], delay)
+            spec['triggers'][0].pop('delay')
+            self.assertEqual(spec, before)
+        for bad in (0, -1, 61, True, '5', None, float('nan'), float('inf')):
+            broken = self.entry()
+            broken['model']['animation']['triggers'][0]['delay'] = bad
+            self.assertIsNone(apc._scenery_animation(broken), bad)
+
 class CylinderContractTest(unittest.TestCase):
     """T3FrontEndClient#616 and #620 (T3BackEndServer#859, #866): the client's contract copy carries cylinders."""
 
