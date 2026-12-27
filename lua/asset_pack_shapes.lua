@@ -793,10 +793,92 @@ local function place_actor(ue,rows,actor)
  return spawned,made
 end
 
+-- FIX(asset-pack-starting-parts) #1189: a placement whose role has a swap group names the part it starts with,
+-- parts = {barrel = "barrel_elf"} (#1070). The host checks that choice here against the role's parts in the runtime
+-- rows and keeps it for the turret's turn speed (#1187). A bad or missing choice skips only that part: the group is
+-- logged as ASSET_PACK_PART_SKIPPED|id=...|group=...|reason=... and left unchosen, so the base draws without that
+-- part and turns at the role's own speeds. The actor, the placement and the match are never skipped for it.
+-- Depends on: asset_pack_contract.role_parts writing rows.roles[role].parts keyed by part id with swap_group;
+-- the Map Tool writing a placement's parts as a flat table of swap group -> part id.
+local function swap_groups(row)
+ local groups={}
+ if type(row)~='table' or type(row.parts)~='table' then return groups end
+ for id,part in pairs(row.parts) do
+  if type(id)=='string' and type(part)=='table' and type(part.swap_group)=='string' then
+   groups[part.swap_group]=groups[part.swap_group] or {}
+   groups[part.swap_group][id]=true
+  end
+ end
+ return groups
+end
+
+-- The checked starting parts of one placement: {group=part id} for each group chosen well (nil when none), and the
+-- skipped groups in name order, {{group=...,reason=...}}. Reasons: missing (no parts, or the group left out),
+-- bad_parts (parts is no flat table of names), unknown_group (the role has no such swap group), not_in_group (the
+-- part is not one of that group). A role without swap groups, or a placement the packs don't back, gives nil, {}.
+local function starting_parts(rows,role,placement)
+ local row=type(rows)=='table' and type(rows.roles)=='table' and role and rows.roles[role] or nil
+ local groups=swap_groups(row)
+ local names={}
+ for group in pairs(groups) do names[#names+1]=group end
+ table.sort(names)
+ if #names==0 then return nil,{} end
+ local choice=type(placement)=='table' and placement.parts or nil
+ local chosen,skipped,kept={},{},0
+ local flat=type(choice)=='table'
+ if flat then
+  for group,part in pairs(choice) do
+   if type(group)~='string' or type(part)~='string' then flat=false end
+  end
+ end
+ for _,group in ipairs(names) do
+  local part=flat and choice[group] or nil
+  if choice==nil then skipped[#skipped+1]={group=group,reason='missing'}
+  elseif not flat then skipped[#skipped+1]={group=group,reason='bad_parts'}
+  elseif part==nil then skipped[#skipped+1]={group=group,reason='missing'}
+  elseif not groups[group][part] then skipped[#skipped+1]={group=group,reason='not_in_group'}
+  else chosen[group]=part;kept=kept+1 end
+ end
+ if flat then
+  local unknown={}
+  for group in pairs(choice) do
+   if type(group)=='string' and not groups[group] then unknown[#unknown+1]=group end
+  end
+  table.sort(unknown)
+  -- A group name from the map goes into a log line, so only a plain name is repeated.
+  for _,group in ipairs(unknown) do
+   local name=group:match('^[a-z][a-z0-9_]*$') and #group<=32 and group or '?'
+   skipped[#skipped+1]={group=name,reason='unknown_group'}
+  end
+ end
+ if kept==0 then return nil,skipped end
+ return chosen,skipped
+end
+
+-- Every placement of a map that can carry starting parts, checked: the base-kit layout entries (a turret entry's
+-- role is base_turret) and the pack actors. Returns {id={group=part id}} for the choices kept, and the log lines'
+-- skips in placement order, {{id=...,group=...,reason=...}}.
+local function placement_parts(rows,entries,actors)
+ local kept,skipped={},{}
+ local function check(id,role,placement)
+  if type(id)~='string' then return end
+  local chosen,misses=starting_parts(rows,role,placement)
+  if chosen then kept[id]=chosen end
+  for _,miss in ipairs(misses) do skipped[#skipped+1]={id=id,group=miss.group,reason=miss.reason} end
+ end
+ for _,entry in ipairs(type(entries)=='table' and entries or {}) do
+  if type(entry)=='table' then check(entry.id,LAYOUT_ROLES[entry.role],entry) end
+ end
+ for _,actor in ipairs(type(actors)=='table' and actors or {}) do
+  if type(actor)=='table' then check(actor.id,actor.role,actor) end
+ end
+ return kept,skipped
+end
+
 return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         host_pose=host_pose,POSE_SPLIT_CM=POSE_SPLIT_CM,SOURCE_MATCH_CM=SOURCE_MATCH_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,
         pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,PLAIN_ROLES=PLAIN_ROLES,
         NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED,kept_actors=kept_actors,dressing_pad=dressing_pad,
-        variant_row=variant_row}
+        variant_row=variant_row,starting_parts=starting_parts,placement_parts=placement_parts}
