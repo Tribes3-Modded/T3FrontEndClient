@@ -1702,7 +1702,7 @@
       "in_game": "failed Dec 22 on test-v2026.12.22.001, Arx Novena (DeadManWalking, #749): after exiting a Shrike the view was inside the player's chest until a respawn. Retest after the #749 change: exit each craft with E several times; the view must be normal first person at once. Send the VEHICLE_EXIT_VIEW lines from the Starter events log.",
       "depends_on": [
         "Original hull and controller identity, team checks and acknowledged possession.",
-        "TopPlayerController.IsThirdPerson/ToggleThirdPerson refreshing the body, gun and camera; PlayerCameraManager.GetCameraLocation, Pawn.GetPawnViewLocation and Mesh.bOwnerNoSee for the check line."
+        "TopPlayerController.IsThirdPerson/ToggleThirdPerson refreshing the body, gun and camera; PlayerCameraManager.GetCameraLocation, the body's K2_GetActorLocation plus Pawn.BaseEyeHeight (#749; the retail build has no reflected GetPawnViewLocation) and Mesh.bOwnerNoSee for the check line."
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_native_first_person_refresh_only_after_acknowledged_infantry_return",
@@ -2380,13 +2380,13 @@
       "issues": [
         648
       ],
-      "summary": "The client's station cook is TA-BASE 2026.12.21.002 exactly as published (pack.json 179cb0f6, store manifest 0f7fcb17, 72 station files), paired with TA-VEH 2026.12.21.001 (pack.json 4bd12a0a, store manifest ab7d5680, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
+      "summary": "The client's station cook is TA-BASE 2026.12.26.002 exactly as published (pack.json c1978433, store manifest 40b58312, 72 station files; earlier 2026.12.21.002, pack.json 179cb0f6), paired with TA-VEH 2026.12.21.001 (pack.json 4bd12a0a, store manifest ab7d5680, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
       "code": [
         "vehicle_assets.py",
         "runtime-fixes/vehicle_mounts.lua"
       ],
       "depends_on": [
-        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.21.002 and TA-VEH 2026.12.21.001 with the same pack.json sha256.",
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.26.002 and TA-VEH 2026.12.21.001 with the same pack.json sha256.",
         "Tribes3MapTool fbx-bind-equals-time-0 (#460): the packs' FBX bind equal to each bone's time-0 transform, so Unreal cooks the meshes as TA drew them (checked by asset_pack_skin_probe on both builds)."
       ],
       "guards": [
@@ -5255,6 +5255,67 @@
       "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     },
     {
+      "id": "projectile-launch-eye",
+      "issues": [
+        740
+      ],
+      "summary": "T3BackEndServer#740: the shot launch picture never ran in a match. It asked for Pawn:GetPawnViewLocation, which is plain C++ in the retail build, and every match log from Dec 25 and 26 shows PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE|loaded_identity_required at start-up. Another player's eye now comes from Actor:GetActorEyesViewPoint (reflected; the pawn's override returns its view location), else from the body's place plus Pawn.BaseEyeHeight (what APawn::GetPawnViewLocation returns in UE 5.3). A missing source only moves the eye to the other one; a shot that fails is left native and named, and only 16 failures in a world switch the module off.",
+      "code": [
+        "runtime-fixes/projectile_launch_visual.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Actor:GetActorEyesViewPoint (OutLocation at 0, OutRotation at 24) in retail_native_names.json, and UE4SS filling a reflected call's out-parameter tables; otherwise Pawn.BaseEyeHeight with K2_GetActorLocation.",
+        "The fixture's signature() refusing every path not in retail_native_names.json, as the game does."
+      ],
+      "guards": [
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_the_module_asks_only_for_retail_names",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_others_eye_comes_from_the_view_point_else_the_eye_height",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_one_failing_shot_leaves_the_rest_working",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_many_failing_shots_switch_it_off_once"
+      ],
+      "in_game": "pending (T3BackEndServer#740): the Starter events log shows PROJECTILE_LAUNCH_VISUAL_READY|...|eye=view and no PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE; PROJECTILE_LAUNCH_VISUAL lines for own and other players' shots, and the MUZZLE line's eyeFrom counts."
+    },
+    {
+      "id": "projectile-launch-held",
+      "issues": [
+        740,
+        "T3BackEndServer#1248"
+      ],
+      "summary": "Once the launch picture runs, it keeps each shot, its root, its shooter and its moved parts from one frame to the next. Each is used only while it is still that object, valid and with the same full name; a destroyed object's slot that comes back as another object counts as gone and is never written to (#1248 rule).",
+      "code": [
+        "runtime-fixes/projectile_launch_visual.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Full object names being unique; every kept object going through keep() and every later use through held()."
+      ],
+      "guards": [
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_reused_shot_or_part_is_never_touched"
+      ],
+      "in_game": "pending (T3BackEndServer#740): long matches with many shots (chaingun included) play without a crash; DONE lines show reason=gone for shots destroyed mid-blend."
+    },
+    {
+      "id": "native-names-checked",
+      "issues": [
+        740,
+        "T3BackEndServer#1279"
+      ],
+      "summary": "Every /Script/ member path the Starter's Lua names is on retail_native_names.json, copied from the backend's checked name list (T3BackEndServer tools/retail_names.py), which adds a path only after finding the name in the retail TribesRivals.exe and, for an engine class, declared as a reflected function or property on exactly that class in the UE 5.3.2 headers. Paths proven missing (Pawn:GetPawnViewLocation, PlayerController:ClientSetRotation, Actor:GetComponentsByClass) are refused, and paths built at run time must be listed with the names they can take.",
+      "code": [
+        "tools/check_native_names.py"
+      ],
+      "depends_on": [
+        "The Lua naming native members as literals, prefix variables, name loops or listed run-time sites."
+      ],
+      "guards": [
+        "test_native_names.NativeNamesTests.test_guard_every_native_path_in_the_lua_is_a_checked_retail_name",
+        "test_native_names.NativeNamesTests.test_guard_catches_a_path_the_retail_build_lacks",
+        "test_native_names.NativeNamesTests.test_guard_catches_an_unchecked_path_and_an_unlisted_run_time_path"
+      ],
+      "in_game": "not applicable: a source check. It proves the names exist in the retail build, not that a call does what the Lua expects."
+    },
+    {
       "id": "lobby-finished-match-error",
       "issues": [
         "T3BackEndServer#1181"
@@ -7046,7 +7107,7 @@
       "issues": [
         922
       ],
-      "summary": "#922: the match music keeps its map track, its music-state component, the fading one, the game's own music components it paused and the music bus as {object, full name}, and uses each only while it is still valid with that name (T3BackEndServer#1248).",
+      "summary": "#922: the match music keeps its world, its map track, its music-state component, the fading one, the game's own music components it paused and the music bus as {object, full name}, and uses each only while it is still valid with that name (T3BackEndServer#1248).",
       "code": [
         "lua/client.lua"
       ],
@@ -7056,9 +7117,29 @@
       ],
       "guards": [
         "test_sound_objects_held.HeldMusicObjectTests.test_guard_a_music_cue_never_calls_a_reused_slot",
-        "test_sound_objects_held.HeldMusicObjectTests.test_undo_proof_the_music_cue"
+        "test_sound_objects_held.HeldMusicObjectTests.test_undo_proof_the_music_cue",
+        "test_sound_objects_held.HeldMusicObjectTests.test_guard_a_reused_world_slot_counts_as_a_new_world",
+        "test_sound_objects_held.HeldMusicObjectTests.test_guard_a_reused_paused_slot_is_paused_again"
       ],
       "in_game": "Not played yet; no crash has been traced to the old pattern."
+    },
+    {
+      "id": "asset-pack-t2-vehicle-roles",
+      "issues": [
+        1308
+      ],
+      "summary": "T3BackEndServer#1308: the shared asset_pack_contract.py lists bomber, hapc and mobile_base as VEH roles so T2-VEH packs validate; this Starter builds none of them, so a map naming them is refused until T2 vehicle support lands, and VEHICLE_SEATS (the playable TA fleet) is unchanged.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "T3BackEndServer asset_pack_contract.py carrying the same bytes (shared-contracts.json).",
+        "No T2-VEH pack on a store index before the Starter supports Tribes 2 vehicles (backend docs/ASSET_PACKS.md)."
+      ],
+      "guards": [
+        "test_asset_packs.T2VehicleRolesTest.test_guard_t2_vehicle_roles_are_contract_only"
+      ],
+      "in_game": "Not played; pack contract only until T2-VEH driving and Starter support."
     }
   ],
   "replaced": [

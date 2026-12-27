@@ -161,6 +161,20 @@ class MatchRowsTest(unittest.TestCase):
             self.rows(announcement=announcement)
 
 
+class T2VehicleRolesTest(unittest.TestCase):
+    """T3BackEndServer#1308: bomber, hapc and mobile_base are in the shared contract, but no Starter builds them."""
+
+    def test_guard_t2_vehicle_roles_are_contract_only(self):
+        # Guard for asset-pack-t2-vehicle-roles: the roles are VEH roles in the contract shared with the backend,
+        # this Starter builds none of them, so a map naming them is refused, and the playable fleet is unchanged.
+        for role in ('bomber', 'hapc', 'mobile_base'):
+            with self.subTest(role=role):
+                self.assertEqual(apc.ROLES[role], 'VEH')
+                self.assertNotIn(role, asset_packs.CLIENT_ROLES)
+                self.assertNotIn(role, apc.VEHICLE_SEATS)
+        self.assertEqual(set(apc.VEHICLE_SEATS), {'grav_cycle', 'assault_tank', 'scout_flier'})
+
+
 class ClientRolesTest(unittest.TestCase):
     """#627: a map whose pack carries the vehicle station and pad can be joined; the client builds them (#626)."""
 

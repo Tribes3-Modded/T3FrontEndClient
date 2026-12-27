@@ -26,13 +26,13 @@ PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 91439,
         'sha256': '4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9'}
 MANIFEST = {'bytes': 17129, 'sha256': 'ab7d568048c4d2fcf93bc82cf1bbe46a0072db6d1958390960097fa1fb195617'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-# TA-BASE 2026.12.21.002 and TA-VEH 2026.12.21.001: their store manifests as published, gated to 2026.12.21.003.
+# TA-BASE 2026.12.26.002 (Map Tool 914a408) and TA-VEH 2026.12.21.001: their store manifests as published.
 # Both are cooked from FBX whose bind equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal holds the
 # terminal, pad and Beowulf as TA drew them, and every cooked file is mounted exactly as published.
-BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.21.002', 'bytes': 364081,
-             'sha256': '179cb0f6e65bbe50628674d9dec70899ce903abc66c4adce8bb66edcecfd4137'}
-BASE_MANIFEST = {'bytes': 59984, 'sha256': '0f7fcb1747b046127d89d88a88dbf010b690b8f58979df4fdc1d8d81c49ce595'}
-# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.21.002 as published; its other
+BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.26.002', 'bytes': 440766,
+             'sha256': 'c1978433a94996089e9852b9ba1765e0e683071a1709c936a1fd79748e578dee'}
+BASE_MANIFEST = {'bytes': 93801, 'sha256': '40b58312a326b6ac79d2c2776a4a15deb56b6b3e1be85b08b1785b05938ffb2c'}
+# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.26.002 as published; its other
 # role folders are skipped by name, and an unknown folder still refuses the cook.
 # Depends on: the backend's TA_STATION_PACK naming the same version and pack.json sha256.
 # FIX(asset-pack-inventory-station-client) #905: the next TA-BASE adds InventoryStation/ and Effects/ folders; they
