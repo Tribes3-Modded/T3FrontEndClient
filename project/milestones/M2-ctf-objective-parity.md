@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-25
+- Updated: 2026-12-27
 - Target: not set
 - Repos: client, backend
 
@@ -129,3 +129,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-25: #853 (detached worktree on test 9431a1d, PR to follow): other players' view of a throw now eases only the flag art from where it was drawn on the carrier onto the flag (0.12-0.6 s, offset in the flag's own space so it rides the flag at any speed, no lead); root and collision stay at the server's position; pickup, reattachment, a return home and the match end stop it. Offline lupa guards and revert proofs only; not seen in game.
 - 2026-12-25: #780: DeadManWalking chose the game's own objective bar; ours is no longer drawn for the generator, base turret and sensor (fix objective-bars-game-overlay-roles), and the on-screen check of the game's bar (objective-bars-yield-to-game, replaced) is removed: it used GetWidgetFromName, which UE4SS can't call, so both bars showed on GS01 test .003. Vehicle station keeps ours. Targeted tests pass, not checked in game.
 - 2026-12-25: #780: if lifting the game's overlay above a pack model fails, it now stays visible at the retail spot instead of being hidden (DMW: a bar in the wrong place beats none); guards objective-overlay-kept renamed to match. Light targeted tests pass, not checked in game.
+- 2026-12-27: #853. Overlapping throws now keep separate visual offsets per flag. Simulated two throws, a rethrow, local prediction and observer exit. In-game verification is pending.

@@ -7817,9 +7817,15 @@ return function(env)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
   if type(components)~='table' or #components>12 then return false end
-  -- One thrown flag at a time.
-  for other in pairs(blends) do if other~=id then finish(other,'superseded') end end
-  local blend={}
+  -- FIX(flag-release-overlap) #853: only another local throw supersedes our own.
+  -- Watched flags ease independently, including while the thrower's lead is active.
+  -- Depends on: localThrow captured at detach and the per-flag callback identity check below.
+  if release.localThrow then
+   for other,prior in pairs(blends) do
+    if other~=id and prior.localThrow then finish(other,'superseded') end
+   end
+  end
+  local blend={localThrow=release.localThrow}
   blends[id]=blend
   for _,component in ipairs(components) do
    local mesh=component:get()
