@@ -6009,6 +6009,44 @@
       "in_game": "pending (T3BackEndServer#1204): looking fully up and down with the Grav Cycle at rest, driving and on a slope, next to a ledge, the bike drives on and the ride keeps its seat."
     },
     {
+      "id": "vehicle-local-row-refresh",
+      "issues": [
+        869
+      ],
+      "must_stay_active": true,
+      "summary": "T3FrontEndClient#869: one bad rotation read on the same registered local seat keeps its row until the next fleet refresh. A good read resets it. A second bad refresh drops the row and reports it once. Replicas and invalid seats get no grace.",
+      "code": [
+        "runtime-fixes/vehicle_fleet.lua",
+        "runtime-fixes/vehicle_model.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "Only a finite rotation mismatch after ownership, attachment, collision, team and asset checks is eligible.",
+        "Scale and location have positive bounds. The proxy owns its capsule. Cleanup checks identity before destruction and skips unreadable actors.",
+        "The fleet rechecks the local row on every scan. Station queries ignore the rejected pose."
+      ],
+      "guards": [
+        "test_vehicle_model.VehicleModelTests.test_guard_local_rotation_recovers_and_resets",
+        "test_vehicle_model.VehicleModelTests.test_guard_second_bad_refresh_drops_the_local_row_once",
+        "test_vehicle_model.VehicleModelTests.test_guard_local_grace_never_outlives_the_seat_or_its_model",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_lost_local_model_is_never_destroyed_after_ownership_changes",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_changed_id_is_never_published_on_refresh",
+        "test_vehicle_model.VehicleModelTests.test_guard_nonfinite_transform_never_earns_a_rotation_retry",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_passenger_capsule_must_belong_to_the_same_proxy",
+        "test_vehicle_model.VehicleModelTests.test_guard_unreadable_identity_never_destroys_or_stops_the_fleet",
+        "test_vehicle_model.VehicleModelTests.test_guard_an_actual_destroy_failure_is_still_visible",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_invalid_reads_cannot_be_ignored",
+        "test_vehicle_model.VehicleModelTests.test_guard_a_passenger_must_still_be_on_the_same_hull",
+        "test_vehicle_model.VehicleModelTests.test_guard_bad_replica_rotation_still_drops_immediately",
+        "test_vehicle_model.VehicleModelTests.test_undo_proof_local_read_needs_one_refresh_and_a_reset",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_bad_local_read_keeps_the_due_seat_confirmation",
+        "test_vehicle_client.VehicleClientTests.test_guard_rejected_passenger_pose_never_reaches_the_query_body",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_a_rejected_rotation_is_not_used_for_the_shot_query"
+      ],
+      "in_game": "Pending: confirm continuous driving through one bad read and a single VEHICLE_ROW_LOST on two consecutive failed scans."
+    },
+    {
       "id": "vehicle-row-lost-said",
       "issues": [
         864

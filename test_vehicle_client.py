@@ -1729,6 +1729,60 @@ class VehicleClientTests(unittest.TestCase):
                 self.assert_kept_confirmed(bound, exits, end, .2)
                 self.assertLessEqual(len(bound), end / 5 + 2, bound)
 
+    def test_guard_a_bad_local_read_keeps_the_due_seat_confirmation(self):
+        """T3FrontEndClient#869: the real fleet, station and drive, with a model returning one bad scan."""
+        run = self.start(self.TIMED)
+        self.lua.globals().fleetSource = self.lua.execute((RUNTIME / 'vehicle_fleet.lua').read_text('utf-8'))
+        run("""
+            local car=vehicle(13,'grav_cycle')
+            local a=visible[13].actor
+            a.bReplicates=false
+            car.bReplicates,car.CapsuleComponent=true,car.RootComponent
+            function car:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+            function car:GetLocalRole() return 2 end
+            function car.RootComponent:GetAttachParent() end
+            function FindAllOf() return {} end
+            local bad=false
+            local function factory()
+             return {localPilot=function() return a end,team=function() return 2 end,
+                     pilotPose=function() end,release=function() return true end,
+                     find=function() if bad then return nil,'rotation_readback' end;return a.RootComponent end}
+            end
+            local fleet=fleetSource({rows={packs={{id='TA-VEH',sha256=string.rep('a',64)}}},valid=env.valid,
+                scope=env.scope,host=false,player=true,pc=pc,report=report},{{spec={role='grav_cycle'}}},factory)
+            fleet.prepare(world)
+            env.fleet.refresh,env.fleet.lookup=fleet.refresh,fleet.lookup
+            possess(car);pc.AcknowledgedPawn,ps.PawnPrivate=car,car
+            assert(fleet.pilot(pc,car,13,2,'grav_cycle'))
+            tick()
+            local original,view=fleet.lookup(car),camera
+            assert(original and view and #boundAt==1,'missing initial binding')
+            for _=1,24 do tick() end
+            bad=true;tick({W=true},.25)
+            assert(fleet.lookup(car)==original and original.rotationMiss,'first scan lost the ride')
+            assert(#boundAt==2 and boundAt[2]==now,'missed the due confirmation')
+            bad=false;tick()
+            assert(fleet.lookup(car)==original and not original.rotationMiss,'did not recover')
+            assert(pc.target==view and not view.dead and drops==0,'camera or hull restarted')
+        """)
+
+    def test_guard_rejected_passenger_pose_never_reaches_the_query_body(self):
+        run = self.start()
+        run("""
+            crewVehicle(13,'grav_cycle');ride(13);tick()
+            local row=visible[13]
+            local body=row.hull.body
+            local first=body.RelativeRotation
+            row.rotationMiss=1
+            row.actor.RootComponent.RelativeRotation={Pitch=40,Yaw=-90,Roll=0}
+            tick()
+            assert(body.RelativeRotation==first,'rejected pose reached the query body')
+            row.rotationMiss=nil
+            row.actor.RootComponent.RelativeRotation.Pitch=15
+            tick()
+            assert(body.RelativeRotation.Pitch==15,'recovered pose was not mirrored')
+        """)
+
     def test_guard_a_short_gap_keeps_the_binding_and_a_long_one_ends_it(self):
         """FIX(vehicle-seat-confirm): up to 1 s without the seat's row is the same binding (no extra confirmation when
         it is back); longer is a new one, confirmed at once."""

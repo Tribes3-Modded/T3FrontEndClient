@@ -76,11 +76,16 @@ return function(env)
  local function oriented(c)
   local scale=c.RelativeScale3D
   for _,axis in ipairs({'X','Y','Z'}) do
-   if math.abs(scale[axis]-spec.scale)>.015 or math.abs(c.RelativeLocation[axis])>1 then return false end
+   -- Requiring both bounds also rejects NaN before a rotation retry.
+   if not (math.abs(scale[axis]-spec.scale)<=.015 and math.abs(c.RelativeLocation[axis])<=1) then return false end
   end
   local r=c.RelativeRotation
   -- Replicated rotations can encode -10 degrees as 350.
-  return aligned({Pitch=(r.Pitch+180)%360-180,Yaw=r.Yaw,Roll=(r.Roll+180)%360-180},SLACK)
+  if aligned({Pitch=(r.Pitch+180)%360-180,Yaw=r.Yaw,Roll=(r.Roll+180)%360-180},SLACK) then return true end
+  if math.abs(r.Pitch)<math.huge and math.abs(r.Roll)<math.huge and math.abs(r.Yaw)<math.huge then
+   return false,'rotation_readback'
+  end
+  return false
  end
  local function ready(a,detached)
   local c=a.SkeletalMeshComponent
@@ -200,6 +205,7 @@ return function(env)
   local p,ps=pc.Pawn,pc.PlayerState
   return craft(p) and not same(p,pawn) and p.bReplicates==true and not p:HasAuthority()
       and same(pc.AcknowledgedPawn,p) and same(p.Controller,pc) and same(p.RootComponent,p.CapsuleComponent)
+      and same(p.RootComponent:GetOwner(),p)
       and same(p.RootComponent:GetAttachParent(),pawn.RootComponent) and same(p:GetAttachParentActor(),pawn)
       and p.RootComponent:GetAttachSocketName():ToString():lower()=='passenger'
       and valid(ps) and same(ps:GetWorld(),world) and same(ps,p.PlayerState) and same(ps.PawnPrivate,p)
@@ -224,9 +230,16 @@ return function(env)
    else
     assert(valid(actor) and not actor:HasAuthority(),'vehicle_visual_lost')
    end
+   -- FIX(vehicle-local-row-refresh) T3FrontEndClient#869 [MUST STAY ACTIVE]: retry only the drawn rotation.
+   -- Depends on: ownedVisual and seated above, linked and collision here, and ready checking mesh and paint
+   -- even when the transform is checked separately. A failed read supplies no component to pilotPose.
    assert((not only or same(only,actor)) and linked(actor,pawn)
-          and ready(actor) and not actor:GetActorEnableCollision()
+          and ready(actor,localVisual~=nil) and not actor:GetActorEnableCollision()
           and actor.RootComponent:GetCollisionEnabled()==0,'vehicle_visual_lost')
+   if localVisual then
+    local fits,why=oriented(actor.RootComponent)
+    if not fits then return nil,why end
+   end
    return actor.RootComponent
   end
   -- Owner, attachment and assets can arrive in different network frames.
@@ -249,10 +262,14 @@ return function(env)
    -- The pawn may already be gone. Check the saved actor and root identities
    -- before cleanup, and leave any foreign or newly replicated actor alone.
    if valid(actor) then
-    if not ownedVisual() then return false end
-    local owner,parent=actor:GetOwner(),actor:GetAttachParentActor()
-    if (valid(owner) and not same(owner,localVisual.pawn))
-       or (valid(parent) and not same(parent,localVisual.pawn)) then return false end
+    -- The read that lost the row can still fail during cleanup. Never destroy an unverified actor.
+    local checked,ours=pcall(function()
+     if not ownedVisual() then return false end
+     local owner,parent=actor:GetOwner(),actor:GetAttachParentActor()
+     return (not valid(owner) or same(owner,localVisual.pawn))
+        and (not valid(parent) or same(parent,localVisual.pawn))
+    end)
+    if not (checked and ours) then return false,'foreign_visual' end
     actor:K2_DestroyActor()
    end
    localVisual=nil

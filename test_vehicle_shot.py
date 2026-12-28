@@ -642,6 +642,16 @@ class ShotFromGunTests(unittest.TestCase):
         starts at the barrel as this player sees it; the hull's boxes are put back."""
         self.scene(self.DRAWN)
 
+    def test_guard_a_rejected_rotation_is_not_used_for_the_shot_query(self):
+        """T3FrontEndClient#869: leave the last valid hull pose alone while the local row awaits a recheck."""
+        from lupa.lua54 import LuaError
+        case = self.DRAWN.replace('local row=visible[7]', 'local row=visible[7];row.rotationMiss=1').replace(
+            'close(lamps[1].at,m)', 'close(lamps[1].at,level)').replace('not from the drawn barrel', 'bad shot pose')
+        self.scene(case)
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        with self.assertRaisesRegex(LuaError, 'bad shot pose'):
+            self.scene(case, client=source.replace('not row.rotationMiss and valid(c)', 'valid(c)'))
+
     def test_undo_proof_the_drawn_barrel_guard_fails_without_it(self):
         from lupa.lua54 import LuaError
         source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')

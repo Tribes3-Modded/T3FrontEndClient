@@ -143,6 +143,8 @@ class VehicleModelTests(unittest.TestCase):
           assert(fleet.lookup(p),'no row before the tilt')
           fleet.lookup(p).pilotPose(p,r)
           assert(fleet.lookup(p),'the ride lost its row after a tilt to the limit')
+          fleet.refresh()
+          assert(fleet.lookup(p),'the ride lost its row after a tilt to the limit on refresh')
          end
         end
         assert(over>20,'the read-back never went over: '..over)
@@ -167,7 +169,8 @@ class VehicleModelTests(unittest.TestCase):
         for i=-200,200 do
          for _,nose in ipairs({32,-32}) do
           local row=fleet.lookup(p)
-          if row then row.pilotPose(p,{Pitch=i/10,Yaw=-90,Roll=nose}) else dropped=true;fleet.refresh() end
+          if row then row.pilotPose(p,{Pitch=i/10,Yaw=-90,Roll=nose}) else dropped=true end
+          fleet.lookup(p);fleet.refresh()
          end
         end
         for _=1,5 do fleet.lookup(p);fleet.refresh();fleet.lookup(p) end
@@ -198,6 +201,239 @@ class VehicleModelTests(unittest.TestCase):
     def test_guard_a_ride_row_that_drops_says_why_once(self):
         self.grav_cycle_scene(self.no_slack()).execute(self.ROW_LOST)
 
+    # FIX(vehicle-local-row-refresh) T3FrontEndClient#869. A camera, driver and seat confirmation can all ask
+    # within a scan. Only a new fleet refresh gets another vote on a suspect rotation.
+    LOCAL_READ = """
+        reports={}
+        env.report=function(s)
+         if s:find('^VEHICLE_ROW_LOST|') then reports[#reports+1]=s end
+        end
+        assert(receive())
+        local visible=fleet.refresh(1)
+        row,c=fleet.lookup(p)
+        assert(row and row==visible[3] and c==last.RootComponent)
+        good=c.RelativeRotation
+        bad={Pitch=32.01,Yaw=-90,Roll=0}
+        c.RelativeRotation=bad
+    """
+    RECOVER = """
+        for _=1,8 do
+         local current,root=fleet.lookup(p)
+         assert(current==row and root==c,'first read ended the ride')
+        end
+        row.pilotPose(p,good)
+        assert(c.RelativeRotation==bad,'wrote through a failed read')
+        c.RelativeRotation=good
+        assert(fleet.refresh(1.1)[3]==row,'lost the recovered row')
+        c.RelativeRotation=bad
+        assert(fleet.refresh(1.2)[3]==row and fleet.lookup(p)==row,'recovery did not reset the miss')
+        assert(#reports==0,'a retained row was logged as lost')
+    """
+    DROP = """
+        assert(fleet.lookup(p)==row,'first read ended the ride')
+        assert(not fleet.refresh(1.1)[3] and not fleet.lookup(p),'second scan kept a bad row')
+        c.RelativeRotation=good
+        for n=2,6 do
+         assert(not fleet.refresh(1+n/10)[3] and not fleet.lookup(p),'spent receipt returned')
+        end
+        assert(#reports==1 and reports[1]=='VEHICLE_ROW_LOST|3|local|rotation_readback','wrong loss log')
+    """
+
+    def test_guard_local_rotation_recovers_and_resets(self):
+        self.grav_cycle_scene().execute(self.LOCAL_READ + self.RECOVER)
+
+    def test_guard_second_bad_refresh_drops_the_local_row_once(self):
+        self.grav_cycle_scene().execute(self.LOCAL_READ + self.DROP)
+        self.grav_cycle_scene().execute(self.LOCAL_READ + """
+            assert(fleet.refresh(1.1)[3]==row and #reports==0)
+            assert(not fleet.refresh(1.2)[3] and #reports==1)
+            assert(fleet.pilot(pc,p,3,2,'grav_cycle',nil,3))
+            local fresh=fleet.refresh(1.3)[3]
+            assert(fresh and fresh~=row and fleet.lookup(p)==fresh and #reports==1,'failed to reboard')
+        """)
+
+    def test_guard_local_grace_never_outlives_the_seat_or_its_model(self):
+        for fault in ('pc.Pawn=object()', 'pc.AcknowledgedPawn=object()', 'ps.r_TeamId=1',
+                      'ps.r_bDead=true', 'ps.bIsSpectator=true', 'p.Controller=object()',
+                      'p.RootComponent.parent=object()', 'last.owner=object()', 'c.parent={GetOwner=object}',
+                      'c.socket=FName("wrong")', 'last.name="different"', 'last.RootComponent=object()',
+                      'last.bReplicates=true', 'last.collision=true', 'c.collision=1', 'c.mesh=object()',
+                      'c.paint=object()', 'c.RelativeScale3D.X=2', 'c.RelativeLocation.X=2',
+                      'row.id=4', 'row.role="scout_flier"', 'assert(fleet.pilot(pc,p,4,2,"grav_cycle"))',
+                      'c.RelativeRotation.Pitch=0/0', 'c.RelativeRotation.Roll=math.huge',
+                      'function c:GetSkeletalMeshAsset() error("unreadable") end'):
+            with self.subTest(fault=fault):
+                self.grav_cycle_scene().execute(self.LOCAL_READ + """
+                    assert(fleet.lookup(p)==row,'first read ended the ride')
+                """ + fault + """
+                    assert(not fleet.lookup(p) and not fleet.lookup(p),'kept an invalid seat')
+                    assert(#reports==1,'invalid seat loss was not logged once')
+                    assert(fleet.refresh(1.1)[3]~=row and fleet.lookup(p)~=row,'old seat came back')
+                    fleet.close()
+                """)
+
+    def test_guard_nonfinite_transform_never_earns_a_rotation_retry(self):
+        for field in ('RelativeScale3D', 'RelativeLocation'):
+            for axis in ('X', 'Y', 'Z'):
+                for number in ('0/0', 'math.huge', '-math.huge'):
+                    with self.subTest(field=field, axis=axis, value=number):
+                        self.grav_cycle_scene().execute(self.LOCAL_READ + f"""
+                            assert(fleet.lookup(p)==row)
+                            c.{field}.{axis}={number}
+                            assert(not fleet.lookup(p),'accepted nonfinite transform')
+                            assert(not fleet.refresh(1.1)[3] and #reports==1)
+                        """)
+
+    def test_guard_a_passenger_capsule_must_belong_to_the_same_proxy(self):
+        setup = self.RIDER.split("            assert(not model.localPilot", 1)[0]
+        self.grav_cycle_scene().execute(setup + """
+            seat.owner=object()
+            assert(not fleet.passenger(pc,seat,3,2,'grav_cycle',nil,3),'foreign proxy received a seat')
+            seat.owner=nil
+            assert(fleet.passenger(pc,seat,3,2,'grav_cycle',nil,3))
+            local row=fleet.refresh(1)[3]
+            assert(row and fleet.lookup(p)==row)
+            last.RootComponent.RelativeRotation.Roll=32.01
+            assert(fleet.lookup(p)==row and row.rotationMiss)
+            seat.owner=object()
+            assert(not fleet.lookup(p),'accepted foreign passenger capsule')
+            assert(not fleet.refresh(1.1)[3])
+        """)
+
+        self.grav_cycle_scene().execute(setup + """
+            assert(fleet.passenger(pc,seat,3,2,'grav_cycle',nil,3))
+            assert(fleet.refresh(1)[3])
+            function seat.RootComponent:GetOwner() error('unreadable capsule') end
+            assert(not fleet.refresh(1.1)[3] and not fleet.lookup(p))
+            fleet.close()
+        """)
+
+    def test_guard_unreadable_identity_never_destroys_or_stops_the_fleet(self):
+        for method in ('GetOwner', 'GetAttachParentActor', 'GetFullName'):
+            for finish in ('fleet.refresh(1.1)', 'fleet.close()'):
+                with self.subTest(unreadable=method, finish=finish):
+                    self.grav_cycle_scene().execute(self.LOCAL_READ + """
+                        assert(fleet.lookup(p)==row)
+                        function last:""" + method + """() error('unreadable identity') end
+                        assert(not fleet.lookup(p) and #reports==1)
+                    """ + finish + """
+                        assert(not last.dead and not fleet.lookup(p) and #reports==1)
+                    """)
+        self.grav_cycle_scene().execute(self.LOCAL_READ + """
+            local owner=last.GetOwner
+            function last:GetOwner() error('unreadable identity') end
+            assert(not fleet.lookup(p))
+            last.GetOwner=owner
+            assert(not fleet.refresh(1.1)[3] and last.dead and #reports==1,'verified cleanup failed')
+        """)
+
+    def test_guard_an_actual_destroy_failure_is_still_visible(self):
+        self.grav_cycle_scene().execute(self.LOCAL_READ + """
+            function last:K2_DestroyActor() error('destroy failed') end
+            local ok,why=pcall(fleet.close)
+            assert(not ok and why:find('destroy failed',1,true),'destroy failure was hidden')
+        """)
+
+    def test_guard_a_lost_local_model_is_never_destroyed_after_ownership_changes(self):
+        for finish in ('fleet.refresh(1.1)', 'fleet.close()'):
+            with self.subTest(finish=finish):
+                self.grav_cycle_scene().execute(self.LOCAL_READ + """
+                    assert(fleet.lookup(p)==row)
+                    pc.Pawn=object()
+                    last.owner=object()
+                """ + finish + """
+                    assert(not last.dead and not fleet.lookup(p),'foreign actor destroyed or retained')
+                """)
+        for fault in ('last.owner=object()', 'c.parent={GetOwner=object}', 'last.name="foreign"',
+                      'last.bReplicates=true', 'last.RootComponent=object()'):
+            with self.subTest(fault=fault):
+                self.grav_cycle_scene().execute(self.LOCAL_READ + """
+                    assert(fleet.lookup(p)==row)
+                    local prior=last
+                """ + fault + """
+                    assert(not fleet.lookup(p))
+                    assert(not fleet.refresh(1.1)[3] and not prior.dead,'touched a foreign actor')
+                    assert(#reports==1)
+                    fleet.close()
+                """)
+
+    def test_guard_a_changed_id_is_never_published_on_refresh(self):
+        self.grav_cycle_scene().execute(self.LOCAL_READ + """
+            assert(fleet.lookup(p)==row)
+            row.id=4
+            assert(not next(fleet.refresh(1.1)) and not fleet.lookup(p),'changed ride id was published')
+        """)
+        self.grav_cycle_scene().execute(self.LOCAL_READ + """
+            assert(fleet.lookup(p)==row)
+            local old=last
+            old.dead=true
+            assert(not next(fleet.refresh(1.1)) and not fleet.lookup(p) and last==old,'recreated a lost visual')
+        """)
+
+    def test_guard_a_passenger_must_still_be_on_the_same_hull(self):
+        setup = self.RIDER.split("            assert(not model.localPilot", 1)[0]
+        self.grav_cycle_scene().execute(setup + """
+            assert(fleet.passenger(pc,seat,3,2,'grav_cycle',nil,3))
+            local row=fleet.refresh(1)[3]
+            assert(row and fleet.lookup(p)==row)
+            last.RootComponent.RelativeRotation.Pitch=32.01
+            assert(fleet.refresh(1.1)[3]==row and fleet.lookup(p)==row and row.rotationMiss)
+            seat.on=object()
+            assert(not fleet.lookup(p),'kept a detached passenger')
+        """)
+
+    REPLICA_LOSS = """
+        local said=0
+        env.report=function(s) if s:find('^VEHICLE_ROW_LOST|3|replica|') then said=said+1 end end
+        local a=addReplica(3)
+        for _=1,3 do
+         a.RootComponent.RelativeRotation.Pitch=0
+         fleet.refresh()
+         assert(fleet.lookup(p))
+         a.RootComponent.RelativeRotation.Pitch=32.01
+         assert(not fleet.lookup(p),'a replica got grace')
+        end
+        assert(said==1,'replica loss not reported once: '..said)
+    """
+
+    def test_guard_bad_replica_rotation_still_drops_immediately(self):
+        self.grav_cycle_scene().execute(self.REPLICA_LOSS)
+
+    def test_undo_proof_invalid_reads_cannot_be_ignored(self):
+        from lupa.lua54 import LuaError
+        model=MODEL.read_text(encoding='utf-8')
+        for old, new, fault, why in (
+            ('math.abs(scale[axis]-spec.scale)<=.015', 'true', 'c.RelativeScale3D.X=0/0', 'invalid transform'),
+            ('math.abs(c.RelativeLocation[axis])<=1', 'true', 'c.RelativeLocation.X=0/0', 'invalid transform'),
+            ('if not (checked and ours)', 'if false',
+             "function last:GetOwner() error('unreadable') end;fleet.close();assert(not last.dead,'destroyed')",
+             'destroyed'),
+        ):
+            with self.subTest(undo=old):
+                self.assertEqual(model.count(old), 1)
+                with self.assertRaisesRegex(LuaError, why):
+                    self.grav_cycle_scene(model.replace(old,new)).execute(self.LOCAL_READ + fault +
+                        ";assert(not fleet.lookup(p),'invalid transform')")
+        old = 'and same(p.RootComponent:GetOwner(),p)'
+        self.assertEqual(model.count(old), 1)
+        with self.assertRaisesRegex(LuaError, 'capsule owned by a different proxy'):
+            self.grav_cycle_scene(model.replace(old, '')).execute(self.RIDER)
+
+    def test_undo_proof_local_read_needs_one_refresh_and_a_reset(self):
+        from lupa.lua54 import LuaError
+        source = FLEET_SOURCE.read_text('utf-8')
+        for old, new, scene, why in (
+            ("miss=='rotation_readback'", "false", self.RECOVER, 'first read ended the ride'),
+            (' or r.rotationMiss==scan', '', self.RECOVER, 'first read ended the ride'),
+            ('r.rotationMiss=nil', 'do end', self.RECOVER, 'recovery did not reset'),
+            ('r.rotationMiss==scan', 'true', self.DROP, 'second scan kept'),
+            ('if receipt==r then receipt=nil end', '', self.DROP, 'spent receipt returned'),
+        ):
+            with self.subTest(undo=old):
+                self.assertEqual(source.count(old), 1)
+                with self.assertRaisesRegex(LuaError, why):
+                    self.grav_cycle_scene(fleet=source.replace(old, new)).execute(self.LOCAL_READ + scene)
+
     def test_undo_proof_a_silent_drop_fails_the_row_lost_guard(self):
         from lupa.lua54 import LuaError
         source = FLEET_SOURCE.read_text(encoding='utf-8')
@@ -206,7 +442,8 @@ class VehicleModelTests(unittest.TestCase):
         with self.assertRaisesRegex(LuaError, 'not reported once: 0'):
             self.grav_cycle_scene(self.no_slack(), source.replace(old, "   _=('VEHICLE_ROW_LOST|'")).execute(self.ROW_LOST)
         with self.assertRaisesRegex(LuaError, 'not reported once: [2-9]'):
-            self.grav_cycle_scene(self.no_slack(), source.replace('  if not lost[r] then', '  if true then')).execute(self.ROW_LOST)
+            # A spent local receipt cannot reappear. A replica can be readmitted and dropped repeatedly.
+            self.grav_cycle_scene(fleet=source.replace('  if not lost[r] then', '  if true then')).execute(self.REPLICA_LOSS)
 
     def test_guard_a_local_pilot_tilted_to_the_limit_keeps_its_row(self):
         # FIX(vehicle-tilt-readback) T3BackEndServer#1204
@@ -385,6 +622,7 @@ class VehicleModelTests(unittest.TestCase):
             seat.RootComponent=object();seat.CapsuleComponent=seat.RootComponent
             function seat:GetClass() return object('Class /Script/Engine.Character') end
             function seat:GetAttachParentActor() return self.on end
+            function seat.RootComponent:GetOwner() return seat.owner or seat end
             function seat.RootComponent:GetAttachParent() return seat.on and seat.on.RootComponent end
             function seat.RootComponent:GetAttachSocketName() return FName(seat.socket or 'Passenger') end
             pc.Pawn,pc.AcknowledgedPawn,ps.PawnPrivate=seat,seat,seat
@@ -394,6 +632,7 @@ class VehicleModelTests(unittest.TestCase):
              assert(not model.localPilot(p,2,'passenger'),'drawn for '..why)
              obj[key]=prior
             end
+            reject(seat,'owner',object(),'a capsule owned by a different proxy')
             reject(seat,'on',object(),'a seat on another hull')
             reject(seat,'socket','Seat_Driver','a seat not named Passenger')
             reject(p,'role',2,'a hull this player owns')

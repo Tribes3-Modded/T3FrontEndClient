@@ -135,9 +135,13 @@ return function(env)
     -- FIX(vehicle-nose-drawn) T3BackEndServer#1204 [MUST STAY ACTIVE]: never the boxes this player drives: the drawn
     -- attitude carries the look's lean, which would put them in the ground; the driver leans them by the hull's own.
     -- Depends on: vehicle_driver.lua's body() naming the query body of the ride it drives.
+    -- FIX(vehicle-local-row-refresh) T3FrontEndClient#869 [MUST STAY ACTIVE]: keep the last valid query pose.
+    -- Depends on: fleet.lookup clearing rotationMiss only after checking the local model again.
     if not same(r.hull.body,driven) then
-     local rot=r.actor.RootComponent.RelativeRotation
-     r.hull.body:K2_SetRelativeRotation({Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll},false,{},true)
+     if not r.rotationMiss then
+      local rot=r.actor.RootComponent.RelativeRotation
+      r.hull.body:K2_SetRelativeRotation({Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll},false,{},true)
+     end
     end
    end
   end
