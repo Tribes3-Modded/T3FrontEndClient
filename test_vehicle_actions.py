@@ -417,6 +417,48 @@ class VehicleEventsTest(unittest.TestCase):
         self.assertGreaterEqual(gap, .15, 'two presses left closer than the gap')
         self.assertLess(gap, .16, 'the second press waited far longer than the gap')
 
+    def test_request_expiring_during_gap_wait_is_dropped(self):
+        clock = SimpleNamespace(now=100.1)
+        clock.monotonic = lambda: clock.now
+        self.enterContext(patch('vehicle_actions.time', clock))
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        # The worker resumes 1 ms past the original deadline after a scheduled 50 ms wait.
+        pause = self.enterContext(patch('vehicle_actions._pause',
+                                        side_effect=lambda seconds: setattr(clock, 'now', 100.501)))
+        relay = VehicleActions(self.run_dir, self.send)
+        relay.bound, relay.fired = 12, 100.0
+        relay._fire(lambda: True, 12, 100.5)
+        pause.assert_called_once()
+        self.assertAlmostEqual(pause.call_args.args[0], .05)
+        self.send.assert_not_called()
+        self.assertIn('expired', relay.fire_outcomes)
+        self.assertEqual(relay.fired, 100.0)
+
+    def test_gap_wait_accepts_the_deadline_and_rejects_the_next_tick(self):
+        from math import inf, nextafter
+
+        deadline = 100.5
+        clock = SimpleNamespace()
+        clock.monotonic = lambda: clock.now
+        self.enterContext(patch('vehicle_actions.time', clock))
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        for wake in (deadline, nextafter(deadline, inf)):
+            with self.subTest(wake=wake):
+                clock.now = 100.1
+                send = Mock(return_value=True)
+                relay = VehicleActions(self.run_dir, send)
+                relay.bound, relay.fired = 12, 100.0
+                with patch('vehicle_actions._pause', side_effect=lambda seconds: setattr(clock, 'now', wake)) as pause:
+                    relay._fire(lambda: True, 12, deadline)
+                pause.assert_called_once()
+                if wake == deadline:
+                    send.assert_called_once_with('fire', 12)
+                    self.assertEqual(relay.fired, deadline)
+                else:
+                    send.assert_not_called()
+                    self.assertIn('expired', relay.fire_outcomes)
+                    self.assertEqual(relay.fired, 100.0)
+
     def test_undo_proof_the_fire_gap_guard_fails_with_one_early_wait(self):
         import vehicle_actions
         source = Path(vehicle_actions.__file__).read_text('utf8')

@@ -207,7 +207,12 @@ class VehicleActions:
                 _pause(min(wait, _FIRE_GAP))
                 if self.bound != instance or self.ride != ride:
                     return self._outcome('unbound')
-            self.fired = time.monotonic()
+            # FIX(vehicle-fire-deadline) #973: a late wake must not consume the next request's gap.
+            # Depends on: poll keeping the original deadline on the same monotonic clock as fired.
+            now = time.monotonic()
+            if now > deadline:
+                return self._outcome('expired')
+            self.fired = now
             accepted = self.send('fire', instance)
             self._outcome('accepted' if accepted is True else 'unconfirmed')
         except (ImportError, AttributeError, OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError):
