@@ -358,7 +358,7 @@ return function(env)
   trace_unavailable='Weapon trace unavailable',ray_unconfirmed='Shot not confirmed',
   weapon_error='Vehicle weapon unavailable'
  }
- local refusal,untilTime
+ local refusal,untilTime,ammo
  local askSaid,askOrder={},{} -- vehicle-sight-probe-held-keys: the ride each vehicle's refused ask was logged for
  local endReasons={exit=true,destroyed=true,error=true,left=true,gone=true,binding_timeout=true,unseated=true,
   cancelled=true}
@@ -435,13 +435,26 @@ return function(env)
    return
   end
   local id,code=text:match('^fire|([1-9]%d*)|([a-z_]+)$')
-  if not id then return orderReply(controller,text) end
-  if not fireMessages[code] or not boundRow or boundRow.id~=tonumber(id) or exiting
+  -- FIX(shrike-pilot-ammo) T3BackEndServer#1379: only the bound pilot sees the magazine.
+  -- Depends on: T3VehicleStationV1 ammo|id|left|size|tenths from the host after each shot and every .5 s.
+  local craftId,left,size,tenths=text:match('^ammo|([1-9]%d*)|(%d+)|([1-9]%d*)|(%d+)$')
+  if not id and not craftId then return orderReply(controller,text) end
+  if not boundRow or boundRow.id~=tonumber(id or craftId) or exiting
      or not admitted() or not same(bound,pc.Pawn) or not same(boundState,pc.PlayerState)
      or boundRow.team~=boundState.r_TeamId then return end
   local row=view.driverRow(pc) or (view.passengerRow and view.passengerRow(pc))
   if row~=boundRow then return end
-  refusal,untilTime,due=fireMessages[code],lastTick+1.25,0
+  if craftId then
+   if row.role~='scout_flier' or view.driverRow(pc)~=row or #craftId>8 then return end
+   left,size,tenths=tonumber(left),tonumber(size),tonumber(tenths)
+   if left>size or size>1000 or tenths>600 or (left==0 and tenths==0)
+      or text~=('ammo|%d|%d|%d|%d'):format(row.id,left,size,tenths) then return end
+   ammo={left=left,size=size,reload=tenths>0 and lastTick+tenths/10,expires=lastTick+1.5}
+   if refusal==fireMessages.reloading then refusal=nil end
+   due=0
+  elseif fireMessages[code] then
+   refusal,untilTime,due=fireMessages[code],lastTick+1.25,0
+  end
  end
  -- A fatal update is terminal for this instance even if the two-second
  -- HUD notice expires while the host waits for an unobstructed exit.
@@ -1261,6 +1274,7 @@ return function(env)
    action,pawn,id='exit',pc.Pawn,row.id
   end
   exitArmed=ok and passenger and not leaving
+  if ammo and (not seated or passenger or now<lastTick or now>=ammo.expires or action=='exit') then ammo=nil;due=0 end
   if not seated then exiting=false end
   if action=='exit' then exiting=true end
   local effectsOK,why=pcall(gunEffects,row,now)
@@ -1332,10 +1346,25 @@ return function(env)
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
     local energy=not passenger and view.boost and view.boost()
-    if energy then status=status..('    •    Boost %.0f%%'):format(energy*100) end
+    local pilot=not passenger and row.role=='scout_flier'
+    if energy and not pilot then status=status..('    •    Boost %.0f%%'):format(energy*100) end
     status=status..'    •    '..getOut
     local warning=not weapons and not gunsOff() and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts
                   or refusal or localWarning
+    if pilot then
+     -- Older hosts without the flight setting use simple flight (vehicle_runtime.lua flightFactory).
+     local full=env.vehicle_rules and env.vehicle_rules.handling=='full' and env.vehicle_rules.scout_flier_cap_reset~=nil
+     status=status..'\nBoost energy '..(energy and ('%.0f%%'):format(energy*100) or full and '--' or 'unlimited')
+     if ammo and weapons and not gunsOff() then
+      status=status..('    •    Ammo %d/%d'):format(ammo.left,ammo.size)
+      if ammo.reload then
+       status=status..'    •    Reloading'
+       local left=math.ceil((ammo.reload-now)*10-1e-8)
+       if left>0 then status=status..(' %.1f s'):format(left/10) end
+       if warning==fireMessages.reloading then warning=localWarning end
+      end
+     end
+    end
     -- FIX(vehicle-fire-feedback) backend #926
     -- Depends on: the local trigger deadline and ready seat. Never mask host refusals.
     if showFire and not holding and not warning and now<nextFire and now>=due then
