@@ -520,7 +520,7 @@ class DefinitionsTest(unittest.TestCase):
     def test_without_an_announcement_no_pack_lines_are_written(self):
         source = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
         self.assertIn('    if asset_packs is not None:\n        calls[:0] = _asset_pack_calls(', source)
-        self.assertIn("row.asset_pack_gameplay~=nil and type(layout.entries)=='table'", source)
+        self.assertIn("if export and type(layout)=='table' and row.asset_pack_gameplay~=nil", source)
 
 
 RUNTIME_FAKES = '''
@@ -709,19 +709,21 @@ class ClientLuaTest(unittest.TestCase):
 
     def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil',
                 ticks=4, pose='ref', flag='ok', radars='{}', overlay=False, bounds='ok', stands='{}', flag_stands='nil',
-                clock_step=0, after_first='', flags='{}', steps='{}'):
+                clock_step=0, after_first='', flags='{}', steps='{}', catalog=None):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.globals().shapes_file = SHAPES.as_posix()
+        lua.globals().catalog_file = None if catalog is None else catalog.as_posix()
         lua.globals().POSE = pose
         lua.globals().FLAG = flag
         lua.globals().OVERLAY = overlay
         lua.globals().BOUNDS = bounds
         self.lua = lua
         return lua.execute(RUNTIME_FAKES + factory + f'''
-local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
+local descriptors=catalog_file and assert(loadfile(catalog_file))()
+ or {{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
                        asset_pack_models={models},asset_pack_actors={actors},asset_pack_flag_stands={flag_stands}}}}}
 spawned={{}}
 local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descriptors,shapes_path=shapes_file,
