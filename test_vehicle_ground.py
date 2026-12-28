@@ -209,6 +209,41 @@ class VehicleGroundTests(unittest.TestCase):
         self.lua.globals().factory = self.lua.execute(GROUND)
         self.lua.execute(FIXTURE)
 
+    def test_guard_tied_shot_requires_one_hull_and_one_blocker(self):
+        # FIX(vehicle-shot-hull-seam) T3BackEndServer#1380
+        # Depends on: the host checking both components against one live hull ticket.
+        self.lua.execute("""
+            arm()
+            local bike=object()
+            local root,seat,other=object{owner=bike},object{owner=bike},object{owner=bike}
+            local function pair(a,b)
+             return (a==root and b==seat) or (a==seat and b==root)
+            end
+            local function run(rows,want,check)
+             responses=function() return rows end
+             local blocked,c,p=cast(car,car.at,vec(1000,0,200),check)
+             assert(blocked and c==want,'wrong component at the first contact')
+             near(p.X,100)
+            end
+            local function weak(c,x) local h=at(c,x);h.weak=true;return h end
+            run({at(root,100),at(seat,100.05)},root,pair)
+            run({at(seat,100),at(root,100.05)},seat,pair)
+            run({weak(root,100),at(seat,100.05)},seat,pair)
+            run({at(root,100),weak(seat,100.05)},root,pair)
+            run({weak(root,100),weak(seat,100.05)},nil,pair)
+            run({at(root,100),at(seat,100.05)},nil,nil)
+            run({at(root,100),at(other,100.05)},nil,pair)
+            run({at(root,100),at(seat,100.01),at(wall,100.02)},nil,pair)
+            run({at(root,100),at(wall,100.01),at(seat,100.02)},nil,pair)
+            run({at(wall,100),at(root,100.01),at(seat,100.02)},nil,pair)
+            run({at(root,100),at(seat,100.01),at(wall,100.2)},root,pair)
+            local inside=at(seat,100);inside.inside=true
+            run({at(root,100),inside},nil,pair)
+            run({inside,at(root,100)},nil,pair)
+            run({at(root,100),at(nil,100.03),at(seat,100.04)},nil,pair)
+            close()
+        """)
+
     def test_local_camera_uses_closest_solid_and_leaves_hull_queries_alone(self):
         self.lua.execute("""
             assert(probe==nil);close()

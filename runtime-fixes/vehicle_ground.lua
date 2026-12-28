@@ -127,11 +127,23 @@ return function(env,rangeOnly)
   assert(t>=0 and t<=1 and (x-r.x*t)^2+(y-r.y*t)^2+(z-r.z*t)^2<=1,'off-segment hit')
   if q.first then
    assert(t>=q.first,'unsorted shot contacts')
-   if (t-q.first)^2*r.length2<=.01 and not same(q.component,c) then q.component=nil end
+   -- FIX(vehicle-shot-hull-seam) T3BackEndServer#1380: a tied seat and chassis can be one target.
+   -- Depends on: vehicle_weapon verifying both boxes on one live ticket. A mixed tie stays blocked.
+   if (t-q.first)^2*r.length2<=.01 and q.firstBox then
+    if not valid(q.firstBox) or not valid(c) or hit.bStartPenetrating~=false or type(hit.bBlockingHit)~='boolean'
+       or not (same(q.firstBox,c) or (r.sameHull and r.sameHull(q.firstBox,c)==true)) then
+     q.component,q.firstBox=nil,nil
+    elseif hit.bBlockingHit and not q.component and not same(q.firstBox,c) then
+     q.component=c
+    end
+   end
    return
   end
   q.first,q.point=t,{X=p.X,Y=p.Y,Z=p.Z}
-  if valid(c) and hit.bBlockingHit==true and hit.bStartPenetrating==false and t>0 then q.component=c end
+  if valid(c) and hit.bStartPenetrating==false and t>0 and type(hit.bBlockingHit)=='boolean' then
+   q.firstBox=c
+   if hit.bBlockingHit then q.component=c end
+  end
  end
  -- Read borrowed TArray/FHitResult values only inside their native post hook.
  local function sample(q,context,returned,caller,output)
@@ -253,7 +265,7 @@ return function(env,rangeOnly)
  end
  -- The host identifies the occupied vehicle. Only ignore its own actor.
  -- false = clear, true = blocked (component optional), nil = unconfirmed.
- local function cast(car,from,to)
+ local function cast(car,from,to,sameHull)
   if closed or pending then return nil end
   local ok,q=pcall(function()
    env.scope()
@@ -262,7 +274,7 @@ return function(env,rangeOnly)
    local capsule=car.CapsuleComponent
    if not (same(capsule,car.RootComponent) and same(capsule:GetOwner(),car)
         and capsule:GetCollisionEnabled()==0 and capsule:GetCollisionObjectType()==2) then return end
-   local ray={from=from,x=to.X-from.X,y=to.Y-from.Y,z=to.Z-from.Z}
+   local ray={from=from,x=to.X-from.X,y=to.Y-from.Y,z=to.Z-from.Z,sameHull=sameHull}
    ray.length2=ray.x^2+ray.y^2+ray.z^2
    if not (finite(ray.length2) and ray.length2>0) then return end
    -- WorldStatic, WorldDynamic, Pawn (including TA hull boxes), PhysicsBody,
