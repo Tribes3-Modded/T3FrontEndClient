@@ -125,6 +125,23 @@ local asset_pack_runtime=function(env)
  local shapes,failed,built,used,world,actorsPlaced,teamWait=nil,false,{},{},nil,false,{}
  local vehicles,owner,vehicleState
  local restartMatch,restarts,restartAt,restartRefused
+ local vehicleReportState
+ -- FIX(vehicle-camera-screen-shape) #896: keep the warning at match scope, even if the vehicle service restarts.
+ -- Depends on: the fresh vehicle runtimes all reporting through this match's callback.
+ local function vehicle_report_for(match,worldKey)
+  if not vehicleReportState or vehicleReportState.match~=match or vehicleReportState.world~=worldKey then
+   local shapeSaid=false
+   local function report_vehicle(line)
+    if line=='VEHICLE_VIEW_SHAPE|kept_16_9' then
+     if shapeSaid then return end
+     shapeSaid=true
+    end
+    report(line)
+   end
+   vehicleReportState={match=match,world=worldKey,write=report_vehicle}
+  end
+  return vehicleReportState.write
+ end
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local turrets,turretClock,turretHooked,turretTimer
@@ -1012,7 +1029,8 @@ local asset_pack_runtime=function(env)
        end
        return {}
       end,
-      report=report,directory=directory(),shapes=module(),rows=row.asset_pack_gameplay,actors=row.asset_pack_actors,
+      report=vehicle_report_for(gs:GetAddress(),key),directory=directory(),shapes=module(),
+      rows=row.asset_pack_gameplay,actors=row.asset_pack_actors,
       load=env.load_asset,resolveSound=row.resolve_vehicle_sound or row.resolve_sound,
       pads=vehiclePads,padMeshes=padMeshes,sceneryMeshes=sceneryMeshes,player=SPECTATOR_ROLE=='player',
       infantry=function(p)

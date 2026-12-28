@@ -40,6 +40,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #855 Vehicles: gullies drive like slopes
 - [ ] #856 Vehicle rides end by themselves after a few seconds
 - [ ] #860 Vehicles: after the vehicle code restarts, take the ride up again or leave it
+- [ ] #896 Vehicle sound holder and once-per-match view shape warning
 - [ ] #862 Vehicles: try again when a request to leave a vehicle gets no answer
 - [ ] #863 Vehicles: Grav Cycle shots go to the crosshair, one reticle in the seat
 - [ ] #864 Vehicles: the Grav Cycle's nose follows the aim (lobby setting)
@@ -199,3 +200,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-27: #968 on dev/t24085. The full Starter kit uses one confirmed wreck notice for the Longwater fireball, pressure ring, smoke and one of three positional reports. Offline tests covered both receipt orders, remote players, spectators, replay, audio fallback and cleanup. Checked an offline preview and both kit inventories. Native rendering, playback and frame times still need a full-kit match.
 - 2026-12-27: #973 for dev/t24085, based on test f0e11cd4. The Starter drops requests that expire during the spacing wait and keeps the previous send time. Both controlled-clock guards passed with the change. Reverting it made both fail. A request at the deadline still passes. Game verification is pending.
 - 2026-12-27: T3FrontEndClient#869 (paired): retain the same local seat through one bad rotation read. A good read resets the grace. A second failed refresh drops the row and logs once. Invalid transforms or proxy ownership end the binding immediately. Cleanup leaves an unverified actor untouched. Offline checks only.
+- 2026-12-27: Refs #896. Keep the view shape warning in the match owner when the Starter rebuilds the vehicle service. The offline Lua fixture covers two rides, a restart in the same match and the first ride in a fresh match. Native verification is pending.

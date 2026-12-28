@@ -2564,22 +2564,24 @@ class VehicleClientTests(unittest.TestCase):
         with self.assertRaisesRegex(LuaError, 'held to 16:9'):
             self.ride_shape(source.replace(fix, ''))
 
+    REFUSED_CAMERA = """
+            local spawn=world.SpawnActor
+            function world:SpawnActor(cls,...)
+             local c=spawn(self,cls,...)
+             local inner=c.CameraComponent
+             local function refuse(k) if k=='bConstrainAspectRatio' then error('no such property') end end
+             c.CameraComponent=setmetatable({},{__index=function(_,k) refuse(k);return inner[k] end,
+                                                __newindex=function(_,k,v) refuse(k);inner[k]=v end})
+             return c
+            end
+    """
+
     def refused_shape(self, view=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
         if view is not None:
             RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view
         try:
-            run = self.start(WEAPON_FIXTURE + """
-                local spawn=world.SpawnActor
-                function world:SpawnActor(cls,...)
-                 local c=spawn(self,cls,...)
-                 local inner=c.CameraComponent
-                 local function refuse(k) if k=='bConstrainAspectRatio' then error('no such property') end end
-                 c.CameraComponent=setmetatable({},{__index=function(_,k) refuse(k);return inner[k] end,
-                                                    __newindex=function(_,k,v) refuse(k);inner[k]=v end})
-                 return c
-                end
-            """)
+            run = self.start(WEAPON_FIXTURE + self.REFUSED_CAMERA)
             run("""
                 local function said()
                  local n=0
@@ -2604,6 +2606,47 @@ class VehicleClientTests(unittest.TestCase):
     def test_guard_a_camera_that_refuses_the_shape_keeps_the_ride_view(self):
         """vehicle-camera-screen-shape: a failed aspect write or read-back costs the bars only (Bots, #892 review)."""
         self.refused_shape()
+
+    def test_guard_the_shape_warning_survives_a_service_restart_in_the_same_match(self):
+        """FIX(vehicle-camera-screen-shape) #896: two rides and a restart still share one report."""
+        source = (RUNTIME.parent / 'lua' / 'client.lua').read_text('utf-8')
+        start = source.index(' local vehicleReportState\n')
+        owner = source[start:source.index(' local vehiclePads,', start)]
+        self.assertIn('report=vehicle_report_for(gs:GetAddress(),key),', source)
+        run = self.start(WEAPON_FIXTURE + self.REFUSED_CAMERA + owner + """
+            function startMatchService(match)
+             env.gs=match
+             env.report=vehicle_report_for(match:GetAddress(),tostring(world:GetAddress()))
+             return modules.runtime(env)
+            end
+            env.report=vehicle_report_for(gs:GetAddress(),tostring(world:GetAddress()))
+        """)
+        run("""
+            local function countWarnings()
+             local n=0
+             for _,line in ipairs(events) do if line=='VEHICLE_VIEW_SHAPE|kept_16_9' then n=n+1 end end
+             return n
+            end
+            local function board(id)
+             mount(id,'grav_cycle',false)
+             assert(camera and not camera.dead and pc:GetViewTarget()==camera,'the ride view was lost')
+             possess(p);tick();tick()
+            end
+            local function restart(match)
+             service.stop()
+             scheduled,side=nil,nil
+             service=startMatchService(match)
+            end
+            board(13);board(14)
+            assert(countWarnings()==1,'two rides warned twice')
+            restart(gs);board(15)
+            assert(countWarnings()==1,'a runtime restart warned again in the same match')
+            local nextMatch=object()
+            for name,value in pairs(gs) do nextMatch[name]=value end
+            restart(nextMatch);board(16)
+            assert(countWarnings()==2,'a fresh match needed its own warning')
+            service.stop()
+        """)
 
     def test_undo_proof_the_refused_shape_guard_fails_with_a_fatal_shape(self):
         from lupa.lua54 import LuaError
