@@ -319,8 +319,12 @@ local asset_pack_runtime=function(env)
   local ok,why=pcall(function()
    for id,row in pairs(descriptors) do
     if type(row)=='table' and row.asset_pack_gameplay~=nil then
+     -- FIX(asset-pack-plain-only-map) Tribes3MapTool#586: a station-only map has no legacy objective placements.
+     -- Depends on: pack_actors validating the plain roles before pack_placements counts both kinds of placement.
      local layout=row.asset_pack_layout
-     assert(type(layout)=='table' and #layout>0,'layout_missing='..tostring(id))
+     assert(layout==nil or (type(layout)=='table' and (#layout>0 or next(layout)==nil)),
+            'layout_invalid='..tostring(id))
+     layout=layout or {}
      -- The host's own rule (network.lua): a pack map must place at least one role its packs carry.
      local roles={}
      for index,entry in ipairs(layout) do roles[index]=entry.role end
@@ -368,7 +372,7 @@ local asset_pack_runtime=function(env)
  local function entry_for(row,actor,layoutRole,team)
   local place=actor:K2_GetActorLocation()
   local best,nearest
-  for index,entry in ipairs(row.asset_pack_layout) do
+  for index,entry in ipairs(row.asset_pack_layout or {}) do
    -- asset-pack-two-poses (T3BackEndServer#875): the host stands a pack-backed actor at its source and a fallen-back
    -- one at its anchor (the T3 prop's corrected place), so either place matches.
    local source=type(entry.source_transform)=='table' and entry.source_transform.position_cm or nil

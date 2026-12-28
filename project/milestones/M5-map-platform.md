@@ -226,3 +226,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-27: #960 dev/t24085 reads 64 lift zones. All 11 lift tests passed, including the final piece. Match pending.
 - 2026-12-27: #949 dev/t24085 counts map voices from the last playback check and new starts. The Lua simulation previously reported four voices with two playing. No audio scheduling change or native run.
 - 2026-12-27: #963 dev/t24085 keeps independent T2 fields and applies their authored depth once. All 59 map and access tests passed. Scarabrae and Broadside still need a native run.
+- 2026-12-27: #822 and Tribes3MapTool#586 keep neutral inventory stations and dressing pads in the Starter catalog when a map has no legacy equipment placement. The real catalog and Lua source fixtures verify drawing, collision and role validation. Whiteout still needs a rebuilt map and in-game verification.

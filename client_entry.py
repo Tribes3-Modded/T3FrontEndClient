@@ -1687,8 +1687,11 @@ local function apply_weather(id,path)
   row.emergency_lighting=authored.emergency_lighting
  end
  -- Asset pack collision (#614) is placed from the export's own base-kit entries, as on the host.
- if export and type(layout)=='table' and row.asset_pack_gameplay~=nil and type(layout.entries)=='table' then
-  row.asset_pack_layout=layout.entries
+ -- FIX(asset-pack-plain-only-map) Tribes3MapTool#586: keep plain stations when the export has no legacy entries.
+ -- Depends on: the export carrying plain actors in editor_layout.layout.pack_actors.
+ if export and type(layout)=='table' and row.asset_pack_gameplay~=nil
+     and (layout.entries==nil or type(layout.entries)=='table') then
+  row.asset_pack_layout=layout.entries or {}
   -- Plain pack actors (TA vehicle station and pad, T3BackEndServer#865), built here as on the host.
   row.asset_pack_actors=layout.pack_actors
   -- FIX(flag-stand-pack-model) T3BackEndServer#881: each team's source-game stand pose, drawn by lua/client.lua.

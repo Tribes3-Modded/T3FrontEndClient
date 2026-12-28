@@ -6,6 +6,7 @@ vehicle scenery, a held tool is never placed, and today's TA-BASE gives the same
 """
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -97,6 +98,81 @@ class ClientPlacementTest(unittest.TestCase):
         self.assertEqual(sum(line.startswith('ASSET_PACK_ACTOR|id=rs1|role=repair_station|team=1|')
                              for line in lines), 1)
         self.assertFalse([line for line in lines if 'SCENERY' in line and 'is1' in line], lines)
+
+    def test_a_station_only_map_starts_and_places_the_neutral_station(self):
+        rows = apc.lua_value(neutral_rows(('inventory_station',)))
+        actors = '{' + actor('is1', 'inventory_station', 255) + '}'
+        for layout in ('nil', '{}'):
+            with self.subTest(layout=layout):
+                log, _ = self.run_lua(rows, layout, generators='{}', actors=actors)
+                lines = list(log.values())
+                self.assertIn('ASSET_PACK_CLIENT_READY|map=B|placements=1', lines)
+                self.assertEqual(sum(line.startswith('ASSET_PACK_ACTOR|id=is1|role=inventory_station|team=255|')
+                                     for line in lines), 1, lines)
+                self.assertFalse(any(line.startswith('RUNTIME_ERROR|') for line in lines), lines)
+
+    def test_no_placements_and_unrecognized_roles_still_stop_startup(self):
+        rows = apc.lua_value(neutral_rows(('inventory_station',)))
+        station = actor('is1', 'inventory_station', 255)
+        for layout, actors, reason in (
+            ('nil', 'nil', 'no_pack_placements=B'),
+            ('{}', '{}', 'actors_invalid=actors B'),
+            ('{}', '{' + actor('x1', 'repair_tool', 255) + '}', 'actors_invalid=actor_1 B'),
+            ('{}', '{' + ','.join((station, station)) + '}', 'actors_invalid=actor_2 B'),
+            ('false', '{' + station + '}', 'layout_invalid=B'),
+            ('{unexpected=true}', '{' + station + '}', 'layout_invalid=B'),
+            ('{{id="x1",role="generator"}}', '{' + station + '}', 'placement_invalid=x1'),
+        ):
+            with self.subTest(layout=layout, actors=actors):
+                log, _ = self.run_lua(rows, layout, generators='{}', actors=actors)
+                lines = list(log.values())
+                self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and reason in line
+                                    for line in lines), lines)
+                self.assertFalse(any(line.startswith('ASSET_PACK_CLIENT_READY|') for line in lines), lines)
+
+    def test_the_catalog_keeps_plain_pack_actors_without_legacy_entries(self):
+        from client_entry import write_map_definitions
+        from community_maps import MapDefinition
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / 'lua').mkdir()
+            shutil.copyfile(ROOT / 'lua/community_maps.lua', root / 'lua/community_maps.lua')
+            run = root / 'run'
+            run.mkdir()
+            arena = MapDefinition('B', 'Arena', 'B', 'B')
+            world = f'{arena.package}.{arena.level}:'
+            station = actor('is1', 'inventory_station', 255)
+            source = (f'return {{format=1,map_id={arena.id!r},package={arena.package!r},world={world!r},'
+                      f'\n asset_packs={{"TA-BASE"}},\n source_units_per_metre={UNITS},\n'
+                      f'editor_layout={{format=1,map_id={arena.id!r},package={arena.package!r},world={world!r},'
+                      f'layout={{pack_actors={{{station}}}}}}}}}').encode()
+            name = f'lua/{arena.id}/objectives.lua'
+            (root / name).parent.mkdir()
+            (root / name).write_bytes(source)
+            file_row = {'path': name, 'bytes': len(source), 'sha256': hashlib.sha256(source).hexdigest()}
+            document = json.loads(DATA)
+            document['roles']['inventory_station'] = document['roles']['generator']
+            pack = json.dumps(document).encode()
+            digest = hashlib.sha256(pack).hexdigest()
+            cached = asset_packs.cache_file(root, digest)
+            cached.parent.mkdir(parents=True)
+            cached.write_bytes(pack)
+            announcement = {'style': 'source_game_default', 'packs': [
+                {'id': 'TA-BASE', 'version': VERSION, 'sha256': digest, 'bytes': len(pack)}]}
+            path = write_map_definitions(root, run, {arena.id: arena}, arena, {'files': [file_row]},
+                                         asset_packs=announcement, workspace=root)
+            row = LuaRuntime().execute(path.read_text(encoding='utf-8'))[arena.id]
+            self.assertEqual(len(row.asset_pack_layout), 0)
+            self.assertEqual(len(row.asset_pack_actors), 1)
+            self.assertEqual((row.asset_pack_actors[1].role, row.asset_pack_actors[1].team),
+                             ('inventory_station', 255))
+            log, _ = self.run_lua('nil', 'nil', generators='{}', catalog=path)
+            lines = list(log.values())
+            self.assertIn('ASSET_PACK_CLIENT_READY|map=B|placements=1', lines)
+            self.assertEqual(sum(line.startswith('ASSET_PACK_ACTOR|id=is1|role=inventory_station|team=255|')
+                                 for line in lines), 1, lines)
+            self.assertFalse(any(line.startswith('RUNTIME_ERROR|') for line in lines), lines)
 
     def test_only_the_station_and_pad_take_vehicle_scenery(self):
         # FIX(asset-pack-neutral-team) guard: with vehicles on, a station or neutral object still draws its own model.

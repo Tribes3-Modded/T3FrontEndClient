@@ -7848,6 +7848,30 @@
         "test_vehicle_blast_audio.VehicleBlastAudioTests.test_cap_and_replay_past_the_recent_wreck_window_without_a_pack"
       ],
       "in_game": "Pending full Starter kit. Check each hull from rider, remote and spectator views, including two wrecks together, directional sound, frame time and final smoke cleanup."
+    },
+    {
+      "id": "asset-pack-plain-only-map",
+      "issues": [
+        "Tribes3-Modded/Tribes3MapTool#586",
+        "T3BackEndServer#1103",
+        822
+      ],
+      "summary": "The Starter accepts a map with neutral inventory stations or dressing pads in pack_actors and no legacy objective entries. The same placement count as the host rejects an empty map, and the actor and layout validators still reject malformed rows.",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The Map Tool placing plain stations in editor_layout.layout.pack_actors.",
+        "The shared asset_pack_shapes validating plain roles before counting the map placements."
+      ],
+      "guards": [
+        "test_asset_pack_roles.ClientPlacementTest.test_a_station_only_map_starts_and_places_the_neutral_station",
+        "test_asset_pack_roles.ClientPlacementTest.test_no_placements_and_unrecognized_roles_still_stop_startup",
+        "test_asset_pack_roles.ClientPlacementTest.test_the_catalog_keeps_plain_pack_actors_without_legacy_entries",
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_a_dressing_pad_only_export_loads_through_the_catalog"
+      ],
+      "in_game": "Pending a rebuilt TA Arena map with neutral stations on the test server."
     }
   ],
   "replaced": [
