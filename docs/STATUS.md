@@ -192,11 +192,52 @@ When moving to a corrected pack, retire its pinned layout and retest
 the paired host and Starter pins, gun mounts and fresh and warm joins.
 
 On a fatal hit or a vehicle destruction boundary the host sends one
-wreck notice. After the replicated hull leaves, a local copy breaks up
-for less than a second. Its pieces have no collision. A blocked ejection
-keeps the original vehicle in place. Expect only a flash in that case.
+wreck notice. With the full Starter kit, look for one large fireball,
+an expanding pressure ring and a trail of rising smoke. Check both a
+rider and a distant spectator. The blast uses the last observed position
+of that hull. A viewer who never saw the vehicle has no position to use.
 Normal exits play no wreck effect.
-Check the result on a second screen well away from the purchase pad.
+
+The short, non-colliding breakup still waits for the hull to leave.
+A blocked ejection keeps the real hull and skips the duplicate shell.
+Older kits without the optional effect retain their flash and breakup.
+
+The reference for #968 is Longwater's dry carrier strike in
+`TheSill/Source/Longwater/SillEffectsTrial.inl` (yard, frame 112).
+`SillEffects.inl` supplies the ignition, vent and soot timing.
+`SillPressure.inl` and `SillShock.h` supply the wave profile. The Starter
+draws it at half scale, with a 28.5 m core and a 49 m wave radius over
+1.18 s. A translucent rim replaces the original refractive surface.
+Smoke fades out by 10.26 s. Up to eight local effects can coexist.
+There is no added force, damage, collision or camera motion.
+
+The same receipt picks one of three positional reports from Longwater's
+`TheSill/Source/Longwater/SillMix.h`. The original
+`SillAudio::FClip::BakeWarhead(EBlast::Carrier, seed)` uses seeds 12650,
+12963 and 13276. To regenerate just those sounds, use the build command
+in `tools/export_vehicle_blast.cpp` with the team's original source.
+The exporter layers short pitch shifts and early reflections of each
+take into its initial crack and pressure hit. The late air wash falls
+away under the thunder. Each 2.75 s mono WAV is 24 kHz PCM16 and plays
+as one voice. No music, scene mix or third-party recording is included.
+
+The Starter opens the clip paused through WmfMedia, using the game mixer.
+The sound starts at the wreck with a 15 m core and fades out by 140 m.
+Up to four reports can play at once. An unavailable decoder or a wait
+longer than 450 ms leaves playback to the existing map cue if present.
+Once playback starts there is no second cue. Check sound and frame time
+in the full Windows and Linux kits, including a spectator near the wreck.
+
+The full release ships `runtime-fixes/vehicle_blast.lua`, two PNG sheets
+and `vehicle_blast_1.wav` through `vehicle_blast_3.wav` together.
+The incremental update file list is unchanged.
+To rebuild the textures from the original team's generator outputs,
+run `node tools/convert_vehicle_blast.mjs <path-to-TheSill/Saved/VFX>`
+with Node 22.2 or later. The converter checks both source hashes and
+retains all 64 frames of `Blast.tga` and only the smoke, collar, glint
+and ignition cells (5, 6, 7 and 14) of `Impact.tga`. It halves texture
+dimensions and softens the glint edge for the 5.3 translucent material.
+No Unreal 5.8 packages ship with the client.
 
 The station and pad models start hidden. The Starter checks each bone
 against its reference pose before displaying the model. A rejected mesh

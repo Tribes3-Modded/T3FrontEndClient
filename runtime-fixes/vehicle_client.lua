@@ -26,6 +26,7 @@ return function(env)
  local lights=cosmetic(env.pads,'lights')
  local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
+ local blast=cosmetic(env.pads,'blast')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
  local loaded,ray,turnStep,_,sighted,holds=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
  local weapons=loaded and type(ray)=='function'
@@ -579,6 +580,7 @@ return function(env)
  -- FIX(vehicle-wreck-visual-order) #258
  -- Depends on: the host allocating a fresh fleet ID for each new hull in this match.
  -- Keep recent wrecks across actor/message reordering, separate from real crew and hull state.
+ local poses={}
  local wrecked,recentWrecks={},{}
  local function wreck(controller,text)
   if localViewer(controller) and type(text)=='string' and #text<=8 and text:match('^[1-9]%d*$') then
@@ -591,14 +593,14 @@ return function(env)
    -- FIX(vehicle-exit-view-settle) #1107: the Starter's own record that this hull was wrecked.
    -- Depends on: the host's T3VehicleWreckV1 message reaching wreck() once per hull.
    env.report('VEHICLE_WRECK|'..id)
-   sound('wreck',id)
-   debris('begin',id,lastTick)
+   local sample=debris('begin',id,lastTick)
+   local origin=blast('begin',id,lastTick,poses[id],sample)
+   sound('wreck',id,origin,lastTick)
   end
  end
  -- FIX(vehicle-observer-view) backend #932
  -- Depends on: authenticated local controller dispatch, pinned choices and replica priority.
  -- This table is deliberately outside the seat, damage and collision registries.
- local poses={}
  local function pose(text)
   if #text>96 or not env.fleet or not env.fleet.observer then return end
   local id,role,team,x,y,z,pitch,yaw,roll=text:match(
@@ -1396,6 +1398,7 @@ return function(env)
   lights('tick',now)
   anim('tick',now)
   debris('tick',now)
+  blast('tick',now)
   nozzles('tick',now,turretShown,poses)
   return driving
  end
@@ -1423,7 +1426,7 @@ return function(env)
   step('gun',restoreGun)
   step('sight',giveSightBack)
   step('poses',function() for id,r in pairs(poses) do clearPose(id,r) end end)
-  for _,part in ipairs{{'sound',sound},{'lights',lights},{'anim',anim},{'debris',debris},{'nozzles',nozzles},{'fx',fx}} do
+  for _,part in ipairs{{'sound',sound},{'lights',lights},{'anim',anim},{'debris',debris},{'blast',blast},{'nozzles',nozzles},{'fx',fx}} do
    step(part[1],part[2],'close')
   end
   step('expire',expire)

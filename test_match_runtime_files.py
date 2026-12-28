@@ -1,9 +1,11 @@
 """Every runtime file the client's match Lua loads ships in each release, and a missing turret animation file
 never ends the player's match (#660: a .009 client without turret_anim.lua was sent home from Blueshift)."""
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 from lupa import LuaRuntime
@@ -16,6 +18,7 @@ import starter_update  # noqa: E402
 from tools import build_client_release, build_player_release  # noqa: E402
 from tools.match_runtime_files import RELEASE_ONLY, missing, required  # noqa: E402
 
+BLAST_WAVS = tuple(f'runtime-fixes/vehicle_blast_{i}.wav' for i in (1, 2, 3))
 EMBEDDED = {'runtime-fixes/projectile_inheritance.lua'}  # carried inside client.py (client_entry_payload)
 
 
@@ -50,6 +53,41 @@ class PackagedRuntimeTest(unittest.TestCase):
     def test_the_player_release_and_desktop_client_carry_every_one(self):
         self.assertEqual(missing(build_player_release.SOURCE_MEMBERS), [])
         self.assertEqual(missing({*build_desktop_client.MATCH_RUNTIME, *starter_update.VEHICLE_FILES}), [])
+
+    def test_vehicle_blast_and_both_atlases_ship_together_only_in_full_kits(self):
+        # #968: the optional script, textures and sound variants share env.directory.
+        script = 'runtime-fixes/vehicle_blast.lua'
+        files = {script, 'runtime-fixes/vehicle_blast.png', 'runtime-fixes/vehicle_plume.png', *BLAST_WAVS}
+        self.assertTrue(files <= set(RELEASE_ONLY))
+        self.assertIn(script, required())
+        for name in files:
+            self.assertTrue((ROOT / name).is_file(), name)
+            self.assertEqual(build_client_release.RELEASE_FILES[name], name)
+            self.assertEqual(build_player_release.SOURCE_MEMBERS[name], name)
+            self.assertIn(name, build_player_release.NEW_SOURCE_MEMBERS)
+            self.assertIn(name, build_desktop_client.MATCH_RUNTIME)
+        for channel, (_, allowed) in starter_update.UPDATE_CHANNELS.items():
+            self.assertFalse(files & allowed, channel)
+
+    def test_vehicle_blast_sounds_are_distinct_mono_pcm16(self):
+        clips = set()
+        for name in BLAST_WAVS:
+            with self.subTest(name=name), wave.open(str(ROOT / name), 'rb') as sound:
+                self.assertEqual(sound.getcomptype(), 'NONE')
+                self.assertEqual((sound.getnchannels(), sound.getsampwidth()), (1, 2))
+                self.assertEqual((sound.getframerate(), sound.getnframes()), (24000, 66000))
+                pcm = sound.readframes(66000)
+                self.assertEqual(len(pcm), 132000)
+                samples = struct.unpack('<66000h', pcm)
+                self.assertEqual((samples[0], samples[-1]), (0, 0))
+                self.assertLess(max(map(abs, samples)), 26000)
+                # Keep the 200 ms hit strong and well above the late rumble.
+                hit = sum(v * v for v in samples[:4800])
+                tail = sum(v * v for v in samples[31200:36000])
+                self.assertGreater(hit, 4800 * 8700 ** 2)
+                self.assertGreater(hit, 25 * tail)
+                clips.add(pcm)
+        self.assertEqual(len(clips), 3)
 
     def test_the_update_index_carries_the_rest(self):
         # A new update path makes older Starters refuse the index, so RELEASE_ONLY files stay out of it and the

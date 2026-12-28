@@ -39,11 +39,7 @@ return function(env,view)
   stop(t.idle);stop(t.fast);stop(t.boost)
   t.idle,t.fast,t.boost,t.held=nil,nil,nil,false
  end
- local function clear()
-  for _,t in pairs(tracks) do silence(t) end
-  for _,c in ipairs(shots) do stop(c) end
-  tracks,shots={},{}
- end
+ local blasts={}
  local actorClass=StaticFindObject('/Script/Engine.Actor')
  local componentClass=StaticFindObject('/Script/Engine.AudioComponent')
  local holder
@@ -214,12 +210,122 @@ return function(env,view)
   if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then event='vehicle.'..row.role..'.gunner.fire' end
   effect(event,at,.8,row)
  end
- local function wreck(id)
+ -- FIX(vehicle-wreck-blast) #968: play one dry carrier report from the same point as the blast.
+ -- Depends on: full-kit WAVs, a local pad, and MediaAssets with mixer output. The
+ -- component holds MediaPlayer strongly. SetMediaPlayer alone is a weak reference.
+ local function owned(v)
+  local c,a=held(v.component),held(v.owner)
+  if c and a and c.bReplicates==false and a.bReplicates==false
+     and same(c:GetOwner(),a) and same(a:GetWorld(),world) then return c,a end
+ end
+ local function release(v)
+  local c,a=owned(v)
+  if not c then return end
+  local p=held(v.player)
+  if p and same(c.MediaPlayer,p) then pcall(function() p:Close() end) end
+  pcall(function() c:Deactivate() end)
+  c:K2_DestroyComponent(a)
+ end
+ local function retire(i)
+  local v=table.remove(blasts,i)
+  pcall(release,v)
+ end
+ local function clear()
+  for _,v in ipairs(blasts) do pcall(release,v) end
+  blasts={}
+  for _,t in pairs(tracks) do silence(t) end
+  for _,c in ipairs(shots) do stop(c) end
+  tracks,shots={},{}
+ end
+ local function mediaClass(name)
+  local path='/Script/MediaAssets.'..name
+  local cls=StaticFindObject(path)
+  assert(valid(cls) and named(cls)=='Class '..path,'media_class')
+  return cls
+ end
+ local function prepare(v,id)
+  local settings=StaticFindObject('/Script/WmfMediaFactory.Default__WmfMediaSettings')
+  assert(valid(settings) and settings.NativeAudioOut==false,'media_mixer')
+  local cls,playerClass=mediaClass('MediaSoundComponent'),mediaClass('MediaPlayer')
+  local a=assert(held(v.owner))
+  local tr={Translation=v.pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}}
+  local c=a:AddComponentByClass(cls,true,tr,true)
+  v.component=keep(c)
+  assert(owned(v),'media_owner')
+  c.bAutoActivate=false
+  c.Channels=0 -- EMediaSoundChannels::Mono
+  c.bAllowSpatialization=true
+  c.bOverrideAttenuation=true
+  local att=c.AttenuationOverrides
+  att.bSpatialize=true
+  att.bAttenuate=true
+  att.AttenuationShapeExtents={X=1500,Y=0,Z=0}
+  att.FalloffDistance=12500
+  local ok,s=pcall(resident,'shot')
+  if ok and s and valid(s.sound.SoundClassObject) then c.SoundClass=s.sound.SoundClassObject end
+  local p=StaticConstructObject(playerClass,c)
+  v.player=assert(keep(p))
+  p.PlayOnOpen=false
+  p:SetDesiredPlayerName(FName('WmfMedia'))
+  p:SetLooping(false)
+  c.MediaPlayer=p
+  assert(same(c.MediaPlayer,p) and p.PlayOnOpen==false,'media_binding')
+  c:SetMediaPlayer(p)
+  a:FinishAddComponent(c,true,tr)
+  c:SetAbsolute(true,true,true)
+  c:K2_SetWorldTransform(tr,false,{},true)
+  c:Activate(true)
+  c:SetVolumeMultiplier(.9)
+  assert(p:OpenFile(env.directory..'vehicle_blast_'..(1+id%3)..'.wav'),'media_file')
+ end
+ local function advance(v,now)
+  local c,p=owned(v),held(v.player)
+  if not (c and p and same(c.MediaPlayer,p)) then return false end
+  if v.started then return now-v.started<3 end
+  if now-v.at>.45 or p:HasError() then return false end
+  -- A file can be ready before its audio track or the local synth.
+  if not p:IsReady() or p:GetNumTracks(0)<1 or p:GetSelectedTrack(0)<0 or not c:IsPlaying() then return true end
+  starting({event=v.event,from='carrier'})
+  if not p:Play() then return false end
+  v.started=now
+  return true
+ end
+ local function updateBlasts(now)
+  if #blasts==0 then return end
+  local live=env.matchLive()
+  for i=#blasts,1,-1 do
+   local v=blasts[i]
+   local ok,active
+   if live then ok,active=pcall(advance,v,now) end
+   if not live or not ok or not active then
+    retire(i)
+    -- The media path opens paused. Once playback starts never add a pack cue.
+    if live and not v.started then pcall(effect,v.event,v.pos,1) end
+   end
+  end
+ end
+ local function wreck(id,origin,now)
+  if closed then return end
   local t=tracks[id]
-  if not t or t.wreck then return end
-  t.wreck=true
-  silence(t)
-  effect(t.prefix..'explode',t.pos,1)
+  if t then
+   if t.wreck then return end
+   t.wreck=true
+   silence(t)
+  end
+  if origin==false then return end -- already shown, even beyond the receipt window
+  if not origin then
+   if t then effect(t.prefix..'explode',t.pos,1) end
+   return
+  end
+  if hear(origin.pos)<=0 or not env.matchLive() then return end
+  local v={owner=keep(origin.owner),pos=origin.pos,at=now,event='vehicle.'..origin.role..'.explode'}
+  if #blasts>=4 then retire(1) end
+  if pcall(prepare,v,id) then
+   blasts[#blasts+1]=v
+  else
+   pcall(release,v)
+   effect(v.event,v.pos,1)
+  end
  end
  local function attach(root,s,volume,pitch)
   return game:SpawnSoundAttached(s.sound,root,FName('None'),zero,rotation,0,
@@ -282,6 +388,7 @@ return function(env,view)
   if closed then return end
   if now<last then clear();due=0 end
   last=now
+  updateBlasts(now)
   if now<due then return end
   due=now+.1
   for i=#shots,1,-1 do if not held(shots[i]) then table.remove(shots,i) end end

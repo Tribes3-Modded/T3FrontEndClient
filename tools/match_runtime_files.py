@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # FIX(t2-lightning-client) T3BackEndServer#1283: carry runtime-fixes/lightning_client.lua in release kits.
 # Depends on: lua/client.lua degrading cleanly when the optional lightning module is absent on older Starters.
 RELEASE_ONLY = ('runtime-fixes/turret_anim.lua', 'runtime-fixes/objective_anim.lua',
-                'runtime-fixes/objective_bars.lua', 'runtime-fixes/lightning_client.lua')
+                'runtime-fixes/objective_bars.lua', 'runtime-fixes/lightning_client.lua',
+                'runtime-fixes/vehicle_blast.lua', 'runtime-fixes/vehicle_blast.png', 'runtime-fixes/vehicle_plume.png',
+                *(f'runtime-fixes/vehicle_blast_{i}.wav' for i in (1, 2, 3)))
 DIRECT = re.compile(r"(?:directory\(\)|env\.directory)\.\.'([A-Za-z0-9_]+\.lua)'")
 DYNAMIC = re.compile(r"env\.directory\.\.'([a-z]+_)'\.\.name\.\.'\.lua'")
 ENTRY = re.compile(r"'runtime-fixes/([A-Za-z0-9_]+\.lua)'")
