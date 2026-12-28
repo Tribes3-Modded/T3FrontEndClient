@@ -5593,6 +5593,24 @@
       "in_game": "Pending on GameServer01: tapping fire on the Grav Cycle fires one shot a tap, none refused."
     },
     {
+      "id": "vehicle-fire-deadline",
+      "issues": [
+        973
+      ],
+      "summary": "After waiting for the 0.15 s gap, the Starter drops a request past its original deadline without changing the previous send time. A request at the deadline is still valid.",
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "The reader retains the original deadline. The wait and the final timestamp use the same monotonic clock."
+      ],
+      "guards": [
+        "test_vehicle_actions.VehicleEventsTest.test_request_expiring_during_gap_wait_is_dropped",
+        "test_vehicle_actions.VehicleEventsTest.test_gap_wait_accepts_the_deadline_and_rejects_the_next_tick"
+      ],
+      "in_game": "Pending. Controlled-clock tests cover late and on-time requests."
+    },
+    {
       "id": "vehicle-guns-setting",
       "issues": [
         926
