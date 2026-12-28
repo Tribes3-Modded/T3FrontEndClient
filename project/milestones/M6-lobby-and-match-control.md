@@ -71,6 +71,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #593 Restore the fullscreen menu and game window cleanly after Alt+Tab
 - [ ] #595 Keep the first-person weapon out of third-person and death cameras with custom skins
 - [ ] #597 Keep the fullscreen Play panel inside the game on a scaled laptop display
+- [ ] #975 Make the Alt-Tab panel focus test use applied window geometry
 - [ ] #773 Gameplay settings window drawn from the host's list (host + client)
 - [ ] #811 Give every Starter window the Lobby mutators look
 - [ ] #599 Set Light, Medium and Heavy speed caps in Lobby mutators
@@ -307,3 +308,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-27: #929: the in-game menu uses this PC's own copy of its home map when the connected server doesn't list it or has no map sessions (last synced version, then each cached one; checked like a listed map, completed from the map store); with no usable copy it says plainly what to do. Design and review on #929 (Lobby mutators: OK). Guards test_menu_home_map. Local w929 commit; not pushed. Not seen in game.
 - 2026-12-27: Refs T3BackEndServer#1383 on dev/t24085. Wrap and center long public vote labels so the vote total remains visible. The Tk layout and fullscreen focus fixtures pass. Packaged public vote pending.
 - 2026-12-27: Refs T3BackEndServer#1384. Route Play to the public teams and roster for an active public game or a server-confirmed public seat. Focused source tests cover claimed seats, unclaimed offers, and private or explicit navigation. Packaged player check pending.
+- 2026-12-27: Refs #975. The Alt-Tab focus fixture now reports the popup geometry that Windows applied and advances a controlled clock past the placement grace period. The old fixture reproduces the canonical CI queue assertion with that clock. The corrected fixture and eight nearby focus, DPI and owner-recovery tests passed on the isolated baseline.

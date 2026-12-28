@@ -2,6 +2,7 @@ import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 import os
 import time
+from itertools import count
 from pathlib import Path
 from queue import SimpleQueue
 from tempfile import TemporaryDirectory
@@ -271,8 +272,12 @@ class UnrealStarter(unittest.TestCase):
         desktop.fullscreen_status.winfo_reqheight.return_value = 35
         return panels, desktop
 
-    def test_alt_tab_hides_panels_and_restores_the_same_page(self):
+    @patch("phoenix_menu_panels.time", wraps=time)
+    def test_alt_tab_hides_panels_and_restores_the_same_page(self, clock):
         from phoenix_menu_panels import atomic_bytes
+
+        # Poll past the asynchronous positioning grace period.
+        clock.monotonic.side_effect = count()
 
         panels, desktop = self.panel_session()
         marker = self.root / 'menu-focus.txt'
@@ -281,6 +286,15 @@ class UnrealStarter(unittest.TestCase):
         tick = desktop.schedule_ui.call_args.args[1]
         show = panels.moves.get_nowait()
         self.assertIsNotNone(show[1])
+
+        def read_applied_position(_, rect):
+            left, top, width, height = show[1]
+            rect._obj.left, rect._obj.top = left, top
+            rect._obj.right, rect._obj.bottom = left + width, top + height
+            return True
+
+        # Dequeuing the initial move stands in for the Windows surface worker applying it.
+        panels.user.GetWindowRect.side_effect = read_applied_position
         with patch('phoenix_menu_panels.atomic_bytes', wraps=atomic_bytes) as write:
             for hwnd in (7, 12, 13, 42):  # panel, owned dialog, Tk dropdown, game
                 panels.user.GetForegroundWindow.return_value = hwnd
