@@ -2971,6 +2971,26 @@
       "in_game": "pending: held fire across multiple seat renewals on Blueshift."
     },
     {
+      "id": "shrike-pilot-ammo",
+      "issues": [
+        258,
+        1379
+      ],
+      "summary": "Show the Shrike pilot boost energy and the host's magazine and reload state (T3BackEndServer#1379).",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The current driver, vehicle and player state match the host's T3VehicleStationV1 ammo report.",
+        "Full flight uses vehicle_runtime.lua flightFactory and the driver's energy reading."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_shrike_boost_energy_and_gun_reload_are_separate",
+        "test_vehicle_client.VehicleClientTests.test_shrike_ammo_rejects_invalid_or_stale_reports"
+      ],
+      "in_game": "pending: pilot HUD through a burst, reload and reboarding."
+    },
+    {
       "id": "vehicle-fire-feedback",
       "issues": [
         926

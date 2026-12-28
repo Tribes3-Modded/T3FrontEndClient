@@ -1878,6 +1878,57 @@ class VehicleClientTests(unittest.TestCase):
         """FIX(grav-cycle-gun) backend #926: 'fire' on the press and every 0.5 s while held, 'stop' on the release."""
         self.held_fire('grav_cycle')
 
+    def test_shrike_boost_energy_and_gun_reload_are_separate(self):
+        for handling in ('simple', 'full'):
+            with self.subTest(handling=handling):
+                run = self.start(WEAPON_FIXTURE + f";env.vehicle_rules={{handling='{handling}',scout_flier_cap_reset=0}}")
+                run("""
+                    mount(42,'scout_flier');tick()
+                    assert(not label.text:find('Ammo'),label.text)
+                    if env.vehicle_rules.handling=='full' then
+                     assert(label.text:find('Boost energy --',1,true),label.text)
+                     service.stationReply(pc,'boost|42|500')
+                    else
+                     assert(label.text:find('Boost energy unlimited',1,true),label.text)
+                    end
+                    service.stationReply(pc,'ammo|42|3|9|0');tick()
+                    if env.vehicle_rules.handling=='full' then assert(label.text:find('Boost energy 5',1,true),label.text) end
+                    assert(label.text:find('Ammo 3/9',1,true) and not label.text:find('Reloading'),label.text)
+                    service.stationReply(pc,'fire|42|reloading')
+                    service.stationReply(pc,'ammo|42|0|9|40');tick({},.2)
+                    assert(label.text:find('Ammo 0/9',1,true) and label.text:find('Reloading 3.8 s',1,true),label.text)
+                    service.stationReply(pc,'ammo|42|9|9|4');tick({},.2)
+                    assert(label.text:find('Ammo 9/9',1,true) and label.text:find('Reloading'),label.text)
+                    service.stationReply(pc,'ammo|42|9|9|0');tick()
+                    assert(not label.text:find('Reloading'),label.text)
+                    service.stationReply(pc,'fire|42|muzzle_blocked')
+                    service.stationReply(pc,'ammo|42|6|9|0');tick()
+                    assert(label.text:find('Muzzle blocked') and label.text:find('Ammo 6/9'),label.text)
+                """)
+                self.assertEqual(self.actions(), [])
+
+    def test_shrike_ammo_rejects_invalid_or_stale_reports(self):
+        run = self.start(WEAPON_FIXTURE)
+        run("""
+            mount(42,'scout_flier');tick()
+            local function absent() tick();assert(not label.text:find('Ammo'),label.text) end
+            service.stationReply(object(),'ammo|42|3|9|0')
+            for _,text in ipairs({'ammo|41|3|9|0','ammo|42|7|6|0','ammo|42|03|9|0','ammo|42|0|0|1',
+                    'ammo|42|0|9|0','ammo|42|0|1001|9','ammo|42|0|9|601','ammo|42|1|9|1x'}) do
+             service.stationReply(pc,text)
+            end
+            absent()
+            service.stationReply(pc,'ammo|42|0|6|25');tick()
+            assert(label.text:find('Ammo 0/6') and label.text:find('Reloading'),label.text)
+            tick({},1.6);absent()
+            service.stationReply(pc,'ammo|42|0|6|25')
+            mount(43,'scout_flier');absent()
+            mount(44,'grav_cycle');tick();service.stationReply(pc,'ammo|44|2|9|0');absent()
+        """)
+        run = self.start(WEAPON_FIXTURE + ";env.vehicle_rules={guns='off'}")
+        run("mount(42,'scout_flier');tick();service.stationReply(pc,'ammo|42|2|9|0');tick();"
+            "assert(not label.text:find('Ammo'),label.text)")
+
     def test_guard_the_shrike_pilot_holds_fire_too(self):
         """FIX(scout-flier-gun) backend #927: the Shrike's pilot holds fire as the Grav Cycle's driver does
         (vehicle_mounts.lua holds()), so the host fires its bursts on its own clock."""
