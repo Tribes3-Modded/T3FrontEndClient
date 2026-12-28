@@ -50,6 +50,7 @@ return function(env,choices,factory)
  -- A seat receipt can only describe our existing autonomous pawn. It
  -- never possesses a vehicle or admits a passenger or another client.
  local receipt,localRow,highWater=nil,nil,0
+ local registered,scan=nil,0
  local function owns(r)
   local pc,p,ps=env.pc,r.pawn,r.state
   return env.player==true and valid(pc) and valid(ps) and same(pc.PlayerState,ps)
@@ -90,7 +91,8 @@ return function(env,choices,factory)
       and same(p.Controller,pc) and same(p.PlayerState,ps) and same(p:GetWorld(),world)
       and p.bReplicates==true and not p:HasAuthority()
       and p:GetClass():GetFullName()=='Class /Script/Engine.Character'
-      and same(p.RootComponent,p.CapsuleComponent) and same(p:GetAttachParentActor(),hull)
+      and same(p.RootComponent,p.CapsuleComponent) and same(p.RootComponent:GetOwner(),p)
+      and same(p:GetAttachParentActor(),hull)
       and same(p.RootComponent:GetAttachParent(),hull.RootComponent)
       and p.RootComponent:GetAttachSocketName():ToString():lower()=='passenger'
       and same(hull:GetWorld(),world) and hull.bReplicates==true and not hull:HasAuthority()
@@ -98,8 +100,9 @@ return function(env,choices,factory)
       and same(hull.RootComponent,hull.CapsuleComponent) and not valid(hull.RootComponent:GetAttachParent())
  end
  local function holds(r)
-  if r.seat then return rides(r) end
-  return owns(r)
+  -- Possession and attachment can change while their handles are being read.
+  local ok,held=pcall(r.seat and rides or owns,r)
+  return ok and held
  end
  local function passenger(pc,p,id,team,role,deadline,asked)
   scope()
@@ -107,7 +110,7 @@ return function(env,choices,factory)
      or (team~=1 and team~=2) or math.type(id)~='integer' or id~=asked or id>99999999 then return end
   local hull=valid(p) and p:GetAttachParentActor()
   local r={pawn=hull,proxy=p,state=pc.PlayerState,id=id,team=team,role=role,deadline=deadline,seat='passenger'}
-  if not rides(r) then return end
+  if not holds(r) then return end
   receipt=r
   return true
  end
@@ -125,8 +128,10 @@ return function(env,choices,factory)
  end
  local function discard()
   if localRow then
-   assert(localRow.model.release(),'local_vehicle_cleanup')
-   localRow=nil
+   -- A dropped row may now point at somebody else's actor. Leave it alone and retire just our reference.
+   local released,why=registered.model.release()
+   assert(released or why=='foreign_visual','local_vehicle_cleanup')
+   localRow,registered=nil,nil
   end
  end
  -- FIX(vehicle-bind-said) T3BackEndServer#1231: an actor that is no vehicle model, or one that is refused, gives the
@@ -206,7 +211,7 @@ return function(env,choices,factory)
   end
   return p,reason
  end
- local function refresh(now)
+ local function collect(now)
   scope()
   assert(valid(world),'missing vehicle world')
   local found,ids,pawns,failed={},{},{},{}
@@ -262,7 +267,8 @@ return function(env,choices,factory)
       and same(env.pc.Pawn,r.seat and r.proxy or r.pawn) and same(env.pc.PlayerState,r.state)
       and r.state.r_TeamId==r.team and r.state.r_bDead==false
       and not r.state.bIsSpectator and not r.state.bOnlySpectator
-   if not valid(r.pawn) or (not retry and not holds(r)) or records[r.id] or ids[r.id] or pawns[r.pawn:GetAddress()]
+   if not valid(r.pawn) or (r==localRow and not valid(r.actor)) or (not retry and not holds(r))
+      or records[r.id] or ids[r.id] or pawns[r.pawn:GetAddress()]
       or (not localRow and r.deadline and (not now or now>=r.deadline)) then
     receipt,r=nil,nil
    end
@@ -276,12 +282,14 @@ return function(env,choices,factory)
     local actor,why=r.model.localPilot(r.pawn,r.team,r.seat)
     if valid(actor) then
      r.actor,r.pilotPose,localRow=actor,r.model.pilotPose,r
+      registered={id=r.id,role=r.role,team=r.team,seat=r.seat,pawn=r.pawn,state=r.state,proxy=r.proxy,
+                  model=r.model,root=actor.RootComponent}
     else
      if not r.retryAt then env.report('VEHICLE_PEER_ERROR|'..r.id..'|'..tostring(why):sub(1,160)) end
      if r.deadline and now then r.retryAt=now+.5 else receipt=nil end
     end
    end
-   if localRow then visible[r.id],byPawn[r.pawn:GetAddress()]=r,r end
+   if localRow then visible[registered.id],byPawn[registered.pawn:GetAddress()]=r,r end
   end
   if pilot and (byPawn[pilot:GetAddress()] or (r and r.seat and localRow==r)) then reason=nil end
   local key=pilot and pilot:GetAddress()
@@ -302,12 +310,31 @@ return function(env,choices,factory)
   local why='stale_row'
   if same(r.pawn,p) and same(p:GetWorld(),world) and valid(r.actor)
       and p.bReplicates==true and ((r~=localRow and r.actor.bReplicates==true)
-        or (r==localRow and r.actor.bReplicates==false and holds(r))) then
-   local ok,c=pcall(r.model.find,p,r.actor)
+        or (r==localRow and r==receipt and r.id==registered.id and r.role==registered.role
+            and r.seat==registered.seat and r.team==registered.team and r.pawn==registered.pawn
+            and r.proxy==registered.proxy and r.state==registered.state and r.model==registered.model
+            and r.actor.bReplicates==false
+            and same(r.actor.RootComponent,registered.root) and holds(r))) then
+   local ok,c,miss=pcall(r.model.find,p,r.actor)
+   -- FIX(vehicle-local-row-refresh) T3FrontEndClient#869 [MUST STAY ACTIVE]: several lookups can share one scan.
+   -- Depends on: vehicle_model.find distinguishing a bad rotation after all seat, link and asset checks,
+   -- and refresh checking this same registered seat again even if nobody else asks for it.
+   if ok and r==localRow then
+    if miss=='rotation_readback' and (not r.rotationMiss or r.rotationMiss==scan) then
+     r.rotationMiss=scan
+     c=registered.root
+    elseif same(c,registered.root) then
+     r.rotationMiss=nil
+    end
+   end
    if ok and same(c,r.actor.RootComponent) and r.model.team()==r.team then return r,c end
-   why=not ok and tostring(c) or not valid(c) and 'no_visual' or 'other_visual_or_team'
+   why=not ok and tostring(c) or miss or not valid(c) and 'no_visual' or 'other_visual_or_team'
   end
   byPawn[key]=nil
+  if r==localRow then
+   visible[registered.id]=nil
+   if receipt==r then receipt=nil end
+  end
   -- FIX(vehicle-row-lost-said) T3BackEndServer#1204: a row that drops out says why, once per row; it went silently
   -- before, and the ride ended 15 s later with nothing in the log but the host's binding_timeout.
   -- Depends on: env.report; lost[] keyed weakly by the row.
@@ -315,6 +342,12 @@ return function(env,choices,factory)
    lost[r]=true
    env.report('VEHICLE_ROW_LOST|'..tostring(r.id)..'|'..(r==localRow and 'local' or 'replica')..'|'..why:sub(1,140))
   end
+ end
+ local function refresh(now)
+  scan=scan+1
+  local rows=collect(now)
+  if localRow and rows[registered.id]==localRow then lookup(registered.pawn) end
+  return rows
  end
  local function observer(role,id)
   if byRole[role] then return make(byRole[role],id) end

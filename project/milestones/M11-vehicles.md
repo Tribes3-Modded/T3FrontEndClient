@@ -50,6 +50,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] T3BackEndServer#1316 Pin TA-VEH 2026.12.26.001 on the host and the Starter (host + client)
 - [ ] #938 Joining with vehicles on fails: Prepared vehicle folder changed
 - [ ] #968 Large explosion, expanding wave, smoke and positional sound on a confirmed wreck
+- [ ] #869 Keep a verified vehicle seat through one rotation read miss
 - [ ] #973 Drop a vehicle fire request that expires during the send wait
 
 ## Progress log
@@ -197,3 +198,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-27: Refs T3BackEndServer#1380. Keep the paired vehicle-ground contact helper and contract in sync when the host verifies tied impact contacts share the same registered hull. Existing opaque contacts remain blocked. Mounted shot reproduction is offline and the reported match remains unverified.
 - 2026-12-27: #968 on dev/t24085. The full Starter kit uses one confirmed wreck notice for the Longwater fireball, pressure ring, smoke and one of three positional reports. Offline tests covered both receipt orders, remote players, spectators, replay, audio fallback and cleanup. Checked an offline preview and both kit inventories. Native rendering, playback and frame times still need a full-kit match.
 - 2026-12-27: #973 for dev/t24085, based on test f0e11cd4. The Starter drops requests that expire during the spacing wait and keeps the previous send time. Both controlled-clock guards passed with the change. Reverting it made both fail. A request at the deadline still passes. Game verification is pending.
+- 2026-12-27: T3FrontEndClient#869 (paired): retain the same local seat through one bad rotation read. A good read resets the grace. A second failed refresh drops the row and logs once. Invalid transforms or proxy ownership end the binding immediately. Cleanup leaves an unverified actor untouched. Offline checks only.

@@ -777,7 +777,9 @@ return function(env)
  -- in the frame the body uses (vehicle_station.lua mirrors one onto the other for every other row).
  local function drawn(row,...)
   local body,c=row.hull.body,valid(row.actor) and row.actor.RootComponent
-  local shown=valid(c) and c.RelativeRotation
+  -- FIX(vehicle-local-row-refresh) T3FrontEndClient#869 [MUST STAY ACTIVE]: reject a suspect aiming pose.
+  -- Depends on: fleet.lookup marking only a retained local row with rotationMiss.
+  local shown=not row.rotationMiss and valid(c) and c.RelativeRotation
   if not shown then return ray(...) end
   local r=body.RelativeRotation
   local was={Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
