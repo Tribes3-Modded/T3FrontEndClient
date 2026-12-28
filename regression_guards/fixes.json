@@ -7819,6 +7819,35 @@
         "test_hash_cache_racy.RacyFileTests.test_guard_a_racy_file_writes_no_receipt"
       ],
       "in_game": "Nothing to see in game: Start on a test server should stay as fast as before (START_VERIFY)."
+    },
+    {
+      "id": "vehicle-wreck-blast",
+      "issues": [
+        968
+      ],
+      "summary": "One local fireball, pressure front, smoke sequence and spatial report per confirmed vehicle wreck for each viewer with a recent vehicle position.",
+      "code": [
+        "runtime-fixes/vehicle_blast.lua",
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "depends_on": [
+        "T3VehicleWreckV1 and a unique fleet ID for each hull in the network world.",
+        "vehicle_client.lua sharing the last observer pose or vehicle_debris.lua returning a fresh replica sample.",
+        "Full client kits carrying the Lua module, two texture sheets and three WAVs together. WmfMedia with game mixer output for positional playback, or the current map cue when available."
+      ],
+      "guards": [
+        "test_vehicle_blast.VehicleBlastTests.test_one_sequence_per_confirmed_wreck_for_both_delivery_orders",
+        "test_vehicle_blast.VehicleBlastTests.test_replica_and_observer_share_a_single_dispatch_for_remote_and_spectator",
+        "test_vehicle_blast.VehicleBlastTests.test_replay_after_dispatch_window_and_many_simultaneous_wrecks",
+        "test_vehicle_blast.VehicleBlastTests.test_updates_are_bounded_and_stop_after_expiry",
+        "test_match_runtime_files.PackagedRuntimeTest.test_vehicle_blast_and_both_atlases_ship_together_only_in_full_kits",
+        "test_match_runtime_files.PackagedRuntimeTest.test_vehicle_blast_sounds_are_distinct_mono_pcm16",
+        "test_vehicle_blast_audio.VehicleBlastAudioTests.test_replica_and_observer_positions_for_players_and_spectators",
+        "test_vehicle_blast_audio.VehicleBlastAudioTests.test_open_error_and_timeout_do_not_race_the_pack_cue",
+        "test_vehicle_blast_audio.VehicleBlastAudioTests.test_accepted_play_never_retries_and_expires_before_the_smoke",
+        "test_vehicle_blast_audio.VehicleBlastAudioTests.test_cap_and_replay_past_the_recent_wreck_window_without_a_pack"
+      ],
+      "in_game": "Pending full Starter kit. Check each hull from rider, remote and spectator views, including two wrecks together, directional sound, frame time and final smoke cleanup."
     }
   ],
   "replaced": [

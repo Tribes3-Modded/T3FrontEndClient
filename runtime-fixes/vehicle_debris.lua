@@ -17,6 +17,7 @@ return function(env,view)
                     {'R_engine_pt',-158,95,125,-225}}
  }
  local specs,owners,latest,active={},{},{},{}
+ local locations={} -- Copy the position even when the optional shell cannot be built.
  local last,scan,frame=0,0,0
  for _,choice in ipairs(env.rows.vehicles.choices) do specs[choice.spec.role]=choice.spec end
  for _,r in ipairs(env.actors) do
@@ -53,12 +54,14 @@ return function(env,view)
  end
  local function clear()
   for id in pairs(active) do remove(id) end
-  latest,scan,frame={},0,0
+  latest,locations,scan,frame={},{},0,0
  end
  local function sample(r,now)
   local id,spec=r.id,specs[r.role]
   if not spec or active[id] or not localOwner(owners[r.team]) then return end
   local c=r.actor.RootComponent
+  local pos=xyz(c:K2_GetComponentLocation())
+  locations[id]={pos=pos,owner=owners[r.team],role=r.role,at=now}
   local t=latest[id]
   if not t or t.spec~=spec or t.owner~=owners[r.team] then t={spec=spec,owner=owners[r.team]} end
   -- vehicle-kept-assets: read from the shown model at every sample, with the full names prepare() checks.
@@ -72,7 +75,7 @@ return function(env,view)
   end
   t.mesh,t.meshName,t.materials,t.materialNames=mesh,mesh:GetFullName(),materials,names
   local rot=c:K2_GetComponentRotation()
-  t.pos=xyz(c:K2_GetComponentLocation())
+  t.pos=pos
   t.rotation=shapes.rotator_quat({rot.Pitch,rot.Yaw,rot.Roll})
   t.v=xyz(r.pawn:GetVelocity())
   t.at=now
@@ -184,6 +187,11 @@ return function(env,view)
   active[id]=t
   pcall(flash,t)
  end
+ local function confirmed(id,now)
+  local loc=locations[id]
+  begin(id,now)
+  if loc and now>=loc.at and now-loc.at<1 then return loc end
+ end
  local function update(t,id,age)
   if valid(t.lamp) then t.lamp:SetIntensity(1900*math.max(0,1-age/.24)^2) end
   -- A blocked ejection can deliberately keep the real actor around.
@@ -203,6 +211,7 @@ return function(env,view)
    scan=now+.075
    view.eachReplica(function(r)sample(r,now)end)
    for id,t in pairs(latest) do if now-t.at>=1 then latest[id]=nil end end
+   for id,t in pairs(locations) do if now-t.at>=1 then locations[id]=nil end end
   end
   if now<frame or not next(active) then return end
   frame=now+1/40
@@ -218,5 +227,5 @@ return function(env,view)
    end
   end
  end
- return {begin=begin,tick=tick,close=clear}
+ return {begin=confirmed,tick=tick,close=clear}
 end

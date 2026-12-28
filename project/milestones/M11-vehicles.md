@@ -49,6 +49,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] T3BackEndServer#1288 Vehicles: the rider's body rides on its seat (host + client)
 - [ ] T3BackEndServer#1316 Pin TA-VEH 2026.12.26.001 on the host and the Starter (host + client)
 - [ ] #938 Joining with vehicles on fails: Prepared vehicle folder changed
+- [ ] #968 Large explosion, expanding wave, smoke and positional sound on a confirmed wreck
 
 ## Progress log
 
@@ -193,3 +194,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-27: T3BackEndServer#1330 part B (Grok): the Starter's vehicle_anim.lua queues a trigger row that carries delay and plays it at due; queued rows are dropped only when the model goes away, and the mesh and owner must keep their full names (#1248). Local branch reference/1330-part-b on PR 942's head, not pushed; not checked in game.
 - 2026-12-27: #674 and T3BackEndServer#1378. The Starter draws and sounds remote fire from the displayed vehicle when it follows host poses. A shot received with the first pose waits for the model to appear. Local patch on test 8ed7e249. Five offline guards cover the shots, duplicate records and a replica taking over on the first draw. Multiplayer confirmation is pending.
 - 2026-12-27: Refs T3BackEndServer#1380. Keep the paired vehicle-ground contact helper and contract in sync when the host verifies tied impact contacts share the same registered hull. Existing opaque contacts remain blocked. Mounted shot reproduction is offline and the reported match remains unverified.
+- 2026-12-27: #968 on dev/t24085. The full Starter kit uses one confirmed wreck notice for the Longwater fireball, pressure ring, smoke and one of three positional reports. Offline tests covered both receipt orders, remote players, spectators, replay, audio fallback and cleanup. Checked an offline preview and both kit inventories. Native rendering, playback and frame times still need a full-kit match.
