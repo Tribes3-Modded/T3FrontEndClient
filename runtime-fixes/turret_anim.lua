@@ -5,7 +5,7 @@
 -- rest (pack.json model.aim, Tribes3MapTool#427): each look_at row turns its bone about its one allowed axis toward
 -- the aim, within its limit, at its interp speed; each recoil row kicks its bone for its duration.
 -- FIX(turret-model-aim) #648
--- Depends on: client.lua binding only a base_turret model whose reference pose check passed (#633); model.aim
+-- Depends on: client.lua binding only a turret model whose reference pose check passed (#633); model.aim
 -- validated by the backend (asset-pack-aim-contract); Pawn.RemoteViewPitch and the actor yaw being the retail
 -- turret's replicated aim; PoseableMeshComponent SetBoneTransformByName in component space.
 return function(env)
@@ -187,6 +187,13 @@ return function(env)
   local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
   local ok,why=pcall(function()
    assert(type(spec)=='table' and type(spec.look_at)=='table' and #spec.look_at>0,'aim_spec')
+   -- FIX(turret-part-bone-scope) #661: a mounted bone can share a name with a body bone.
+   -- Depends on: the body solver addressing only the role's mesh. Other skeletons must not drive that mesh.
+   for _,rows in ipairs({spec.look_at,spec.recoil or {}}) do
+    for _,row in ipairs(rows) do
+     assert(row.part==nil or row.part=='role','mounted_control='..tostring(row.part))
+    end
+   end
    local under=copy_pose(item)
    for _,row in ipairs(spec.look_at) do
     assert(item.ref[row.bone],'aim_bone='..tostring(row.bone))

@@ -1063,7 +1063,8 @@ class MenuGameFolder(unittest.TestCase):
             executable.parent.mkdir(parents=True, exist_ok=True)
             executable.write_bytes(b'game')
 
-        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept, *, fullscreen_default):
+        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept, *, fullscreen_default, verified_files):
+            self.assertIsInstance(verified_files, tuple)
             self.assertTrue((game / REL / 'TribesRivals.exe').is_file())
             self.sessions.append(kept)
             started.append((game / REL / 'TribesRivals.exe', artifact))

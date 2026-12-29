@@ -432,9 +432,19 @@ def _stage_home(root, game, artifact, map_package, assets, *, scene='default'):
     return exchange
 
 
+# FIX(player-camera-roll) #45: older menu packages keep the optional material runtime disabled.
+# Depends on: verified_files containing only the asset inventory returned by _load_package.
+def _roll_template(template, assets):
+    files = {'PhoenixMenu/M_PhoenixRoll.uasset', 'PhoenixMenu/M_PhoenixRoll.uexp'}
+    if files.issubset(assets) and template.count('local rollContent=false') == 1:
+        return template.replace('local rollContent=false', 'local rollContent=true', 1)
+    return template
+
+
 class RetailSession:
     """One owned native window and at most one authenticated match travel."""
 
+    roll_files = ()
     fullscreen_default = True
     stable = None  # the kept game this menu holds, when it runs from it (client_entry adds match maps to it)
 
@@ -577,7 +587,7 @@ class RetailSession:
         state = self.exchange / f'match-{nonce}.txt'
         started = time.monotonic()
         cancelling = None
-        atomic_bytes(script, template.encode('utf-8'))
+        atomic_bytes(script, _roll_template(template, self.roll_files).encode('utf-8'))
         atomic_bytes(request, f'{nonce}|{endpoint}|{int(spectate)}\n'.encode('ascii'))
         self.travelling = True
         self.vehicle_run = None if spectate else run
@@ -607,7 +617,7 @@ class RetailSession:
                 path.unlink(missing_ok=True)
 
 
-def _start_game(root, game, map_package, profile, artifact, exchange, host, kept=None, *, fullscreen_default=True):
+def _start_game(root, game, map_package, profile, artifact, exchange, host, kept=None, *, fullscreen_default=True, verified_files=()):
     from client_support import REL, engine_command_line, save
     from owned_native_session import run_owned_job
 
@@ -629,6 +639,7 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
     stopped = Event()
     session = RetailSession(game, profile, exchange, engine_command_line(command[1:]),
                             native_receipt=artifact / 'native/execution.json', native_command=command)
+    session.roll_files = verified_files
     session.stable = kept
 
     def monitor():
@@ -776,7 +787,8 @@ def start(root, host, progress=None):
                     tell('Starting TRIBES 3…')
                     try:
                         result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host,
-                                                             kept, fullscreen_default=player.fullscreen_default)
+                                                             kept, fullscreen_default=player.fullscreen_default,
+                                                             verified_files=tuple(assets))
                     except Exception:
                         try:
                             receipt = json.loads((artifact / 'native/execution.json').read_bytes())

@@ -2,6 +2,26 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "lobby-view-summary",
+      "issues": [
+        351
+      ],
+      "summary": "Restrict the two Unreal lobby captions to a fresh phase and count.",
+      "code": [
+        "phoenix_menu_panels.py",
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "Both readers share the private launch folder and a seven second UTC deadline."
+      ],
+      "guards": [
+        "test_lobby_view_351.LobbyCaptionTests.test_private_room_fields_never_cross_the_boundary",
+        "test_lobby_view_351.LobbyCaptionTests.test_retail_caption_expires_and_rejects_injected_text",
+        "test_lobby_view_351.LobbyCaptionTests.test_preview_uses_only_the_versioned_caption"
+      ],
+      "in_game": "Pending simultaneous preview and OBS recording through leave and return."
+    },
+    {
       "id": "public-queue-pickup",
       "issues": [
         740
@@ -113,11 +133,19 @@
       ],
       "depends_on": [
         "A version-matched model supplies paths under its own pack root.",
+        "Only destruction templates carrying checked one-shot layers can play via the local vehicle_anim effect player.",
         "Component and mesh identities still match the last checked binding before every state change.",
         "Replicated objective health, generator power, the matched station radar and placement team determine the look.",
         "The turret player hides its poseable copy while the original component shows a state mesh."
       ],
       "guards": [
+        "test_pack_model_states.ModelStatesTest.test_partial_state_write_recovers_after_transient_rollback_failure",
+        "test_pack_model_states.ModelStatesTest.test_ownership_loss_during_setter_prevents_rollback",
+        "test_pack_model_states.ModelStatesTest.test_foreign_visual_before_or_during_pose_stays_untouched",
+        "test_pack_model_states.ModelStatesTest.test_fleet_only_binds_state_art_at_the_installed_version",
+        "test_vehicle_scenery.VehicleSceneryTests.test_fleet_station_follows_power_without_replacing_its_collision",
+        "test_pack_model_states.ModelStatesTest.test_only_matching_converted_destruction_templates_are_projected",
+        "test_pack_model_states.ModelStatesTest.test_blast_runs_once_per_observed_destruction_then_stops_on_repair",
         "test_pack_model_states.ModelStatesTest.test_checked_paths_only",
         "test_pack_model_states.ModelStatesTest.test_team_meshes_keep_their_own_states",
         "test_pack_model_states.ModelStatesTest.test_generator_priority_and_repair",
@@ -132,7 +160,7 @@
         "test_pack_model_states.ModelStatesTest.test_replacement_after_successful_switch_is_not_repaired",
         "test_pack_model_states.ModelStatesTest.test_static_replacement_is_left_alone"
       ],
-      "in_game": "Pending power loss, destruction and repair on both pack sets. Source effect names alone do not identify cooked effects."
+      "in_game": "Pending power loss, destruction, converted one-shots and repair on rebuilt maps. Source effect names alone stay inactive."
     },
     {
       "id": "station-health-only",
@@ -744,7 +772,7 @@
         982,
         "T3BackEndServer#1374"
       ],
-      "summary": "Identify a parked body by its exact parent and a unique published seat offset even if the fleet model is missing. Correct only its own non-colliding visual mesh using its on-foot sample or, on first sight, that character's saved Mesh offset.",
+      "summary": "Identify a parked body by its exact parent and a published seat offset. An overlapping offset needs the bound role or an unambiguous opposite rider on the same hull. Correct only its own non-colliding visual mesh using its on-foot sample or, on first sight, that character's saved Mesh offset.",
       "code": [
         "runtime-fixes/vehicle_station.lua"
       ],
@@ -760,9 +788,23 @@
         "test_vehicle_rider_look.RiderLookTests.test_guard_late_observer_uses_this_characters_saved_mesh_offset",
         "test_vehicle_rider_look.RiderLookTests.test_guard_late_mesh_offset_requires_a_live_verified_seat_and_mesh",
         "test_vehicle_rider_look.RiderLookTests.test_guard_bound_role_can_disambiguate_the_same_seat_offset",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_late_rider_keeps_a_verified_sample_through_scan_gaps",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_late_rider_retries_missing_offset_signature",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_ambiguous_rider_needs_the_other_seat_on_this_hull",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_ambiguous_rider_loses_evidence_during_mesh_read",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_hidden_rider_must_still_be_seated_after_visibility_read",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_restore_after_extended_reads_requires_same_live_rider",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_restore_resets_on_reboard_and_expires_if_permanently_unreadable",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_station_lost_before_a_bound_or_unlisted_hide",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_late_hull_authority_read_cannot_redirect_a_write",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_extended_restore_follows_same_body_to_visible_seat",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_nested_scan_during_shutdown_cannot_rehide_rider",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_hidden_rider_rechecks_mesh_after_seat_confirmation",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_last_rider_part_owner_read_cannot_hide_after_detach",
         "test_vehicle_rider_look.RiderLookTests.test_guard_bound_seat_evidence_must_survive_the_offset_read",
         "test_vehicle_rider_look.RiderLookTests.test_guard_final_mesh_offset_read_cannot_redirect_a_write",
         "test_vehicle_rider_look.RiderLookTests.test_guard_station_close_during_visibility_read_cannot_hide_any_part",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_final_getter_cannot_transfer_a_seated_mesh",
         "test_vehicle_rider_look.RiderLookTests.test_guard_last_mesh_owner_read_cannot_move_a_departed_rider",
         "test_vehicle_rider_look.RiderLookTests.test_guard_dropped_bound_hull_does_not_hide_a_rider_again",
         "test_vehicle_rider_look.RiderLookTests.test_unverified_seats_or_visual_parts_stay_untouched",
@@ -943,6 +985,8 @@
         "saved() must remain read-only"
       ],
       "guards": [
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_interrupted_team_or_pawn_read_cannot_disable_future_sends",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_reused_pawn_address_after_a_possession_gap_resends_once",
         "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_return_to_team_during_unreadable_settings_resends_once",
         "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_team_sync_recovers_after_interrupted_read",
         "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_failed_send_is_not_retried"
@@ -2141,6 +2185,7 @@
         "test_asset_packs.ModelVersionTest.test_only_the_staged_version_draws",
         "test_asset_packs.ModelVersionTest.test_a_mesh_outside_the_pack_or_of_an_unknown_kind_draws_retail",
         "test_asset_packs.ClientLuaTest.test_the_model_draws_only_when_announced_and_retail_is_hidden",
+        "test_asset_packs.ClientLuaTest.test_optional_generator_load_exception_keeps_retail_and_collision",
         "test_asset_packs.ClientLuaTest.test_a_model_that_fails_keeps_the_retail_look_and_the_collision",
         "test_client_preparation.ClientPreparationTest.test_installed_asset_pack_models_are_staged_and_their_versions_recorded",
         "test_client_preparation.ClientPreparationTest.test_an_asset_pack_model_never_fails_the_stage",
@@ -2191,6 +2236,7 @@
     {
       "id": "asset-pack-opt-in-only",
       "issues": [
+        613,
         614
       ],
       "summary": "Shared with T3BackEndServer#857: only a map whose objectives.lua names asset_packs uses packs; the <SET>-BASE default stays off.",
@@ -2201,6 +2247,7 @@
         "The Map Tool writing asset_packs only on a map that opts in (DMW_Blueshift_TA in step 1)."
       ],
       "guards": [
+        "test_asset_packs.MatchRowsTest.test_source_metadata_does_not_opt_an_older_map_into_pack_collision",
         "test_asset_packs.OptInOnlyTest.test_maps_without_asset_packs_get_no_packs",
         "test_asset_packs.ClientLuaTest.test_a_map_without_packs_is_untouched"
       ],
@@ -2439,6 +2486,7 @@
       ],
       "guards": [
         "test_launchers.LauncherRuntimeTest.test_the_local_brake_uses_velocity_at_contact",
+        "test_launchers.LauncherRuntimeTest.test_a_late_observer_cannot_brake_the_same_entry_twice",
         "test_launchers.LauncherRuntimeTest.test_incomplete_zone_velocity_does_not_stop_local_launchers",
         "test_launchers.LauncherCatalogTest.test_velocity_zones_reach_the_map_row",
         "test_launchers.LauncherRuntimeTest.test_the_local_pawn_is_braked_once_by_a_zone",
@@ -6028,11 +6076,18 @@
         "test_lobby_choices.LogicTests.test_guard_every_control_is_a_setting_that_comes_back",
         "test_lobby_choices.LogicTests.test_guard_one_refusal_costs_one_setting",
         "test_lobby_choices.LobbyTests.test_guard_every_choice_survives_restart_map_and_mode_on_a_host_with_its_own_defaults",
+        "test_lobby_choices.LobbyTests.test_guard_catalog_survives_restart_map_mode_and_server_changes",
+        "test_lobby_choices.LobbyTests.test_guard_visible_choice_explains_when_it_stops_applying",
+        "test_lobby_choices.LobbyTests.test_guard_access_keeps_the_request_when_the_server_echoes_the_old_value",
+        "test_lobby_choices.LobbyTests.test_guard_a_host_edit_cannot_replace_the_requested_value",
+        "test_lobby_choices.LobbyTests.test_guard_station_eligibility_uses_the_final_reply",
+        "test_lobby_choices.LobbyTests.test_guard_renamed_and_restricted_choices_return_unchanged",
         "test_lobby_choices.LobbyTests.test_guard_a_host_default_reaches_only_settings_never_chosen",
         "test_lobby_choices.LobbyTests.test_guard_an_explicit_default_survives_an_unchanged_reply",
         "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again",
         "test_lobby_choices.LobbyTests.test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked",
         "test_lobby_choices.LogicTests.test_missing_switches_only_warn_for_enabled_choices",
+        "test_lobby_choices.LobbyTests.test_guard_omitted_station_reply_explains_the_edit_immediately",
         "test_lobby_choices.LobbyTests.test_guard_enabled_switches_are_named_once_until_they_work_again",
         "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved",
         "test_desktop_launcher.DesktopTest.test_fullscreen_remembers_applies_and_resets_mutators_after_restart"
@@ -6890,6 +6945,7 @@
         "test_vehicle_key_setting.VehicleKeySettingsOption.test_the_option_saves_on_select_and_says_when_it_applies_and_what_else_uses_the_key",
         "test_vehicle_key_setting.VehicleKeyProfile.test_guard_the_list_offers_g_by_default_and_no_drive_or_vehicle_choice_key",
         "test_vehicle_key_setting.VehicleKeyProfile.test_guard_a_saved_key_survives_and_a_missing_or_bad_file_gives_g",
+        "test_vehicle_key_setting.VehicleKeyJoin.test_guard_only_local_remaps_and_a_conflict_bit_reach_the_vehicle",
         "test_vehicle_key_setting.VehicleKeyJoin.test_guard_the_saved_key_reaches_the_vehicle_runtime_at_join",
         "test_vehicle_key_setting.VehicleKeyJoin.test_guard_spectators_headless_runs_and_a_failed_read_keep_nil",
         "test_vehicle_key_setting.VehicleKeyHandoff.test_guard_the_linux_handoff_passes_its_key_to_the_game_script"
@@ -6914,6 +6970,8 @@
       "guards": [
         "test_vehicle_motion.VehicleMotionTests.test_guard_every_exit_key_leaves_every_vehicle_whatever_the_drive_and_ground",
         "test_vehicle_motion.VehicleMotionTests.test_guard_the_vehicle_key_is_a_plain_key_the_drive_doesnt_use",
+        "test_vehicle_client.VehicleClientTests.test_guard_vehicle_exit_does_not_require_releasing_movement",
+        "test_vehicle_client.VehicleClientTests.test_guard_vehicle_hint_checks_engine_defaults_and_custom_remaps",
         "test_vehicle_client.VehicleClientTests.test_guard_the_players_own_key_boards_and_leaves_and_no_other",
         "test_vehicle_client.VehicleClientTests.test_guard_the_screen_names_the_players_key_to_get_in_and_out",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_must_name_the_key"
@@ -8893,6 +8951,267 @@
         "test_asset_pack_dressing_pad.DressingPadStarterTest.test_a_dressing_pad_only_export_loads_through_the_catalog"
       ],
       "in_game": "Pending a rebuilt TA Arena map with neutral stations on the test server."
+    },
+    {
+      "id": "map-cooked-visuals",
+      "issues": [
+        738
+      ],
+      "summary": "Read ambient light from verified descriptors and legacy snow from the complete local actor layout.",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua",
+        "lua/weather.lua"
+      ],
+      "depends_on": [
+        "Map preparation verifies objectives before writing the descriptor. Local weather groups retain their actor paths, world and cosmetic collision settings."
+      ],
+      "guards": [
+        "test_community_lighting.CommunityLightingTest.test_profile_follows_verified_data_instead_of_level_name",
+        "test_community_lighting.CommunityLightingTest.test_malformed_profile_cannot_call_native_setters",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_lighting_profile_reaches_only_the_verified_world",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_cooked_snow_needs_a_complete_local_layout_and_no_authored_weather"
+      ],
+      "in_game": "Pending the paired catalog check and a visual comparison of authored lighting and snowfall."
+    },
+    {
+      "id": "station-model-lift",
+      "issues": [
+        876
+      ],
+      "summary": "Place station health above the shown model with the same lift as other objectives. Preserve collision clearance.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The station model is published by id after the pose check. The hidden radar supplies health."
+      ],
+      "guards": [
+        "test_objective_bars.GameOverlayRolesTest.test_station_follows_the_shown_model_top_after_the_pose_check",
+        "test_objective_bars.GameOverlayRolesTest.test_station_layout_keeps_radar_fraction_and_team",
+        "test_objective_bars.GameOverlayRolesTest.test_reused_station_id_cannot_draw_a_second_bar",
+        "test_objective_bars.GameOverlayRolesTest.test_station_uses_the_same_lift_as_the_other_pack_models"
+      ],
+      "in_game": "Check vehicle stations on foot and while riding. Exact retail colours and dimensions still need a measured reference."
+    },
+    {
+      "id": "vehicle-beowulf-support",
+      "issues": [
+        774
+      ],
+      "summary": "Full Beowulf support uses six TA wheel positions and a 192 cm reach. The staggered rear pair must not turn pitch into bank.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "vehicle_runtime.lua passes the same handling preset and model scale to both hovers.",
+        "vehicle_ground.lua supplies the normal at each hit, including a single wheel on a slope."
+      ],
+      "guards": [
+        "test_vehicle_tank_wheels.TankWheelTests.test_guard_six_wheels_follow_heading_and_model_scale",
+        "test_vehicle_tank_wheels.TankWheelTests.test_guard_skewed_axle_does_not_turn_pitch_into_bank",
+        "test_vehicle_tank_wheels.TankWheelTests.test_guard_short_reach_and_gap_apply_driven_and_empty"
+      ],
+      "in_game": "Pending paired host and Starter drive over a crest, gap and V-ditch with Full, then leave the tank coasting."
+    },
+    {
+      "id": "vehicle-part-pose",
+      "issues": [
+        785,
+        258
+      ],
+      "summary": "Draw fixed vehicle attachments and their sibling pitch joints from a checked seat. Play fire clips only for an unambiguous launch.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/vehicle_nozzles.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The shared mounted seat and matching installed model supply one parent-first attachment tree. VehicleShot admits the host launch before animation."
+      ],
+      "guards": [
+        "test_vehicle_parts_785.MountedVehicleTests.test_parts_are_local_and_turn_together",
+        "test_vehicle_parts_785.MountedVehicleTests.test_refused_component_rolls_back_only_our_parts",
+        "test_vehicle_parts_785.MountedVehicleTests.test_fire_requires_same_vehicle_and_unambiguous_barrel",
+        "test_vehicle_parts_785.MountedVehicleTests.test_stalled_pose_is_removed_without_touching_the_hull",
+        "test_vehicle_parts_785.MountedVehicleTests.test_changed_owner_is_not_destroyed",
+        "test_vehicle_parts_785.MountedVehicleTests.test_foreign_assets_missing_sockets_and_missing_limits_stay_off",
+        "test_vehicle_parts_785.MountedVehicleTests.test_wire_validates_mounted_seat_pitch"
+      ],
+      "in_game": "Pending approved paired T2 fleet release and in-game socket, aim and shot checks."
+    },
+    {
+      "id": "generator-panel-bones",
+      "issues": [
+        641,
+        614,
+        "T3BackEndServer#857"
+      ],
+      "summary": "Retain the five named generator panel bones.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "TA-BASE generator collision using original bone names."
+      ],
+      "guards": [
+        "test_generator_panels.GeneratorPanelTest.test_only_named_panel_boxes"
+      ],
+      "in_game": "Pending. Confirm destruction and complete repair on both teams. Partial hits need source thresholds and receipts."
+    },
+    {
+      "id": "generator-panel-endpoints",
+      "issues": [
+        641,
+        614,
+        "T3BackEndServer#857"
+      ],
+      "summary": "Apply generator panel morphs at destruction and full repair while Active continues.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/objective_anim.lua"
+      ],
+      "depends_on": [
+        "The TA generator morph set, scalar defaults and box identities match the exported model.",
+        "The retail generator exposes health, maximum health and IsOnline."
+      ],
+      "guards": [
+        "test_generator_panels.GeneratorPanelTest.test_reject_incomplete_or_different_art_without_losing_loop",
+        "test_generator_panels.GeneratorPanelTest.test_endpoints_never_infer_partial_damage_or_replay_active",
+        "test_generator_panels.GeneratorPanelTest.test_failed_deformation_can_still_clear_on_repair",
+        "test_generator_panels.GeneratorPanelTest.test_lose_ownership_or_failed_readback_disables_only_panels"
+      ],
+      "in_game": "Pending. Confirm destruction and complete repair on both teams. Partial hits need source thresholds and receipts."
+    },
+    {
+      "id": "deployed-sentry-pack",
+      "issues": [
+        661
+      ],
+      "summary": "Build supported sentry shapes once per live deployed turret. Keep the original model on failure.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "asset_packs.py",
+        "lua/asset_pack_shapes.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Both sides use the unturned frame and the same team and root checks. The Starter checks collision before model replacement."
+      ],
+      "guards": [
+        "test_sentry_turret_pack.SentryTurretPackTests.test_live_sentry_is_built_once_with_a_known_team",
+        "test_sentry_turret_pack.SentryTurretPackTests.test_retail_fallback_does_not_replace_the_model",
+        "test_sentry_turret_pack.SentryTurretPackTests.test_recheck_team_and_health_after_location_read",
+        "test_sentry_turret_pack.SentryTurretPackTests.test_existing_pack_keeps_dormant_sentry_shapes_retail",
+        "test_sentry_turret_pack.SentryTurretPackTests.test_ineligible_sentries_are_ignored"
+      ],
+      "in_game": "Pending a paired match with a sentry pack, both teams, late observer, aiming and shots."
+    },
+    {
+      "id": "turret-part-bone-scope",
+      "issues": [
+        661
+      ],
+      "summary": "A control on a mounted part never drives a bone on the body with the same name.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "The poseable copy only contains the body skeleton."
+      ],
+      "guards": [
+        "test_turret_anim.TurretAimTest.test_part_control_never_targets_a_body_bone"
+      ],
+      "in_game": "Pending a pack with mounted controls. The body solver keeps the checked model still in this case."
+    },
+    {
+      "id": "vehicle-station-permission",
+      "issues": [
+        751,
+        991
+      ],
+      "summary": "Allow the picker only for the current station user on a host with private menu grants.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The host announces station_busy_ms and renews the matching station id privately via T3VehicleStationV1.",
+        "A pending order survives a brief replication gap on the same pawn only."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_menu_requires_current_station_permission_on_new_hosts",
+        "test_vehicle_client.VehicleClientTests.test_guard_progress_during_short_possession_gap",
+        "test_vehicle_client.VehicleClientTests.test_guard_cancelled_order_cannot_bind_a_later_craft"
+      ],
+      "in_game": "Pending two-player station purchase, power loss, moving away and seating on a paired build."
+    },
+    {
+      "id": "player-camera-roll",
+      "issues": [
+        45
+      ],
+      "summary": "Offer on-foot image roll only with the optional Phoenix post-process material. Keep the gameplay camera unchanged.",
+      "code": [
+        "lua/client.lua",
+        "lua/phoenix_retail_menu.lua",
+        "phoenix_retail_start.py",
+        "tools/phoenix_menu_authoring/Source/PhoenixWidgetTools/PhoenixMenuBuildCommandlet.cpp"
+      ],
+      "depends_on": [
+        "A verified optional Phoenix material pair, a single owned on-foot camera lens and no competing blendables."
+      ],
+      "guards": [
+        "test_player_roll.PlayerRollTests.test_off_without_pack_or_chord",
+        "test_player_roll.PlayerRollTests.test_chord_and_reset",
+        "test_player_roll.PlayerRollTests.test_change_or_shutdown",
+        "test_player_roll.PlayerRollTests.test_center_and_aspect"
+      ],
+      "in_game": "Pending a shader-enabled cook and match checks for projection, marker alignment, weapons, resets and travel."
+    },
+    {
+      "id": "vehicle-pack-notifies",
+      "issues": [
+        258
+      ],
+      "summary": "Play installed one-shot pad effects from the request clip at socket time, using material rotation and scale.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "Map Tool effect layers and socket notifies in the exact installed model. A skipped effect must leave pad animation intact."
+      ],
+      "guards": [
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_notify_only_for_installed_layer_paths_and_finite_clip_time",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_notify_material_clock_follow_and_expiry",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_resume_does_not_replay_a_past_notify",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_resume_uses_the_remaining_time_to_a_future_notify",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_notify_cancel_and_partial_failure"
+      ],
+      "in_game": "Pending a full TA-BASE pack with converted pad layers. Verify placement, timing and removal on both teams."
+    },
+    {
+      "id": "vehicle-weapon-cues",
+      "issues": [
+        674
+      ],
+      "summary": "Bind known one-shot TA weapon cues and play impact audio once at the displayed hit.",
+      "code": [
+        "client_entry.py",
+        "runtime-fixes/vehicle_audio.lua",
+        "runtime-fixes/vehicle_shot.lua"
+      ],
+      "depends_on": [
+        "TA-ENV inventory and cue names. Shot tracking discards cancelled, expired and duplicate events."
+      ],
+      "guards": [
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_verified_one_shot_cues_only",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_impact_once_at_hit_and_never_on_withdrawal"
+      ],
+      "in_game": "Pending a TA-ENV pack carrying matching one-shot cues, two clients and real impact audio."
     }
   ],
   "replaced": [

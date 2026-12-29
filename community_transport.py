@@ -249,6 +249,9 @@ CLIENT_RULES = {
     'vehicle.scout_flier_cap_reset': (), 'vehicle.scout_flier_turn_rate_reference': (),
     'vehicle.scout_flier_empty_hover': (), 'vehicle.scout_flier_key_turn': (),
     'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
+    # FIX(vehicle-station-permission) T3BackEndServer#991, T3FrontEndClient#751: advertise the host menu.
+    # Depends on: client_rules sending this even at the default and never requiring it from older clients.
+    'vehicle.station_busy_ms': (),
     'vehicle.grav_cycle_view_down': (), 'vehicle.grav_cycle_view_up': (),
     # FIX(vehicle-turret-turns) #944: a driver's turret look limits. Depends on: vehicle_hover.lua turns() reading them.
     'vehicle.driver_turret_view_down': (), 'vehicle.driver_turret_view_up': (),

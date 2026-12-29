@@ -154,8 +154,8 @@ end
         self.assertIn('local loaded,ray,turnStep,', client)
         self.assertIn('view.turretLook=turretLook', (RUNTIME / 'vehicle_driver.lua').read_text('utf-8'))
         nozzles = (RUNTIME / 'vehicle_nozzles.lua').read_text('utf-8')
-        self.assertIn('return {tick=tick,close=close,shown=shown}', nozzles)
-        self.assertIn('if t.tank and t.hidden and (view.replica(id)==t.row', nozzles)
+        self.assertIn('return {tick=tick,close=close,shown=shown,fire=fire}', nozzles)
+        self.assertIn('if (t.tank and t.hidden or t.model) and (view.replica(id)==t.row', nozzles)
 
     # Undo proofs: each guard fails with its part of the fix taken out.
     def undone(self, old, new, test):

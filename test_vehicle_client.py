@@ -875,6 +875,65 @@ class VehicleClientTests(unittest.TestCase):
                     RUNTIME_SOURCE_OVERRIDE.pop(name, None)
                 self.assertTrue(result.failures or result.errors, guard + ' passed without its fix')
 
+    def test_guard_vehicle_exit_does_not_require_releasing_movement(self):
+        for held in ('W', 'LeftShift', 'RightControl'):
+            with self.subTest(held=held):
+                run = self.start("p.pos={X=15000,Y=0,Z=0};env.vehicle_key='H'")
+                run("""
+                    car=crewVehicle(42,'grav_cycle');car.PlayerState=nil;car.Controller=nil;tick();tick({H=true})
+                    car.PlayerState=ps;car.Controller=pc;possess(car)
+                """)
+                run("held='" + held + "'")
+                run("""
+                    for i=1,4 do tick({[held]=true,H=true}) end
+                    pc.bShowMouseCursor=true;tick({[held]=true})
+                    pc.bShowMouseCursor=false;tick({[held]=true,H=true})
+                    assert(#actions==1)
+                    tick({[held]=true});tick({[held]=true,H=true});tick({[held]=true,H=true})
+                """)
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42', 'VEHICLE_ACTION|exit|42'])
+
+    def test_guard_vehicle_hint_checks_engine_defaults_and_custom_remaps(self):
+        setup = """
+            env.vehicle_key='H'
+            p.pos={X=15000,Y=0,Z=0}
+            car=crewVehicle(42,'grav_cycle');car.PlayerState=nil;car.Controller=nil
+            local find=StaticFindObject
+            settings=object()
+            function StaticFindObject(path)
+             if path=='/Script/Engine.Default__InputSettings' then return settings end
+             return find(path)
+            end
+            function name(s) return {ToString=function() return s end} end
+            function binding(k) return {ActionName=name('Grenade'),Key={KeyName=name(k)}} end
+            reads=0
+            function array(key)
+             return {binding(key),GetArrayNum=function(self)reads=reads+1;return #self end}
+            end
+            settings.ActionMappings=array('h')
+            settings.AxisMappings=array('J')
+            function warned()return not not label.text:find('H also has a game binding',1,true) end
+        """
+        for config, expected in (('', True),
+                                 ("env.vehicle_bindings={remapped={grenade=true}}", False),
+                                 ("env.vehicle_bindings={remapped={ski=true}}", True),
+                                 ("settings.ActionMappings=nil;settings.AxisMappings=array('H')", True),
+                                 ("settings=nil;env.vehicle_bindings={shared=true}", True),
+                                 ("settings.ActionMappings[2]=binding('h');"
+                                  "settings.ActionMappings[1].Key.KeyName.ToString=function()error('lost')end", True),
+                                 ("settings.ActionMappings.GetArrayNum=function()error('bad array')end", False)):
+            with self.subTest(config=config):
+                run = self.start(setup + config)
+                run("tick();assert(warned()==" + str(expected).lower() + ",label.text)")
+                run("""
+                    local n=reads;tick();tick();assert(reads==n)
+                    tick({H=true});car.PlayerState=ps;car.Controller=pc;possess(car);tick();tick()
+                    assert(label.text:find('Press H to get out',1,true))
+                """)
+                run("assert(warned()==" + str(expected).lower() + ",label.text)")
+                run("tick({H=true});tick({H=true})")
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|42', 'VEHICLE_ACTION|exit|42'])
+
     def test_guard_the_players_own_key_boards_and_leaves_and_no_other(self):
         """FIX(vehicle-key) #859: one key gets in and out, the player's own from the Starter (G without one); E, F8,
         Home and BackSpace do nothing in or near a vehicle."""
@@ -4200,6 +4259,40 @@ class VehicleClientTests(unittest.TestCase):
 
     def stops(self):
         return [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_STATION_STOP')]
+
+    def test_guard_menu_requires_current_station_permission_on_new_hosts(self):
+        run = self.start('env.vehicle_rules={station_busy_ms=5000}')
+        run("""
+            tick();tick({F7=true});assert(#actions==0)
+            service.stationReply(pc,'menu|west');tick();tick({F7=true});assert(#actions==0)
+            service.stationReply(pc,'menu|east');tick();assert(label.text:find('F5  Grav Cycle'))
+            tick(nil,1.2);tick({F6=true});assert(#actions==0 and not pc:IsMoveInputIgnored())
+            service.stationReply(pc,'menu|east');tick();tick({F7=true})
+            assert(#actions==1 and pc.moveHolds==0)
+        """)
+        self.start()("tick();tick({F7=true});assert(#actions==1)")
+
+    def test_guard_progress_during_short_possession_gap(self):
+        for gap in ('pc.Pawn=nil', 'p.Controller=nil', 'p.PlayerState=nil'):
+            for before in ('', 'tick()'):
+                with self.subTest(gap=gap, before=before):
+                    self.start()("""
+                        tick();tick({F7=true})
+                    """ + gap + ";" + before + """
+                        service.stationReply(pc,'scout_flier|deploy');tick()
+                        pc.Pawn=p;p.Controller=pc;p.PlayerState=ps;tick();tick(nil,5);tick({F6=true})
+                        assert(p.CharacterMovement.stops==1 and #actions==1)
+                    """)
+
+    def test_guard_cancelled_order_cannot_bind_a_later_craft(self):
+        self.start()("""
+            tick();tick({F7=true});service.stationReply(pc,'scout_flier|deploy')
+            pc.Pawn=nil;tick();tick(nil,1.1);pc.Pawn=p;tick()
+            local craft=object();craft.PlayerState,craft.Controller=ps,pc
+            local seen=0;env.fleet.pilot=function() seen=seen+1;return true end
+            possess(craft);tick();service.stationReply(pc,'scout_flier|driver|42|2')
+            assert(seen==0)
+        """)
 
     def test_guard_stepping_onto_a_station_stops_and_holds_then_frees(self):
         """FIX(vehicle-station-stop) T3BackEndServer#991: TA's stop on entering, 1 s held, the view and menu free."""

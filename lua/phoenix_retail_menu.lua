@@ -210,6 +210,57 @@ local function select_page(page)
     report("MENU_PAGE|" .. page)
 end
 
+-- FIX(lobby-view-summary) #351: the Starter publishes only a short room caption, never join details.
+-- Depends on: a new label for each owned menu and the same v1 snapshot consumed by the UE 5.8 preview.
+local captionLabel, captionTime, captionValue
+local function lobby_caption(now)
+    local file = io.open(STARTER_PANELS .. "/lobby-view-v1.txt", "rb")
+    if not file then return "" end
+    local raw = file:read(65) or ""
+    file:close()
+    if #raw > 64 then return "" end
+    local untilTime, text = raw:match("^(%d+)|([A-Za-z0-9 /]+)$")
+    local expires = tonumber(untilTime)
+    if expires and now < expires and expires <= now + 7 then
+        local phase, count = text:match("^([A-Za-z]+)  /  ([1-9]%d?%d?) players?$")
+        if phase == "Lobby" or phase == "Ready" or phase == "Finished" or phase == "Starting" then
+            if text == phase .. "  /  " .. count .. (count == "1" and " player" or " players") then return text end
+        end
+    end
+    return ""
+end
+
+local function refresh_caption()
+    if not STARTER_PANELS then return end
+    local now = os.time()
+    if captionTime == now then return end
+    captionTime = now
+    local text = lobby_caption(now)
+    if not valid(captionLabel) then
+        if text == "" then return end
+        local tree = menu.WidgetTree
+        local class = StaticFindObject("/Script/UMG.TextBlock")
+        if not valid(tree) or not valid(tree.RootWidget) or not valid(class) then return end
+        local label = StaticConstructObject(class, tree)
+        if not valid(label) then return end
+        label:SetVisibility(4)
+        label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=1})
+        label:SetShadowOffset({X=1,Y=1})
+        label:SetText(FText(""))
+        local slot = tree.RootWidget:AddChildToCanvas(label)
+        local point = {X=.6,Y=.027}
+        slot:SetAnchors({Minimum=point, Maximum=point})
+        slot:SetAlignment({X=.5,Y=.5})
+        slot:SetAutoSize(true)
+        slot:SetPosition({X=0,Y=0})
+        captionLabel, captionValue = label, nil
+    end
+    if text ~= captionValue then
+        captionLabel:SetText(FText(text))
+        captionValue = text
+    end
+end
+
 local function load_menu_class()
     local class = StaticFindObject(MENU_CLASS)
     if valid(class) then return class end
@@ -994,7 +1045,14 @@ local function install_match_runtime(match)
         end
     end
     env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
+    -- FIX(player-camera-roll) #45: release this match's optional effect before timer callbacks are cancelled.
+    -- Depends on: the match environment owning its own PhoenixStopPlayerRoll function.
+    match.stopRoll = function()
+        local close = rawget(env, "PhoenixStopPlayerRoll")
+        if close then pcall(close) end
+    end
     match.cleanup = function()
+        match.stopRoll()
         for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
     end
     assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
@@ -1102,6 +1160,7 @@ local function check_retail_match(pc, standalone)
         elseif read("match-cancel.txt") == retailMatch.id .. "\n" then
             -- #833, #981: stop match work before travel, including the pause and hint polls below.
             retailMatch.returning = true
+            if retailMatch.stopRoll then retailMatch.stopRoll() end
             if retailMatch.pausePage == "roster" then pendingPage = "match" end
             open_menu(pc)
             return
@@ -1228,6 +1287,7 @@ local function tick()
         tree.RootWidget = canvas
         candidate:AddToViewport(100)
         menu = candidate
+        captionLabel, captionTime, captionValue = nil, nil, nil
         if LOGO and valid(menu.HomeLogoImage) then
             local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
             if valid(rendering) then
@@ -1313,6 +1373,7 @@ local function tick()
         end
     end
 
+    pcall(refresh_caption)
     local state = read("menu-state.txt")
     if state and state ~= lastState then
         local status, rows = "", {}

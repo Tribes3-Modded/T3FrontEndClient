@@ -61,6 +61,9 @@ class StarterRowsTest(unittest.TestCase):
     def test_guard_a_pack_without_parts_gives_exactly_todays_rows(self):
         # lua_value(runtime_rows) of the TA-BASE fixture from the contract before #1189 (the host pins the same).
         rows = rows_for(TA_BASE)
+        # #641 preserves the named panel boxes. Verify them separately and keep the pre-change digest.
+        self.assertEqual([box.pop('bone', None) for box in rows['roles']['generator']['shapes']],
+                         [None, 'Top', 'back', 'Front', 'Left', 'Left', 'Right', 'Right'])
         self.assertEqual(hashlib.sha256(apc.lua_value(rows).encode('utf-8')).hexdigest()[:12], '32b784c70044')
         self.assertFalse(any('parts' in row for row in rows['roles'].values()))
 

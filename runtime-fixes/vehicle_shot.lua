@@ -199,6 +199,7 @@ return function(env,view)
   shotCount=shotCount+1
   shot.flash=lamp('muzzle',shot.team,shot.from,now)
   if shot.flash then shot.flash.shot=shot end
+  shot.sound=sound
   sound('shot',shot.row,shot.from,shot.seat)
  end
  -- The flight light, and the resident trail, from the muzzle along the drawn path.
@@ -210,7 +211,10 @@ return function(env,view)
    if ok then shot.trail=component end
   end
  end
+ -- FIX(vehicle-weapon-cues) #674
+ -- Depends on: tick admitting an impact once only for a confirmed end before expiry.
  local function impact(shot,now)
+  shot.sound('impact',shot.row,shot.e,shot.seat)
   local entry=lamp('impact',shot.team,shot.e,now)
   if entry then entry.until_=now+LOOK.impact.seconds end
  end

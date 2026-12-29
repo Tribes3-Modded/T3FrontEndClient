@@ -165,11 +165,12 @@ return function(env,view)
    shots[#shots+1]=k
   end
  end
- local function effect(event,pos,volume,row)
+ local function effect(event,pos,volume,row,once)
   local gain=hear(pos)
   if gain<=0 then return end
   local s=cue(event)
-  if not s then return end
+  if not s or closed then return end
+  if once and (not s.sound:GetFullName():match('^SoundWave ') or s.sound.bLooping~=false) then return end
   local level=volume*s.volume*(s.att and 1 or gain)
   starting(s)
   if row then
@@ -209,6 +210,12 @@ return function(env,view)
   local event='vehicle.'..row.role..'.fire'
   if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then event='vehicle.'..row.role..'.gunner.fire' end
   effect(event,at,.8,row)
+ end
+ -- FIX(vehicle-weapon-cues) #674
+ -- Depends on: the end of a displayed hit passing its world point and the original seat.
+ local function impact(row,at,seat)
+  if closed or seat==nil then return end
+  effect('vehicle.'..row.role..(seat==1 and '.gunner.impact' or '.impact'),at,1,nil,true)
  end
  -- FIX(vehicle-wreck-blast) #968: play one dry carrier report from the same point as the blast.
  -- Depends on: full-kit WAVs, a local pad, and MediaAssets with mixer output. The
@@ -405,7 +412,7 @@ return function(env,view)
    end
   end
  end
- return {tick=tick,station=station,seat=ui,shot=shot,wake=wake,wreck=wreck,close=function()
+ return {tick=tick,station=station,seat=ui,shot=shot,impact=impact,wake=wake,wreck=wreck,close=function()
   closed=true;clear()
   local a=held(holder)
   holder=nil

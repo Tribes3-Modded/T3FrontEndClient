@@ -5,6 +5,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import threading
 import unittest
@@ -266,6 +267,142 @@ class LobbyTests(unittest.TestCase):
         self.change_mode(app, 'ctf')
         self.assertEqual(lobby_values(app.room, app.caps), wanted)
 
+    def test_guard_catalog_survives_restart_map_mode_and_server_changes(self):
+        """Set T3_GAMEPLAY_SETTINGS_REPLY to the paired host's list_reply()[1] JSON to exercise every live row."""
+        path = os.environ.get('T3_GAMEPLAY_SETTINGS_REPLY')
+        # Standalone CI has no host checkout. Exercise a catalog larger than the old notice limit.
+        rows = (json.loads(Path(path).read_text(encoding='utf-8-sig'))['settings'] if path else
+                [HANDLING, EMPTY] + [dict(EMPTY, key=f'timer_{i}', label=f'Timer {i}') for i in range(135)])
+        self.assertTrue(rows)
+
+        class CatalogLobby(HostLobby):
+            def enter_map(self, name):
+                super().enter_map(name)
+                for row in self.caps['gameplaySettings']:
+                    for key, accepted in row.get('offered', []):
+                        if name == 'Drydock':
+                            self.room[key] = accepted[0]
+                        else:
+                            self.room.pop(key, None)
+
+        first = self.start(CatalogLobby(gameplaySettings=rows))
+        alternate = {}
+        for row in rows:
+            candidates = [value for value, _ in row['choices']]
+            if 'low' in row:
+                candidates += [row['low'], row['high']]
+            self.assertTrue(any(v != row['default'] for v in candidates), row['key'])
+            alternate[row['key']] = next(v for v in candidates if v != row['default'])
+        self.assertEqual(len(alternate), len(rows))
+        self.assertEqual({k[9:] for k in lobby_values(first.room, first.caps) if k.startswith('gameplay.')},
+                         alternate.keys())
+        # A single Apply in the real dialog sends all overrides, including typed numbers and advanced fields.
+        dialog = GameplayDialog(first.root, rows, {}, lambda values: first.call_action('rules', gameplay=values), first.room)
+        for row in rows:
+            dialog.fields[row['key']].set(choice_text('gameplay.' + row['key'], alternate[row['key']], rows))
+        self.assertEqual(dialog.values(), alternate)
+        dialog.submit()
+        self.wait_for_mutator_response(first, lambda: first.room.get('gameplay') == alternate)
+        saved = first.lobby_rules_path.read_bytes()
+        self.assertEqual(json.loads(saved)['gameplay'], alternate)
+        first.close()
+        first.close_worker.join(2)
+
+        # The next host removed all of these keys. The same notice must not repeat after a restart.
+        missing = self.start(HostLobby(gameplaySettings=[]))
+        self.assertCountEqual([line[0] for line in self.told(missing)], [key.replace('_', ' ') for key in alternate])
+        missing.close()
+        missing.close_worker.join(2)
+        self.assertEqual(self.told(self.start(HostLobby(gameplaySettings=[]))), [])
+
+        # All defaults changed between versions. The new host echoes no overrides for these choices.
+        updated = [dict(row, default=alternate[row['key']]) for row in rows]
+        app = self.start(CatalogLobby(gameplaySettings=updated))
+        self.assertFalse(app.room.get('gameplay'))
+        self.change_map(app, 'Katabatic')
+        self.change_mode(app, 'tdm')
+        self.change_mode(app, 'ctf')
+        self.change_map(app, 'Drydock')
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
+        back = self.start(CatalogLobby(gameplaySettings=rows))
+        self.assertEqual(back.room.get('gameplay'), alternate)
+        self.assertEqual(back.lobby_rules_path.read_bytes(), saved)
+
+    def test_guard_visible_choice_explains_when_it_stops_applying(self):
+        row = dict(EMPTY, applies=[['stationVehicles', [True], 'vehicle stations are off']])
+        app = self.start(HostLobby(gameplaySettings=[row]))
+        self.choose(app, 'gameplay.vehicle_empty_seconds', 15)
+        self.assertEqual(self.told(app), [])
+        self.choose(app, 'stationVehicles', False)
+        expected = [('Empty vehicle stays', '15 s', 'Not used here', 'Vehicle stations are off.')]
+        self.assertEqual(self.told(app), expected)
+        self.close_notice(app)
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), [])
+        self.change_mode(app, 'ctf')
+        self.choose(app, 'stationVehicles', True)
+        self.assertEqual(self.told(app), [])
+        self.change_mode(app, 'tdm')
+        self.assertCountEqual(self.told(app), expected + [
+            ('Vehicle stations', 'On', 'Not used here', 'This map or mode has no vehicle stations.')])
+        self.assertEqual(json.loads(app.lobby_rules_path.read_bytes())['gameplay'], {'vehicle_empty_seconds': 15})
+
+    def test_guard_a_host_edit_cannot_replace_the_requested_value(self):
+        app = self.start(HostLobby())
+        action = app.lobby.action
+
+        def stubborn(operation, **data):
+            room = action(operation, **data)
+            room['teamBalanceLimit'] = 2
+            room['gameplay'] = {'vehicle_empty_seconds': 30}
+            return room
+
+        app.lobby.action = stubborn
+        app.call_action('rules', preset={'version': 1, 'teamBalanceLimit': 3, 'gameplay': {'vehicle_empty_seconds': 15}})
+        self.wait_for_mutator_response(app, lambda: app.room['teamBalanceLimit'] == 2)
+        self.assertCountEqual(self.told(app), [('Max team size difference', '3', '2', KEPT_ANOTHER),
+                                               ('Empty vehicle stays', '15 s', '30 s', KEPT_ANOTHER)])
+        again = self.start(HostLobby())
+        self.assertEqual(again.room['teamBalanceLimit'], 3)
+        self.assertEqual(again.room['gameplay'], {'vehicle_empty_seconds': 15})
+
+    def test_guard_station_eligibility_uses_the_final_reply(self):
+        row = dict(EMPTY, applies=[['stationVehicles', [True], 'vehicle stations are off']])
+
+        class StationsOff(HostLobby):
+            def enter_map(self, name):
+                super().enter_map(name)
+                self.room['stationVehicles'] = False
+
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                lobby = StationsOff(gameplaySettings=[row], refuse=['stationVehicles'] if refused else [])
+                app = self.new_mutator_starter(lobby)
+                app.write_lobby_preferences(app.lobby_rules_path, {'version': 1, 'stationVehicles': True,
+                                                                  'gameplay': {'vehicle_empty_seconds': 15}})
+                app.create()
+                self.quiet(app)
+                self.assertEqual(app.room['gameplay'], {'vehicle_empty_seconds': 15})
+                self.assertIs(app.room['stationVehicles'], not refused)
+                expected = [('Vehicle stations', 'On', 'Off', 'Refused: stationVehicles.'),
+                            ('Empty vehicle stays', '15 s', 'Not used here', 'Vehicle stations are off.')]
+                self.assertCountEqual(self.told(app), expected if refused else [])
+
+    def test_guard_renamed_and_restricted_choices_return_unchanged(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'gameplay.vehicle_empty_seconds', 15)
+        self.choose(first, 'gameplay.vehicle_handling', 'full')
+        saved = first.lobby_rules_path.read_bytes()
+        other = self.start(HostLobby(gameplaySettings=[dict(EMPTY, low=30, choices=[[60, '60']]),
+                                                       dict(HANDLING, key='renamed_handling')]))
+        self.assertFalse(other.room.get('gameplay'))
+        self.assertCountEqual(self.told(other), [
+            ('Empty vehicle stays', '15 s', '60 s', 'This server does not take this value any more.'),
+            ('vehicle handling', 'full', 'Not used here', 'This server does not have this setting.')])
+        self.assertEqual(other.lobby_rules_path.read_bytes(), saved)
+        again = self.start(HostLobby())
+        self.assertEqual(again.room['gameplay'], {'vehicle_empty_seconds': 15, 'vehicle_handling': 'full'})
+
     def test_guard_a_host_default_reaches_only_settings_never_chosen(self):
         first = self.start(HostLobby())
         self.choose(first, 'fallDamage', True)
@@ -428,6 +565,33 @@ class LobbyTests(unittest.TestCase):
         self.choose(app, 'gameplay.vehicle_handling', 'simple')
         kept = json.loads(app.lobby_rules_path.read_bytes())
         self.assertEqual(kept, {**json.loads(saved), 'gameplay': {'vehicle_handling': 'simple', 'vehicle_empty_seconds': 15}})
+
+    def test_guard_omitted_station_reply_explains_the_edit_immediately(self):
+        lobby = HostLobby()
+        app = self.start(lobby)
+        self.choose(app, 'stationVehicles', False)
+        action = lobby.action
+
+        def omit_switch(operation, **data):
+            reply = action(operation, **data)
+            if operation == 'rules' and 'stationVehicles' in data:
+                lobby.room.pop('stationVehicles', None)
+                reply.pop('stationVehicles', None)
+            return reply
+
+        lobby.action = omit_switch
+        app.call_action('rules', stationVehicles=True)
+        self.wait_for_mutator_response(app, lambda: 'stationVehicles' not in app.room)
+        expected = [('Vehicle stations', 'On', 'Not used here', 'This map or mode has no vehicle stations.')]
+        self.assertIs(json.loads(app.lobby_rules_path.read_bytes())['stationVehicles'], True)
+        self.assertEqual(self.told(app), expected)
+        self.close_notice(app)
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), [])
+        self.change_mode(app, 'ctf')
+        self.assertIs(app.room['stationVehicles'], True)
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), expected)
 
     def test_guard_enabled_switches_are_named_once_until_they_work_again(self):
         app = self.start(HostLobby())
@@ -602,6 +766,21 @@ class LobbyTests(unittest.TestCase):
         self.assertEqual(json.loads(again.lobby_rules_path.read_bytes()), {'version': 1, 'blueSide': 'B'})
         self.assertFalse(again.room['rules']['fallDamage'])
         self.assertEqual(again.room['blueSide'], 'B')
+
+    def test_guard_access_keeps_the_request_when_the_server_echoes_the_old_value(self):
+        app = self.start(HostLobby())
+        app.lobby.action = lambda *a, **kw: copy.deepcopy(app.lobby.room)
+        app.call_action('spectators', allow=False)
+        self.quiet(app)
+        app.call_action('rules', locked=True)
+        self.quiet(app)
+        self.assertTrue(app.room['allowSpectators'])
+        self.assertFalse(app.room['locked'])
+        self.assertCountEqual(self.told(app), [('Allow spectators', 'Off', 'On', KEPT_ANOTHER),
+                                              ('Lock lobby after start', 'On', 'Off', KEPT_ANOTHER)])
+        again = self.start(HostLobby())
+        self.assertFalse(again.room['allowSpectators'])
+        self.assertTrue(again.room['locked'])
 
     def test_the_lock_chosen_with_a_new_lobby_is_kept(self):
         app = self.new_mutator_starter(HostLobby())

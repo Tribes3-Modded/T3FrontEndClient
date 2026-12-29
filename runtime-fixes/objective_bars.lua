@@ -149,12 +149,14 @@ return function(env)
   reported[key]=true
   pcall(report,line)
  end
- function M.bind(id,role,actor,components,frame,cm_per_unit)
+ function M.bind(id,role,actor,components,frame,cm_per_unit,meshes,lift)
+  -- A replacement using a game overlay or still missing collision must not inherit a station bar.
+  if id~=nil then entries[id]=nil end
   if not M.ROLES[role] or not valid(actor) or type(components)~='table' or #components==0 then return end
   if M.GAME_OVERLAY[role] then note('game_role_'..role,'OBJECTIVE_BAR_GAME_ROLE|role='..role);return end
   local marker=M.marker(role,frame,cm_per_unit)
   if not marker then note('marker_'..role,'OBJECTIVE_BAR_UNAVAILABLE|role='..role..'|reason=marker');return end
-  entries[id]={id=id,role=role,actor=actor,components=components,marker=marker}
+  entries[id]={id=id,role=role,actor=actor,components=components,marker=marker,meshes=meshes,lift=lift}
  end
 
  -- Native drawing: one name, two backgrounds and two fills, reused for whichever objective is aimed at.
@@ -329,6 +331,22 @@ return function(env)
   end
   return health,max,shield,shieldMax
  end
+ -- FIX(station-model-lift) #876: use the same model-top lift as the retail pack overlays. Only the
+ -- visual supplies bounds. The station collision still decides aim and the hidden radar supplies health.
+ -- Depends on: lua/client.lua publishing a shown station component by id, sometimes after radar binding.
+ -- Refresh at the aim poll, never per frame. Keep collision placement until the visual is ready.
+ local function model_top(entry,sys)
+  if entry.role~='vehicle_station' or not entry.meshes or not finite(entry.lift) then return end
+  local mesh=entry.meshes[entry.id]
+  if not valid(mesh) or not mesh:IsVisible() then return end
+  local origin,extent={},{}
+  sys:GetComponentBounds(mesh,origin,extent,{})
+  local o,e=origin.Origin or origin,extent.BoxExtent or extent
+  if finite(o.X) and finite(o.Y) and finite(o.Z) and finite(e.Z) and e.Z>0
+     and finite(o.Z+e.Z+entry.lift) then
+   return {X=o.X,Y=o.Y,Z=o.Z+e.Z+entry.lift}
+  end
+ end
  -- The aim poll (every AIM_SECONDS): the traces that pick or clear the target, its health and its layout.
  local function aim(pc,cm_per_unit)
   local pawn,ps=pc.Pawn,pc.PlayerState
@@ -347,7 +365,8 @@ return function(env)
   if team~=1 and team~=2 then return end
   -- Pack actors never move: the box read once keeps the block locked to the target (FIX(objective-bar-frame-loop)).
   entry.box=entry.box or native_box(entry,sys)
-  return {entry=entry,parts=M.layout(entry.role,team==viewer,health,max,shield,shieldMax)}
+  local ok,top=pcall(model_top,entry,sys)
+  return {entry=entry,top=ok and top,parts=M.layout(entry.role,team==viewer,health,max,shield,shieldMax)}
  end
  -- The frame step: reproject the shown target's cached box and redraw. No traces (FIX(objective-bar-frame-loop)).
  local function place(pc,target)
@@ -364,7 +383,11 @@ return function(env)
   end
   if not valid(entry.actor) then return end  -- destroyed while aimed: gone at once
   local at=M.anchor(entry.box,entry.marker,project)
-  if not at then return end
+  if not at or entries[entry.id]~=entry then return end
+  -- Never lower the bar over the projected collision silhouette, even with a short visual or a scoped view.
+  local screen=target.top and project(target.top)
+  if screen then at.Y=math.max(M.TOP_MARGIN,math.min(at.Y,screen.Y-M.BAR_Y-M.BAR_HEIGHT)) end
+  if entries[entry.id]~=entry then return end
   draw(pc,at,parts)
   if shownRole~=entry.role then
    shownRole=entry.role

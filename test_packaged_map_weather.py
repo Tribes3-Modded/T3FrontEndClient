@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lupa.lua54 import LuaRuntime
 
@@ -637,6 +637,90 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 raw = DESCRIPTOR.replace('kind="snow"', f'kind="{kind}"').replace('color=', 'tint=').encode()
                 path.write_bytes(raw)
                 self.check_weather_runtime(dict(path=name, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+
+    def test_lighting_profile_reaches_only_the_verified_world(self):
+        world = f'{KATA.package}.{KATA.level}:'
+        raw = f"""return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
+                   ambient_fill={{sky=6,targetSky=3,fog={{FogDensity={{0.4,0.2}}}}}}}}"""
+        # Simulate the identity of an archived, verified objectives file without bundling the map.
+        archived = MapDefinition('MinotaurT22026', 'Minotaur', 'MinotaurT2', 'Arena_MinotaurT2_2026_P')
+        self.definitions[archived.id] = archived
+        legacy = self.add_adapter(DESCRIPTOR, archived)
+        legacy['sha256'] = '121386c153dc0985f52d5b1420d808880ae5f030a2de834df4c5fee372def64e'
+        original = hashlib.sha256
+        archived_digest = Mock()
+        archived_digest.hexdigest.return_value = legacy['sha256']
+
+        def digest(data=b''):
+            return archived_digest if data == DESCRIPTOR.encode() else original(data)
+
+        with patch('hashlib.sha256', side_effect=digest):
+            maps = self.catalog([self.add_adapter(raw), legacy], public=True)
+        self.assertIsNone(maps[archived.id].ambient_fill)
+        self.assertEqual(maps[archived.id].weather.density, .5)
+        self.assertIsNone(maps[BLIZZARD.id].ambient_fill)
+        self.assertEqual(maps[KATA.id].ambient_fill.fog.FogDensity[2], .2)
+        self.assertEqual(maps[KATA.id].ambient_fill.targetSky, 3)
+
+    def test_cooked_snow_needs_a_complete_local_layout_and_no_authored_weather(self):
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        probe = self.lua.eval("""
+        function(level,off,fault,late_index)
+          local world={GetAddress=function() return 1 end}
+          local prefix='/Game/Maps/Community/Fixture/'..level..'.'..level..':'
+          local row={world=prefix,name='Test',weather_off=off,weather_authored=fault=='disabled'}
+          local scheduled,hidden,reads,callback,moved=0,0,0,nil,0
+          local function valid(v) return type(v)=='table' end
+          local function no() return false end
+          local function here() return world end
+          local pc={GetWorld=here,IsLocalPlayerController=function() return true end,HasAuthority=no}
+          local gs={GetWorld=here,HasAuthority=no,GetFullName=function()
+            return 'ValGameState '..prefix..'PersistentLevel.GameState' end}
+          pc.PlayerCameraManager={GetCameraLocation=function()return {X=0,Y=0,Z=0}end}
+          function ExecuteInGameThreadWithDelay(ms,fn) assert(ms==20);scheduled=scheduled+1;callback=fn end
+          function FindAllOf(kind) assert(kind=='ExponentialHeightFog');return {} end
+          function StaticFindObject(path)
+            if path=='/Script/Engine.Default__GameplayStatics' then return {GetTimeSeconds=function()return 1 end} end
+            reads=reads+1
+            local n=tonumber(path:match('Snowblind_Snowfall_(%d+)$'))
+            assert(n and path==prefix..'PersistentLevel.Snowblind_Snowfall_'..n)
+            local bad=n==(late_index or 47)
+            if fault=='none' or (bad and (fault=='missing' or fault=='late')) then return nil end
+            if bad and fault=='duplicate' then path=path:gsub('_47$','_46') end
+            return {GetWorld=function() if bad and fault=='foreign' then return {GetAddress=function()return 2 end} end;return world end,
+              GetFullName=function() return 'StaticMeshActor '..path end,
+              bReplicates=bad and fault=='replicates',
+              K2_TeleportTo=function() moved=moved+1;return true end,
+              StaticMeshComponent={GetCollisionEnabled=function() return bad and fault=='solid' and 1 or 0 end},
+              SetActorHiddenInGame=function(self,on)assert(on);hidden=hidden+1 end}
+          end
+          local tick=assert(loadfile(runtime))()({valid=valid,report=function()end,descriptors={row},scope=function()end})
+          tick(gs,pc)
+          if fault=='late' then fault='' end
+          for i=1,8 do tick(gs,pc) end
+          if fault=='transfer' or fault=='control' then
+           if fault=='transfer' then fault='foreign' end
+           callback()
+           return scheduled,moved
+          end
+          return scheduled,hidden,reads
+        end
+        """)
+        for level in ('Arena_Snowblind_Blizzard_P', 'CompletelyRenamed'):
+            self.assertEqual(probe(level, False, 'transfer'), (1, 47))
+            self.assertEqual(probe(level, False, 'control'), (2, 48))
+            for off in (True, False):
+                with self.subTest(level=level, off=off):
+                    self.assertEqual(probe(level, off, ''), (0, 48, 48) if off else (1, 0, 48))
+                    self.assertEqual(probe(level, off, 'disabled'), (0, 0, 0))
+                    for late_index in (0, 1, 47):
+                        reads = late_index + 1 + 48
+                        self.assertEqual(probe(level, off, 'late', late_index),
+                                         (0, 48, reads) if off else (1, 0, reads))
+                    self.assertEqual(probe(level, off, 'none'), (0, 0, 3))
+                    self.assertEqual(probe(level, off, 'missing'), (0, 0, 144))
+                    for fault in ('duplicate', 'foreign', 'solid', 'replicates'):
+                        self.assertEqual(probe(level, off, fault), (0, 0, 48))
 
     def test_authored_weather_takes_precedence_in_the_legacy_world(self):
         # #746. A map's own rain still runs when its world matches the pinned compatibility loader.

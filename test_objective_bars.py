@@ -585,6 +585,75 @@ class GameOverlayRolesTest(unittest.TestCase):
     def test_station_shows_only_radar_health_while_riding(self):
         self.check_station_health(True)
 
+    def test_station_follows_the_shown_model_top_after_the_pose_check(self):
+        # Use a taller model than the station collision. The renderer publishes it only once its pose is ready.
+        for riding in (False, True):
+            for dpi in (1, 1.5):
+                with self.subTest(riding=riding, dpi=dpi):
+                    lua = self.loop('vehicle_station', riding=riding)
+                    lua.execute('''
+                        local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
+                        local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+                        local scale=...
+                        function layout:GetViewportScale() return scale end
+                        local bounds=sys.GetComponentBounds
+                        function sys:GetComponentBounds(c,o,e,r)
+                         if not c.visual then return bounds(self,c,o,e,r) end
+                         if c.fault then error('gone') end
+                         o.Origin={X=5000,Y=0,Z=200}
+                         e.BoxExtent={X=50,Y=50,Z=300}
+                        end
+                        function pc:ProjectWorldLocationToScreen(point,out,relative)
+                         local s=view(point)
+                         out.ScreenLocation={X=s.X*scale,Y=s.Y*scale}
+                         return true
+                        end
+                        meshes={}
+                        bars.bind('t','vehicle_station',target,{component(5000,0,0)},frame(5000),2.5,meshes,50)
+                        function sample()
+                         for i=1,10 do pump() end
+                         local x,y=health_bar()
+                         return x+37.5,y+10
+                        end
+                    ''', dpi)
+                    collision = lua.eval('sample()')
+                    lua.execute('meshes.t={visual=true,IsVisible=function()return true end}')
+                    x, bottom = lua.eval('sample()')
+                    self.assertAlmostEqual(x, 960)
+                    self.assertAlmostEqual(bottom, lua.eval('view({X=5000,Y=0,Z=550}).Y'))
+                    self.assertLess(bottom, collision[1])
+                    lua.execute('meshes.t={visual=true,fault=true,IsVisible=function()return true end}')
+                    self.assertEqual(lua.eval('sample()'), collision)
+                    lua.execute('meshes.t={visual=true,IsVisible=function()return false end}')
+                    self.assertEqual(lua.eval('sample()'), collision)
+                    lua.execute('meshes.t=nil')
+                    self.assertEqual(lua.eval('sample()'), collision)
+
+    def test_reused_station_id_cannot_draw_a_second_bar(self):
+        for role in ('generator', 'sensor', 'base_turret'):
+            lua = self.loop('vehicle_station')
+            lua.execute("bars.bind('t',...,target,{component(5000,0,0)},frame(5000),2.5);pump()", role)
+            self.assertEqual(len(lua.eval('shown()')), 0, role)
+
+    def test_station_layout_keeps_radar_fraction_and_team(self):
+        for riding in (False, True):
+            lua = self.loop('vehicle_station', riding=riding)
+            for team, tint in ((1, 'ENEMY'), (2, 'FRIEND')):
+                for hp in (0, 2000, 4000):
+                    lua.execute('pc.PlayerState.r_TeamId,target.health=...;for i=1,9 do pump() end', team, hp)
+                    visible = list(lua.eval('shown()').values())
+                    self.assertEqual([w.kind for w in visible], ['Image'] * (2 if hp else 1))
+                    self.assertEqual(visible[0].slot.size.X, 75)
+                    if hp:
+                        self.assertEqual(visible[1].slot.size.X, 75 * hp / 4000)
+                        self.assertTrue(lua.eval('shown()[2].colour==bars.' + tint))
+
+    def test_station_uses_the_same_lift_as_the_other_pack_models(self):
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertIn('local OVERLAY_LIFT_CM=50', text)
+        self.assertIn('Z=o.Z+e.Z+OVERLAY_LIFT_CM', text)
+        self.assertIn('row.asset_pack_gameplay.cm_per_unit,sceneryMeshes,OVERLAY_LIFT_CM)', text)
+
     def test_no_read_of_the_games_widget_is_left(self):
         source = MODULE.read_text(encoding='utf-8')
         code = '\n'.join(line for line in source.splitlines() if not line.lstrip().startswith('--'))

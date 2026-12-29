@@ -85,6 +85,15 @@ return function(env,view)
   local t=tracks[id]
   if not t then return end
   tracks[id]=nil
+  for i=#(t.parts or {}),1,-1 do
+   local c=t.parts[i].component
+   pcall(function()
+    if valid(c) and c.bReplicates==false and same(c:GetOwner(),t.actor) then
+     pcall(function() c:SetVisibility(false,false) end)
+     c:K2_DestroyComponent(t.actor)
+    end
+   end)
+  end
   pcall(function()
    -- A replaced mesh is shown too: the copy that stood in for it is gone.
    if t.hidden and here(t.actor) and same(t.actor.RootComponent,t.source) then t.source:SetVisibility(true,false) end
@@ -246,9 +255,149 @@ return function(env,view)
   if u~=t.u then drive(t,u) end
   t.at,t.u=now,u
  end
+ -- FIX(vehicle-part-pose) #785: skeletal attachments belong to this viewer, never to the host's hull.
+ -- Depends on: asset_packs projecting one exact-version mount chain, and shown supplying host-relative angles.
+ local function loadPart(path,kind)
+  local obj=StaticFindObject(path)
+  if not valid(obj) then obj=env.load(path) end
+  assert(valid(obj) and obj:GetFullName()==kind..' '..path,'part_asset')
+  return obj
+ end
+ local function mount(t,spec)
+  local parent=t.byName[spec.parent].component
+  local socket=FName(spec.parent_socket)
+  assert(parent:GetBoneIndex(socket)>=0 or parent:DoesSocketExist(socket),'missing_mount')
+  local cls=loadPart(spec.turns and '/Script/Engine.PoseableMeshComponent'
+                    or '/Script/Engine.SkeletalMeshComponent','Class')
+  local mesh=loadPart(spec.mesh,'SkeletalMesh')
+  local c=t.actor:AddComponentByClass(cls,true,{Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},
+                                              Scale3D={X=1,Y=1,Z=1}},false)
+  local item={component=c,mesh=mesh,parent=parent,spec=spec,bones={}}
+  t.parts[#t.parts+1],t.byName[spec.id]=item,item
+  assert(valid(c) and c.bReplicates==false and same(c:GetOwner(),t.actor),'part_owner')
+  c:SetVisibility(false,false)
+  c:SetCollisionEnabled(0)
+  c.VisibilityBasedAnimTickOption=0
+  c:SetSkinnedAssetAndUpdate(mesh,true)
+  for _,paint in ipairs(spec.materials) do
+   local material=loadPart(paint.asset,'MaterialInstanceConstant')
+   c:SetMaterial(paint.slot,material)
+   assert(same(c:GetMaterial(paint.slot),material),'part_paint')
+  end
+  assert(c:K2_AttachToComponent(parent,socket,2,2,2,false),'attach_mount')
+  local shapes=env.shapes
+  local q,pos=shapes.rotator_quat(spec.offset.rotation),spec.offset.location
+  if spec.child_socket then
+   local name=FName(spec.child_socket)
+   assert(c:GetBoneIndex(name)>=0 or c:DoesSocketExist(name),'missing_child_mount')
+   local child=c:GetSocketTransform(name,socketComponent)
+   local r=child.Rotation
+   q=shapes.quat_mul(q,{X=-r.X,Y=-r.Y,Z=-r.Z,W=r.W})
+   local a=child.Translation
+   local back=shapes.rotate(q,{a.X,a.Y,a.Z})
+   pos={pos[1]-back[1],pos[2]-back[2],pos[3]-back[3]}
+  end
+  c:K2_SetRelativeTransform({Rotation=q,Translation={X=pos[1],Y=pos[2],Z=pos[3]},Scale3D={X=1,Y=1,Z=1}},false,{},true)
+  for _,turn in ipairs(spec.turns or {}) do
+   local name=FName(turn.bone)
+   assert(c:GetBoneIndex(name)>=0,'part_bone')
+   local rest=copy(c:GetSocketTransform(name,socketComponent))
+   local axis=shapes.rotate(rest.Rotation,turn.axis_vector)
+   local sign=turn.axis=='yaw' and axis[3] or -axis[2]
+   assert(math.abs(sign)>.001,'part_axis')
+   item.bones[#item.bones+1]={name=name,turn=turn,rest=rest,axis=axis,sign=sign>0 and 1 or -1}
+  end
+ end
+ local function checkParts(t)
+  local a,c=t.actor,t.source
+  assert(tracks[t.row.id]==t and here(a) and allowed(t.row,a) and same(a,t.row.actor)
+         and same(a.RootComponent,c) and same(c:GetSkeletalMeshAsset(),t.mesh) and c:IsVisible(),'changed_vehicle')
+  for _,item in ipairs(t.parts) do
+   local p=item.component
+   assert(valid(p) and same(p:GetOwner(),a) and same(p:GetAttachParent(),item.parent)
+          and same(p:GetSkinnedAsset(),item.mesh) and p:GetCollisionEnabled()==0 and p.bReplicates==false,'part_changed')
+  end
+ end
+ -- Apply yaw first. Each sibling pitch pivot moves with yaw, never with the other sibling.
+ -- Always start from the component-space bind pose, including the return to neutral.
+ local function poseParts(t,aim,now)
+  checkParts(t)
+  -- A component-space setter can be silently refused. Check it on the next visit, with the same
+  -- delayed-refresh tolerance as the TA mesh. Keep the last command still until the pose catches up.
+  for _,item in ipairs(t.parts) do
+   for _,b in ipairs(item.bones) do
+    if b.target and not matches(b.target,item.component:GetSocketTransform(b.name,socketComponent)) then
+     t.retryUntil=t.retryUntil or now+.5
+     assert(now<t.retryUntil,'mount_pose_stalled')
+     return
+    end
+   end
+  end
+  t.retryUntil=nil
+  if t.ready and t.applied==aim then return end
+  local shapes=env.shapes
+  for _,item in ipairs(t.parts) do
+   local yaw,pivot
+   for _,b in ipairs(item.bones) do
+    local turn,k=b.turn,b.axis
+    local seat=aim and aim[turn.seat=='driver' and 'driver' or 'gunner']
+    local angle=seat and seat[turn.axis] or turn.rest
+    local half=math.rad(angle-turn.rest)*.5*b.sign
+    local s=math.sin(half)/math.sqrt(k[1]^2+k[2]^2+k[3]^2)
+    local delta={X=k[1]*s,Y=k[2]*s,Z=k[3]*s,W=math.cos(half)}
+    local target=copy(b.rest)
+    local point=target.Translation
+    if turn.axis=='yaw' then
+     yaw,pivot=delta,point
+    else
+     local offset=shapes.rotate(yaw,{point.X-pivot.X,point.Y-pivot.Y,point.Z-pivot.Z})
+     point.X,point.Y,point.Z=pivot.X+offset[1],pivot.Y+offset[2],pivot.Z+offset[3]
+     delta=shapes.quat_mul(yaw,delta)
+    end
+    target.Rotation=shapes.quat_mul(delta,b.rest.Rotation)
+    item.component:SetBoneTransformByName(b.name,target,componentSpace)
+    b.target=target
+   end
+  end
+  if not t.ready then
+   checkParts(t)
+   for _,item in ipairs(t.parts) do item.component:SetVisibility(true,false) end
+   t.ready=true
+  end
+  t.applied=aim
+ end
+ local function fire(id,seat,barrel,now)
+  local t=tracks[id]
+  if not t or not t.ready or view.shotSource(id)~=t.row then return end
+  local barrels=t.model[seat==0 and 'driver' or 'gunner']
+  local item=barrels and t.byName[barrels[barrel]]
+  local rows=item and item.spec.fire
+  if not rows or item.failed then return end
+  local ok,reason=pcall(function()
+   local after=rows[1].restart_after
+   local n=item.nextClip or 1
+   if after and item.lastClip and now-item.lastClip>after then n=1 end
+   local path=rows[n].asset
+   local clip=loadPart(path..'.'..path:match('([^/]+)$'),'AnimSequence')
+   checkParts(t)
+   local c=item.component
+   c:SetAnimationMode(1,true)
+   c:SetAnimation(clip)
+   c:SetPlayRate(1)
+   c:SetPosition(0,false)
+   c:Play(false)
+   item.lastClip,item.nextClip=now,rows[1].order and n%#rows+1 or 1
+  end)
+  if not ok then
+   item.failed=true
+   env.report('VEHICLE_PART_FIRE_SKIP|id='..id..'|'..tostring(reason):sub(1,110))
+  end
+ end
  local function visit(row,now,aims)
-  local tank=row.role=='assault_tank'
-  if (not tank and row.role~='scout_flier') or rejected[row] then return end
+  local role=env.rows and env.rows.roles and env.rows.roles[row.role]
+  local model=role and role.mounted_model
+  local tank=not model and row.role=='assault_tank'
+  if (not model and not tank and row.role~='scout_flier') or rejected[row] then return end
   if tank and not (aims and aims[row.id]) then skip(row,now,'no_aim') return end
   local id=row.id
   local t=tracks[id]
@@ -262,7 +411,16 @@ return function(env,view)
     waits[row]=nil
     t={row=row,actor=a,source=a.RootComponent,deadline=now+1,tank=tank}
     tracks[id]=t
-    create(t)
+    if model then
+     t.model,t.mesh,t.parts,t.byName=model,t.source:GetSkeletalMeshAsset(),{},{role={component=t.source}}
+     assert(valid(t.mesh) and t.mesh:GetFullName()=='SkeletalMesh '..model.mesh,'mount_source')
+     for _,spec in ipairs(model.parts) do mount(t,spec) end
+     poseParts(t,aims and aims[id],now)
+    else
+     create(t)
+    end
+   elseif t.model then
+    poseParts(t,aims and aims[id],now)
    else
     t.aim=tank and aims[id]
     update(t,now)
@@ -361,7 +519,9 @@ return function(env,view)
   if now<nextFrame then
    -- vehicle-turret-smooth: a turret already drawn turns every frame; everything else keeps to 30 a second.
    for id,t in pairs(tracks) do
-    if t.tank and t.hidden and (view.replica(id)==t.row or (poses and poses[id]==t.row)) then visit(t.row,now,aims) end
+    if (t.tank and t.hidden or t.model) and (view.replica(id)==t.row or (poses and poses[id]==t.row)) then
+     visit(t.row,now,aims)
+    end
    end
    return
   end
@@ -379,5 +539,5 @@ return function(env,view)
   end
   for id,t in pairs(tracks) do if t.seen~=now then stop(id) end end
  end
- return {tick=tick,close=close,shown=shown}
+ return {tick=tick,close=close,shown=shown,fire=fire}
 end

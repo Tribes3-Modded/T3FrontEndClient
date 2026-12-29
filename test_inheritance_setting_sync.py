@@ -156,6 +156,40 @@ assert(#calls==4 and calls[3][1]==1 and calls[3][2]==0 and calls[4][1]==4 and ca
 return true
 """)
 
+    def test_interrupted_team_or_pawn_read_cannot_disable_future_sends(self):
+        for fault in ("pc.Pawn.GetAddress=function() error('handoff') end",
+                      "pc.PlayerState=setmetatable({},{__index=function() error('handoff') end})"):
+            with self.subTest(fault=fault):
+                self.run_lua("""
+config={{'SpinfusorForwardInheritance','0.0'},{'ThumperForwardInheritance','0.5'}}
+inheritanceSetting(pc)
+local address,ps=pc.Pawn.GetAddress,pc.PlayerState
+ps.r_TeamId=2
+""" + fault + """
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(#calls==2,'no sends with uncertain identity')
+pc.Pawn.GetAddress,pc.PlayerState=address,ps
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(#calls==4 and calls[3][1]==1 and calls[4][1]==4,'team change lost')
+assert(#reports==1 and reports[1]=='PROJECTILE_INHERITANCE_SETTING_DEFERRED|identity_read')
+return true
+""")
+
+    def test_reused_pawn_address_after_a_possession_gap_resends_once(self):
+        self.run_lua(r'''
+config={{'SpinfusorForwardInheritance','0.0'}}
+local old=pc.Pawn
+inheritanceSetting(pc)
+pc.Pawn=nil
+inheritanceSetting(pc)
+assert(#calls==1)
+pc.Pawn=pawn()
+function pc.Pawn:GetAddress() return old end
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(#calls==2,'recycled address must not suppress a new spawn')
+return true
+''')
+
     def test_failed_send_is_not_retried(self):
         self.run_lua(r'''
 config={{'SpinfusorForwardInheritance','0.0'}}

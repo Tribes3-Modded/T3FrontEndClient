@@ -212,6 +212,186 @@ class RiderLookTests(unittest.TestCase):
         """)
         return run
 
+    def test_guard_late_rider_keeps_a_verified_sample_through_scan_gaps(self):
+        for gap in ("FindAllOf=nil", "FindAllOf=function() return {} end",
+                    "FindAllOf=function() error('busy') end"):
+            for misses in (1, 5, 6):
+                with self.subTest(gap=gap, misses=misses):
+                    self.rider_fixture()(f"""
+                        scan();local saved=FindAllOf
+                        aboard('Passenger',80);drift();{gap}
+                        for i=1,{misses} do scan() end
+                        assert(not mesh.moved)
+                        FindAllOf=saved;scan()
+                        if {misses}<=5 then
+                         assert(mesh.moved==1 and mesh.RelativeLocation.Z==-83)
+                        else assert(not mesh.moved) end
+                    """)
+
+    def test_guard_late_rider_retries_missing_offset_signature(self):
+        self.rider_fixture()("""
+            local tries=0
+            function env.signature(path)
+             if path:find('GetBaseTranslationOffset') then
+              tries=tries+1;if tries==1 then error('busy') end
+             end
+            end
+            function walker:GetBaseTranslationOffset() return {X=0,Y=0,Z=-87} end
+            aboard('Driver',100);drift();scan();assert(not mesh.moved)
+            scan();scan();assert(tries==2 and mesh.moved==1 and mesh.RelativeLocation.Z==-87)
+        """)
+
+    def test_guard_ambiguous_rider_needs_the_other_seat_on_this_hull(self):
+        for x, hidden, moved in ((40, True, False), (80, False, True), (0, False, False)):
+            with self.subTest(x=x):
+                self.rider_fixture()(f"""
+                    setup({{row('assault_tank',30,20),row('grav_cycle',30,40)}})
+                    local flag=carried(walker,true)
+                    function walker:GetBaseTranslationOffset() return {{X=0,Y=0,Z=-76}} end
+                    aboard('Driver',60);drift()
+                    local nearby=object('Nearby');nearby.RootComponent=component(nearby,false)
+                    local witness=body();seat(witness,nearby,'Passenger')
+                    witness.RootComponent.RelativeLocation={{X={x},Y=0,Z=0}}
+                    scan();assert(shown(walker) and not mesh.moved)
+                    unhang(witness.RootComponent);seat(witness,g,'Passenger');scan()
+                    assert(hidden(walker)=={str(hidden).lower()} and drawn(flag))
+                    assert((mesh.moved==1)=={str(moved).lower()})
+                    assert(not witness.Mesh.sets and untouched(witness))
+                    unhang(walker.RootComponent);scan();assert(shown(walker))
+                """)
+
+    def test_guard_ambiguous_rider_loses_evidence_during_mesh_read(self):
+        for x in (40, 80):
+            with self.subTest(x=x):
+                self.rider_fixture()(f"""
+                    setup({{row('assault_tank',30,20),row('grav_cycle',30,40)}})
+                    local witness=body();seat(witness,g,'Passenger')
+                    witness.RootComponent.RelativeLocation={{X={x},Y=0,Z=0}}
+                    local called=false
+                    local function interrupt()
+                     if not called then unhang(witness.RootComponent);called=true end
+                    end
+                    function mesh:IsVisible() interrupt();return true end
+                    function walker:GetBaseTranslationOffset() interrupt();return {{X=0,Y=0,Z=-76}} end
+                    aboard('Driver',60);drift();scan()
+                    assert(called and shown(walker) and not mesh.moved and not mesh.sets)
+                """)
+
+    def test_guard_hidden_rider_must_still_be_seated_after_visibility_read(self):
+        for change in ("unhang(walker.RootComponent)", "walker.Controller=pc", "walker.PlayerState=object('PS')",
+                       "walker.RootComponent.RelativeLocation.X=60"):
+            with self.subTest(change=change):
+                self.rider_fixture()("function mesh:IsVisible() " + change +
+                                     ";return true end;aboard('Driver',20);scan();"
+                                     "assert(shown(walker) and not mesh.sets and not walker.Gun.sets)")
+
+    def test_guard_restore_after_extended_reads_requires_same_live_rider(self):
+        for key in ("mesh.GetOwner", "walker.GetMesh3P"):
+            for missing in ("return nil", "error('busy')"):
+                for recovery in ("", "mesh.owner=body()", "walker.Mesh=component(walker,true)"):
+                    with self.subTest(key=key, missing=missing, recovery=recovery):
+                        self.rider_fixture()(f"""
+                            aboard('Driver',20);scan();assert(hidden(walker))
+                            unhang(walker.RootComponent);walker.PlayerState={{r_bDead=false}}
+                            local saved={key};{key}=function() {missing} end
+                            for i=1,9 do scan() end
+                            assert(walker.Gun.visible and not mesh.visible)
+                            {key}=saved;{recovery}
+                            scan();scan()
+                            assert(mesh.sets=={1 if recovery else 2})
+                        """)
+
+    def test_guard_restore_resets_on_reboard_and_expires_if_permanently_unreadable(self):
+        for reboard in (True, False):
+            with self.subTest(reboard=reboard):
+                self.rider_fixture()(f"""
+                    aboard('Driver',20);scan();unhang(walker.RootComponent)
+                    local saved=walker.GetMesh3P
+                    function walker:GetMesh3P() error('busy') end
+                    for i=1,{9 if reboard else 60} do scan() end
+                    walker.GetMesh3P=saved
+                    if {str(reboard).lower()} then
+                     aboard('Passenger',40);scan();assert(hidden(walker));unhang(walker.RootComponent)
+                    else walker.PlayerState={{r_bDead=false}} end
+                    scan();assert(mesh.sets=={2 if reboard else 1} and walker.Gun.visible)
+                """)
+
+    def test_guard_station_lost_before_a_bound_or_unlisted_hide(self):
+        for listed in (True, False):
+            for change in ("unhang(walker.RootComponent)", "walker.Controller=pc", "walker.PlayerState=object('PS')",
+                           "walker.RootComponent.socket='Door'", "g.RootComponent.owner=body()"):
+                for member in ("mesh", "walker.Gun"):
+                    with self.subTest(listed=listed, change=change, member=member):
+                        run = self.rider_fixture()
+                        if listed:
+                            run("g=hull(91,'assault_tank',{})")
+                        run("function " + member + ":IsVisible() " + change + ";return true end;"
+                            "aboard('Driver',20);scan();assert(shown(walker) and not " + member + ".sets)")
+
+    def test_guard_late_hull_authority_read_cannot_redirect_a_write(self):
+        for change in ("unhang(walker.RootComponent)", "unhang(mesh)", "mesh.owner=body()", "mesh.name='Other'"):
+            with self.subTest(change=change):
+                self.rider_fixture()("""
+                    scan();aboard('Driver',60);drift()
+                    local n=0
+                    function g:HasAuthority()
+                     n=n+1
+                     if n==2 then """ + change + """ end
+                     return false
+                    end
+                    scan();assert(n==2 and not mesh.moved)
+                """)
+
+    def test_guard_extended_restore_follows_same_body_to_visible_seat(self):
+        for transferred in (False, True):
+            with self.subTest(transferred=transferred):
+                self.rider_fixture()("""
+                    aboard('Driver',20);scan();unhang(walker.RootComponent)
+                    local saved=mesh.GetOwner;function mesh:GetOwner() return nil end
+                    for i=1,8 do scan() end
+                    mesh.GetOwner=saved
+                    local prev=g
+                    g=object('Next');g.bReplicates=true;g.GetClass=prev.GetClass
+                    g.RootComponent=component(g,false);g.CapsuleComponent=g.RootComponent
+                    aboard('Driver',60);drift()
+                """ + ("mesh.owner=body()" if transferred else "") + """
+                    scan();scan()
+                    assert(walker.Gun.visible and not mesh.moved)
+                """ + ("assert(not mesh.visible and mesh.sets==1)" if transferred
+                       else "assert(mesh.visible and mesh.sets==2)"))
+
+    def test_guard_nested_scan_during_shutdown_cannot_rehide_rider(self):
+        self.load()("""
+            local called=false
+            function env.fleet.close() called=true;scan() end
+            station.close();assert(called and shown(d) and shown(q))
+            assert(d.Mesh.sets==2 and q.Mesh.sets==2)
+        """)
+
+    def test_guard_hidden_rider_rechecks_mesh_after_seat_confirmation(self):
+        for listed in (False, True):
+            for change in ("mesh.owner=body()", "walker.Mesh=component(walker,true)", "mesh.name='Other'"):
+                with self.subTest(listed=listed, change=change):
+                    run = self.rider_fixture()
+                    if listed:
+                        run("g=hull(91,'assault_tank',{})")
+                    run("aboard('Driver',20);local change=false;"
+                        "function mesh:IsVisible()change=true;return true end;"
+                        "function walker:HasAuthority() if change then change=false;" + change +
+                        " end;return false end;scan();assert(not mesh.sets)")
+
+    def test_guard_last_rider_part_owner_read_cannot_hide_after_detach(self):
+        self.rider_fixture()("""
+            aboard('Driver',20)
+            local changed=false
+            function mesh:IsVisible() changed=true;return true end
+            function mesh:GetOwner()
+             if changed then changed=false;unhang(walker.RootComponent) end
+             return self.owner
+            end
+            scan();assert(shown(walker) and not mesh.sets)
+        """)
+
     def test_guard_hidden_rider_without_a_model_needs_an_exact_seat(self):
         # T3BackEndServer#1374. The rendered model and the attached body can arrive independently.
         for socket, x in (('Driver', 20), ('Passenger', 40)):
@@ -335,9 +515,33 @@ class RiderLookTests(unittest.TestCase):
                     assert(closed and shown(walker) and untouched(walker))
                 ''')
 
+    def test_guard_final_getter_cannot_transfer_a_seated_mesh(self):
+        for sample in (True, False):
+            for change in ("mesh.owner=body()", "unhang(mesh)", "walker.Controller=pc",
+                           "unhang(walker.RootComponent)", "walker.Mesh=component(walker,true)", ""):
+                with self.subTest(sample=sample, change=change):
+                    run = self.rider_fixture()
+                    if sample:
+                        run("scan()")
+                    run('''
+                        aboard('Driver',60);drift()
+                        function walker:GetBaseTranslationOffset()return {X=0,Y=0,Z=-75} end
+                        local reads=0
+                        function walker:GetMesh3P()
+                         reads=reads+1
+                         if reads==3 then
+                    ''' + change + '''
+                         end
+                         return mesh
+                        end
+                        scan();assert(reads>=3)
+                    ''')
+                    run("assert(not mesh.moved)" if change else "assert(mesh.moved==1)")
+
     def test_guard_last_mesh_owner_read_cannot_move_a_departed_rider(self):
         for change in ("unhang(walker.RootComponent)", "walker.Controller=pc",
                        "walker.PlayerState=object('PS')", "mesh.parent=g.RootComponent",
+                       "walker.Mesh=component(walker,true)", "mesh.name='Other'",
                        "mesh.dead=true", "station.close()"):
             with self.subTest(change=change):
                 self.rider_fixture()('''
@@ -672,14 +876,14 @@ class RiderLookTests(unittest.TestCase):
         source = STATION.read_text('utf-8')
         undo = (
             # Nothing shown when a body leaves its seat.
-            ("     if not (valid(l.body) and want[key]==l.body) then restore(key) end\n", "",
+            ("     if not (valid(l.body) and want[key]==l.body) then restore(key,false,visible[key]) end\n", "",
              ('exit', 'wreck', 'taken by another controller', 'round or match end', 'passenger exit', 'rows unreadable')),
             # No showing on a fault in the look.
             ("    showAll()\n    if not lookFault then\n", "    if not lookFault then\n", ('error in the seat code',)),
             # No showing for a body that can't be read.
             ("     if not done then restore(key) end\n", "", ('body unreadable',)),
             # No showing when the vehicles stop or the map ends.
-            ("   showAll() -- vehicle-rider-seat-shown: the vehicles stop or the map ends\n", "",
+            ("   showAll(true) -- vehicle-rider-seat-shown: the vehicles stop or the map ends\n", "",
              ('vehicles stop or map end',)),
             # The player's own body only at the next scan.
             ("   own(pc) -- vehicle-rider-seat-shown\n", "", ('own body back',)),

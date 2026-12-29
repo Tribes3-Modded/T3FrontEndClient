@@ -572,12 +572,21 @@ returns home. It follows the current native HUD icon after a rebuild.
 
 # Community map lighting
 
-The client reduces the ambient skylight on the current cooked Minotaur,
-Beggar's Run TWL and Quagmire TWL 2026 maps. Quagmire also uses lighter fog
-starting 30 meters out. The change uses the loaded map's sky and fog actors.
-Base fixtures, emergency lighting, and the weapon materials retain their
-authored settings. A rebuild that changes the tuned properties takes precedence.
-The adjustment is a local candidate pending a rendered in-game comparison.
+A verified objectives descriptor may set `ambient_fill={sky=6,targetSky=3}`
+to reduce skylight intensity only when it still matches its cooked value.
+The optional `fog` table accepts pairs of cooked and target values for
+`FogDensity`, `StartDistance` and `FogMaxOpacity`. Every supplied value must
+match before any writes. Without this field the map keeps its cooked lighting.
+Re-export and republish older maps that need a lighting adjustment.
+
+Legacy snow requires all 48 local, nonreplicated, collision-free snowfall
+groups in the selected world. Authored weather takes precedence. The pinned
+compatibility files remain for older launchers pending backend #989.
+
+Two retail references remain under #738. Crossfire supplies the game's
+shared minimap render target. Drydock identifies the standalone bootstrap
+world where the launcher can start or retry a connection. Neither condition
+selects behavior for a conversion. In-game comparison is pending.
 
 # Community minimap capture
 

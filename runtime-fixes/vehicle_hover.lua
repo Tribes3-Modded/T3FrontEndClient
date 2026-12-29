@@ -1,7 +1,7 @@
 -- TA-VEH hover (#879 backend, #258 Starter). Only for opted-in paired matches.
 -- Clearances and speeds use physical units. Scale only the model-relative support points.
 -- Support probes are paired at the front, middle and rear of each visual hull.
--- Their points are the measured lower envelope in pilot-forward coordinates.
+-- Simple uses the measured lower envelope in pilot-forward coordinates.
 local profiles={
  assault_tank={clearance=130,speed=2415,boost=3450,turn=58,accel=1955,
                rails={{-363,345,2},{-21,303,1},{349,150,18}}},
@@ -11,6 +11,10 @@ local profiles={
              -- WheelRadius 40 plus SuspensionTravel 20 units (TribesGame.u), 115 cm.
              reach=(40+20)*1.92}
 }
+-- FIX(vehicle-beowulf-support) T3FrontEndClient#774 T3BackEndServer#1302: Full follows the six TA wheel points.
+-- Depends on: vehicle_runtime.lua passing the lobby rules to both the driver's and the host's hover factories.
+-- Rear, middle and front, cm forward and half-width. The right rear is 40 cm farther back (fourth field).
+local tankWheels={{-208.8,141.3,0,-248.8},{-34.8,141.3,0},{146.2,141.3,0}}
 -- FIX(vehicle-uphill-drive) #1037: what a hull can drive up. The host and the Starter use the same numbers.
 -- TA's own numbers, Parting Gifts 2016 (TribesGame.u, TribesAscend.exe):
 --   push, gravity  m/s2. Only their ratio counts here: it gives the steepest face and the lost speed uphill, on top of
@@ -322,42 +326,51 @@ local function support(p,floor,pawn,x,y,z,yaw,time,face)
  local c,s=math.cos(a),math.sin(a)
  local hits,heights,slopes={}, {}, {}
  local nx,ny,nz=0,0,0
+ local bottom,skew=z-(p.wheelDepth or 900),0
  for i,r in ipairs(p.rails) do
   local f,b=r[1],r[2]
-  local sum,count,prev,lateral=0,0,nil,0
+  local sum,count,prev,lateral,station=0,0,nil,0,0
   for _,side in ipairs({-b,b}) do
+   local along=side>0 and r[4] or f
    local h,_,n
-   if face then h,_,n=floor(pawn,x+c*f-s*side,y+s*f+c*side,z+160,z-900,face)
-   else h,_,n=floor(pawn,x+c*f-s*side,y+s*f+c*side,z+160,z-900) end
+   if face then h,_,n=floor(pawn,x+c*along-s*side,y+s*along+c*side,z+160,bottom,face)
+   else h,_,n=floor(pawn,x+c*along-s*side,y+s*along+c*side,z+160,bottom) end
+   if h and p.wheelDepth and h<bottom then h=nil end
    -- FIX(vehicle-steep-face) T3BackEndServer#1037: as TA's wheel, a steep face holds the hull only when it is that close:
    -- a hull beside a cliff or a base wall flies on. Depends on: floor() handing each hit's normal.
-   if h and n and n.Z<STAND_PROBE and h<z-p.reach then h=nil end
+   if h and n and n.Z<STAND_PROBE and (not p.reach or h<z-p.reach) then h=nil end
    if h then
     if n then
      nx,ny,nz=nx+n.X,ny+n.Y,nz+n.Z
      if n.Z>0 then lateral=side*(n.X*s-n.Y*c)/n.Z end
     end
     sum,count=sum+h,count+1
-    hits[#hits+1]={f,side,h-r[3]}
-    if prev then slopes[#slopes+1]=(h-prev)/(2*b) end
+    station=station+along
+    hits[#hits+1]={along,side,h-r[3]}
+    if prev then
+     slopes[#slopes+1]=(h-prev)/(2*b)
+     skew=skew+(along-f)/(2*b)
+    end
     prev=h
    end
   end
   -- A single hit on a tapered hull is off centre. Remove its lateral height
   -- using its own normal before comparing the front and rear of the hull.
   if count==1 then sum=sum-lateral end
-  if count>0 then heights[#heights+1]={f,sum/count} end
+  if count>0 then heights[#heights+1]={station/count,sum/count} end
  end
  if #heights==0 then return end
  local first,last=heights[1],heights[#heights]
  -- FIX(vehicle-one-pair-slope) T3BackEndServer#1037: with one pair of rays on the ground, the slope along the
  -- heading comes from the surface's own normal there, held to the same .60 as two pairs.
  -- Depends on: floor() handing each hit's normal; vehicle_pose.lua and vehicle_driver.lua tilting the hull to slope.
- local uphill=first~=last and clamp((last[2]-first[2])/(last[1]-first[1]),.60)
-             or (nz>0 and clamp(-(nx*c+ny*s)/nz,.60) or 0)
+ local grade=first~=last and (last[2]-first[2])/(last[1]-first[1]) or (nz>0 and -(nx*c+ny*s)/nz or 0)
+ local uphill=clamp(grade,.60)
  local right=0
  if #slopes>0 then
   for _,v in ipairs(slopes) do right=right+v/#slopes end
+  -- The height difference across the staggered rear pair includes a little of the uphill slope.
+  right=right-grade*skew/#slopes
  elseif nz>0 then
   -- No full pair left. Project the same normals onto the sideways axis.
   right=(nx*s-ny*c)/nz
@@ -384,8 +397,11 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight,rows)
  local scale=cmPerUnit==nil and 1 or cmPerUnit/1.92
  assert(scale>0 and scale<math.huge,'invalid hover scale')
  local p=setmetatable({rails={}},{__index=profile})
- for i,r in ipairs(profile.rails) do
-  p.rails[i]={r[1]*scale,r[2]*scale,r[3]*scale}
+ local wheels=role=='assault_tank' and rules and rules.handling=='full'
+ -- Like the 130 cm clearance, suspension reach is physical. A smaller model still reaches level ground.
+ if wheels then p.wheelDepth=(55+45)*UNIT end
+ for i,r in ipairs(wheels and tankWheels or profile.rails) do
+  p.rails[i]={r[1]*scale,r[2]*scale,r[3]*scale,r[4] and r[4]*scale}
  end
  p.reach=profile.reach and profile.reach*scale
  local pitch,roll,nextScan,ground=0,0,-1,nil

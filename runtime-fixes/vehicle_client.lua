@@ -53,6 +53,42 @@ return function(env)
  -- finds it: 'Press G to get in' and 'Press G to get out', with the key the player set.
  -- Depends on: useName above, the same name the board and leave presses read.
  local getIn,getOut=('Press %s to get in'):format(useName),('Press %s to get out'):format(useName)
+ -- FIX(vehicle-key) #859: packaged actions and axes need not appear in the player's Input.ini.
+ -- Depends on: UE 5.3 InputSettings.h reflected arrays and the active profile's custom action overrides.
+ -- UPlayerInput's per-player ActionMappings array is not reflected. Never change the project settings.
+ local keyNote
+ do
+  local hints=env.vehicle_bindings or {}
+  local selected=useName:lower()
+  local function matches(rows,i,axis)
+   local row=rows[i]
+   return row.Key.KeyName:ToString():lower()==selected and
+          (axis or not hints.remapped or not hints.remapped[row.ActionName:ToString():lower()])
+  end
+  local function bound(axis)
+   local settings=StaticFindObject('/Script/Engine.Default__InputSettings')
+   if not valid(settings) then return false end
+   local rows
+   if axis then rows=settings.AxisMappings else rows=settings.ActionMappings end
+   local count=rows and rows:GetArrayNum() or 0
+   if count>512 then return false end
+   for i=1,count do
+    local ok,found=pcall(matches,rows,i,axis)
+    if ok and found then return true end
+   end
+   return false
+  end
+  local checked,note
+  keyNote=function(now)
+   if not checked or now<checked or now>=checked+2 then
+    checked=now
+    local ok,action=pcall(bound,false)
+    local read,axis=pcall(bound,true)
+    note=(hints.shared or ok and action or read and axis) and ('\n'..useName..' also has a game binding') or ''
+   end
+   return note
+  end
+ end
  local armed,boardArmed,exitArmed,waiting,hint,due=false,nil,false,0,nil,0
  local taps=false
  pcall(function() taps=pc.WasInputKeyJustPressed~=nil end)
@@ -181,6 +217,9 @@ return function(env)
   end
   env.report('VEHICLE_STATION_STOP|'..tostring(site.id)..'|hold_ms='..math.floor(HOLD*1000+.5))
  end
+ -- FIX(vehicle-station-permission) #751: a new host renews a private permission while it owns the touch.
+ -- Depends on: station_busy_ms advertised by #991. A host without this setting still uses local prompts.
+ local gated,permission=rules.station_busy_ms~=nil,nil
  local order,showingPicker,request
  -- #751: the host can wait 30 s to spawn and another 30 s to seat (gameplay_settings.py).
  -- Only the first progress notice for each stage changes the deadline. Without one, retry in 4 s.
@@ -193,6 +232,13 @@ return function(env)
   local w=seatWait
   if w and same(controller,pc) and same(pawn,w.pawn) and same(pc.Pawn,pawn) and same(pc.PlayerState,w.state)
      and type(now)=='number' and now<w.untilTime then return w end
+ end
+ local function missingOwner()
+   if not valid(pc) or not localPlayer() or not valid(order.pawn) then return false end
+   local p=order.pawn
+   local controller,state=p.Controller,p.PlayerState
+   return (not valid(pc.Pawn) or same(pc.Pawn,p)) and same(p:GetWorld(),world) and not p:HasAuthority()
+      and (not valid(controller) or same(controller,pc)) and (not valid(state) or same(state,order.state))
  end
  local function orderReply(controller,text)
   if closed or type(text)~='string' or #text>40 or not same(controller,pc) then return end
@@ -232,6 +278,13 @@ return function(env)
               untilTime=deadline}
     request=nil
    end
+   return
+  end
+  -- A progress message can arrive between replication of the pawn and its owning fields.
+  -- Only replay it after a short gap ends on this exact body. It cannot bind a driver.
+  if order and request==order and lastTick<waiting and not admitted() and missingOwner()
+     and (text==order.role..'|deploy' or text==order.role..'|ready') then
+   if order.deferred~=order.role..'|ready' then order.deferred=text end
    return
   end
   if not order or request~=order or lastTick>=waiting or not same(order.pawn,pc.Pawn) or not admitted()
@@ -279,6 +332,14 @@ return function(env)
   end
   local ok,why=pcall(stop,now,p,live and station or nil,order)
   if not ok then release();env.report('VEHICLE_STATION_STOP_FAILED|'..tostring(why):sub(1,120)) end
+  local allowed=station
+  if gated then
+   if not live or not permission or permission.site~=station or now<permission.at or now>=permission.at+1
+      or not same(permission.pawn,p) or not same(permission.state,pc.PlayerState)
+      or (env.powered and not env.powered(station.team)) then
+    permission,allowed=nil,nil
+   end
+  end
   local car=view.nearPassenger and view.nearPassenger(pc)
   -- FIX(vehicle-board-observed) T3BackEndServer#1231: else one known only from the host's poses.
   -- Depends on: nearObserved() below.
@@ -292,7 +353,7 @@ return function(env)
    if pressed(k.key) then selection=k;count=count+1 end
   end
   if count==0 then
-   armed,boardArmed=station,car
+   armed,boardArmed=allowed,car
   else
    if count==1 and now>=waiting and not live and (station or car) then
     request,order=nil,nil
@@ -305,7 +366,8 @@ return function(env)
      request={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=car.role,id=car.id,untilTime=now+15}
      env.report('VEHICLE_ACTION|board|'..car.id)
      waiting,hint=now+1,'Boarding '..titles[car.role]
-    elseif selection and station and armed==station then
+    elseif selection and allowed and armed==allowed then
+     permission=nil
      order={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=selection[2],
            station=station,focus=selection.index,at=now,untilTime=now+RECEIPT}
      request=order
@@ -330,7 +392,9 @@ return function(env)
   -- FIX(vehicle-picker-fallback) #258
   -- Depends on: retaining the text prompt and the passenger action when both are in range.
   local boardHint=car and (getIn..': '..titles[car.role])
+  if boardHint then boardHint=boardHint..keyNote(now) end
   if not station then return boardHint end
+  if not allowed then return boardHint or 'Waiting for vehicle station' end
   if boardHint then prompt=prompt..'     '..boardHint end
   return prompt,{message=boardHint or 'Vehicle station'}
  end
@@ -399,7 +463,16 @@ return function(env)
   cancelled=true}
  local boostWords={['']={},['|on']={true},['|off']={false},['|still']={'still'},['|no']={'no'}}
  local function stationReply(controller,text)
-  if type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  if type(text)~='string' or #text>160 or not same(controller,pc) then return end
+  if gated and not closed and text:sub(1,5)=='menu|' then
+   if not order and admitted() and env.matchLive() and env.infantry(pc.Pawn) then
+    local p,ps=pc.Pawn,pc.PlayerState
+    local site=env.touching(p,ps.r_TeamId)
+    if site and text=='menu|'..site.id then permission={pawn=p,state=ps,site=site,at=lastTick};due=0 end
+   end
+   return
+  end
+  if #text>32 then return end
   -- FIX(vehicle-ride-end) T3BackEndServer#1107: log the host's ride end and retire any restart receipt.
   -- Depends on: the host sending it once per ride end, to that rider only, with a known reason.
   local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
@@ -560,7 +633,13 @@ return function(env)
  end
  local function showShot(text,now)
   local seq=fx('shot',text,now,sound,muzzleAt)
-  if type(seq)=='table' then serial[seq[1]]=seq[2] end
+  if type(seq)=='table' then
+   serial[seq[1]]=seq[2]
+   -- FIX(vehicle-part-pose) #785: play only the barrel the host launched, after shot admission and deduplication.
+   -- Depends on: vehicle_shot returning a pair for an accepted launch, not for an impact or a repeat.
+   local seat,barrel=text:match('^L|%d+|%d+|(%d+)|(%d+)|')
+   if seat then nozzles('fire',seq[1],tonumber(seat),tonumber(barrel),now) end
+  end
  end
  local function shot(controller,text)
   if localViewer(controller) and type(text)=='string' and #text>0 and #text<=88 then
@@ -894,8 +973,19 @@ return function(env)
     local id,y,p,z,r=text:match('^aim|([1-9]%d*)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$')
     if not id or #id>8 then return end
     id,y,p,z,r=tonumber(id),tonumber(y),tonumber(p),tonumber(z),tonumber(r)
-    if wrecked[id] or math.abs(y)>18000 or math.abs(z)>18000 or math.abs(p)>2747
-       or r< -4120 or r>6317 then return end
+    if wrecked[id] or math.abs(y)>18000 or math.abs(z)>18000 then return end
+    local row=view.replica(id) or poses[id]
+    local role=row and env.rows and env.rows.roles and env.rows.roles[row.role]
+    local seat=role and role.mounted_model and role.mounted_turns and role.mounted_turns[1].seat
+    local function within(value,which,low,high)
+     if seat==which then
+      local limit=seatTurns(row.role,which)
+      if not limit then return false end
+      low,high=math.floor(limit.low*100+.5),math.floor(limit.high*100+.5)
+     end
+     return low<=value and value<=high
+    end
+    if not within(p,'driver',-2747,2747) or not within(r,'gunner:1',-4120,6317) then return end
     aims[id]={driver={yaw=y/100,pitch=p/100},gunner={yaw=z/100,pitch=r/100},expires=lastTick+1}
     return
    end
@@ -1100,12 +1190,12 @@ return function(env)
    pcall(env.report,'VEHICLE_GUN_EFFECTS_UNAVAILABLE|'..tostring(result):sub(1,120))
   end
  end
- local function childCount(parent) return parent:GetNumChildrenComponents() end
- local function childAt(parent,n,gun)
-  local child=parent:GetChildComponent(n)
-  if valid(child) and same(child:GetWorld(),world) and not same(child,gun) then return child end
- end
  local function attached(gun)
+  local function childCount(parent) return parent:GetNumChildrenComponents() end
+  local function childAt(parent,n,gun)
+   local child=parent:GetChildComponent(n)
+   if valid(child) and same(child:GetWorld(),world) and not same(child,gun) then return child end
+  end
   local found,queue,depth={}, {gun}, {0}
   local i=1
   while queue[i] and #found<256 do
@@ -1491,26 +1581,31 @@ return function(env)
   end
   local text,picker
   -- #751: possession can briefly go blank while waiting for the pad. Remember only an
-  -- acknowledged order for the same living player, never input, and never renew its deadline.
+  -- order for the same living player, never input, and never renew its deadline.
   local live=env.matchLive()
   -- A missing Controller or PlayerState on the original body uses the same gap as a
   -- missing pawn. A different owner, body or world ends the order immediately.
   local missing=false
-  if live and not owner and not row and order and request==order and (order.confirmed or order.ready)
+  if live and not owner and not row and order and request==order and now<waiting
      and valid(pc) and localPlayer() and valid(order.pawn) then
-   local p=order.pawn
-   local controller,state=p.Controller,p.PlayerState
-   missing=(not valid(pc.Pawn) or same(pc.Pawn,p)) and same(p:GetWorld(),world) and not p:HasAuthority()
-      and (not valid(controller) or same(controller,pc)) and (not valid(state) or same(state,order.state))
+   missing=missingOwner()
   end
   if missing then order.gap=order.gap or now end
   if order and order.gap and (request~=order or now>=order.gap+SEAT_GAP
      or (not missing and not (owner and same(pc.Pawn,order.pawn)))) then
+   if request==order and (now>=order.gap+SEAT_GAP or not valid(pc.Pawn) or env.infantry(pc.Pawn)) then request=nil end
    order,waiting,hint,touched=nil,0,nil,nil
   elseif not missing then
-   if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint,touched=nil,0,nil,nil
-   elseif order then order.gap=nil end
+   if not owner or row or not env.infantry(pc.Pawn) then
+    if order and request==order and valid(pc.Pawn) and env.infantry(pc.Pawn) then request=nil end
+    order,waiting,hint,touched=nil,0,nil,nil
+   elseif order then
+    local reply=order.deferred
+    order.gap,order.deferred=nil,nil
+    if reply then orderReply(pc,reply) end
+   end
   end
+  if not live or not owner or row then permission=nil end
   if not live and (order or request) then order,request,waiting,hint=nil,nil,0,nil end
   -- FIX(vehicle-own-mouse) T3BackEndServer#1157: learnt only while the player looks around on foot.
   -- Depends on: look above.
@@ -1543,6 +1638,7 @@ return function(env)
     local pilot=not passenger and row.role=='scout_flier'
     if energy and not pilot then status=status..('    •    Boost %.0f%%'):format(energy*100) end
     status=status..'    •    '..getOut
+    status=status..keyNote(now)
     local warning=not weapons and not gunsOff() and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts
                   or refusal or localWarning
     if pilot then

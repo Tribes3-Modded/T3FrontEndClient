@@ -128,7 +128,7 @@ NO_RETAIL_ROLES = frozenset({'vehicle_station', 'vehicle_pad'})
 # TA's turret collides through its CollisionCylinder (radius 60, height 50), so a base turret builds its cylinder
 # with its boxes: TA 1:1 (DeadManWalking, Dec 20: "yes, engine cylinder"). Only the roles named here build a
 # cylinder; the flag stand and flag keep a cylinder role retail until each is checked against its own retail actor.
-# The sentry turret has no retail actor built from a pack yet, and stays retail. TA's radar sensor collides through
+# A sentry turret with a cylinder stays retail. TA's radar sensor collides through
 # its CollisionCylinder (radius 40, height 32.5) with its boxes, as the turret does; its retail actor was measured
 # on Dec 21 (#877, asset-pack-own-receiver).
 CYLINDER_ROLES = frozenset({'base_turret', 'sensor'})
@@ -149,7 +149,9 @@ OWN_RECEIVER_ROLES = frozenset({'sensor'})
 # no gameplay.collision for it, role_gameplay returns no row, and the client never has a flag_stand role to refuse.
 # Nothing places one either: retail flag stands keep their capture box and the Heavy Defense stand perk with its
 # fix (flag-stand-perk-recovery, #821).
-BUILT_TURRET_ROLES = frozenset({'base_turret'})
+# FIX(deployed-sentry-pack) #880: accept supported light turret shapes. Unmeasured cylinders still stay retail.
+# Depends on: asset_pack_shapes.deployed_sentries treating these as live deployments, never layout actors.
+BUILT_TURRET_ROLES = frozenset({'base_turret', 'sentry_turret'})
 DEFAULT_STYLE = 'source_game_default'
 STATION_STYLE = 'ta_station_vehicles'
 STYLES = (DEFAULT_STYLE, STATION_STYLE)
@@ -503,6 +505,10 @@ def _shape(shape, role=None, cylinder=False):
         if not finite(radius) or not finite(half) or radius <= 0 or half < radius:
             return None
         row['radius'], row['half_height'] = radius, half
+    # FIX(generator-panel-bones) T3BackEndServer#857
+    # Depends on: TA-BASE naming panel boxes with their original case, including lowercase back.
+    if role == 'generator' and shape['kind'] == 'box' and shape.get('bone') in ('back', 'Front', 'Top', 'Left', 'Right'):
+        row['bone'] = shape['bone']
     # FIX(vehicle-board-seat-line) T3BackEndServer#1266: a vehicle box keeps the bone it belongs to (the pack's Driver,
     # Passenger ...), so the host can trace boarding to the seat itself.
     # Depends on: asset_pack_shapes.lua world_shapes() handing the bone on; vehicle_spawn.lua keeping it per box.
@@ -769,6 +775,10 @@ def role_gameplay(role, entry):
         return None, 'turret gameplay is not built yet'
     if not isinstance(entry, dict) or not isinstance(entry.get('gameplay'), dict):
         return None, 'no gameplay data'
+    # FIX(deployed-sentry-pack) #880
+    # Depends on: both readers requiring a new pack opt-in. Existing packs already carry dormant sentry shapes.
+    if role == 'sentry_turret' and entry['gameplay'].get('deployed_sentry') is not True:
+        return None, 'turret gameplay is not built yet'
     scale = entry.get('source_scale')
     pivot = entry.get('pivot')
     if not finite(scale) or scale <= 0:
