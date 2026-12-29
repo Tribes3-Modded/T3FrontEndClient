@@ -1069,12 +1069,16 @@ return function(env)
      and (not valid(body.Controller) or same(body.Controller,pc))
      and (not valid(body.PlayerState) or same(body.PlayerState,saved.state))
  end
+ local function ownGunBody()
+  return valid(infantryBody) and same(infantryBody:GetWorld(),world)
+     and (not resumedBody or sameInfantry(resumedBody))
+     and (not valid(infantryBody.PlayerState) or same(infantryBody.PlayerState,infantryState))
+     and (not valid(infantryBody.Controller) or same(infantryBody.Controller,pc))
+ end
  local function ourGun()
-  if not valid(infantryBody) or not same(infantryBody:GetWorld(),world)
-     or (valid(infantryBody.Controller) and not same(infantryBody.Controller,pc)) then return end
-  if resumedBody and not sameInfantry(resumedBody) then return end
+  if not ownGunBody() then return end
   local gun=infantryBody:GetGunMesh1P()
-  if resumedBody and not sameInfantry(resumedBody) then return end
+  if not ownGunBody() then return end
   if not valid(gun) then return nil,true end
   if same(gun:GetWorld(),world) then return gun end
  end
@@ -1126,12 +1130,13 @@ return function(env)
   local current,missing=ourGun()
   if missing then return nil end
   -- The gun getter can transfer the attachment while we are reading it.
-  return same(current,gun) and valid(c) and same(c:GetWorld(),world) and under(c,gun)
+  return same(current,gun) and valid(c) and same(c:GetWorld(),world) and under(c,gun) and ownGunBody()
  end
  local function hideChild(c,gun)
   if not c:IsVisible() then return end
   local address=c:GetAddress()
-  if address and gunChild(c,gun) then
+  -- A getter can stop the service. Cleanup must still be able to restore our own gun.
+  if address and gunChild(c,gun) and not closed then
    -- A native call may throw after the write. Keep cleanup only if it hid the child.
    local ok,why=pcall(function() c:SetVisibility(false,false) end)
    if ok or not c:IsVisible() then hidden[address]={c=c,gun=gun,body=infantryBody} end
@@ -1488,8 +1493,16 @@ return function(env)
   -- #751: possession can briefly go blank while waiting for the pad. Remember only an
   -- acknowledged order for the same living player, never input, and never renew its deadline.
   local live=env.matchLive()
-  local missing=live and order and request==order and (order.confirmed or order.ready) and not row
-     and valid(pc) and not valid(pc.Pawn) and valid(order.pawn) and localPlayer()
+  -- A missing Controller or PlayerState on the original body uses the same gap as a
+  -- missing pawn. A different owner, body or world ends the order immediately.
+  local missing=false
+  if live and not owner and not row and order and request==order and (order.confirmed or order.ready)
+     and valid(pc) and localPlayer() and valid(order.pawn) then
+   local p=order.pawn
+   local controller,state=p.Controller,p.PlayerState
+   missing=(not valid(pc.Pawn) or same(pc.Pawn,p)) and same(p:GetWorld(),world) and not p:HasAuthority()
+      and (not valid(controller) or same(controller,pc)) and (not valid(state) or same(state,order.state))
+  end
   if missing then order.gap=order.gap or now end
   if order and order.gap and (request~=order or now>=order.gap+SEAT_GAP
      or (not missing and not (owner and same(pc.Pawn,order.pawn)))) then

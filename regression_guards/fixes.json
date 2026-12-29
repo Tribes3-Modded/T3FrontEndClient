@@ -2513,7 +2513,9 @@
           "test_vehicle_chase_disc_748.ChaseGunTest.test_immediate_remount",
           "test_vehicle_chase_disc_748.ChaseGunTest.test_replacement_body",
           "test_vehicle_chase_disc_748.ChaseGunTest.test_remount_with_another_transient_read",
-          "test_vehicle_chase_disc_748.ChaseGunTest.test_gun_read_can_transfer_attachment"
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_gun_read_can_transfer_attachment",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_shutdown_during_gun_scan_does_not_hide_after_cleanup",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_gun_read_can_transfer_body_on_an_ordinary_ride"
       ],
       "code": [
         "runtime-fixes/vehicle_client.lua"
@@ -6083,6 +6085,8 @@
         "test_vehicle_client.VehicleClientTests.test_guard_duplicate_progress_cannot_renew_the_station_receipt",
         "test_vehicle_client.VehicleClientTests.test_guard_confirmed_order_survives_a_brief_pawn_gap",
         "test_vehicle_client.VehicleClientTests.test_guard_station_gap_cannot_keep_a_stale_order",
+        "test_vehicle_client.VehicleClientTests.test_guard_station_order_survives_brief_missing_owner_fields",
+        "test_vehicle_client.VehicleClientTests.test_guard_station_owner_gap_rejects_foreign_or_late_returns",
         "test_vehicle_client.VehicleClientTests.test_guard_station_hold_ends_when_the_station_is_lost"
       ],
       "in_game": "pending: on GS01, step onto a vehicle station: you stop for about 1 s, the menu opens, pick, walk off and cross the station again without stopping. Confirm boarding when the vehicle is ready."

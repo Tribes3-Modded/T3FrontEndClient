@@ -220,3 +220,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-29: Refs #982. A late observer can use a verified rider mesh offset. Match the host role when offsets repeat. Paired with backend #1374. Two-player checks pending. Branch dev/t24085.
 - 2026-12-29: Refs #982 on dev/t24085. Read mesh ownership before the last seat and controller checks. Five interrupted scans failed on the previous version, then passed with matching host and Starter code.
 - 2026-12-29: Refs #747 on dev/t24085. Register the alternating-fire test at the sight decision in vehicle_client, retaining the existing separate HUD guide tests.
+- 2026-12-29: Refs #748 and #751 in #995. Keep the same confirmed order during a brief missing controller or player state. Recheck ownership after reading the gun and stop hiding effects on shutdown. Simulated ownership and shutdown tests passed. Live verification pending.

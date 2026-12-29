@@ -135,3 +135,16 @@ class ChaseGunTest(unittest.TestCase):
         with self.subTest(action="restore"):
             self.ride()("function arc:GetAttachParent() " + transfer + " return self.parent end\n"
                         "possess(p);tick();tick();assert(not arc.visible and arc.writes==1)")
+
+    def test_shutdown_during_gun_scan_does_not_hide_after_cleanup(self):
+        for change in ("service.stop()", "function p:GetGunMesh1P()if not stopped then stopped=true;service.stop() end return gun end"):
+            with self.subTest(change=change):
+                self.ride("function arc:IsVisible() " + change + " return true end")(
+                    "assert(arc.visible and arc.writes==0 and first.visible and socket.visible)")
+        self.ride()("assert(not arc.visible);service.stop();assert(arc.visible and arc.writes==2)")
+
+    def test_gun_read_can_transfer_body_on_an_ordinary_ride(self):
+        for change in ("p.Controller=object()", "p.PlayerState=object()"):
+            with self.subTest(change=change):
+                self.ride("function arc:IsVisible() function p:GetGunMesh1P() " + change +
+                          " return gun end return true end")("assert(arc.visible and arc.writes==0)")

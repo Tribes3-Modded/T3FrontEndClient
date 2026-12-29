@@ -4423,6 +4423,38 @@ class VehicleClientTests(unittest.TestCase):
                     assert(p.CharacterMovement.stops==2 and #actions==2)
                 """)
 
+    def test_guard_station_order_survives_brief_missing_owner_fields(self):
+        for reply in ('deploy', 'ready'):
+            for change in ('p.Controller=nil', 'p.PlayerState=nil', 'p.Controller,p.PlayerState=nil,nil',
+                           'pc.Pawn=nil;tick();pc.Pawn=p;p.Controller=nil'):
+                with self.subTest(reply=reply, change=change):
+                    run = self.start()
+                    run(f"""
+                        tick();tick({{F7=true}});service.stationReply(pc,'scout_flier|{reply}')
+                        {change};tick({{F6=true}})
+                        p.Controller,p.PlayerState=pc,ps
+                        p.CharacterMovement.Velocity.X=-500
+                        tick();tick({{F6=true}})
+                        assert(p.CharacterMovement.stops==1 and p.CharacterMovement.Velocity.X==-500)
+                        assert(not pc:IsMoveInputIgnored() and label.text:find('Shrike'))
+                        assert(#actions==1 and actions[1]=='VEHICLE_ACTION|scout_flier|0')
+                    """)
+
+    def test_guard_station_owner_gap_rejects_foreign_or_late_returns(self):
+        for change in ('p.Controller=object()', 'p.PlayerState=object()', 'p.Controller=nil;p.PlayerState=object()',
+                       'p.PlayerState=nil;p.Controller=object()', 'p.Controller=nil;p.world=object()',
+                       'p.PlayerState=nil;p.authority=true', 'p.Controller=nil;tick();p.Controller=object()',
+                       'p.Controller=nil;tick();p.Controller=pc;p.PlayerState=nil;tick(nil,.9)'):
+            with self.subTest(change=change):
+                run = self.start()
+                run(f"""
+                    tick();tick({{F7=true}});service.stationReply(pc,'scout_flier|deploy')
+                    {change};tick()
+                    p.Controller,p.PlayerState,p.world,p.authority=pc,ps,world,false
+                    tick();tick({{F6=true}})
+                    assert(p.CharacterMovement.stops==2 and #actions==2)
+                """)
+
     def test_guard_station_hold_ends_when_the_station_is_lost(self):
         for leave in ("p.pos.X=15000", "env.powered=function()return false end", "ended=true"):
             with self.subTest(leave=leave):
