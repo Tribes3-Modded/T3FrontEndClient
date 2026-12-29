@@ -2428,15 +2428,24 @@ class Desktop:
         from release_installs import launch_install
         launch_install(folder, reconnect_server=reconnect_server)
 
-    def run_async(self, work, success, *, background=False):
+    def cancel_public_wait(self):
+        # FIX(public-queue-pickup) #740: cancel when a competing action is accepted, before its worker runs.
+        # Depends on: PublicCTFPanel keeping a cancellation handle until seat pickup completes.
+        panel = getattr(self, 'public_panel', None)
+        if panel is not None:
+            panel.cancel_queue('You left the queue to join another match.')
+
+    def run_async(self, work, success, *, background=False, joining=False):
         if self.closing:
             return False
-        if self.busy:
-            if self.background_busy and not background and self.queued_action is None:
-                self.queued_action = (work, success)
-                self.render(self.room)
-                return True
+        if self.busy and (not self.background_busy or background or self.queued_action is not None):
             return False
+        if joining and not background:
+            self.cancel_public_wait()
+        if self.busy:
+            self.queued_action = (work, success)
+            self.render(self.room)
+            return True
         self.busy = True
         self.background_busy = background
         if not background:
@@ -3144,6 +3153,7 @@ class Desktop:
     def begin_lobby_start(self, start, work, completed):
         if self.lobby_start is not None:
             return
+        self.cancel_public_wait()
         self.lobby_start = start
         self.start_refusal = None
         self.render(self.room)
@@ -3256,7 +3266,7 @@ class Desktop:
 
     def enter_lobby(self, operation, success=None, *, dispatch=None):
         finished = success or self.render
-        submit = dispatch or self.run_async
+        submit = dispatch or (lambda work, done: self.run_async(work, done, joining=True))
         if self.steam_name_loader and not self.warrior_name and not self.steam_lookup_running:
             cached_name = self.steam_name
 
@@ -6087,7 +6097,7 @@ class Desktop:
                 if not self.game:self.game=self.game_factory(self.lobby)
                 return self.game.start_spectating(target['watchId'])
             self.run_async(begin,lambda _:self.live_status.set('Opening spectator view…'))
-        self.run_async(lambda: self.lobby.spectate(item['id'],name), admitted)
+        self.run_async(lambda: self.lobby.spectate(item['id'],name), admitted, joining=True)
 
     def stop_watching(self):
         if self.controls_busy or self.closing or self.watch_id is None:return

@@ -3539,12 +3539,24 @@
       "summary": "Keep Leave queue available until the automatic join finishes and release a cancelled offer once.",
       "code": [
         "experimental/direct-hosting/src/direct_client.py",
-        "community_game.py"
+        "community_game.py",
+        "desktop_launcher.py",
+        "ubuntu_starter.py"
       ],
       "depends_on": [
         "The queued worker and game share a cancellation event. DirectGame releases stopped attempts."
       ],
       "guards": [
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_dispatch_precedes_automatic_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_dispatch_precedes_automatic_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_creation_cancels_at_dispatch",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_accepted_action_behind_poll_cancels_immediately",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_dispatch_also_cancels_a_waiting_place",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_rejected_lobby_dispatch_preserves_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_background_read_preserves_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_steam_offer_cancelled_before_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_cancel_during_steam_request_preparation",
+        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_steam_offer_keeps_event_out_of_request_and_stops_only_its_own_session",
         "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_delayed_offer_still_starts_if_waiting",
         "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_after_offer_cancels_worker",
         "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_room_after_offer_cancels_worker",
