@@ -2889,7 +2889,7 @@ local function refresh_ctf_score_bar(pc,ps,gs)
             for _,widget in ipairs(FindAllOf('UI_Game_Scoreboard_C') or {}) do
                 if valid(widget) and widget:GetClass():GetFullName()==class
                     and same_object(widget:GetWorld(),world) and same_object(widget:GetOwningPlayer(),pc) then
-                    scoreboards[#scoreboards+1]=widget
+                    scoreboards[#scoreboards+1]=keep_object(widget)
                 end
             end
         end)
@@ -2925,23 +2925,40 @@ local function refresh_ctf_score_bar(pc,ps,gs)
     if rounds and round>0 then
         boardFriendly,boardEnemy=team==1 and one or two,team==1 and two or one
     end
+    -- FIX(scoreboard-label-readback) #986: UpdateScore can change the fill without the text.
+    -- Depends on: the current local board still owning the same label after each native call.
+    local function current_board(ref)
+        local board=held_object(ref)
+        if board and same_object(board:GetWorld(),world) and same_object(board:GetOwningPlayer(),pc) then
+            return board
+        end
+    end
     if boardFriendly~=nil then
-        local function sync_score(board,score,label,fill)
-            if valid(label) and tonumber(label:GetText():ToString())~=score then
-                board:UpdateScore(score,label,fill)
+        local function sync_score(ref,score,field,fill)
+            local board=current_board(ref)
+            if not board then return end
+            local label=board[field]
+            if not valid(label) then return end
+            local saved=keep_object(label)
+            local function bound()
+                return current_board(ref) and same_object(held_object(saved),board[field])
+            end
+            if tonumber(label:GetText():ToString())~=score and bound() then
+                board:UpdateScore(score,label,board[fill])
+                if bound() and tonumber(label:GetText():ToString())~=score and bound() then
+                    label:SetText(FText(string.format('%d',score)))
+                end
             end
         end
         -- The Tab and Results scenes use UI_Game_Scoreboard, a separate widget
         -- from the in-match HUD. Keep its native team-result data and row stats.
-        for _,board in ipairs(scoreboards) do
-            if valid(board) then
-                reconcile_score_bar('scoreboard_friendly',function()
-                    sync_score(board,boardFriendly,board.ScoreText_Friendly,board.FriendlyScoreFill)
-                end)
-                reconcile_score_bar('scoreboard_enemy',function()
-                    sync_score(board,boardEnemy,board.ScoreText_Enemy,board.EnemyScoreFill)
-                end)
-            end
+        for _,ref in ipairs(scoreboards) do
+            reconcile_score_bar('scoreboard_friendly',function()
+                sync_score(ref,boardFriendly,'ScoreText_Friendly','FriendlyScoreFill')
+            end)
+            reconcile_score_bar('scoreboard_enemy',function()
+                sync_score(ref,boardEnemy,'ScoreText_Enemy','EnemyScoreFill')
+            end)
         end
     end
     for _,widget in ipairs(scoreBars) do
@@ -2998,8 +3015,9 @@ local function refresh_ctf_score_bar(pc,ps,gs)
             end
         end
         local resultFriendly,resultEnemy='unavailable','unavailable'
-        for _,board in ipairs(scoreboards) do
-            if valid(board) and board:IsVisible()
+        for _,ref in ipairs(scoreboards) do
+            local board=current_board(ref)
+            if board and board:IsVisible() and current_board(ref)
                 and valid(board.ScoreText_Friendly) and valid(board.ScoreText_Enemy) then
                 resultFriendly=board.ScoreText_Friendly:GetText():ToString()
                 resultEnemy=board.ScoreText_Enemy:GetText():ToString()
