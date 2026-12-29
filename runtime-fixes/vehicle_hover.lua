@@ -278,11 +278,187 @@ local function noseOf(role,rules)
 end
 local UNIT=1.92 -- cm in a unit
 local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
+-- FIX(vehicle-beowulf-tracks) T3FrontEndClient#774 T3BackEndServer#1221: the Beowulf's two drives.
+-- Depends on: the paired lobby sending engine_torque on Full, support() returning individual contacts and
+-- vehicle_controls.lua passing the steering axis apart from the driver's turret look.
+-- #1221, survey of Parting Gifts. The engine runs in TA units, the tire solver in 50-unit metres.
+-- As on the other hover, the existing vertical suspension supplies the ride height. Divide the load
+-- among the actual contacts instead of assuming all six wheels are touching on every step.
+local tank={
+ engine_torque=7000,engine_damping=3.5,inside_track_torque=.225,turn_in_place=.45,
+ mass=200.9,half_track=141.3,gravity=1040,gravity_scale=2,max_speed=1800,dive_multiplier=1.1,
+ energy_pool=100,energy_recharge=10,boost_use=25,boost_multiplier=1.5,
+ physics_step=.02,solver_iterations=8,
+ -- Shared booster policy. The tank's own start threshold hasn't been measured.
+ boost_minimum=full.grav_cycle.boost_minimum,boost_fade=0,
+ wheel_radius=55,linear_damping=.01,yaw_inertia=1908,max_spin=7.19,grip_reduction=.97,grip_rate=1,
+ long_stiffness=200,side_stiffness=20000
+}
+local function tire(slip,peak,tail,low)
+ local x=math.abs(slip)
+ if x>=tail then return low end
+ if x>=peak then
+  local t=(x-peak)/(tail-peak)
+  return 1+(low-1)*t*t*(3-2*t)
+ end
+ local t=x/peak
+ return t*(1+t-t*t)
+end
+local function tracks(n,flight)
+ local metre=METRE*UNIT
+ local axle=n.engine_torque*n.wheel_radius/METRE -- acceleration per unit of torque share, TA units/s²
+ local gravity=n.gravity*n.gravity_scale*UNIT
+ local D={numbers=n,gravity=gravity,top=n.max_speed*UNIT,turn=math.deg(n.max_spin),
+          push=.5*axle*UNIT,limit=.5*axle*UNIT/n.engine_damping}
+ local left,right,spin,grip=0,0,0,1
+ function D.stopTurn() spin=0 end
+ function D.cap(v) return D.top*(v.Z< -5 and n.dive_multiplier or 1) end
+ function D.hold(a,v,dt)
+  return flight.held(a,v,dt,D.cap({Z=v.Z+a.Z*dt}))
+ end
+ function D.climb(flat,up,speed,m)
+  if flat<uphill.assault_tank.walkable then return -gravity*up end
+  return D.push*m-gravity*up
+ end
+ D.signal,D.read,D.pool=flight.signal,flight.read,flight.pool(n)
+ -- Wheel impulses include the lever arm about the vertical axis. Re-evaluate the error
+ -- after each impulse. The eight rounds have no accumulated impulse feedback (#1221).
+ -- FIX(vehicle-beowulf-tracks) T3FrontEndClient#774: use one force calibration across rendering rates.
+ -- Depends on: every substep consuming h seconds, including subdivided frames.
+ -- The TA tire formula changes grip as 1/dt². Keep its 60 Hz response as our
+ -- reference and scale the impulse by elapsed time instead of scaling grip by FPS.
+ local reference=1/60
+ local rows={}
+ local function contact(u,v,ground,dt)
+  local count=#ground.contacts
+  -- With balanced drive and no lateral motion, solving one wheel first
+  -- would bias an otherwise straight launch to one side.
+  local straight=count==6 and v==0 and spin==0 and left==right
+  local load=n.mass*gravity/metre*ground.normal.Z/count
+  local k=62.5^4*reference^2/(dt*load)
+  for i,w in ipairs(ground.contacts) do
+   local row=rows[i] or {}
+   rows[i]=row
+   local x,y=w[1]/metre,w[2]/metre
+   local target=y<0 and left or right
+   local along,side=u-spin*y,v+spin*x
+   local slip=(along-target)/math.max(1,math.abs(target))
+   local angle=math.atan(math.abs(side),math.abs(along))
+   local a=tire(slip,1.5,2,.6)
+   local b=tire(angle,.35,1.4,.7/.85)
+   local ellipse=math.max(1,math.sqrt(a*a+b*b))
+   local lateral=.85*(w[4]==2 and 1 or grip)
+   row.x,row.y,row.target=x,y,target
+   row.long=a>0 and 1/(1/n.mass+y*y/n.yaw_inertia+k*ellipse/(a*n.long_stiffness)) or 0
+   row.side=b>0 and 1/(1/n.mass+x*x/n.yaw_inertia+k*ellipse/(b*lateral*n.side_stiffness)) or 0
+  end
+  for _=1,n.solver_iterations do
+   for i=1,count do
+    local r=rows[i]
+    local f=(r.target-u+spin*r.y)*r.long
+    u,spin=u+f/n.mass,spin-f*r.y/n.yaw_inertia
+    local g=-(v+spin*r.x)*r.side
+    v,spin=v+g/n.mass,spin+g*r.x/n.yaw_inertia
+   end
+  end
+  if straight then v,spin=0,0 end
+  spin=clamp(spin,n.max_spin)
+  return u,v
+ end
+ function D.advance(v,c,s,command,ground,seconds)
+  local dt=math.min(.1,seconds)
+  if dt<=0 then return 0,0,0,0 end
+  local steer=clamp(command.steer or 0,1)
+  local thrust=clamp(command.thrust,1)
+  if ground and ground.normal.Z<uphill.assault_tank.walkable and ground.grade*thrust>0 then thrust=0 end
+  -- Each side normally gets half the engine. At full steer the inner side gets
+  -- InsideTrackTorqueFactor of total torque. With no throttle the two sides oppose.
+  local a,b=.5*thrust,.5*thrust
+  if thrust==0 then a=.5*steer*n.turn_in_place;b=-a
+  elseif steer>0 then b=b-thrust*steer*(.5-n.inside_track_torque)
+  elseif steer<0 then a=a+thrust*steer*(.5-n.inside_track_torque) end
+  local power=axle*(command.limits or 1)/METRE
+  local x,y=(v.X*c+v.Y*s)/metre,(v.Y*c-v.X*s)/metre
+  local u,w,angle=x,y,0
+  -- #1313. Divide the entire frame into at most TA's five steps, even under a hitch.
+  local steps=math.min(5,math.ceil(dt/n.physics_step))
+  local h=dt/steps
+  -- Sample both track speeds and the pull down a grade at mid-step.
+  -- Otherwise long frames see the throttle change before any of the slope.
+  local damping=n.engine_damping
+  local blend=1-(1-damping*reference)^(h/(2*reference))
+  local normal=ground and not command.empty and ground.normal
+  local nx=normal and normal.X*c+normal.Y*s or 0
+  local ny=normal and normal.Y*c-normal.X*s or 0
+  local reaction=0
+  local function halfStep()
+   left=left+(a*power/damping-left)*blend
+   right=right+(b*power/damping-right)*blend
+  end
+  for step=1,steps do
+   halfStep()
+   grip=grip+clamp(1-n.grip_reduction*math.abs(steer)-grip,n.grip_rate*h)
+   local u0,w0=u,w
+   local ca,sa=math.cos(angle),math.sin(angle)
+   local fx,fy=ca*nx+sa*ny,ca*ny-sa*nx
+   local offset=normal and gravity*h/metre*normal.Z/2 or 0
+   if ground then
+    u,w=contact(u+offset*fx,w+offset*fy,ground,h)
+    u,w=u-offset*fx,w-offset*fy
+   end
+   halfStep()
+   u,w=u*(1-n.linear_damping*h),w*(1-n.linear_damping*h)
+   -- Later wheel samples in a long frame must see the downslope velocity
+   -- picked up between them. Remove that temporary reaction before returning
+   -- the drive force: update() projects the whole frame onto the slope once.
+   if normal and step<steps then
+    local lift=math.max(0,gravity*h/metre*normal.Z-(u-u0)*fx-(w-w0)*fy)
+    u,w=u+lift*fx,w+lift*fy
+    reaction=reaction+lift
+   end
+   local turn=spin*h
+   local ca,sa=math.cos(turn),math.sin(turn)
+   angle=angle+turn
+   u,w=ca*u+sa*w,ca*w-sa*u
+  end
+  local ca,sa=math.cos(angle),math.sin(angle)
+  local f,g=(ca*u-sa*w-x-reaction*nx)*metre/dt,(ca*w+sa*u-y-reaction*ny)*metre/dt
+  -- The paired host bounds tire acceleration by the engine ramp. Braking can
+  -- oppose the former drive and apply the reverse drive in the same frame.
+  local force=math.sqrt(f*f+g*g)
+  local push=D.push*(command.limits or 1)
+  local speed=math.sqrt(x*x+y*y)*metre
+  local nextSpeed=math.sqrt(u*u+w*w)*metre
+  local scale=math.min(1,2*push/math.max(1,force))
+  if nextSpeed>speed then
+   scale=math.min(scale,push*dt/(nextSpeed-speed))
+  end
+  local ax,ay=(c*f-s*g)*scale,(s*f+c*g)*scale
+  -- When boost ends on the flat the drive returns to its own speed with the
+  -- engine damping. A downhill run or a fall keeps the separate hull limit.
+  if ground and ground.normal.Z>=.99999 then
+   local limit=D.limit*(command.limits or 1)
+   local allowed=limit+math.max(0,speed-limit)*math.exp(-n.engine_damping*dt)
+   local vx,vy=v.X+ax*dt,v.Y+ay*dt
+   local fast=math.sqrt(vx*vx+vy*vy)
+   if fast>allowed then ax,ay=(vx*allowed/fast-v.X)/dt,(vy*allowed/fast-v.Y)/dt end
+  end
+  return ax,ay,0,math.deg(angle)
+ end
+ return D
+end
 local function driveOf(role,rules,flight)
  local base=full[role]
+ if role=='assault_tank' and rules and number(rules.assault_tank_engine_torque) then base=tank end
  if not base or not rules or rules.handling~='full' then return end
  local n={}
  for k,v in pairs(base) do n[k]=tonumber(rules[role..'_'..k]) or v end
+ if base==tank then
+  n.inside_track_torque=math.max(0,math.min(.49,n.inside_track_torque))
+  n.solver_iterations=math.max(1,math.min(64,math.floor(n.solver_iterations)))
+  n.physics_step=math.max(.001,math.min(.02,n.physics_step))
+  return tracks(n,flight)
+ end
  local push,back,against=n.thrust/n.mass*METRE*UNIT,n.reverse_thrust/n.mass*METRE*UNIT,n.opposing_thrust/n.mass*METRE*UNIT
  against=math.max(against,push)
  local long,side,idle=n.long_damping/n.mass*METRE,n.side_damping/n.mass*METRE,n.idle_damping/n.mass*METRE
@@ -346,7 +522,7 @@ local function support(p,floor,pawn,x,y,z,yaw,time,face)
     end
     sum,count=sum+h,count+1
     station=station+along
-    hits[#hits+1]={along,side,h-r[3]}
+    hits[#hits+1]={along,side,h-r[3],i}
     if prev then
      slopes[#slopes+1]=(h-prev)/(2*b)
      skew=skew+(along-f)/(2*b)
@@ -379,7 +555,7 @@ local function support(p,floor,pawn,x,y,z,yaw,time,face)
  local top=-math.huge
  for _,hit in ipairs(hits) do top=math.max(top,hit[3]-uphill*hit[1]-right*hit[2]) end
  local long=math.sqrt(nx*nx+ny*ny+nz*nz)
- return {z=top+p.clearance,slope=uphill,cross=right,hits=#hits,time=time,
+ return {z=top+p.clearance,slope=uphill,cross=right,hits=#hits,contacts=hits,time=time,
          normal=long>0 and {X=nx/long,Y=ny/long,Z=nz/long} or {X=0,Y=0,Z=1},
          -- The surface's own steepness along the heading: a kerb between two rays is no hill.
          grade=nz>0 and -(nx*c+ny*s)/nz or 0}
@@ -401,7 +577,7 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight,rows)
  -- Like the 130 cm clearance, suspension reach is physical. A smaller model still reaches level ground.
  if wheels then p.wheelDepth=(55+45)*UNIT end
  for i,r in ipairs(wheels and tankWheels or profile.rails) do
-  p.rails[i]={r[1]*scale,r[2]*scale,r[3]*scale,r[4] and r[4]*scale}
+  p.rails[i]={r[1]*scale,(drive and drive.advance and drive.numbers.half_track or r[2])*scale,r[3]*scale,r[4] and r[4]*scale}
  end
  p.reach=profile.reach and profile.reach*scale
  local pitch,roll,nextScan,ground=0,0,-1,nil
@@ -459,7 +635,14 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight,rows)
   if drive then
    local near=gap~=nil and gap<p.clearance+240
    hovering=near
-   local x,y,z=drive.force(v,c,s,command.thrust,command.limits or 1,near,command.empty)
+   local x,y,z
+   if drive.advance then
+    local delta
+    x,y,z,delta=drive.advance(v,c,s,command,near and ground or nil,dt)
+    if command.steer then command.heading=(heading+delta+180)%360-180 end
+   else
+    x,y,z=drive.force(v,c,s,command.thrust,command.limits or 1,near,command.empty)
+   end
    up=z-drive.gravity
    if near and ground.normal.Z<STAND_PROBE then
     -- FIX(vehicle-steep-face) T3BackEndServer#1037: on a face steeper than .65, which only a driven hull sees, the face
@@ -536,6 +719,7 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight,rows)
   local a=math.rad(command.heading)
   local x,y=math.cos(a)*thrust,math.sin(a)*thrust
   local top=(command.boost and p.boost or p.speed)*math.abs(thrust)
+  if drive and drive.advance then return end
   if drive then
    -- On a face the limiter counts the climb too. The rest is the forces themselves: the surface takes its part of them.
    local c,s,m,done=math.cos(a),math.sin(a),command.limits or 1,hovering
@@ -596,7 +780,7 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight,rows)
          airborne=function(gap) return not gap or gap>=p.clearance+240 end,
          control=lean.control,
          -- The hull's fastest turn, in degrees per second, and what steers it by the view (nil: A and D do).
-         turn=steer and steer.rate or p.turn,wheel=steer and steer.wheel,maxSpeed=p.boost+1800,clearance=p.clearance,
+         turn=steer and steer.rate or drive and drive.turn or p.turn,wheel=steer and steer.wheel,maxSpeed=p.boost+1800,clearance=p.clearance,
          -- How far the driver may look down and up (nil: the view stays level).
          view=viewOf(role,rules,rows),
          -- vehicle-turret-turns: this role's seat limits and rates (seat 'driver' or 'gunner:<n>'), or nil.

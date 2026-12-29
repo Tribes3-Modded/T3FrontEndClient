@@ -6,18 +6,25 @@ return function(env,choices,factory)
  local valid,scope=env.valid,env.scope
  -- Both sides use the same verified gameplay descriptor. The short name
  -- identifies a replica only. Pack admission checks the complete digest.
+ -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
+ -- Depends on: the admitted vehicle pack id and digest on this map. Keep the original replica name on older maps.
+ local packId=(env.rows.vehicles and env.rows.vehicles.pack) or 'TA-VEH'
+ assert(packId:match('^[A-Z0-9]+%-VEH$'),'invalid_vehicle_pack')
  local prefix
  for _,pack in ipairs(env.rows.packs or {}) do
-  if pack.id=='TA-VEH' then
+  if pack.id==packId then
    local hash=pack.sha256
    assert(not prefix and type(hash)=='string' and #hash==64 and hash:match('^[0-9a-f]+$'),
           'invalid_vehicle_pack_identity')
-   prefix='TA_VEH_'..hash:sub(1,8)..'_'
+   local chosen=env.rows.vehicles and env.rows.vehicles.sha256
+   assert(not chosen or chosen==hash,'vehicle_pack_changed')
+   prefix=packId:gsub('%-','_')..'_'..hash:sub(1,8)..'_'
   end
  end
  assert(prefix,'missing_vehicle_pack_identity')
  local byRole,serial={},0
  for _,c in ipairs(choices) do
+  assert((c.spec.pack or 'TA-VEH')==packId,'foreign_vehicle_choice')
   assert(not byRole[c.spec.role],'duplicate vehicle role')
   byRole[c.spec.role]=c
  end
@@ -108,6 +115,7 @@ return function(env,choices,factory)
   scope()
   if not same(pc,env.pc) or (role~='grav_cycle' and role~='assault_tank') or not byRole[role]
      or (team~=1 and team~=2) or math.type(id)~='integer' or id~=asked or id>99999999 then return end
+  if env.rows.roles and env.rows.roles[role] and env.rows.roles[role].driver_only then return end
   local hull=valid(p) and p:GetAttachParentActor()
   local r={pawn=hull,proxy=p,state=pc.PlayerState,id=id,team=team,role=role,deadline=deadline,seat='passenger'}
   if not holds(r) then return end

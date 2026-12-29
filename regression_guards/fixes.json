@@ -2,6 +2,465 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-rule-scale",
+      "issues": [
+        258,
+        "T3BackEndServer#879"
+      ],
+      "summary": "Use fleet gameplay units for vehicle settings while retaining map units for model dimensions.",
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_hold.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_lights.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract sets rule_cm for metre-based fleets. Legacy fleets use their map scale."
+      ],
+      "guards": [
+        "test_vehicle_rule_scale.VehicleScaleTests.test_hover_and_crush_use_rule_units_while_shapes_keep_map_units",
+        "test_vehicle_rule_scale.VehicleScaleTests.test_pad_lights_follow_physical_units",
+        "test_vehicle_rule_scale.VehicleScaleTests.test_stop_speed_does_not_grow_with_map_units"
+      ],
+      "in_game": "Pending paired T2 driving, station, exit and firing checks."
+    },
+    {
+      "id": "station-hud-units",
+      "issues": [
+        876
+      ],
+      "summary": "Apply the fleet rule unit to the station marker and objective aim reach while keeping model positions in centimetres.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "vehicles.rule_cm supplies the TA conversion on metre geometry. Packs without a separate rule unit keep their cm_per_unit."
+      ],
+      "guards": [
+        "test_objective_bars.GameOverlayRolesTest.test_station_marker_and_aim_use_rule_units_on_metre_geometry",
+        "test_objective_bars.GameOverlayRolesTest.test_station_without_a_rule_scale_keeps_the_pack_unit"
+      ],
+      "in_game": "Pending station aim and fallback position checks on a converted map."
+    },
+    {
+      "id": "vehicle-pad-fleet",
+      "issues": [
+        258,
+        785
+      ],
+      "summary": "Admit a complete declared pad fleet with source sockets, model bounds and station geometry.",
+      "code": [
+        "asset_pack_contract.py",
+        "asset_packs.py",
+        "community_game.py",
+        "experimental/direct-hosting/src/direct_client.py",
+        "runtime-fixes/vehicle_scenery.lua"
+      ],
+      "depends_on": [
+        "Verified pack descriptors with pad_origin, source skeletons, seats and an Eye socket.",
+        "The private Direct sender stays bound to the exact match and player grant."
+      ],
+      "guards": [
+        "test_vehicle_pad_fleet.PadFleetTest.test_seats_eye_and_flight_bounds_follow_the_descriptor",
+        "test_vehicle_pad_fleet.PadFleetTest.test_partial_or_ambiguous_fleets_are_not_activated",
+        "test_vehicle_pad_fleet.PadFleetTest.test_staged_versions_and_spawn_clip_are_both_checked",
+        "test_vehicle_actions.DirectVehicleTest.test_explicit_pad_pair_prepares_and_dispatches_private_actions"
+      ],
+      "in_game": "Pending a published pair, pad spawn, driver and observer check."
+    },
+    {
+      "id": "asset-pack-fleet-fallback",
+      "issues": [
+        613,
+        785
+      ],
+      "summary": "Skip damaged optional models. Require verified hulls, pads and stations for an active fleet.",
+      "code": [
+        "asset_packs.py",
+        "vehicle_assets.py",
+        "map_sync.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "TA cook manifests remain pinned independently of pack.json. Released T2 manifests must match the channel index and announced pack.json. The prepared game rechecks required files before joining."
+      ],
+      "guards": [
+        "test_asset_pack_models.InstallModelTest.test_same_size_damage_does_not_block_a_retail_join",
+        "test_vehicle_assets.VehicleAssetsTests.test_a_complete_background_install_can_mount_the_pinned_cook_offline",
+        "test_vehicle_assets.FleetPackTests.test_both_pack_orders_prepare_and_recheck_the_visible_fleet",
+        "test_vehicle_assets.FleetPackTests.test_no_release_or_missing_required_mount_refuses_before_staging",
+        "test_vehicle_assets.FleetPackTests.test_unrelated_or_changed_cooks_never_supply_a_vehicle"
+      ],
+      "in_game": "Pending released T2 fleet pair, TA offline join, retail fallback and visible hull checks in a match."
+    },
+    {
+      "id": "vehicle-weapon-layers",
+      "issues": [
+        674
+      ],
+      "summary": "Use installed seat effects for the displayed muzzle, flight, tracer, hit and decal. Stop them on withdrawal and teardown.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/vehicle_anim.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_nozzles.lua",
+        "runtime-fixes/vehicle_shot.lua"
+      ],
+      "depends_on": [
+        "Map Tool #453 supplies pack-local layers, sockets, strip timing and decal materials. Host V1 launch, hit and withdrawal records own the shot."
+      ],
+      "guards": [
+        "test_vehicle_weapon_layers.WeaponLayers.test_only_exact_installed_weapons_project",
+        "test_vehicle_weapon_layers.WeaponLayers.test_bad_optional_art_is_not_loaded",
+        "test_vehicle_weapon_layers.WeaponLayers.test_muzzle_tracks_socket_and_ribbon_stays_in_world",
+        "test_vehicle_weapon_layers.WeaponLayers.test_gunner_beam_then_single_hit",
+        "test_vehicle_weapon_layers.WeaponLayers.test_hit_only_decal_lifetime_and_foreign_owner",
+        "test_vehicle_weapon_layers.WeaponLayers.test_reload_requires_bound_pilot_and_new_reload",
+        "test_vehicle_weapon_layers.WeaponLayers.test_open_expiry_and_rewind_do_not_invent_hits"
+      ],
+      "in_game": "Pending rebuilt and verified vehicle and sound packs. Check each seat, both teams, observers, cancelled shots and map changes."
+    },
+    {
+      "id": "vehicle-weapon-audio",
+      "issues": [
+        674
+      ],
+      "summary": "Renew a firing loop per displayed gun and track each projectile voice and fly-by separately.",
+      "code": [
+        "runtime-fixes/vehicle_audio.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "Verified source cue IDs in the vehicle and sound packs, accepted shot cadence and flight end callbacks."
+      ],
+      "guards": [
+        "test_vehicle_audio.WeaponAudioTests.test_fire_renewal_timeout_and_source_replacement",
+        "test_vehicle_audio.WeaponAudioTests.test_flight_follows_each_shot_and_stops_on_cancel_rewind_and_close",
+        "test_vehicle_audio.WeaponAudioTests.test_flight_budget_and_reentrant_stop",
+        "test_vehicle_audio.WeaponAudioTests.test_one_shot_cues_and_reused_voices",
+        "test_vehicle_audio.WeaponAudioTests.test_source_loop_resolution_keeps_map_binding_first"
+      ],
+      "in_game": "Pending rebuilt sound pack and pilot, gunner and observer checks of cadence, impact, reload and silence on exit."
+    },
+    {
+      "id": "vehicle-beowulf-tracks",
+      "issues": [
+        774
+      ],
+      "summary": "Drive the Beowulf from six wheel contacts, with steering independent of turret aim and at most five physics steps per frame.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "The paired Full lobby includes assault_tank_engine_torque. Hover supplies contacts, flight supplies the shared boost pool and cap."
+      ],
+      "guards": [
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_only_a_paired_full_lobby_enables_the_drive",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_drive_ramp_and_steering_follow_the_two_sides",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_boost_and_other_lobby_numbers",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_airborne_fall_and_downhill_cap",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_drive_distance_and_coast_are_independent_of_render_rate",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_turn_and_pivot_follow_elapsed_time",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_a_hitch_never_exceeds_five_wheel_steps",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_driver_uses_the_drive_for_yaw_while_the_mouse_aims"
+      ],
+      "in_game": "Pending paired drives, turn-in-place comparison, ramps, wall contact and boost recovery."
+    },
+    {
+      "id": "vehicle-pack-seat-frame",
+      "issues": [
+        258
+      ],
+      "summary": "Use the declared seat and eye socket frames. Keep a single-seat hull exclusive to its driver.",
+      "code": [
+        "runtime-fixes/vehicle_model.lua",
+        "runtime-fixes/vehicle_spawn.lua",
+        "runtime-fixes/vehicle_fleet.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "The pack reader folds seat and Eye frames through the skeleton, normalizes capsule seat names and projects boxes to the shared flight axes."
+      ],
+      "guards": [
+        "test_vehicle_pack_frame.VehicleSeatFrameTests.test_mount_and_lean_follow_the_source_frame",
+        "test_vehicle_pack_frame.VehicleSeatFrameTests.test_eye_on_a_banked_vehicle_moves_with_the_source_socket",
+        "test_vehicle_pack_frame.VehicleSeatFrameTests.test_only_available_passenger_seats_are_offered"
+      ],
+      "in_game": "Pending a matching pack, a ride viewed from the Eye socket, a second player and dismount."
+    },
+    {
+      "id": "vehicle-pack-bores",
+      "issues": [
+        785,
+        258
+      ],
+      "summary": "Use only the declared fleet's driver muzzles in launch order. Keep gunner turns without a weapon selector.",
+      "code": [
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "Both asset_pack_contract readers folding the fixed pair through the same sockets and offsets, plus the verified fleet digest."
+      ],
+      "guards": [
+        "test_vehicle_pack_bores.VehiclePackBores.test_fixed_pair_mounts_follow_source_sockets_and_fire_order",
+        "test_vehicle_pack_bores.VehiclePackBores.test_unavailable_bores_keep_the_gunner_turn_without_ta_muzzles",
+        "test_vehicle_pack_bores.VehiclePackBores.test_conflicting_ownership_or_unknown_weapon_refuses_both_barrels",
+        "test_vehicle_pack_bores.VehiclePackBores.test_only_the_exact_declared_fleet_uses_pack_bores"
+      ],
+      "in_game": "Pending paired driver, passenger and observer checks with a published fleet."
+    },
+    {
+      "id": "turret-control-space",
+      "issues": [
+        640,
+        661
+      ],
+      "summary": "Apply yaw and pitch in each source control frame and use the recoil blend curve.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "The turret exporter retains rotation space and blend type on every aim and recoil control."
+      ],
+      "guards": [
+        "test_turret_anim.TurretAimTest.test_sentry_world_yaw_and_split_pitch_use_their_own_frames",
+        "test_turret_anim.TurretAimTest.test_recoil_eases_on_the_source_timing_while_the_barrel_follows_aim"
+      ],
+      "in_game": "Pending sentry and base turret visual checks with both players."
+    },
+    {
+      "id": "turret-mounted-recoil",
+      "issues": [
+        785
+      ],
+      "summary": "Apply a named kick only to the selected turret part over its own fire clip.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/turret_anim.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The validator checks the named skeleton. The layout selects one part per swap group."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_selected_part_recoils_over_its_fire_clip_and_restores",
+        "test_turret_states.TurretStateTests.test_other_or_missing_part_never_kicks_a_matching_body_bone"
+      ],
+      "in_game": "Pending a pack carrying named recoil and a two-placement turret fire check."
+    },
+    {
+      "id": "turret-deployment-clip",
+      "issues": [
+        640,
+        661
+      ],
+      "summary": "Sample a sentry deployment once, then hold its final pose under live aim and recoil.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "Opted-in sentry with a single deploy trigger from the pack writer and validated by the backend."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_deploy_requires_an_explicit_one_shot_and_checked_endpoints",
+        "test_turret_states.TurretStateTests.test_deploy_samples_the_source_once_under_live_aim",
+        "test_turret_states.TurretStateTests.test_bad_deploy_endpoint_restores_reference_and_keeps_aim"
+      ],
+      "in_game": "Pending fresh sentry pack, deployment and late viewer checks."
+    },
+    {
+      "id": "vehicle-seat-input",
+      "issues": [
+        859
+      ],
+      "summary": "Consume the selected vehicle key in the local seat through key release, leaving the other game bindings available.",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua",
+        "lua/phoenix_retail_menu.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "OpenLevel creates a new local PlayerInput from the temporary single-key mapping. The owned game overlay receives consuming actions above the pawn and controller."
+      ],
+      "guards": [
+        "test_vehicle_exit_input.VehicleExitInputTest.test_driver_and_passenger_consume_only_exit_through_infantry_release",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_reacquire_after_hud_load_and_clean_stop_during_hold",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_failure_and_ineligible_travel_leave_defaults_and_other_inputs_intact",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_unavailable_delegate_rolls_back_only_our_action",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_remove_failed_event_only_before_next_ride_and_on_shutdown",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_stopped_runtime_hands_held_press_to_same_local_player",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_persistent_remove_failure_is_bounded_and_retried_at_close",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_travel_and_cancel_remove_the_temporary_default",
+        "test_vehicle_exit_input.VehicleExitInputTest.test_held_boarding_key_and_other_world_do_not_claim_input"
+      ],
+      "in_game": "Pending driver and passenger checks with a shared key, held through returning to infantry, on Windows and Proton."
+    },
+    {
+      "id": "capture-lobby-controls",
+      "issues": [
+        351
+      ],
+      "summary": "Offer Stream Play on retail Home, with in-game controls for the same Starter session before and after a match.",
+      "code": [
+        "phoenix_menu_panels.py",
+        "lua/phoenix_retail_menu.lua",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The private launch folder carries short-lived rows and single-use clicks. The Starter rechecks the current room, server and public round on its UI thread."
+      ],
+      "guards": [
+        "test_capture_stream_351.StreamPlaybackTests.test_panel_stays_hidden_through_join_and_return",
+        "test_capture_stream_351.StreamPlaybackTests.test_masked_entry_is_consumed_once_and_cleared",
+        "test_capture_stream_351.StreamPlaybackTests.test_identity_change_focus_loss_and_expiration_retire_actions",
+        "test_capture_stream_351.StreamPlaybackTests.test_expired_malformed_and_unrecognized_rows_are_not_rendered",
+        "test_capture_private_351.PrivateCaptureTests.test_masked_join_teams_start_and_return",
+        "test_capture_private_351.PrivateCaptureTests.test_numbered_pages_dispatch_only_current_matches",
+        "test_capture_public_351.CapturePublicTests.test_queue_leave_and_delayed_pickup_use_the_existing_gate",
+        "test_capture_public_351.CapturePublicTests.test_only_current_round_clicks_reach_the_ballot",
+        "test_capture_servers_351.CaptureServerTests.test_only_numbered_rows_cross_the_boundary",
+        "test_capture_servers_351.CaptureServerTests.test_selection_uses_picker_and_checks_the_current_list"
+      ],
+      "in_game": "Pending one OBS Game Capture of Home, server selection, entry, match, leave and return with the optional second preview."
+    },
+    {
+      "id": "generator-panel-events",
+      "issues": [
+        641,
+        "T3BackEndServer#857"
+      ],
+      "summary": "Use measured generator notices for the five panel targets and ease full restoration using the source speed.",
+      "code": [
+        "asset_pack_contract.py",
+        "lua/client.lua",
+        "runtime-fixes/objective_anim.lua",
+        "runtime-fixes/mission_boundary_warning.lua",
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "Source-cited model.panel_response on the exact pack, five named collision boxes and paired T3GeneratorPanelsV1."
+      ],
+      "guards": [
+        "test_generator_panels.GeneratorPanelTest.test_apply_independent_morph_and_material_and_repair",
+        "test_generator_panels.GeneratorPanelTest.test_require_matching_health_viewer_art_source_and_packet",
+        "test_generator_panels.GeneratorPanelTest.test_visual_dispatch_both_copies",
+        "test_generator_panels.GeneratorPanelTest.test_source_rate_eases_full_restore_without_restarting"
+      ],
+      "in_game": "Pending publication of a measured generator pack and paired direct hit and repair checks."
+    },
+    {
+      "id": "turret-cue-effects",
+      "issues": [
+        648
+      ],
+      "summary": "Play a checked turret model's converted muzzle and impact one-shots at the multicast cue locations.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Map Tool #420 resolves the firing templates and builds each layer under the installed asset root.",
+        "The retail ability component belongs to the checked actor. The local effect player owns cleanup."
+      ],
+      "guards": [
+        "test_turret_cue_effects.TurretCues.test_templates_require_matching_local_one_shots",
+        "test_turret_cue_effects.TurretCues.test_multicast_uses_actual_cue_positions_and_preserves_recoil",
+        "test_turret_cue_effects.TurretCues.test_replacement_owner_and_wrong_world_cannot_play"
+      ],
+      "in_game": "Pending rebuilt TA pack, firing and impact at two viewers and world travel."
+    },
+    {
+      "id": "inheritance-receipts",
+      "issues": [
+        551,
+        "T3BackEndServer#740"
+      ],
+      "summary": "Keep the saved projectile categories in sync when the host reports a different value.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/mission_boundary_warning.lua"
+      ],
+      "depends_on": [
+        "inheritance-read-recovery",
+        "T3InheritanceV1 carries sequence, category and both values in millionths from the paired host."
+      ],
+      "guards": [
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_native_resend_repairs_only_the_changed_saved_category",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_receipts_require_the_current_player_and_checked_category",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_receipt_survives_interrupted_settings_and_uses_the_latest_choice"
+      ],
+      "in_game": "Pending paired Arena verification at team assignment, during a team change and after changing settings."
+    },
+    {
+      "id": "vehicle-spawn-clips",
+      "issues": [
+        258
+      ],
+      "summary": "Play vehicle_spawned on the fitted visual for the confirmed spawn, retaining the clock across observer handover.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "The host sends T3VehicleSpawnV1 once per unique hull ID. The installed vehicle model supplies a checked mesh and spawn clip."
+      ],
+      "guards": [
+        "test_vehicle_spawn_clips.SpawnClipTests.test_rpc_only_once_and_catch_up",
+        "test_vehicle_spawn_clips.SpawnClipTests.test_delayed_activation_rechecks_the_original_mesh_and_world",
+        "test_vehicle_spawn_clips.SpawnClipTests.test_pose_does_not_invent_a_spawn_and_replica_inherits_clock",
+        "test_vehicle_spawn_clips.SpawnClipTests.test_delay_and_loop_on_the_event_clock",
+        "test_vehicle_spawn_clips.SpawnClipTests.test_mesh_replacement_during_load_cancels_before_first_write",
+        "test_vehicle_spawn_clips.SpawnClipTests.test_clock_reset_drops_delayed_play",
+        "test_vehicle_spawn_clips.SpawnClipTests.test_unrelated_role_and_unknown_mesh_remain_static"
+      ],
+      "in_game": "Pending matched fleet check of the same deployment for pilot and observer."
+    },
+    {
+      "id": "beowulf-drive-rules",
+      "issues": [
+        774
+      ],
+      "summary": "Advertise the Beowulf drive settings and preserve exactly what the host sends.",
+      "code": [
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The host requires the settings only for Full handling with vehicle stations. Both drives check assault_tank_engine_torque."
+      ],
+      "guards": [
+        "test_client_rules.ClientRulesTests.test_guard_the_beowulf_advertises_all_full_drive_rules"
+      ],
+      "in_game": "Pending paired game and older Starter update check."
+    },
+    {
+      "id": "station-hud-strip",
+      "issues": [
+        876
+      ],
+      "summary": "Use a compact 64 by 4 station health bar in the local score HUD's team colours.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The local CTF score bar provides FriendlyScoreFill and EnemyScoreFill. Its team accent brushes supply the fallback colours and proportions. Health comes from the station radar."
+      ],
+      "guards": [
+        "test_objective_bars.GameOverlayRolesTest.test_station_reuses_the_existing_score_bar_scan",
+        "test_objective_bars.GameOverlayRolesTest.test_station_uses_current_hud_colours_without_moving_the_health_track",
+        "test_objective_bars.GameOverlayRolesTest.test_station_falls_back_to_hud_accents_during_widget_changes"
+      ],
+      "in_game": "Compare both teams at partial health with the generator, on foot and seated. The 64 by 4 layout uses the CTF accents at double size. Generator dimensions remain unmeasured."
+    },
+    {
       "id": "lobby-view-summary",
       "issues": [
         351
@@ -179,7 +638,7 @@
         "test_objective_bars.GameOverlayRolesTest.test_station_shows_only_radar_health_on_foot",
         "test_objective_bars.GameOverlayRolesTest.test_station_shows_only_radar_health_while_riding"
       ],
-      "in_game": "Pending comparison with a retail generator bar. Size, colour and placement remain unchanged."
+      "in_game": "Pending comparison with a retail generator bar on foot and while riding."
     },
     {
       "id": "map-room-acoustics",
@@ -2473,7 +2932,7 @@
       "issues": [
         760
       ],
-      "summary": "A converted TA map's velocity zones (T3BackEndServer#1009: one-way launchers and brake zones) act on the local pawn as the host does, on the game clock, and a host correction after a predicted fling never fires a zone or launcher again.",
+      "summary": "The Starter predicts local one-way and brake zone entries using the measured jet limit. A correction into a zone never repeats a fling.",
       "code": [
         "runtime-fixes/launchers.lua",
         "lua/client.lua",
@@ -2482,9 +2941,13 @@
       "depends_on": [
         "The shared runtime-fixes/launchers.lua, pinned in shared-contracts.json and identical to the backend's.",
         "objectives.lua `velocity_zones` reaching the map row in client_entry.py.",
-        "The jet's acceleration limit read from the game (open on T3BackEndServer#1009)."
+        "The owned pawn exposes JetpackVerticalBoost.CurrentValue, both movement multipliers and a recognized build 14745312 vertical curve."
       ],
       "guards": [
+        "test_launchers.LauncherRuntimeTest.test_zone_activation_reads_the_current_boost_and_both_factors",
+        "test_launchers.LauncherRuntimeTest.test_an_unreadable_boost_cannot_replay_or_bridge_an_entry",
+        "test_launchers.LauncherRuntimeTest.test_one_way_zone_uses_measured_limit_and_accepts_correction",
+        "test_launchers.LauncherRuntimeTest.test_both_boost_samples_constrain_prediction",
         "test_launchers.LauncherRuntimeTest.test_the_local_brake_uses_velocity_at_contact",
         "test_launchers.LauncherRuntimeTest.test_a_late_observer_cannot_brake_the_same_entry_twice",
         "test_launchers.LauncherRuntimeTest.test_incomplete_zone_velocity_does_not_stop_local_launchers",
@@ -2494,7 +2957,7 @@
         "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn",
         "test_launchers.LauncherRuntimeTest.test_a_zone_error_leaves_the_launchers_running"
       ],
-      "in_game": "pending: the jet limit read from the game, then a run with real network delay (T3BackEndServer#1009)"
+      "in_game": "Pending a paired delayed match on Hellfire and Perdition. Confirm VELOCITY_ZONES_READY for each armor, one brake per entry and no second fling after a near-zero gate correction."
     },
     {
       "id": "vehicle-wreck-visual-order",

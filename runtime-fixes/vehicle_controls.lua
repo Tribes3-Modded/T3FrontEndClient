@@ -203,7 +203,9 @@ local function controls(pc,motion,scale,exit)
   bank=bank+(turn*25-bank)*mix
   lift=lift+(climb*14-lift)*mix
   local mag=math.max(1,math.sqrt(thrust^2+climb^2))
-  return {armed=armed,heading=heading,bank=bank,pitch=lift,thrust=thrust,boost=held('LeftShift') and thrust>0,key=held('LeftShift'),
+  -- FIX(vehicle-beowulf-tracks) #774: preserve the axis for differential steering.
+  -- Depends on: vehicle_driver.lua passing a zero direct turn rate for that drive.
+  return {armed=armed,heading=heading,steer=turn,bank=bank,pitch=lift,thrust=thrust,boost=held('LeftShift') and thrust>0,key=held('LeftShift'),
           direction={X=thrust*math.cos(yaw)/mag,Y=thrust*math.sin(yaw)/mag,Z=climb/mag},
           moving=thrust~=0 or climb~=0}
  end

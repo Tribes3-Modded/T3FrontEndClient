@@ -86,6 +86,45 @@ class TurretAimTest(unittest.TestCase):
         moved = [kicked['Barrel'].p[i] - still['Barrel'].p[i] for i in (1, 2, 3)]
         self.assertAlmostEqual(math.sqrt(sum(v * v for v in moved)), abs(shift), places=4)
 
+    def test_sentry_world_yaw_and_split_pitch_use_their_own_frames(self):
+        self.lua.globals().anim = self.module
+        self.lua.execute("""
+            local i=item()
+            local h=math.sqrt(.5)
+            i.frame={X=0,Y=0,Z=0,W=1}
+            -- The shared lower joint is rolled. Its own Z cannot be used for world yaw.
+            i.ref.Yaw.q={X=-h,Y=0,Z=0,W=h}
+            i.spec.look_at[1].allow_rotation_space='BCS_WorldSpace'
+            local lower=look('LowerPitch','Yaw',30,true,false)
+            table.insert(i.spec.look_at,2,lower)
+            i.look[3]={angle=0}
+            local d=anim.aim_direction(i.frame,90,32)
+            anim.solve(i,d,.025)
+            assert(math.abs(math.deg(i.look[1].angle)-90)<.0001)
+            assert(math.abs(math.deg(i.look[2].angle)+30)<.0001)
+            assert(math.abs(math.deg(i.look[3].angle)+15)<.0001)
+        """)
+
+    def test_recoil_eases_on_the_source_timing_while_the_barrel_follows_aim(self):
+        self.lua.globals().anim = self.module
+        self.lua.execute("""
+            local i=item()
+            local control=i.spec.recoil[1]
+            control.blend_in,control.blend_out=.075,.45
+            control.location.amplitude={-8,0,0}
+            control.location.frequency={0,0,0}
+            local function check(left,ease)
+             i.kicks[1]={left=left,phase={rotation={0,0,0},location={math.pi/2,0,0}}}
+             local p=anim.solve(i,{0,1,0},0)
+             assert(math.abs(p.Barrel.p[2]-(30-8*left/1.5*ease))<.0001,p.Barrel.p[2])
+            end
+            check(1.5-.075/4,.125)
+            check(1.5-.075,1)
+            check(.45/4,.125)
+            control.blend_type='ABT_Linear'
+            check(.45/4,.25)
+        """)
+
     def test_the_kick_ends_after_its_duration(self):
         item = self.lua.globals().item()
         item.kicks[1] = self.lua.table_from({'left': 0.1, 'phase': self.lua.table_from({

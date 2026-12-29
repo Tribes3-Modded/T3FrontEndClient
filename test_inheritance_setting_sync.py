@@ -88,6 +88,91 @@ end
 return true
 ''')
 
+    def receipts(self, case):
+        source = SOURCE.read_text(encoding='utf-8')
+        self.assertIn('inheritanceReceipt=function(pc,text) receiveInheritance(pc,text) end', source)
+        warning = (SOURCE.parent.parent / 'runtime-fixes/mission_boundary_warning.lua').read_text(encoding='utf-8')
+        records = source[source.index('local function player_key('):source.index('-- BEGIN_INHERITANCE_SETTING_SYNC')]
+        sync = source[source.index('-- BEGIN_INHERITANCE_SETTING_SYNC'):source.index('-- END_INHERITANCE_SETTING_SYNC')]
+        LuaRuntime().execute(FIXTURE + r'''
+local records,recordCount,receiveInheritance={},0,nil
+local world=pawn()
+local ps=pc.PlayerState
+local function bind(o,id)
+ function o:GetAddress() return id end
+ function o:GetFullName() return 'object'..id end
+ function o:GetWorld() return world end
+end
+bind(pc,1);bind(ps,2);bind(world,3)
+local wrong={};bind(wrong,4)
+local path='/Script/Engine.PlayerController:ClientMessage'
+objects[path]={GetFullName=function()return 'Function '..path end,ForEachProperty=function(_,cb)
+ for _,p in ipairs({{'StrProperty','S',0},{'NameProperty','Type',16},{'FloatProperty','MsgLifeTime',24}}) do
+  cb({GetFullName=function()return p[1]..' '..path..':'..p[2] end,GetOffset_Internal=function()return p[3] end})
+ end
+end}
+local hook
+function RegisterHook(p,_,post)assert(not hook and p==path);hook=post;return 1,2 end
+local function arg(x)return {get=function()return x end}end
+local function deliver(text,owner,kind)
+ hook(arg(owner or pc),arg(text),arg(name(kind or 'T3InheritanceV1')))
+end
+''' + records + sync + '\nlocal refresh=(function()\n' + warning + r'''
+end)()({valid=valid,scope=function()end,report=report,boundary_warnings=false,
+         inheritanceReceipt=function(pc,text) receiveInheritance(pc,text) end})
+refresh(pc,ps)
+local r=player_record(pc,ps,world)
+local function tick() inheritanceSetting(pc,r) end
+config={{'SpinfusorForwardInheritance','0.0'},{'ThumperForwardInheritance','0.3'},
+        {'ThumperLateralInheritance','0.1'}}
+tick();tick()
+assert(#calls==2 and #reports==0)
+''' + case)
+
+    def test_native_resend_repairs_only_the_changed_saved_category(self):
+        self.receipts(r'''
+deliver('1|1|0|0');deliver('2|4|300000|100000')
+tick();assert(#calls==2,'ordinary receipts must not echo')
+for i=1,6 do deliver((i+2)..'|'..i..'|1000000|0') end
+-- Native settings apply restores the Thumper before the next existing player tick.
+deliver('9|4|300000|100000')
+deliver('8|4|1000000|0')
+assert(#calls==2,'never send inside the receipt hook')
+tick();tick()
+assert(#calls==3 and calls[3][1]==1 and calls[3][2]==0)
+deliver('3|1|1000000|0');deliver('10|1|0|0')
+for i=1,20 do tick() end
+assert(#calls==3 and #reports==0,'no repeated send')
+deliver('11|4|300000|0');tick()
+assert(#calls==4 and calls[4][1]==4 and calls[4][3]==0.1)
+''')
+
+    def test_receipts_require_the_current_player_and_checked_category(self):
+        self.receipts(r'''
+for _,s in ipairs({'','0|1|1000000|0','1|1|-1|0','1|1|100000001|0','1|1|0|nan',
+                   '1|1|1|1|x','1|1|x|0','1|7|1000000|0'}) do deliver(s) end
+local reset='2|1|1000000|0'
+deliver(reset,wrong);deliver(reset,pc,'T3InheritanceV2')
+pc.PlayerState=wrong;deliver(reset);pc.PlayerState=ps
+refresh(pc,ps,true);deliver(reset);refresh(pc,ps)
+tick()
+assert(#calls==2 and #reports==0)
+deliver(reset);tick();assert(#calls==3)
+''')
+
+    def test_receipt_survives_interrupted_settings_and_uses_the_latest_choice(self):
+        self.receipts(r'''
+deliver('1|1|1000000|0')
+settings.dead=true;tick();tick();assert(#calls==2)
+settings.dead=false;tick();assert(#calls==3 and calls[3][2]==0)
+deliver('2|1|1000000|0')
+config[1][2]='0.4';tick();tick()
+assert(#calls==4 and calls[4][2]==0.4)
+deliver('3|1|1000000|0')
+pc.PlayerState.r_TeamId=2;tick();tick()
+assert(#calls==6 and calls[5][1]==1 and calls[6][1]==4 and #reports==0)
+''')
+
     def test_saved_values_reach_the_host_once_per_pawn_and_on_change(self):
         # #740: the host flew discs at the category default (100% forward) while the client predicted 0%.
         self.run_lua(r'''

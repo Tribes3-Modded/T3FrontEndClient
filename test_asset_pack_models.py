@@ -146,9 +146,17 @@ class InstallModelTest(unittest.TestCase):
         with self.assertRaisesRegex(ModelUnavailable, 'Nothing ties'):
             self.install(store_for(), pack_json=None)
 
+    def test_same_size_damage_does_not_block_a_retail_join(self):
+        self.install(store_for())
+        path = asset_packs.staged_model_rows(self.root)[0][0][1]
+        path.write_bytes(b'x' * path.stat().st_size)
+        self.assertEqual(asset_packs.staged_model_rows(self.root), ([], {}))
+        self.install(store_for())
+        self.assertEqual(asset_packs.staged_model_rows(self.root)[1], {'TA-BASE': VERSION})
+
     def test_an_incomplete_cache_is_not_staged(self):
         self.install(store_for())
-        next((self.root / 'asset-packs/content').iterdir()).unlink()
+        asset_packs.staged_model_rows(self.root)[0][0][1].unlink()
         self.assertEqual(asset_packs.staged_model_rows(self.root), ([], {}))
 
 
@@ -189,7 +197,7 @@ class NeverBlocksTest(unittest.TestCase):
                                   emit=lambda line: None)
         self.assertIsNone(asset_packs.install_in_background(self.root, 'TA-BASE', VERSION, store=STORE,
                                                             opener=store_for(), pack_json=PACK, emit=lambda line: None))
-        next((self.root / 'asset-packs/content').iterdir()).unlink()
+        asset_packs.staged_model_rows(self.root)[0][0][1].unlink()
         thread = asset_packs.install_in_background(self.root, 'TA-BASE', VERSION, store=STORE, opener=store_for(),
                                                    pack_json=PACK, emit=lambda line: None)
         thread.join(10)

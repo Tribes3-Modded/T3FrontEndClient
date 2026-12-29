@@ -122,6 +122,391 @@ def publish_lobby_caption(panel, desktop, page, now):
     panel._lobby_caption, panel._caption_time = caption, now
 
 
+# FIX(capture-lobby-controls) #351
+# Depends on: Desktop.render and render_live_controls owning eligibility, cancellation and join dispatch.
+def capture_private(desktop):
+    """The game receives counts and fixed labels. All commands run on the Starter UI thread."""
+    from community_transport import MODE_SHORT_LABELS, mode_code
+
+    if desktop.closing or getattr(desktop.lobby, 'public_only', False) is True:
+        return [('Lobby unavailable', None)]
+    if not desktop.capabilities_loaded:
+        return [('Connecting to server', None)]
+    start = desktop.lobby_start
+    if start is not None:
+        if start.cancelling:
+            return [('Cancelling', None)]
+        return [('Cancel creation' if start.seat is None else 'Cancel start', desktop.cancel_lobby_start)]
+    if desktop.controls_busy:
+        return [('Working', None)]
+    if desktop.watch_id is not None or desktop.game_status not in ('idle', 'stopped', 'finished', 'failed'):
+        return [('Lobby unavailable', None)]
+    rows = []
+
+    def offer(text, button):
+        if button.cget('state') == 'normal':
+            rows.append((text, button.invoke))
+
+    room = desktop.room
+    if room is None:
+        def next_mode():
+            combo = desktop.mode_combo
+            combo.current((combo.current() + 1) % len(combo['values']))
+            desktop.render(None)
+
+        def join(code):
+            # Match the Starter's six-character alphabet, without filling the visible desktop field.
+            if isinstance(code, str) and re.fullmatch('[a-zA-Z2-9]{6}', code):
+                desktop.enter_lobby(lambda name: desktop.lobby.join(code.upper(), name))
+
+        mode = MODE_SHORT_LABELS.get(mode_code(desktop.create_mode.get()), 'Other')
+        rows.append(('Mode - ' + mode, next_mode if desktop.tdm_available else None))
+        if desktop.caps.get('privateLobbyAdmission') is True:
+            offer('Lock after start - ' + ('On' if desktop.lock_lobby.get() else 'Off'), desktop.lobby_lock)
+        offer('Create lobby', desktop.lobby_create_button)
+        if desktop.join_button.cget('state') == 'normal':
+            rows.append(('Join by code', join))
+        return rows
+
+    players = room['players']
+    me = next((p for p in players if p['id'] == room['playerId']), None)
+    phase = {'setup': 'Setup', 'starting': 'Starting', 'ready': 'Ready', 'ended': 'Finished',
+             'finished': 'Finished', 'stopped': 'Stopped', 'failed': 'Failed'}.get(room.get('phase'))
+    if not me or not phase:
+        return [('Lobby unavailable', None)]
+    rows.append((phase + (' - Leader' if me['leader'] else ''), None))
+    blue = sum(p['team'] == 'blue' for p in players)
+    red = sum(p['team'] == 'red' for p in players)
+    rows.append((f'Phoenix {blue} / Diamond Sword {red} / Waiting {len(players)-blue-red}', None))
+    if room['phase'] == 'setup':
+        for team, label, button in (('blue', 'Phoenix', desktop.blue_button),
+                                    ('red', 'Diamond Sword', desktop.red_button)):
+            if me['team'] == team:
+                rows.append(('Your team - ' + label, None))
+            else:
+                offer('Join ' + label, button)
+        offer('Start match', desktop.start_button)
+    else:
+        offer('Join game', desktop.game_button)
+        offer('New setup', desktop.reset_button)
+        offer('Stop match', desktop.stop_button)
+    copied = desktop.copy_code_button.cget('text') == 'Copied!'
+    offer('Code copied' if copied else 'Copy lobby code', desktop.copy_code_button)
+    offer('Exit lobby', desktop.leave_button)
+    return rows
+
+
+def capture_match_identity(desktop):
+    # Private to Python. Replacing one anonymous row by another must change the click generation.
+    return tuple((key, row['id'], row.get('remote_host'), row.get('map'), bool(row.get('setup')),
+                  tuple(sorted((row.get('remote_endpoint') or {}).items())))
+                 for key, row in desktop.live_targets.items())
+
+
+def capture_matches(desktop, page=0):
+    """Pages of six on the same browser as Play, with team selection left on Auto Balance."""
+    from community_transport import MODE_SHORT_LABELS
+
+    if desktop.closing or desktop.room is not None or desktop.lobby_start is not None:
+        return [('Lobby unavailable', None)]
+    if not desktop.capabilities_loaded:
+        return [('Connecting to server', None)]
+    if desktop.controls_busy:
+        return [('Working', None)]
+    if desktop.watch_id is not None or desktop.game_status not in ('idle', 'stopped', 'finished', 'failed'):
+        return [('Lobby unavailable', None)]
+
+    def select(key, target):
+        if (desktop.live_targets.get(key) is target and desktop.live_list.exists(key)
+                and desktop.room is None and not desktop.closing and not desktop.controls_busy):
+            desktop.live_team.current(0)
+            desktop.live_list.selection_set(key)
+            desktop.render_live_controls()
+            if desktop.live_join_button.cget('state') == 'normal':
+                desktop.join_live_selected()
+
+    rows = []
+    targets = list(desktop.live_targets.items())
+    offset = max(0, page) * 6
+    if offset:
+        rows.append(('Previous matches', None))
+    for index, (key, target) in enumerate(targets[offset:offset+6], offset+1):
+        count, capacity = target.get('playerCount'), target.get('playerCapacity')
+        if not all(type(n) is int and 0 <= n <= 999 for n in (count, capacity)):
+            continue
+        setup, rejoin = target.get('setup'), target.get('rejoin')
+        remote = 'remote_host' in target
+        picker = getattr(desktop, 'cluster_picker', None)
+        supported = (picker is not None and picker.available() if remote
+                     else desktop.live_join_supported() and (setup or desktop.caps.get('gameClientReady')))
+        allowed = (supported and target.get('canJoin') is True and not target.get('joinReason')
+                   and (setup or rejoin or not target.get('teamBlocks', {}).get('auto')))
+        title = 'Join lobby' if setup else 'Rejoin' if rejoin else 'Join match'
+        verb = title if allowed else 'Closed'
+        mode = MODE_SHORT_LABELS.get(target.get('matchMode', 'ctf'), 'Other')
+        label = ('Remote ' if remote else '') + f'{verb} {index} - {mode} - {count} / {capacity}'
+        rows.append((label, (lambda k=key, t=target: select(k, t)) if allowed else None))
+    if len(targets) > offset+6:
+        rows.append(('Next matches', None))
+    return rows or [('No matches available', None)]
+
+def capture_public_identity(desktop):
+    """Private comparison key only. A new round may reuse every visible caption."""
+    panel = getattr(desktop, 'public_panel', None)
+    if panel is None:
+        return ()
+    state = panel.state
+    options = state.get('options')
+    choices = tuple(row.get('id') for row in options[:3] if isinstance(row, dict)
+                    and isinstance(row.get('id'), str)) if isinstance(options, list) else ()
+    return (id(panel), id(panel.lobby), id(panel.queued), id(panel.cancel_pickup),
+            *(state.get(key) if type(state.get(key)) in (str, int) else None
+              for key in ('id', 'round', 'phase', 'team', 'map', 'mode')), choices)
+
+
+def capture_public(desktop):
+    """Render public controls from the same Starter state as the desktop buttons."""
+    panel = getattr(desktop, 'public_panel', None)
+    if (panel is None or desktop.closing or desktop.room is not None or desktop.lobby_start is not None
+            or desktop.watch_id is not None):
+        return [('Public lobby unavailable', None)]
+    state = panel.state
+    phase = state.get('phase')
+    waiting = panel.queued is not None or panel.cancel_pickup is not None
+    active = desktop.game_status not in ('idle', 'stopped', 'finished', 'failed')
+    public = active and getattr(desktop.game, 'role', None) == 'public'
+    if active and not public:
+        return [('Public lobby unavailable', None)]
+    if 'leave' in panel.pending:
+        return [('Leaving public match', None)]
+    if 'start' in panel.pending and not waiting:
+        return [('Joining public match', None)]
+    phases = {'idle': 'Public lobby', 'playing': 'Match in progress', 'loading': 'Preparing public match',
+              'voting': 'Voting for next round', 'traveling': 'Loading next round'}
+    rows = [(phases.get(phase, 'Checking public lobby'), None)]
+    players, size = state.get('players'), state.get('teamSize')
+    if type(players) is int and type(size) is int and 1 <= size <= 64 and 0 <= players <= 2 * size:
+        rows.append((f'Players {players} / {2 * size}', None))
+
+    place = state.get('queue')
+    if not isinstance(place, dict):
+        place = {}
+    position, length = place.get('position'), place.get('length')
+    if waiting and type(position) is int and type(length) is int and 1 <= position <= length <= 64:
+        rows.append((f'Queue position {position} / {length}', None))
+
+    between = panel.between is not None and not active
+    options, turn = state.get('options'), state.get('round')
+    if (phase == 'voting' and (between or panel.queued is not None or public and desktop.game_status == 'playing')
+            and (state.get('team') in ('blue', 'red') or place.get('vote') is True)
+            and type(turn) is int and isinstance(options, list)):
+        modes = {'ctf': ' CTF', 'tdm': ' TDM', 'ta_arena': ' Arena'}
+        for index, option in enumerate(options[:3], 1):
+            if not isinstance(option, dict):
+                continue
+            choice, votes, mode = option.get('id'), option.get('votes'), option.get('mode')
+            if not isinstance(choice, str) or not choice or type(votes) is not int or not 0 <= votes <= 999:
+                continue
+            label = f'Option {index}' + (modes.get(mode, '') if isinstance(mode, str) else '')
+            label += f' / {votes} vote' + ('' if votes == 1 else 's')
+            if state.get('selected') == choice:
+                label += ' Selected'
+
+            def vote(choice=choice):
+                panel.submit('vote', lambda: panel.lobby.public_vote(turn, choice))
+
+            rows.append((label, None if 'vote' in panel.pending else vote))
+    elif not waiting and phase in phases and not active and not panel.pending.intersection(('queue', 'continue')):
+        auto = ('Join queue' if panel.queue_available(state) else
+                'Rejoin public match' if state.get('rejoin') is True else 'Join public match')
+        for team, label in (('auto', auto), ('blue', 'Join team A'), ('red', 'Join team B')):
+            if panel.team_buttons[team].cget('state') != 'disabled':
+                rows.append((label, lambda team=team: panel.start(team)))
+
+    if waiting:
+        rows.append(('Leave queue', panel.stop))
+    elif public or between or 'continue' in panel.pending:
+        rows.append(('Leave public match', panel.stop))
+    return rows
+
+def capture_server_identity(desktop):
+    """Local comparison only. Never send directory entries to a view."""
+    picker = getattr(desktop, 'cluster_picker', None)
+    if picker is None:
+        return ()
+    return (id(picker), picker.connected_id, picker.open_lobby_channel,
+            tuple((ident, tuple(sorted((endpoint or {}).items()))) for ident, _, endpoint in picker.choices))
+
+
+def capture_servers(desktop, page=0):
+    """Use the same enrolled choices and connection workflow as the Starter dropdown."""
+    picker = getattr(desktop, 'cluster_picker', None)
+    if picker is None:
+        return [('Server selection unavailable', None)]
+    if picker.connecting:
+        return [('Connecting to server', None)]
+    if picker.loading:
+        return [('Refreshing servers', None)]
+
+    def available():
+        public = getattr(desktop, 'public_panel', None)
+        return (not picker.connecting and not picker.loading and not desktop.controls_busy
+                and not (desktop.busy and picker.open_lobby_channel is None)
+                and picker.available() and getattr(public, 'queued', None) is None
+                and getattr(public, 'cancel_pickup', None) is None and getattr(public, 'between', None) is None)
+
+    if not available():
+        return [('Finish current activity to switch', None)]
+    identity = capture_server_identity(desktop)
+
+    def choose(index):
+        # Menu clicks may arrive after a refresh or after a lobby admission.
+        if capture_server_identity(desktop) == identity and available():
+            picker.connect_choice(*picker.choices[index])
+
+    rows = []
+    start = 5 * min(max(0, page), max(0, len(picker.choices) - 1) // 5)
+    regions = ('Primary', 'US East', 'US West', 'US Central', 'Europe', 'Japan')
+    for index, (ident, _, endpoint) in enumerate(picker.choices[start:start+5], start):
+        label = f'Server {index + 1}'
+        details = (picker.directory_rows or {}).get(ident)
+        if details and details[1] in regions:
+            label += ' - ' + details[1]
+        if ident == picker.connected_id:
+            rows.append((label + ' - Connected', None))
+        elif ident is None or endpoint is not None:
+            rows.append((label, lambda index=index: choose(index)))
+    if not rows:
+        rows.append(('No listed servers', None))
+    if start:
+        rows.append(('Previous servers', None))
+    if start + 5 < len(picker.choices):
+        rows.append(('Next servers', None))
+    rows.append(('Refresh servers', picker.refresh))
+    return rows
+
+
+# FIX(capture-lobby-controls) #351
+# Depends on: the owned retail menu selecting stream, and the desktop polling on the same UI thread as its buttons.
+class StreamPlay:
+    """One menu visit. Only numbered actions and fixed presentation rows cross to the renderer."""
+
+    TABS = ('Public', 'Lobbies', 'Private', 'Servers')
+    PAGE = {'Next servers': 1, 'Previous servers': -1, 'Next matches': 1, 'Previous matches': -1}
+
+    def __init__(self, request):
+        self.state = request.with_name('stream-v1.txt')
+        self.click = request.with_name('stream-action-v1.txt')
+        self.tab = None
+        self.offset = 0
+        self.signature = self.list_key = self.token = None
+        self.until = 0
+
+    def suspend(self):
+        self.token = self.signature = None
+        self.until = 0
+        for path in (self.click, self.state):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # Neither a late click nor a retired view will be accepted.
+
+    def select(self, desktop, tab):
+        self.tab, self.offset, self.list_key = tab, 0, None
+        desktop.set_play_entry_mode(None)
+        if tab == 'Servers':
+            desktop.show_fullscreen_scene()
+        else:
+            desktop.show_panel({'Private': 'lobbies', 'Lobbies': 'live', 'Public': 'public'}[tab])
+
+    def rows(self, desktop):
+        room = desktop.room or {}
+        if self.tab is None or self.tab == 'Lobbies' and room:
+            self.select(desktop, 'Private' if room or desktop.public_panel is None else 'Public')
+        private = tuple(room.get(key) for key in ('code', 'playerId', 'map', 'phase', 'matchId'))
+        key = None
+        if self.tab == 'Servers':
+            key = capture_server_identity(desktop)
+        elif self.tab == 'Lobbies':
+            key = capture_match_identity(desktop)
+        if key != self.list_key:
+            self.list_key, self.offset = key, 0
+        public = desktop.public_panel
+        vote = (public is not None and public.state.get('phase') == 'voting'
+                and (public.between is not None or public.queued is not None))
+        rows = []
+        for name in self.TABS:
+            enabled = name != self.tab
+            if name == 'Public' and desktop.public_panel is None:
+                enabled = False
+            if name in ('Private', 'Lobbies') and getattr(desktop.lobby, 'public_only', False):
+                enabled = False
+            title = 'Public vote' if name == 'Public' and vote and enabled else name
+            rows.append((title, (lambda name=name: self.select(desktop, name)) if enabled else None))
+        if self.tab == 'Servers':
+            controls = capture_servers(desktop, self.offset)
+        elif self.tab == 'Lobbies':
+            controls = capture_matches(desktop, self.offset)
+        elif self.tab == 'Public':
+            controls = capture_public(desktop)
+        else:
+            controls = capture_private(desktop)
+        for label, action in controls:
+            if label in self.PAGE:
+                action = lambda step=self.PAGE[label]: setattr(self, 'offset', max(0, self.offset + step))
+            rows.append((label, action))
+        view = []
+        for label, action in rows:
+            if not re.fullmatch(r'[A-Za-z0-9 /-]{1,48}', label):
+                raise ValueError('Unexpected lobby control')
+            kind = 'C' if label == 'Join by code' else 'A' if action else 'S'
+            view.append(kind + '|' + label)
+        if not 5 <= len(view) <= 12:
+            raise ValueError('Unexpected lobby layout')
+        match = room.get('match') or {}
+        public_key = capture_public_identity(desktop) if self.tab == 'Public' else ()
+        signature = (id(desktop.lobby), private, match.get('id'), public_key, key, self.offset, tuple(view))
+        return signature, rows
+
+    def take_click(self, now):
+        try:
+            with self.click.open('rb') as stream:
+                raw = stream.read(64)
+            self.click.unlink()
+        except OSError:
+            return None
+        match = re.fullmatch(rb'([0-9a-f]{24})\|([1-9]|1[0-2])\|([a-zA-Z2-9]{6})?\n', raw)
+        if match and match[1].decode('ascii') == self.token and self.until - 7 <= now < self.until:
+            return int(match[2]) - 1, (match[3] or b'').decode('ascii')
+        return None
+
+    def poll(self, desktop, now):
+        click = self.take_click(now)
+        signature, rows = self.rows(desktop)
+        if click and self.signature == signature:
+            index, code = click
+            if index < len(rows):
+                label, action = rows[index]
+                if action and bool(code) == (label == 'Join by code'):
+                    # Consume the generation before callbacks. A server switch can replace the desktop.
+                    self.signature = self.token = None
+                    if code:
+                        action(code)
+                    else:
+                        action()
+                    if desktop.closing:
+                        return
+                    signature, rows = self.rows(desktop)
+        if self.signature == signature and self.until - 7 <= now < self.until - 4:
+            return
+        if self.signature != signature or not self.until - 7 <= now < self.until:
+            self.token = secrets.token_hex(12)
+        self.signature = None
+        body = '\n'.join(signature[-1])
+        atomic_bytes(self.state, f'{now + 7}|{self.token}\n{body}\n'.encode('ascii'))
+        self.until, self.signature = now + 7, signature
+
+
 def build_fullscreen_status(desktop, palette):
     import tkinter as tk
     from tkinter import ttk
@@ -1044,7 +1429,7 @@ class PanelWindow:
             if (placement is None or self.stopped.is_set() or not self.in_foreground()
                     or not self.user.IsWindowVisible(self.parent) or self.user.IsIconic(self.parent)
                     or self.user.GetParent(hwnd) != self.parent
-                    or self.retail_session is not None and requested_page(self.request) in (None, 'match')):
+                    or self.retail_session is not None and requested_page(self.request) in (None, 'match', 'stream')):
                 self.user.ShowWindowAsync(hwnd, SW_HIDE)
                 continue
             # The owner can be replaced with a different DPI context after Tk starts.
@@ -1172,9 +1557,21 @@ class PanelWindow:
         if not getattr(self, 'parent', None):
             self.parent = parent
 
+        stream = None
+        self.streaming = False
+
         def update_page():
+            nonlocal stream
             page = requested_page(self.request)
             publish_lobby_caption(self, desktop, page, int(time.time()))
+            self.streaming = page == 'stream' and self.retail_session is not None
+            if stream and not self.streaming:
+                if stream.token:
+                    stream.suspend()
+                if page not in (None, 'match', 'roster'):
+                    stream = None
+            if page == 'stream' and not self.streaming:
+                return
             # FIX(public-mode-vote) #981
             # Depends on: the retail pause menu being the top route. Recheck the seat on every UI tick.
             if page == 'roster':
@@ -1196,12 +1593,28 @@ class PanelWindow:
                     desktop.close()
                     return
                 if not self.refresh_owner() or not self.in_foreground():
+                    if stream and stream.token:
+                        stream.suspend()
                     self.hide_surface()
                     self.publish_focus(False)
                     return
                 self.publish_focus(True)
             elif not self.user.IsWindow(self.parent):
                 desktop.close()
+                return
+            if self.streaming:
+                self.hide_surface()
+                self.page = page
+                if getattr(self.retail_session, 'travelling', False) is True or desktop.closing:
+                    if stream and stream.token:
+                        stream.suspend()
+                    return
+                if stream is None:
+                    stream = StreamPlay(self.request)
+                try:
+                    stream.poll(desktop, int(time.time()))
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    stream.suspend()  # The view stays unavailable until a new complete state is ready.
                 return
             if self.keeps_focus and not self.typing:
                 self.allow_activation(False)
@@ -1225,6 +1638,8 @@ class PanelWindow:
 
         def poll():
             if self.stopped.is_set():
+                if stream:
+                    stream.suspend()
                 desktop.close()
                 return
             # A transient Tk error while changing displays must not stop the
@@ -1245,7 +1660,7 @@ def requested_page(path):
         page = data.decode('ascii').removesuffix('\n')
     except (OSError, UnicodeError):
         return None
-    return page if data.endswith(b'\n') and (page in PAGES or page == 'match') else None
+    return page if data.endswith(b'\n') and (page in PAGES or page in ('match', 'stream')) else None
 
 
 def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_workdir=None, retail_session=None,

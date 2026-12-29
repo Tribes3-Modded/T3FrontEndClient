@@ -1,4 +1,4 @@
-"""Client-only TA-VEH cook for an explicitly opted-in match (#258, T3BackEndServer#879).
+"""Required fleet cooks for an explicitly opted-in match (#258, #613, T3BackEndServer#879).
 
 Call fetch after asset_packs.fetch, then staged inside the owned game's ExitStack
 after checking the selected map's objectives. The announcement pins gameplay
@@ -8,6 +8,7 @@ No map or host can provide extra game paths or select an unreviewed cook.
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 from http.client import HTTPException
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -97,9 +98,136 @@ def _required(announcement, workspace):
     return [(cook, cache) for cook in cooks]
 
 
+# FIX(asset-pack-fleet-fallback) #613, #785
+# Depends on: the released channel index binding the T2 manifests, each manifest naming the announced
+# gameplay bytes, and the Map Tool writing each vehicle and its parts together in its own folder.
+# TA retains its independent cook pins. T2 has no retail hull, terminal or pad to substitute.
+def _t2_pair(announcement):
+    if announcement is None:
+        return ()
+    rows = contract.validated_announcement(announcement)['packs']
+    by_id = {row['id']: row for row in rows}
+    if 'T2-VEH' not in by_id:
+        return ()
+    if set(by_id) != {'T2-BASE', 'T2-VEH'} or announcement['style'] != contract.DEFAULT_STYLE:
+        raise AssetPackRefused('T2 vehicles need the matching T2 base pack.')
+    return by_id['T2-BASE'], by_id['T2-VEH']
+
+
+def _t2_inventory(workspace, pack, raw):
+    ident, version = pack['id'], pack['version']
+    gameplay = contract.load_pack(asset_packs.cached(workspace, pack))
+    if contract.identity(gameplay) != (ident, version):
+        raise AssetPackRefused('The vehicle gameplay pack changed. Rejoin the match.')
+    root = '/Game/Community/AssetPacks/' + ident.replace('-', '/') + '/'
+    try:
+        manifest = json.loads(raw)
+        rows = asset_packs.model_rows(manifest, ident, version, pack_json=pack)
+        if manifest['format'] != 1 or gameplay['asset_root'].rstrip('/') + '/' != root:
+            raise ValueError('Unexpected asset pack root or format.')
+        files = {item['path'] for item in rows if item['bytes'] > 0}
+        folders = set()
+
+        def required(path):
+            asset = asset_packs.object_path(path)
+            if not asset or not asset.startswith(root):
+                raise ValueError('Unexpected vehicle asset.')
+            package, name = asset.rsplit('.', 1)
+            if package.split('/')[-1] != name or '/' not in package[len(root):]:
+                raise ValueError('Unexpected vehicle object path.')
+            base = 'content/' + package[len('/Game/'):]
+            if not {base + '.uasset', base + '.uexp'} <= files:
+                raise ValueError('Missing cooked vehicle asset.')
+            folders.add(base.rsplit('/', 1)[0] + '/')
+
+        roles = contract.VEHICLE_SEATS if ident == 'T2-VEH' else contract.NO_RETAIL_ROLES
+        for role in roles:
+            entry = gameplay['roles'][role]
+            model = entry['model']
+            parts = [model['parts'][part['id']] for part in entry['gameplay'].get('parts', ())]
+            for look in [model, *parts]:
+                required(look['mesh'])
+                for paint in look['materials']:
+                    required(paint['instance'])
+        # Unrelated base roles, inactive hulls and Effects remain optional. Keep textures and bulk
+        # data under the required role folders, even when they are referenced only by cooked assets.
+        return [item for item in rows if item['path'].startswith(tuple(folders))]
+    except (AttributeError, TypeError, KeyError, ValueError, RecursionError) as exc:
+        raise AssetPackRefused(f'{ident} does not contain the required vehicle models. Update and rejoin.') from exc
+
+
+def _t2_manifest(workspace, pack):
+    return Path(workspace).absolute() / asset_packs.CACHE / 'fleets' / (pack['sha256'] + '.json')
+
+
+def _t2_read(path, expected=None):
+    if path.resolve() != path:
+        raise AssetPackRefused('Unsafe fleet cache directory.')
+    if path.is_file() and path.stat().st_size <= asset_packs.MAX_MANIFEST + 65:
+        digest, _, raw = path.read_bytes().partition(b'\n')
+        if (expected is None or digest == expected.encode()) and hashlib.sha256(raw).hexdigest().encode() == digest:
+            return raw
+    return None
+
+
+def fetch_t2(announcement, workspace, *, store, store_open, release, check):
+    """Verify the released pair before preparing the client. Only the visible fleet is mandatory."""
+    from sound_packs import INDEX_CHANNELS
+    packs = _t2_pair(announcement)
+    if not packs:
+        return
+    if not store or not store_open:
+        raise AssetPackRefused('T2 vehicles need a released cook. Rejoin with the content store available.')
+    channel, version = release
+    check()
+    index = asset_packs._read_document(store, store_open, f'index/{INDEX_CHANNELS[channel]}.json',
+                                       asset_packs.MAX_INDEX)
+    for pack in packs:
+        ident = pack['id']
+        found = asset_packs.index_model(index, ident, version)
+        if not found or found[0] != pack['version']:
+            raise AssetPackRefused(f'{ident} needs the matching released vehicle cook. Update and rejoin.')
+        path = _t2_manifest(workspace, pack)
+        raw = _t2_read(path, found[1])
+        if raw is None:
+            check()
+            key = f'assetpacks/{ident}/{found[0]}.json'
+            raw = asset_packs._read_document(store, store_open, key, asset_packs.MAX_MANIFEST)
+            if hashlib.sha256(raw).hexdigest() != found[1]:
+                raise AssetPackRefused(f'{ident} manifest differs from the released version.')
+        for row in _t2_inventory(workspace, pack, raw):
+            check()
+            cache = asset_packs.model_content_file(workspace, row['sha256']).absolute()
+            if cache.resolve() != cache:
+                raise AssetPackRefused('Unsafe vehicle cache file.')
+            if not asset_packs._cached_model_file(workspace, row):
+                asset_packs._download_model_file(workspace, store, store_open, row, check)
+        check()
+        asset_packs._atomic(path, lambda stream: stream.write(found[1].encode() + b'\n' + raw))
+
+
+def _t2_plans(announcement, workspace):
+    for pack in _t2_pair(announcement):
+        raw = _t2_read(_t2_manifest(workspace, pack))
+        if not raw:
+            raise AssetPackRefused('Missing verified vehicle manifest. Rejoin the match.')
+        yield pack, _t2_inventory(workspace, pack, raw)
+
+
 def compatible_models(announcement, workspace, installed):
     """Plan per-game model sources without editing shared installer records."""
     rows, versions = installed
+    for pack, needed in _t2_plans(announcement, workspace):
+        ident = pack['id']
+        folder = asset_packs._pack_folder(ident)
+        # This preparation owns the selection. A late optional installer, even another version,
+        # cannot replace the required rows or change a shared installer record.
+        present = {row['path']: row for row, _ in rows if row['path'].startswith(folder)}
+        if versions.get(ident) == pack['version'] and all(present.get(r['path']) == r for r in needed):
+            continue
+        rows = [(row, path) for row, path in rows if not row['path'].startswith(folder)]
+        rows.extend((row, asset_packs.model_content_file(workspace, row['sha256'])) for row in needed)
+        versions = {**versions, ident: pack['version']}
     required = [cook for cook, _ in _required(announcement, workspace)]
     for cook in required:
         pack = cook.pack['id']
@@ -335,6 +463,16 @@ def staged(announcement, workspace, game, *, prepared=None):
     """Mount a private verified copy for one game. Never replace an existing namespace."""
     with ExitStack() as mounts:
         result = None
+        for pack, needed in _t2_plans(announcement, workspace):
+            game = Path(game).absolute()
+            if (game.name != 'game' or Path(workspace).absolute() not in game.parents
+                    or (prepared or {}).get(pack['id']) != pack['version']):
+                raise AssetPackRefused('The prepared game is missing required vehicle models. Prepare it again.')
+            for row in needed:
+                target = game / 'Topaz/Content' / row['path'].removeprefix('content/')
+                if (not target.is_file() or target.resolve() != target or target.stat().st_size != row['bytes']
+                        or asset_packs._sha256_file(target) != row['sha256']):
+                    raise AssetPackRefused('Prepared vehicle files changed. Prepare the game again.')
         for cook, cache in _required(announcement, workspace):
             game = Path(game).absolute()
             content = game / 'Topaz/Content'

@@ -31,9 +31,8 @@
 -- FIX(ta-velocity-zones) Tribes3MapTool#485, #486, T3BackEndServer#1009: gated and scaled touches fire as TA ran them,
 -- and nothing a step the pawn's velocity doesn't explain (a teleport or correction) jumps across fires; only the
 -- host fires on such an arrival inside.
--- Depends on: objective_layouts.lua keeping `velocity_zones` apart from `launchers`, network.lua passing the game
--- clock and the jet's acceleration limit (open: read from the game, never tuned), and Velocity, MaxAcceleration and
--- GetGravityZ on the pawn's CharacterMovement.
+-- Depends on: objective_layouts.lua keeping velocity_zones separate, both observers supplying the game clock,
+-- and the initialized pawn's live attributes and CharacterMovement readings below.
 local POLL_MS=30
 local MAX_LAUNCHERS=32
 local MAX_PLANES=32
@@ -51,6 +50,31 @@ local PHYSICS={keep=true,flying=true,falling=true}
 
 local function finite(value)
  return type(value)=='number' and value==value and value>-LIMIT_CM and value<LIMIT_CM
+end
+
+-- FIX(ta-velocity-zones) T3BackEndServer#1009, T3FrontEndClient#760: measure each pawn, including buffs.
+-- Depends on: build 14745312's jet GetMaxAcceleration and the three measured vertical multiplier curves.
+-- The jet adds a unit direction times boost * multiplier * dev. Only Z gets the vertical curve.
+-- Bound every speed between polls, including a reversal. For the three unweighted cubic curves the
+-- largest Bezier control ordinates are Light 1.250137 (rounded up), Medium 1.275 and Heavy 1.30.
+-- These include value +/- segment time * tangent / 3 at the ends. Extrapolation is constant.
+local jet_curves={}
+for _,armor in ipairs({'Light','Medium','Heavy'}) do
+ local name='JetpackVerticalAccelerationMultiplier'..armor
+ jet_curves['CurveFloat /Game/Common/Curves/PlayerMovement/'..name..'.'..name]=true
+end
+local function jet_limit(pawn,movement,valid)
+ local attrs=pawn.Attributes
+ if not valid(attrs) then return end
+ local a,m=attrs:GetOuter(),movement:GetOuter()
+ if not valid(a) or not valid(m) or a:GetAddress()~=pawn:GetAddress() or m:GetAddress()~=pawn:GetAddress() then return end
+ local curve=movement.JetpackVerticalAccelerationMultiplier
+ if not valid(curve) or not jet_curves[curve:GetFullName()] then return end
+ local boost=attrs.JetpackVerticalBoost.CurrentValue
+ local factor,dev=movement.JetpackAccelerationMultiplier,movement.DevJetpackAcceleration
+ if not (finite(boost) and boost>0 and finite(factor) and factor>0 and finite(dev) and dev>0) then return end
+ local limit=math.ceil(boost*factor*dev*1.30)
+ if finite(limit) and limit>0 then return limit end
 end
 
 local function point(value)
@@ -298,10 +322,9 @@ return setmetatable(api,{__call=function(_,env)
    {{'LaunchVelocity','StructProperty',0},{'bXYOverride','BoolProperty',24},{'bZOverride','BoolProperty',25}})
   signature('/Script/TeamSupport.WithTeamInterface:GetTeamId',{{'ReturnValue','IntProperty',0}})
  end
- -- Zones need env.now(pawn) (game seconds) and env.jet_cm_s2 (the jet's acceleration limit, read from the game).
- -- Without either, zones stay off and launchers run as they always have.
- local clock,jet=env.now,env.jet_cm_s2
- local zones_on=type(clock)=='function' and type(jet)=='number' and jet>0 and jet<LIMIT_CM
+ -- Zone rows are per map. The measured limit and eligibility are per pawn.
+ local clock=env.now
+ local zones_on=type(clock)=='function'
  local zones_off_reported=false
  local cache={} -- raw launchers table -> raw zones table -> validated rows
  local tracked={} -- pawn key -> row
@@ -323,7 +346,7 @@ return setmetatable(api,{__call=function(_,env)
    for _,why in ipairs(skipped_zones) do skipped[#skipped+1]=why end
   elseif zones~=nil and not zones_off_reported then
    zones_off_reported=true
-   report('VELOCITY_ZONES_OFF|side='..side..'|reason='..((type(jet)~='number' or jet<=0 or jet>=LIMIT_CM) and 'jet_limit' or 'clock'))
+   report('VELOCITY_ZONES_OFF|side='..side..'|reason=clock')
   end
   hit={launchers=launchers,zones=valid_zones}
   by[zones or none]=hit
@@ -338,21 +361,41 @@ return setmetatable(api,{__call=function(_,env)
           ..item.physics..'|pawn='..row.name)
   end
  end
- -- The zones never stop the launchers: an error in a zone's part of a tick (the clock, GetGravityZ, MaxAcceleration)
- -- turns the zones off for this service, once, and the launchers keep running (as zones_on false does).
- local function zones_failed(why)
-  zones_on,zones_off_reported=false,true
-  report('VELOCITY_ZONES_OFF|side='..side..'|reason=error|'..tostring(why):sub(1,300))
- end
+ -- FIX(ta-velocity-zones) T3BackEndServer#1009, T3FrontEndClient#760: only the clock is shared.
+ -- Depends on: each tracked pawn keeping its own zone_last, overlap state and warning flags.
  local function zone_part(row,movement,here,team)
+  -- An attribute can arrive late or be temporarily unreadable. Never sweep the missing interval.
+  local ok,jet=pcall(jet_limit,row.pawn,movement,valid)
+  if not ok or not jet then
+   row.zone_last=nil
+   if not row.jet_missing then
+    row.jet_missing=true
+    report('VELOCITY_ZONES_OFF|side='..side..'|reason=jet_limit')
+   end
+   return {},{0,0,0}
+  end
+  local timed,t=pcall(clock,row.pawn)
+  if not timed or not (type(t)=='number' and t>=0 and t<math.huge) then
+   zones_on,zones_off_reported=false,true
+   local reason=timed and t==nil and 'clock' or 'error|'..tostring(timed and 'invalid_zone_clock' or t):sub(1,300)
+   report('VELOCITY_ZONES_OFF|side='..side..'|reason='..reason)
+   return {},{0,0,0}
+  end
   local v=movement.Velocity
-  local sample={p=here,v={v.X,v.Y,v.Z},t=clock(row.pawn)}
-  local accel=math.abs(movement:GetGravityZ())+movement.MaxAcceleration+jet
+  local gravity,walk=movement:GetGravityZ(),movement.MaxAcceleration
+  assert(finite(gravity) and finite(walk) and walk>=0,'invalid_zone_sample')
+  local sample={p=here,v={v.X,v.Y,v.Z},t=t,accel=math.abs(gravity)+walk+jet}
+  -- A boost may end between the two samples.
+  local accel=math.max(sample.accel,row.zone_last and row.zone_last.accel or 0)
   -- A missing component can otherwise escape this protected read and fail in apply(),
   -- stopping the poll for ordinary launchers as well.
   for i=1,3 do
    local value=sample.v[i]
    assert(type(value)=='number' and value>-math.huge and value<math.huge,'invalid_zone_velocity')
+  end
+  if not row.jet_ready then
+   row.jet_ready=true
+   report('VELOCITY_ZONES_READY|side='..side..'|jet_cm_s2='..jet)
   end
   local entered,entry=zone_actions(row.zone_state,row.zones,row.zone_last,sample,team,row.radius,row.half,accel,side=='host')
   row.zone_last=sample
@@ -363,7 +406,7 @@ return setmetatable(api,{__call=function(_,env)
   if not valid(pawn) or pawn:GetAddress()~=row.address or pawn:GetFullName()~=row.name then tracked[key]=nil;return end
   if not pawn.bInitialized or pawn:GetHealth()<=0 then row.last,row.zone_last=nil,nil;return end
   local movement=pawn.CharacterMovement
-  if not valid(movement) then return end
+  if not valid(movement) then row.zone_last=nil;return end
   local p=pawn:K2_GetActorLocation()
   local here={p.X,p.Y,p.Z}
   local team=pawn:GetTeamId()
@@ -378,7 +421,13 @@ return setmetatable(api,{__call=function(_,env)
     start=v
     for _,item in ipairs(entered) do fired[#fired+1]=item end
    else
-    zones_failed(entered)
+    -- A missing movement sample breaks this sweep only. Keep the overlap so recovery
+    -- inside a zone cannot repeat a brake. A persistent failure emits a single warning.
+    row.zone_last=nil
+    if not row.zone_fault then
+     row.zone_fault=true
+     report('VELOCITY_ZONES_OFF|side='..side..'|reason=error|'..tostring(entered):sub(1,300))
+    end
    end
   end
   if #fired==0 then return end

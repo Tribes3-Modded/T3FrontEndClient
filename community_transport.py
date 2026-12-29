@@ -248,6 +248,13 @@ CLIENT_RULES = {
     'vehicle.grav_cycle_turn_key_rate': (),
     'vehicle.scout_flier_cap_reset': (), 'vehicle.scout_flier_turn_rate_reference': (),
     'vehicle.scout_flier_empty_hover': (), 'vehicle.scout_flier_key_turn': (),
+    # FIX(beowulf-drive-rules) T3BackEndServer#1221 T3FrontEndClient#774. The tank needs all its drive numbers.
+    # Depends on: gameplay_settings.client_rules requiring these with Full handling in vehicle matches only.
+    **{'vehicle.assault_tank_' + name: () for name in (
+        'engine_torque', 'engine_damping', 'inside_track_torque', 'turn_in_place', 'gravity', 'gravity_scale',
+        'boost_multiplier', 'max_speed', 'energy_pool', 'boost_use', 'energy_recharge', 'dive_multiplier',
+        'mass', 'half_track', 'physics_step', 'solver_iterations',
+    )},
     'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
     # FIX(vehicle-station-permission) T3BackEndServer#991, T3FrontEndClient#751: advertise the host menu.
     # Depends on: client_rules sending this even at the default and never requiring it from older clients.

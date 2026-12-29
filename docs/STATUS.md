@@ -92,11 +92,23 @@ records a correction. If it cannot verify the API, it reports
 A turn check ignores only the current hull's attached crew. Detached
 players, obstacles and other craft still block turns.
 
-The Starter checks 64 cooked vehicle files and 60 pad and terminal
-files. It shares the regular pack downloader's cache. If the prepared
+Asset packs require explicit map selection. The map and host must agree on gameplay
+data. A missing or damaged optional model leaves its retail actor visible. An enabled
+fleet has no retail hull to show. It requires verified hull, pad and terminal files.
+
+For TA the Starter checks 128 cooked vehicle files and 72 pad and terminal
+files. A complete background install also saves the pinned manifests for offline
+vehicle joins. It shares the regular pack downloader's cache. If the prepared
 game already contains the exact files, they stay in place. Otherwise
 the client mounts only the missing pack folders for the private match.
 No preview ZIP or manual install is needed.
+
+A T2 fleet requires the map to name both T2-BASE and T2-VEH. The current
+channel index must list both exact versions as released. The Starter checks
+each manifest against the index and the announced gameplay file, prepares the
+three playable hulls with their parts plus the terminal and pad, then verifies
+the staged files again before launch. This path has synthetic coverage only.
+A released T2 pair and an in-game check are still pending.
 
 For backend #890 and Starter #258, the host spawns ground vehicles
 at the linked pad without letting Unreal shift the stock infantry

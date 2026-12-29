@@ -35,14 +35,37 @@ return function(env)
   local y,p=math.rad(yaw_degrees),math.rad(pitch)
   return rotate(conj(world_rotation),{math.cos(p)*math.cos(y),math.cos(p)*math.sin(y),math.sin(p)}),pitch
  end
- -- The signed angle that turns the bone's look axis toward d about its one allowed bone-space axis.
- local function turn_toward(row,q,d)
+ -- FIX(turret-control-space) #640 #661
+ -- Depends on: the exporter retaining allow_rotation_space and blend_type from the AnimTree.
+ -- The view axis belongs to the bone. The axis it may turn around can instead belong to the world,
+ -- its parent, the actor or a different joint. Convert that frame to component space before solving.
+ local identity={X=0,Y=0,Z=0,W=1}
+ local function control_frame(item,pose,row)
+  local space=row.allow_rotation_space
+  if space=='BCS_WorldSpace' then return conj(item.frame) end
+  if space=='BCS_ActorSpace' then return item.actorFrame end
+  if space=='BCS_ComponentSpace' or space=='BCS_BaseMeshSpace' then return identity end
+  if space=='BCS_ParentBoneSpace' then
+   local parent=pose[item.parent[row.bone]]
+   return parent and parent.q or identity
+  end
+  if space=='BCS_OtherBoneSpace' then return assert(pose[row.allow_rotation_other_bone],'aim_other').q end
+  return pose[row.bone].q
+ end
+ local function ease(kind,t)
+  if kind=='ABT_Cubic' then return t*t*(3-2*t) end
+  if kind=='ABT_Sinusoidal' then return .5-.5*math.cos(math.pi*t) end
+  local n=kind and tonumber(kind:match('^ABT_EaseInOutExponent([2-5])$'))
+  if not n then return t end
+  return t<.5 and .5*(2*t)^n or 1-.5*(2-2*t)^n
+ end
+ local function turn_toward(row,q,d,frame)
   local allowed
   for index,flag in ipairs(row.allow_rotation) do
    if flag then assert(not allowed,'aim_axes');allowed=index end
   end
   assert(allowed,'aim_axis')
-  local k=rotate(q,({{1,0,0},{0,1,0},{0,0,1}})[allowed])
+  local k=rotate(frame or q,({{1,0,0},{0,1,0},{0,0,1}})[allowed])
   local look=assert(LOOK[row.look_at_axis],'aim_look_axis')
   local v=rotate(q,row.invert_look_at_axis and {-look[1],-look[2],-look[3]} or look)
   local vp={v[1]-k[1]*dot(v,k),v[2]-k[2]*dot(v,k),v[3]-k[3]*dot(v,k)}
@@ -59,7 +82,8 @@ return function(env)
  -- Returns {bone name: {rotation, translation}} in component space (source units).
  local function solve(item,d,dt)
   local pose={}
-  for name,ref in pairs(item.base or item.ref) do pose[name]={q=ref.q,p=ref.p} end
+  for name,ref in pairs(item.base or item.ref) do pose[name]={q=ref.q,p=ref.p,settled=item.resetBase} end
+  item.resetBase=nil
   local function turn_subtree(bone,turn,pivot)
    for _,name in ipairs(item.below[bone]) do
     local b=pose[name]
@@ -70,7 +94,7 @@ return function(env)
   end
   for index,row in ipairs(item.spec.look_at) do
    local b=pose[row.bone]
-   local want,k=turn_toward(row,b.q,d)
+   local want,k=turn_toward(row,b.q,d,control_frame(item,pose,row))
    if row.limit.enabled then
     local most=math.rad(row.limit.max_angle)
     want=math.max(-most,math.min(most,want))
@@ -97,7 +121,9 @@ return function(env)
     else
      local alpha=kick.left/row.duration
      local since=row.duration-kick.left
-     local blend=math.min(1,row.blend_in>0 and since/row.blend_in or 1)*math.min(1,row.blend_out>0 and kick.left/row.blend_out or 1)
+     local rampIn=math.min(1,row.blend_in>0 and since/row.blend_in or 1)
+     local rampOut=math.min(1,row.blend_out>0 and kick.left/row.blend_out or 1)
+     local blend=ease(row.blend_type,rampIn)*ease(row.blend_type,rampOut)
      local function wave(part,axis)
       return part.amplitude[axis]*math.sin(kick.phase[part==row.rotation and 'rotation' or 'location'][axis]
                                            +kick.left*part.frequency[axis])*alpha*blend*row.strength
@@ -168,7 +194,7 @@ return function(env)
    local t=source:GetSocketTransform(FName(name),RTS_COMPONENT)
    item.ref[name]={q=t.Rotation,p={t.Translation.X,t.Translation.Y,t.Translation.Z}}
   end
-  if item.spec.poses then item.names,item.parent=names,parent end
+  item.names,item.parent=names,parent
   local function under(bone)
    local list,seen={bone},{[bone]=true}
    local grew=true
@@ -183,7 +209,8 @@ return function(env)
   return under
  end
  -- A checked turret model: a poseable copy carries the pack's controls on top of the reference pose.
- local function bind(id,source,owner,spec,role)
+ local mount_controls
+ local function bind(id,source,owner,spec,role,choice)
   local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
   local ok,why=pcall(function()
    assert(type(spec)=='table' and type(spec.look_at)=='table' and #spec.look_at>0,'aim_spec')
@@ -197,6 +224,7 @@ return function(env)
    local under=copy_pose(item)
    for _,row in ipairs(spec.look_at) do
     assert(item.ref[row.bone],'aim_bone='..tostring(row.bone))
+    if row.allow_rotation_space=='BCS_ActorSpace' then item.needsActor=true end
     item.below[row.bone]=item.below[row.bone] or under(row.bone)
    end
    for index in ipairs(spec.look_at) do item.look[index]={angle=0} end
@@ -204,6 +232,7 @@ return function(env)
     assert(item.ref[row.bone],'recoil_bone='..tostring(row.bone))
     item.below[row.bone]=item.below[row.bone] or under(row.bone)
    end
+   if spec.parts then mount_controls(item,choice) end
   end)
   if not ok then drop(item,why);return end
   items[#items+1]=item
@@ -323,6 +352,46 @@ return function(env)
   c:K2_SetRelativeTransform({Rotation=q,Translation={X=pos[1],Y=pos[2],Z=pos[3]},Scale3D={X=1,Y=1,Z=1}},false,{},true)
   return c
  end
+ -- FIX(turret-mounted-recoil) #785
+ -- Depends on: _turret_aim partitioning named recoil and the placement selecting this exact part.
+ -- Use the mounted component for fire playback, with its own poseable copy only for a named kick.
+ mount_controls=function(item,choice)
+  item.parts,item.mounted,item.samplers={},{},{}
+  for _,part in ipairs(chosen_parts(item.spec,choice)) do
+   local before=#item.parts
+   local ok,c=pcall(mount_part,item,part)
+   if ok then
+    local child={source=c,owner=item.owner,part=part,partComponent=c,kicks={},
+                 spec={look_at={},recoil=part.recoil or {}}}
+    item.mounted[#item.mounted+1]=child
+    if #child.spec.recoil>0 then
+     before=#item.parts
+     local good,why=pcall(function()
+      local under=copy_pose(child)
+      for _,row in ipairs(child.spec.recoil) do
+       assert(row.part==part.id and child.ref[row.bone],'part_recoil_bone='..tostring(row.bone))
+       child.below[row.bone]=under(row.bone)
+      end
+     end)
+     if child.pose then item.parts[#item.parts+1]=child.pose end
+     if good then
+      item.samplers[c]=true
+     else
+      child.pose=nil
+      ok,c=false,why
+     end
+    end
+   end
+   if not ok then
+    for k=#item.parts,before+1,-1 do
+     local left=table.remove(item.parts,k)
+     pcall(function() if valid(left) then left:K2_DestroyComponent(item.owner) end end)
+    end
+    report(item,'ASSET_PACK_TURRET_PART','|part='..tostring(part.id)..'|reason='
+           ..tostring(c):gsub('[\r\n|]',' '):sub(1,120))
+   end
+  end
+ end
  local function bind_turns(id,source,owner,spec,role,choice)
   local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},
               ticks=0,turns=true,parts={}}
@@ -388,6 +457,7 @@ return function(env)
   c:SetPlayRate(1)
   c:SetPosition(0,false)
   c:Play(false)
+  if item.pose and not item.turns then item.clipLeft=row.length end
   return index
  end
  local function apply(item,pose)
@@ -404,7 +474,9 @@ return function(env)
  -- Only switch the exact source we bound. A pending pose must not reveal itself over an alternate.
  local function show_pose(item,show)
   item.pose:SetVisibility(show,false)
-  for _,c in ipairs(item.parts or {}) do if valid(c) then c:SetVisibility(show,false) end end
+  for _,c in ipairs(item.parts or {}) do
+   if valid(c) then c:SetVisibility(show and not (item.samplers and item.samplers[c]),false) end
+  end
  end
  local function set_alternate(owner,source,enabled)
   local item=valid(owner) and byOwner[tostring(owner:GetAddress())]
@@ -447,7 +519,7 @@ return function(env)
   c:Play(false)
   item.pending,item.wait=clip,0
  end
- local function sample(item,clip)
+ local function sample(item,points)
   local c=item.sampler
   assert(valid(c) and same(c:GetOwner(),item.owner),'state_gone')
   local bones=item.spec.poses.bones
@@ -456,15 +528,25 @@ return function(env)
   for i,name in ipairs(bones) do
    assert(item.ref[name],'state_bone')
    local t=c:GetSocketTransform(FName(name),RTS_COMPONENT)
-   local v,w=t.Translation,clip.points[i]
-   local error2=(v.X-w[1])^2+(v.Y-w[2])^2+(v.Z-w[3])^2
-   assert(error2<math.huge,'state_position')
-   if error2>POSE_UNITS^2 then return end
-   -- Blend in parent space so a turning joint cannot shorten its children.
-   local localBone=c:GetSocketTransform(FName(name),3)
-   local q,p=localBone.Rotation,localBone.Translation
-   assert(math.abs(q.X^2+q.Y^2+q.Z^2+q.W^2-1)<.001 and p.X^2+p.Y^2+p.Z^2<math.huge,'state_transform')
-   pose[name]={q={X=q.X,Y=q.Y,Z=q.Z,W=q.W},p={p.X,p.Y,p.Z}}
+   local v=t.Translation
+   if points then
+    local w=points[i]
+    local error2=(v.X-w[1])^2+(v.Y-w[2])^2+(v.Z-w[3])^2
+    assert(error2<math.huge,'state_position')
+    if error2>POSE_UNITS^2 then return end
+   end
+   -- The moving clip already has component-space positions. Only the static poses need local blending.
+   if item.spec.poses.deploy then
+    local q=t.Rotation
+    assert(math.abs(q.X^2+q.Y^2+q.Z^2+q.W^2-1)<.001 and v.X^2+v.Y^2+v.Z^2<math.huge,'deploy_transform')
+    pose[name]={q={X=q.X,Y=q.Y,Z=q.Z,W=q.W},p={v.X,v.Y,v.Z}}
+   else
+    -- Blend in parent space so a turning joint cannot shorten its children.
+    local localBone=c:GetSocketTransform(FName(name),3)
+    local q,p=localBone.Rotation,localBone.Translation
+    assert(math.abs(q.X^2+q.Y^2+q.Z^2+q.W^2-1)<.001 and p.X^2+p.Y^2+p.Z^2<math.huge,'state_transform')
+    pose[name]={q={X=q.X,Y=q.Y,Z=q.Z,W=q.W},p={p.X,p.Y,p.Z}}
+   end
   end
   return pose
  end
@@ -477,8 +559,33 @@ return function(env)
   return {q={X=x/length,Y=y/length,Z=z/length,W=w/length},
           p={a.p[1]*u+b.p[1]*t,a.p[2]*u+b.p[2]*t,a.p[3]*u+b.p[3]*t}}
  end
+ -- FIX(turret-deployment-clip) #640 #661
+ -- Depends on: a one-shot deploy trigger with checked endpoints, and solve applying aim and recoil after sampling.
+ -- Step the hidden clip once per frame without firing notifies. Retain its final transform, not the sampler.
+ local function deploy_pose(item,clip,dt)
+  if item.deployed then return end
+  if not item.pending then
+   start_sample(item,clip)
+   item.position=0
+   return
+  end
+  item.wait=item.wait+1
+  if item.position==0 and item.wait<2 then return end
+  local done=item.position>=clip.length
+  local pose=sample(item,done and clip.last or item.position==0 and clip.points)
+  if not pose then assert(item.wait<POSE_TICKS,'deploy_pose');return end
+  item.base,item.wait=pose,0
+  if done then
+   release_sampler(item)
+   item.deployed,item.pending=true,nil
+  else
+   item.position=math.min(clip.length,item.position+dt*clip.rate)
+   item.sampler:SetPosition(item.position,false)
+  end
+ end
  local function state_pose(item,dt)
   local spec=item.spec.poses
+  if spec.deploy then return deploy_pose(item,spec.deploy,dt) end
   -- A single temporary sampler is released after checking the three single-frame clips.
   if not item.samples then item.samples={} end
   for _,name in ipairs({'powered','unpowered','destroyed'}) do
@@ -487,7 +594,7 @@ return function(env)
     if not item.pending then start_sample(item,clip);return end
     item.wait=item.wait+1
     if item.wait<2 then return end
-    local p=sample(item,clip)
+    local p=sample(item,clip.points)
     if not p then assert(item.wait<POSE_TICKS,'state_pose');return end
     item.samples[name],item.pending=p,nil
    end
@@ -520,6 +627,21 @@ return function(env)
   item.current,item.base=current,base
   if t>=1 then item.previous=nil end
  end
+ local function tick_mount(child,dt)
+  assert(valid(child.source) and valid(child.pose) and same(child.source:GetOwner(),child.owner)
+         and same(child.pose:GetOwner(),child.owner),'part_owner')
+  -- Read the playing clip afresh. The previous tick's displacement must not feed back into the next kick.
+  if child.clipLeft then
+   child.clipLeft=child.clipLeft-dt
+   if child.clipLeft<=0 then child.clipLeft=nil end
+   child.base={}
+   for name in pairs(child.ref) do
+    local t=child.source:GetSocketTransform(FName(name),RTS_COMPONENT)
+    child.base[name]={q=t.Rotation,p={t.Translation.X,t.Translation.Y,t.Translation.Z}}
+   end
+  end
+  apply(child,solve(child,nil,dt))
+ end
  local function tick(dt)
   for index=#items,1,-1 do
    local item=items[index]
@@ -550,16 +672,36 @@ return function(env)
       local read,reason=pcall(state_pose,item,dt)
       if not read then
        release_sampler(item)
+       if item.base then item.base,item.resetBase=nil,true end
        item.statesFailed=true
        report(item,'ASSET_PACK_TURRET_STATE_SKIPPED','|reason='..tostring(reason):gsub('[\r\n|]',' '):sub(1,120))
       end
      end
      local rotation=item.owner:K2_GetActorRotation()
+     if item.needsActor then
+      item.actorFrame=mul(conj(item.frame),quat({rotation.Pitch,rotation.Yaw,rotation.Roll}))
+     end
      local d=aim_direction(item.frame,rotation.Yaw,item.owner.RemoteViewPitch)
      apply(item,item.turns and solve_turns(item,d,dt) or solve(item,d,dt))
+     if item.mounted then
+      for _,child in ipairs(item.mounted) do
+       if child.pose and (child.clipLeft or next(child.kicks)) then tick_mount(child,dt) end
+      end
+     end
     end)
     if not ok then drop(item,why);table.remove(items,index) end
    end
+  end
+ end
+ local function kick(item)
+  for index,row in ipairs(item.spec.recoil or {}) do
+   local phase={rotation={},location={}}
+   for _,part in ipairs({'rotation','location'}) do
+    for axis=1,3 do
+     phase[part][axis]=row[part].phase_start[axis]=='ERS_Random' and math.random()*2*math.pi or row[part].phase[axis]
+    end
+   end
+   item.kicks[index]={left=row.duration,phase=phase}
   end
  end
  -- GameplayCue.Shoot.Fire on a bound turret's ability system component: start every recoil row.
@@ -571,14 +713,17 @@ return function(env)
    if not ok then report(item,'ASSET_PACK_TURRET_FIRE_SKIPPED','|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
    return
   end
-  for index,row in ipairs(item.spec.recoil or {}) do
-   local phase={rotation={},location={}}
-   for _,part in ipairs({'rotation','location'}) do
-    for axis=1,3 do
-     phase[part][axis]=row[part].phase_start[axis]=='ERS_Random' and math.random()*2*math.pi or row[part].phase[axis]
+  kick(item)
+  if item.mounted then
+   local now=env.clock and env.clock() or os.clock()
+   for _,child in ipairs(item.mounted) do
+    local played,why=pcall(fire_part,child,now)
+    if not played then
+     report(item,'ASSET_PACK_TURRET_FIRE_SKIPPED','|part='..child.part.id..'|reason='
+            ..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
     end
+    if child.pose then kick(child) end
    end
-   item.kicks[index]={left=row.duration,phase=phase}
   end
  end
  local function stop()

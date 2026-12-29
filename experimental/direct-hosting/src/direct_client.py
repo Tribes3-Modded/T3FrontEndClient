@@ -29,6 +29,9 @@ from community_transport import (CommunityClient, CommunityConnectionError, Comm
                                  PUBLIC_QUEUE, PUBLIC_QUEUE_FIELD, PUBLIC_QUEUE_NEXT_MAP, PUBLIC_QUEUE_NO_SEAT,
                                  PUBLIC_QUEUE_OFFERED, PUBLIC_QUEUE_STATES, validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
+# FIX(vehicle-pad-fleet) #258, #785
+# Depends on: the verified Direct announcement naming the full station and vehicle pair.
+from asset_pack_contract import vehicle_session
 from community_game import CommunityGame
 from player_names import display_name
 from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
@@ -736,7 +739,7 @@ class DirectClient(CommunityClient):
         match = target.get('matchId')
         with self.lock:
             if (not valid_id(match) or target.get('role', 'player') != 'player'
-                    or not any(p['id'] == 'TA-VEH' for p in target.get('assetPacks', {}).get('packs', ()))
+                    or not vehicle_session(target.get('assetPacks'))
                     or len(self.proxies) != 1):
                 return None
             key, proxy = next(iter(self.proxies.items()))
@@ -852,7 +855,7 @@ class DirectClient(CommunityClient):
             # Only a directly admitted player can submit a vehicle action on this host.
             enabled = (not spectator and not public and not remote and not proxy.community_host
                        and match.get('role', 'player') == 'player'
-                       and any(p['id'] == 'TA-VEH' for p in target.get('assetPacks', {}).get('packs', ())))
+                       and vehicle_session(target.get('assetPacks')))
             proxy.vehicle_session = self.direct_session if enabled else None
             requested = getattr(self, 'network_budget', 0)
             if requested and not spectator and not existing_only:
@@ -2662,6 +2665,10 @@ class PublicCTFPanel:
         # FIX(menu-focus-recovery) #593: the topmost ballot must not cover another app on Alt+Tab.
         # Depends on: PanelWindow.in_foreground counting the ballot's own Tk thread as foreground.
         panels = getattr(self.desktop, 'embedded', None)
+        # FIX(capture-lobby-controls) #351
+        # Depends on: the retail Stream Play view dispatching the same eligible ballot choices.
+        if show and getattr(panels, 'streaming', False) is True:
+            show = False
         if show and getattr(panels, 'retail_session', None) is not None and not panels.in_foreground():
             if self.ballot is not None and self.ballot.state() == 'withdrawn':
                 return  # The player dismissed this vote. Don't reopen it on return.

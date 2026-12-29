@@ -176,10 +176,10 @@ class LayoutTest(unittest.TestCase):
         self.assertIsNone(self.parts('vehicle_pad', True, 1, 1, 1, 1))
 
     def test_the_vehicle_station_draws_health_only(self):
-        # T3BackEndServer#947: TrVehicleStation (no shield health), TrStation MarkerOffset 48, default width 75.
+        # T3BackEndServer#947: TrVehicleStation (no shield health), TrStation MarkerOffset 48, compact HUD width.
         parts = self.parts('vehicle_station', False, 1000, 4000, 1000, 1000)
         self.assertIsNone(parts.name)
-        self.assertEqual((parts.health.width, parts.health.fill), (75, 75 / 4))
+        self.assertEqual((parts.health.width, parts.health.fill), (64, 64 / 4))
         self.assertIsNone(parts.shield)
         marker = self.lua.eval('function() return bars.marker("vehicle_station",frame(0),2) end')()
         self.assertEqual(marker.Z, 96)
@@ -529,7 +529,7 @@ class FrameLoopTest(unittest.TestCase):
     def test_client_runs_each_step_in_the_owned_game_thread(self):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('ExecuteInGameThreadWithDelay(ms,function() if pcall(scope) then fn() end end)', source)
-        self.assertIn('pcall(start,{valid=valid,report=report,schedule=schedule})', source)
+        self.assertIn('pcall(start,{valid=valid,report=report,schedule=schedule,score_bars=env.score_bars})', source)
 
 
 
@@ -546,6 +546,7 @@ class GameOverlayRolesTest(unittest.TestCase):
             lua.execute('pc.Pawn={GetAddress=function() return 7 end}'
                         ';pc.PlayerCameraManager.GetCameraLocation=function() return {X=-800,Y=0,Z=0} end')
         lua.execute('bars=assert(load(...))()({valid=valid,report=report,clock=function() return now end,'
+                    'score_bars=function() return scoreBars or {} end,'
                     'schedule=function(ms,fn) queue[#queue+1]={ms=ms,fn=fn};return #queue end})',
                     source or MODULE.read_text(encoding='utf-8'))
         lua.execute("target=objective(2,1000,4000,500,1000)")
@@ -575,8 +576,8 @@ class GameOverlayRolesTest(unittest.TestCase):
             lua.execute('target.health=...;for i=1,12 do pump() end', hp)
             visible = list(lua.eval('shown()').values())
             self.assertEqual([w.kind for w in visible], ['Image', 'Image'])
-            self.assertEqual(sorted(w.slot.size.X for w in visible), [75 * hp / 4000, 75])
-            self.assertEqual([w.slot.size.Y for w in visible], [10, 10])
+            self.assertEqual(sorted(w.slot.size.X for w in visible), [64 * hp / 4000, 64])
+            self.assertEqual([w.slot.size.Y for w in visible], [4, 4])
             self.assertIn('OBJECTIVE_BAR_SHOWN|role=vehicle_station|shield=0', list(lua.eval('log').values()))
 
     def test_station_shows_only_radar_health_on_foot(self):
@@ -612,8 +613,8 @@ class GameOverlayRolesTest(unittest.TestCase):
                         bars.bind('t','vehicle_station',target,{component(5000,0,0)},frame(5000),2.5,meshes,50)
                         function sample()
                          for i=1,10 do pump() end
-                         local x,y=health_bar()
-                         return x+37.5,y+10
+                         local slot=shown()[1].slot
+                         return slot.position.X+slot.size.X/2,slot.position.Y+slot.size.Y
                         end
                     ''', dpi)
                     collision = lua.eval('sample()')
@@ -638,21 +639,147 @@ class GameOverlayRolesTest(unittest.TestCase):
     def test_station_layout_keeps_radar_fraction_and_team(self):
         for riding in (False, True):
             lua = self.loop('vehicle_station', riding=riding)
-            for team, tint in ((1, 'ENEMY'), (2, 'FRIEND')):
+            for team, tint in ((1, (0.73791, 0, 0.013702)), (2, (0, 0.174647, 0.846873))):
                 for hp in (0, 2000, 4000):
                     lua.execute('pc.PlayerState.r_TeamId,target.health=...;for i=1,9 do pump() end', team, hp)
                     visible = list(lua.eval('shown()').values())
                     self.assertEqual([w.kind for w in visible], ['Image'] * (2 if hp else 1))
-                    self.assertEqual(visible[0].slot.size.X, 75)
+                    self.assertEqual(visible[0].slot.size.X, 64)
+                    self.assertEqual(visible[0].colour.A, 0.25)
                     if hp:
-                        self.assertEqual(visible[1].slot.size.X, 75 * hp / 4000)
-                        self.assertTrue(lua.eval('shown()[2].colour==bars.' + tint))
+                        self.assertEqual(visible[1].slot.size.X, 64 * hp / 4000)
+                        fill = visible[1].colour
+                        self.assertEqual((fill.R, fill.G, fill.B, fill.A), (*tint, 1))
+
+    def test_station_reuses_the_existing_score_bar_scan(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        # Run the client's actual factory call and refresh block together. The scan replaces its list.
+        setup = source[source.index('local scoreBars={}'):source.index('assetPacks.check()')]
+        refresh = source.split('-- BEGIN_DIRECT_PLAYTEST_PRESENTATION', 1)[1].split(
+            '-- END_DIRECT_PLAYTEST_PRESENTATION', 1)[0]
+        from test_direct_playtest_presentation import FIXTURE
+        lua = LuaRuntime()
+        lua.execute(FIXTURE + '''
+            local function asset_pack_runtime(env) return env end
+        ''' + setup.replace('@@ASSET_PACK_SHAPES@@', 'nil') + refresh + '''
+            local first=f.addWidget(f.world,f.pc)
+            refresh_ctf_score_bar(f.pc,f.ps,f.gs)
+            assert(assetPacks.score_bars()[1]==first)
+            local second=f.addWidget(f.world,f.pc)
+            for i=1,3 do refresh_ctf_score_bar(f.pc,f.ps,f.gs) end
+            assert(assetPacks.score_bars()[2]==second)
+        ''')
+
+    def test_station_uses_current_hud_colours_without_moving_the_health_track(self):
+        # FIX(station-hud-strip) #876. Only the local score bar owns the player's chosen team colours.
+        for riding in (False, True):
+            lua = self.loop('vehicle_station', riding=riding)
+            lua.execute('''
+                function board(owner,level)
+                 return {GetOwningPlayer=function()return owner end,GetWorld=function()return level end,
+                         FriendlyScoreFill={ColorAndOpacity={R=.8,G=.7,B=.3,A=1}},
+                         EnemyScoreFill={ColorAndOpacity={R=.5,G=.3,B=.9,A=1}}}
+                end
+                function sample()
+                 for i=1,9 do pump() end
+                 local back,fill=table.unpack(shown())
+                 local p,c=back.slot.position,fill.colour
+                 local x,y=top_centre()
+                 assert(back.slot.size.X==64 and fill.slot.size.X==16)
+                 assert(back.slot.size.Y==4 and fill.slot.size.Y==4)
+                 assert(math.abs(p.X+32-x)<.001 and math.abs(p.Y+4-(y-bars.GAP))<.001)
+                 assert(fill.slot.position.X==p.X and fill.slot.position.Y==p.Y)
+                 return c.R,c.G,c.B,c.A
+                end
+                hud=board(pc,world)
+                scoreBars={hud}
+            ''')
+            self.assertEqual(lua.eval('sample()'), (.5, .3, .9, 1))
+            lua.execute('pc.PlayerState.r_TeamId=2')
+            self.assertEqual(lua.eval('sample()'), (.8, .7, .3, 1))
+            lua.execute('hud.FriendlyScoreFill.ColorAndOpacity.G=.45')
+            self.assertEqual(lua.eval('sample()'), (.8, .45, .3, 1))
+            lua.execute('scoreBars={board(pc,world)}')
+            self.assertEqual(lua.eval('sample()'), (.8, .7, .3, 1))
+
+    def test_station_falls_back_to_hud_accents_during_widget_changes(self):
+        lua = self.loop('vehicle_station')
+        lua.execute('''
+            other={GetAddress=function()return -1 end}
+            function reset()
+             hud={GetOwningPlayer=function()return pc end,GetWorld=function()return world end,
+                  FriendlyScoreFill={ColorAndOpacity={R=.1,G=.6,B=.1,A=1}},
+                  EnemyScoreFill={ColorAndOpacity={R=.5,G=.1,B=.1,A=1}}}
+             scoreBars={hud}
+            end
+        ''')
+        for state in ('scoreBars={}', 'hud.invalid=true', 'hud.GetWorld=function()return other end',
+                      'hud.GetOwningPlayer=function()return other end', 'hud.EnemyScoreFill.invalid=true',
+                      "hud.GetWorld=function()error('transition')end", 'hud.EnemyScoreFill.ColorAndOpacity=nil',
+                      'hud.EnemyScoreFill.ColorAndOpacity.G=0/0', 'hud.EnemyScoreFill.ColorAndOpacity.A=0',
+                      'hud.EnemyScoreFill.ColorAndOpacity=hud.FriendlyScoreFill.ColorAndOpacity'):
+            with self.subTest(state=state):
+                lua.execute('reset();' + state + ';for i=1,9 do pump() end')
+                visible = list(lua.eval('shown()').values())
+                self.assertEqual([w.slot.size.X for w in visible], [64, 16])
+                c = visible[1].colour
+                self.assertEqual((c.R, c.G, c.B, c.A), (.73791, 0, .013702, 1))
+        lua.execute('reset();for i=1,9 do pump() end')
+        self.assertEqual(lua.eval('shown()[2].colour.R'), .5)
+
+    def station_at(self, rows, distance):
+        # Run the actual station bind and poll. Without bounds the marker is projected directly.
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = text.index('   tick_turrets()\n') + len('   tick_turrets()\n')
+        poll = text[start:text.index('   if objectives then', start)]
+        call = text.index("       objective_bars().bind(station.id,'vehicle_station'")
+        bind = text[call:text.index('\n      end', call)]
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(NATIVE)
+        return lua.execute('''
+            local file,gameplay,distance=...
+            local bars=assert(loadfile(file))()({valid=valid,report=report})
+            local function objective_bars()return bars end
+            local function module()return {source_transform=function(f)return f end} end
+            local row={asset_pack_gameplay=assert(load('return '..gameplay))()}
+            local station={id='s',source_transform=frame(distance)}
+            station.source_transform.position[3]=12
+            local radar=objective(2,1000,4000)
+            local shape=component(distance,0,0)
+            local stationShapes={s={shape}}
+            local trace,reach,z=shape.K2_LineTraceComponent
+            function shape:K2_LineTraceComponent(from,to,...)
+             reach=to.X
+             return trace(self,from,to,...)
+            end
+            function pc:ProjectWorldLocationToScreen(point,out)
+             z=point.Z
+             out.ScreenLocation={X=1000,Y=600}
+             return true
+            end
+            for i=1,2 do
+        ''' + poll + bind + '''
+            end
+            return reach,z,#shown()
+        ''', str(MODULE), rows, distance)
+
+    def test_station_marker_and_aim_use_rule_units_on_metre_geometry(self):
+        rows = '{cm_per_unit=100,vehicles={rule_cm=1.92}}'
+        reach, z, parts = self.station_at(rows, 38400)
+        self.assertEqual((reach, parts), (38400, 2))
+        self.assertAlmostEqual(z, 12 + 92.16)
+        self.assertEqual(self.station_at(rows, 38401), (38400, None, 0))
+
+    def test_station_without_a_rule_scale_keeps_the_pack_unit(self):
+        for rows in ('{cm_per_unit=2.5}', '{cm_per_unit=2.5,vehicles={}}'):
+            self.assertEqual(self.station_at(rows, 50000), (50000, 12 + 120, 2))
+            self.assertEqual(self.station_at(rows, 50001), (50000, None, 0))
 
     def test_station_uses_the_same_lift_as_the_other_pack_models(self):
         text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('local OVERLAY_LIFT_CM=50', text)
         self.assertIn('Z=o.Z+e.Z+OVERLAY_LIFT_CM', text)
-        self.assertIn('row.asset_pack_gameplay.cm_per_unit,sceneryMeshes,OVERLAY_LIFT_CM)', text)
+        self.assertIn('objectiveUnit,sceneryMeshes,OVERLAY_LIFT_CM)', text)
 
     def test_no_read_of_the_games_widget_is_left(self):
         source = MODULE.read_text(encoding='utf-8')
@@ -677,7 +804,7 @@ class WiringTest(unittest.TestCase):
         for role, actor in (('generator', 'generator'), ('base_turret', 'turret'), ('sensor', 'radar')):
             self.assertIn(f"objective_bars().bind(entry.id,'{role}',{actor},components,"
                           "module().source_transform(entry.source_transform),", text)
-        self.assertIn("if bars and valid(pc) then bars.tick(pc,row.asset_pack_gameplay.cm_per_unit) end", text)
+        self.assertIn("if bars and valid(pc) then bars.tick(pc,objectiveUnit) end", text)
         self.assertIn("if bars then bars.stop() end", text)
         self.assertIn("loadfile(directory()..'objective_bars.lua')", text)
         # Maps without vehicles tick the pack runtime from observe_markers; it needs the controller there too.

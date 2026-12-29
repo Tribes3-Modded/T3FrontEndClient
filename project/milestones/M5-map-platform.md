@@ -55,6 +55,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [x] #609 Stop old lift zones refunding jet energy after a map or pawn change
 - [ ] #630 Client: TA launchers (flingers) launch the local pawn - shared launchers.lua with the host (backend #883)
 - [ ] #760 Client: TA velocity zones (one-way launchers, brake zones) on the local pawn - host T3BackEndServer#1009
+- [ ] #613 Asset packs for source-game base objects and vehicles
 - [ ] #614 Asset packs step 1: read TA-BASE pack.json, build generator collision, draw model (client side of backend #857)
 - [ ] #629 Asset pack models are not drawn: install, stage and draw the skeletal TA-BASE models (part of #614)
 - [ ] #633 Skeletal asset pack models draw exploded: TA station and pad parts scattered (part of #614)
@@ -75,6 +76,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] T3BackEndServer#1220 Fog and liquid screens stay on (client)
 
 ## Progress log
+
+- 2026-12-29: #648 routes muzzle and impact cues from a checked turret to its local converted effects. Offline multicast tests cover separate positions, recoil and stale ownership. Rebuilt pack and native checks pending.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M5.
 - 2026-11-28: Restore tagged power-loss alarm blinking and reapply saved sound sliders at startup. Lua fixtures passed for timed alarms, initial travel, and settings mixer retries.
@@ -247,5 +250,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-29: Refs #760 and T3BackEndServer#1009. Only the host applies a velocity zone when a pawn first appears inside. A returning client observer no longer brakes the same entry twice in simulation. Zones remain off pending the measured jet limit. Branch dev/t24085.
 - 2026-12-29: Refs #738 on dev/t24085. Read ambient fill from verified objectives and legacy snow from cooked actors. Recorded the retail render target and bootstrap exceptions. Offline descriptor and actor checks passed. Test-server catalog and rendered comparison pending.
 - 2026-12-29: #641 and #614 use matched TA generator panel morphs and scalar parameters on full destruction and repair. Offline tests only. Partial hits still need per-panel receipts and source thresholds via T3BackEndServer#857.
+- 2026-12-29: #641 with T3BackEndServer#857. Use measured generator notices for the five panel targets and ease full restoration using the source speed. Tested offline. Rebuilt pack and player check pending.
 - 2026-12-29: Refs #776 and #613 on dev/t24085. Bind fleet state meshes and play converted destruction one-shots only after observed damage. Test interrupted swaps and preserve explicit map opt-in for all four source games. Rebuilt pack and in-game checks pending.
+- 2026-12-29: Refs #613 and #785 on dev/t24085. Skip damaged optional models, retain verified TA manifests for offline use and require released T2 fleet files at preparation and join. Synthetic cache, manifest and staging checks only. Pack release and in-game verification pending.
 - 2026-12-29: Refs #614 on dev/t24085. Keep retail visuals and the shared collision when the optional generator mesh or class loader raises. Exercise load failures with simulated actors. Native verification pending.
+- 2026-12-29: Refs #760 and T3BackEndServer#1009. Read each pawn's current jet boost and movement multipliers for one-way and brake zones. Bound vertical thrust from the three build 14745312 armor curves. Unavailable readings skip only that pawn's zones. Offline checks passed. Paired play under delay remains pending. Branch dev/t24085.

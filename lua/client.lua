@@ -100,6 +100,80 @@ end
 local mapDefinitions=assert(loadfile(@@MAP_DEFINITIONS@@))()
 local configure_geometry=assert(loadfile(@@GEOMETRY@@))()({valid=valid,report=report,signature=signature,settings=assert(loadfile(@@LEVEL_SETTINGS@@))(),descriptors=mapDefinitions})
 local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,report=report,scope=scope,descriptors=mapDefinitions})
+-- BEGIN vehicle exit input
+-- FIX(vehicle-seat-input) #859: a private action with exactly one key. Listening to a
+-- game action would also consume the player's other keys for that action.
+-- Depends on: UE 5.3 PlayerInput.cpp PostInitProperties copying InputSettings when
+-- OpenLevel creates the match player. Never rebuild existing keymaps or save settings.
+local vehicleExit=(function()
+ local seatKey=nil
+ if not seatKey or SPECTATOR_ROLE~='player' then return end
+ local wanted=false
+ for _,row in pairs(mapDefinitions) do
+  if type(row)=='table' and row.asset_pack_gameplay and row.asset_pack_gameplay.vehicles then wanted=true;break end
+ end
+ if not wanted then return end
+ local action='T3StarterSeat_'..seatKey
+ local state={key=seatKey}
+ local pending,expiry,warning
+ local function warn()
+  if not warning then warning=true;pcall(report,'VEHICLE_EXIT_INPUT_UNAVAILABLE|mapping') end
+ end
+ local function drop()
+  if not pending then return end
+  local ok=pcall(function() pending.settings:RemoveActionMapping(pending.mapping,false) end)
+  if ok then pending=nil else warn() end
+ end
+ local function prepare(pc)
+  drop()
+  if pending then return end
+  state.action=nil
+  if not valid(pc) or not pc:IsLocalPlayerController() or not scope():IsStandalone(pc) then return end
+  local api=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+  if api:GetNumLocalPlayerControllers(pc)~=1 then return end
+  local settings=StaticFindObject('/Script/Engine.Default__InputSettings')
+  if not valid(StaticFindObject('/Script/Engine.InputSettings:RemoveActionMapping')) then warn();return end
+  local rows=settings.ActionMappings
+  local count=rows:GetArrayNum()
+  if count>2048 then return end
+  for i=1,count do
+   if rows[i].ActionName:ToString():lower()==action:lower() then warn();return end
+  end
+  local mapping={ActionName=FName(action),Key={KeyName=FName(seatKey)}}
+  pending={settings=settings,mapping=mapping}
+  expiry=os.time()+65
+  settings:AddActionMapping(mapping,false)
+  state.action=mapping.ActionName
+ end
+ function state.prepare(pc)
+  if not pcall(prepare,pc) then drop();warn() end
+ end
+ -- Remove only our single temporary default. The newly created player's private
+ -- copy stays in place, inert unless the occupant's listener is on the input stack.
+ function state.arrival()
+  if not pending then return end
+  local ok,ready=pcall(function()
+   if os.time()>=expiry then return true end
+   local pcs=FindAllOf('ValPlayerController') or {}
+   for _,pc in ipairs(pcs) do
+    if valid(pc) and pc:IsLocalPlayerController() and not pc:HasAuthority()
+       and not scope():IsStandalone(pc) and valid(pc.PlayerInput) then return true end
+   end
+  end)
+  if ready or not ok then drop() end
+ end
+ function state.stop()
+  drop()
+  if pending then drop() end
+  if state.release then state.release() end
+ end
+ return state
+end)()
+if externalTravel and vehicleExit then
+ PhoenixPrepareVehicleExit=vehicleExit.prepare
+ PhoenixStopVehicleExit=vehicleExit.stop
+end
+-- END vehicle exit input
 -- T3_ASSET_PACK_CLIENT_V1
 -- FIX(asset-pack-client-collision) #614 (T3BackEndServer#857)
 -- Depends on: client_entry.py giving the selected map asset_pack_gameplay from the pack.json the host announced
@@ -158,6 +232,7 @@ local asset_pack_runtime=function(env)
          and actor:GetFullName()==fx.name and valid(actor:GetWorld()) and tostring(actor:GetWorld():GetAddress())==world
  end
  local function reset()
+  objectiveState=nil
   if fx then
    pcall(fx.player.close)
    pcall(function() if local_effect_actor() then fx.actor:K2_DestroyActor() end end)
@@ -188,6 +263,8 @@ local asset_pack_runtime=function(env)
  -- Depends on: GameplayCue.Shoot.Fire reaching every client through the turret ability system component's
  -- NetMulticast_InvokeGameplayCueExecuted_WithParams (probe 2, Dec 20); the component's owner being the turret.
  local FIRE_CUE='GameplayCue.Shoot.Fire'
+ local IMPACT_CUE='GameplayCue.Shoot.Projectile.Impact'
+ local turret_effect
  local FIRE_RPC='/Script/GameplayAbilities.AbilitySystemComponent:NetMulticast_InvokeGameplayCueExecuted_WithParams'
  -- FIX(turret-anim-optional) #660: a turret_anim.lua that won't load leaves the TA turret model still (no aim or
  -- recoil), logged once; it never ends the player's match (a .009 client without the file was sent home).
@@ -209,9 +286,14 @@ local asset_pack_runtime=function(env)
   end
   if not turretHooked then
    turretHooked=true
-   local ok,why=pcall(RegisterHook,FIRE_RPC,function(context,tag)
+   local ok,why=pcall(RegisterHook,FIRE_RPC,function(context,tag,_,parameters)
     pcall(function()
-     if turrets and tag:get().TagName:ToString()==FIRE_CUE then turrets.fired(context:get():GetOwner()) end
+     if stopped or failed or not turrets then return end
+     local cue=tag:get().TagName:ToString()
+     if cue~=FIRE_CUE and cue~=IMPACT_CUE then return end
+     local actor=context:get():GetOwner()
+     if cue==FIRE_CUE then pcall(turrets.fired,actor) end
+     if parameters and valid(actor) then turret_effect(actor,cue,parameters) end
     end)
    end)
    if not ok then report('ASSET_PACK_TURRET_FIRE_HOOK|ok=0|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
@@ -247,7 +329,7 @@ local asset_pack_runtime=function(env)
    -- FIX(objective-bar-frame-loop) #715: the bars' own frame loop runs each step in the owned game thread.
    -- Depends on: scope() as the 25 ms ski and speed polls use it.
    local function schedule(ms,fn) return ExecuteInGameThreadWithDelay(ms,function() if pcall(scope) then fn() end end) end
-   if ok then ok,start=pcall(start,{valid=valid,report=report,schedule=schedule}) end
+   if ok then ok,start=pcall(start,{valid=valid,report=report,schedule=schedule,score_bars=env.score_bars}) end
    if not ok then
     report('ASSET_PACK_OBJECTIVE_BARS|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
     start=NO_BARS
@@ -261,7 +343,7 @@ local asset_pack_runtime=function(env)
  -- radar within 100 cm (3D) of a vehicle_station pack actor's source_transform.position_cm is that station's, checked
  -- before the radar layout match, so it never takes a radar slot (a real radar sits at its own TA anchor). The
  -- client hides it, turns its collision off (component settings don't replicate), never counts it as a radar
- -- (layout match, minimap count and binding) and draws its bar as "Vehicle Station".
+ -- (layout match, minimap count and binding) and draws the station's health without a name.
  -- Depends on: the host spawning it exactly at that position on the pack actor's team (#947 contract); the client's
  -- asset_pack_actors carrying id, role, team and source_transform (Tribes3MapTool asset_pack_maps.pack_actors).
  local STATION_RADAR_CM=100
@@ -625,7 +707,7 @@ local asset_pack_runtime=function(env)
  local function capture_visual(item)
   local look=team_look(item.model,item.team)
   local base=look and look.mesh and look or item.model
-  if not base.states and not base.destroyed_effects then return end
+  if not base.states and not base.destroyed_effects and not item.model.turret_effects then return end
   item.base=base
   -- Keep values, not a second wrapper that can resolve to a replacement at the same address.
   local ok=pcall(function()
@@ -642,12 +724,15 @@ local asset_pack_runtime=function(env)
   if not item.captured then return end
   local base=item.base
   item.shown=base.mesh
-  if base.destroyed_effects and item.gameplay and item.placement then
+  if (base.destroyed_effects or item.model.turret_effects) and item.gameplay and item.placement then
    local role=item.gameplay.roles[item.role]
    local frame=role and module().source_transform(item.placement)
    if frame then
     item.fxScale=role.source_scale*frame.scale*item.gameplay.cm_per_unit
     item.fxRotation=frame.rotation
+    if item.model.turret_effects then
+     pcall(function() item.cueAddress,item.cueName=item.owner:GetAddress(),item.owner:GetFullName() end)
+    end
    end
   end
   item.retail,item.gameplay,item.placement=nil,nil,nil
@@ -755,8 +840,53 @@ local asset_pack_runtime=function(env)
  local function effect_time()
   return StaticFindObject('/Script/Engine.Default__GameplayStatics'):GetTimeSeconds(objectiveState)
  end
+ local function ensure_effect_player(pos)
+  if not fx then
+   local player=assert(loadfile(directory()..'vehicle_anim.lua'))()({
+    effectsOnly=true,valid=valid,world=objectiveState:GetWorld(),load=env.load_asset,report=report})
+   assert(player and player.play,'effect_player')
+   local actor=env.spawn_actor(objectiveState,{Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}})
+   assert(valid(actor),'effect_actor')
+   fx={actor=actor,player=player,address=actor:GetAddress(),name=actor:GetFullName()}
+  end
+ end
+ -- FIX(turret-cue-effects) #648. The multicast supplies the world hit or muzzle point, never guess a socket.
+ -- Depends on: the fourth hook argument being GameplayCueParameters, checked pose records in changing,
+ -- and vehicle_anim's local effect player expiring each converted mesh layer.
+ turret_effect=function(actor,cue,parameters)
+  local address=actor:GetAddress()
+  if not address or not valid(objectiveState) then return end
+  for _,item in ipairs(changing) do
+   if item.cueAddress==address and item.cueName==actor:GetFullName() then
+    local row=item.model.turret_effects[cue==FIRE_CUE and 'muzzle' or 'impact']
+    if not row or not current_visual(item) then return end
+    local function current()
+     return not failed and not stopped and valid(actor) and actor:GetAddress()==address
+        and actor:GetFullName()==item.cueName and tostring(actor:GetWorld():GetAddress())==world
+        and valid(objectiveState) and tostring(objectiveState:GetWorld():GetAddress())==world
+        and current_visual(item)
+    end
+    if not current() then return end
+    local params=parameters:get()
+    local point=params.Location
+    local pos={X=point.X,Y=point.Y,Z=point.Z}
+    local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
+    if not (finite(pos.X) and finite(pos.Y) and finite(pos.Z)) then return end
+    local rotation=item.fxRotation
+    local n=params.Normal
+    if n and finite(n.X) and finite(n.Y) and finite(n.Z) and n.X*n.X+n.Y*n.Y+n.Z*n.Z>0.000001 then
+     rotation={Yaw=math.deg(math.atan(n.Y,n.X)),Pitch=math.deg(math.atan(n.Z,math.sqrt(n.X*n.X+n.Y*n.Y))),Roll=0}
+    end
+    local now=effect_time()
+    if not current() then return end
+    ensure_effect_player(pos)
+    if local_effect_actor() and current() then fx.player.play(row,fx.actor,pos,rotation,item.fxScale,now) end
+    return
+   end
+  end
+ end
  local function state_blast(item,state)
-  if not item.fxScale then return end
+  if not item.fxScale or not item.base.destroyed_effects then return end
   if item.role=='vehicle_station' and not valid(stationHealth[item.id]) then
    item.lastState=nil
    return
@@ -769,14 +899,7 @@ local asset_pack_runtime=function(env)
   local at=item.component:K2_GetComponentLocation()
   local pos={X=at.X,Y=at.Y,Z=at.Z}
   local now=effect_time()
-  if not fx then
-   local player=assert(loadfile(directory()..'vehicle_anim.lua'))()({
-    effectsOnly=true,valid=valid,world=objectiveState:GetWorld(),load=env.load_asset,report=report})
-   assert(player and player.play,'effect_player')
-   local actor=env.spawn_actor(objectiveState,{Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}})
-   assert(valid(actor),'effect_actor')
-   fx={actor=actor,player=player,address=actor:GetAddress(),name=actor:GetFullName()}
-  end
+  ensure_effect_player(pos)
   item.blast={}
   for _,row in ipairs(item.base.destroyed_effects) do
    if not local_effect_actor() or not current_visual(item) then return end
@@ -893,6 +1016,32 @@ local asset_pack_runtime=function(env)
   if not valid(pc) or not pc:IsLocalPlayerController() or not valid(pc.PlayerState) then return end
   viewer={gs=remember(gs),pc=remember(pc),ps=remember(pc.PlayerState),row=row}
  end
+ -- FIX(generator-panel-events) #641
+ -- Depends on: a measured pack response, the current controller and a complete T3GeneratorPanelsV1 snapshot.
+ local function generatorPanels(pc,text)
+  if failed or stopped or not viewer or not objectives or not objectives.snapshot
+     or type(text)~='string' or #text>300 then return end
+  local map,id,team,serial,ms,hp,pairs=text:match(
+   '^([%w_%-]+)|([%w_:%-]+)|([12])|([1-9]%d*)|(%d+)|(%d+)|([%d,|]+)$')
+  local current=viewer
+  if not map or #serial>10 or #ms>11 or #hp>5 or descriptors[map]~=current.row then return end
+  local role=current.row.asset_pack_gameplay.roles.generator
+  if not role or not role.panel_response then return end
+  local gs=current.gs.o
+  local function owned()
+   return current==viewer and not failed and not stopped and matches(current.pc,pc)
+      and pc:IsLocalPlayerController() and not pc:HasAuthority() and matches(current.ps,pc.PlayerState)
+      and matches(current.gs,gs) and not gs:HasAuthority() and valid(gs:GetWorld())
+      and tostring(gs:GetWorld():GetAddress())==world and valid(pc:GetWorld())
+      and tostring(pc:GetWorld():GetAddress())==world and valid(pc.PlayerState:GetWorld())
+      and tostring(pc.PlayerState:GetWorld():GetAddress())==world
+  end
+  if not owned() then return end
+  local age=gs:GetServerWorldTimeSeconds()-tonumber(ms)/1000
+  if age>=-.25 and age<2 and owned() then
+   objectives.snapshot(id,tonumber(team),tonumber(serial),tonumber(hp),pairs,gs:GetWorld(),owned)
+  end
+ end
  local function play_visit(pc,text)
   if failed or stopped or not viewer or type(text)~='string' or #text>240 then return end
   local map,id,team,serial,ms=text:match('^([%w_%-]+)|([%w_:%-]+)|(%d+)|([1-9]%d*)|(%d+)$')
@@ -971,7 +1120,10 @@ local asset_pack_runtime=function(env)
      -- FIX(turret-role-animation) #661
      -- Depends on: asset_packs._model emitting aim only for skeletal turret roles.
      if type(item.model.aim)=='table' then
-      turret_aim().bind(item.id,item.component,item.owner,item.model.aim,item.role)
+      -- FIX(turret-mounted-recoil) #785
+      -- Depends on: turret_choice resolving the checked swap group on this placement.
+      turret_aim().bind(item.id,item.component,item.owner,item.model.aim,item.role,
+                        item.model.aim.parts and turret_choice(item))
      -- FIX(turret-pack-turns) #661 (Tribes3MapTool#430): a turret model without TA's model.aim turns from the pack's
      -- gameplay.turns, with the part its layout entry starts it with (parts = {barrel = ...}), as the host kept it.
      -- Depends on: asset_packs._model giving turns only without aim; turret_anim.lua bind_turns; an older
@@ -1233,12 +1385,17 @@ local asset_pack_runtime=function(env)
    end
    objectiveState=gs
    check_pose()
-   if next(stations) then
+   if next(stations) or (objectives and row.asset_pack_gameplay.roles.generator
+                          and row.asset_pack_gameplay.roles.generator.panel_response) then
     viewer=nil
     pcall(observe_stations,gs,pc,row)
    end
    tick_turrets()
-   if bars and valid(pc) then bars.tick(pc,row.asset_pack_gameplay.cm_per_unit) end
+   -- FIX(station-hud-units) #876: the fallback marker and aim distance are both in TA HUD units.
+   -- Depends on: the fleet supplying rule_cm when its movement rules and model geometry use different units.
+   local fleet=row.asset_pack_gameplay.vehicles
+   local objectiveUnit=type(fleet)=='table' and fleet.rule_cm or row.asset_pack_gameplay.cm_per_unit
+   if bars and valid(pc) then bars.tick(pc,objectiveUnit) end
    if objectives then
     local now=os.clock()
     objectives.tick(objectiveClock and math.min(now-objectiveClock,0.25) or 0)
@@ -1367,6 +1524,7 @@ local asset_pack_runtime=function(env)
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       restartPilot=restartPilot,vehicle_rules=(clientRules or {}).vehicle,
       -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
+      vehicle_exit=vehicleExit,
       vehicle_bindings=vehicleBindings,
       vehicle_key=vehicleKey or 'G',
       -- vehicle-station-stop (T3BackEndServer#991): a station stops a player only while its team has power, as on the host.
@@ -1502,7 +1660,7 @@ local asset_pack_runtime=function(env)
        -- FIX(station-model-lift) #876: share the overlay height and the live station mesh lookup.
        -- Depends on: sceneryMeshes receiving the drawn model after the pose check or on plain station placement.
        objective_bars().bind(station.id,'vehicle_station',radar,stationShapes[station.id] or {},
-                             module().source_transform(station.source_transform),row.asset_pack_gameplay.cm_per_unit,sceneryMeshes,OVERLAY_LIFT_CM)
+                             module().source_transform(station.source_transform),objectiveUnit,sceneryMeshes,OVERLAY_LIFT_CM)
       end
      end
     end
@@ -1586,13 +1744,19 @@ local asset_pack_runtime=function(env)
  end
  return {check=check,tick=tick,reset=reset,vehicles=optIn,crewHull=crewHull,crewHealth=crewHealth,
          vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleBoard=vehicleBoard,vehicleShape=vehicleShape,stationReply=stationReply,
-         station_radar=station_radar,inventoryVisit=inventoryVisit,
+         station_radar=station_radar,inventoryVisit=inventoryVisit,generatorPanels=generatorPanels,
          inventoryMap=function(gs)
           local row=valid(gs) and map_row(gs)
-          return row and row.asset_pack_models and row.asset_pack_models.inventory_station~=nil
+          local roles=row and row.asset_pack_gameplay and row.asset_pack_gameplay.roles
+          return row and row.asset_pack_models and (row.asset_pack_models.inventory_station~=nil
+            or (roles and roles.generator and roles.generator.panel_response~=nil))
          end}
 end
+-- FIX(station-hud-strip) #876: share the current player's score bar list with the station.
+-- Depends on: refresh_ctf_score_bar replacing scoreBars when the HUD or world changes.
+local scoreBars={}
 local assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors=mapDefinitions,shapes_path=@@ASSET_PACK_SHAPES@@,
+ score_bars=function() return scoreBars end,
  load_asset=load_community_asset,load_class=function(path)
   local class=StaticFindObject(path);if not valid(class) then class=LoadAsset(path) end;return class
  end,spawn_actor=function(context,transform)
@@ -2624,7 +2788,6 @@ local function configure_shock_lance()
 end
 
 local scoreBarClass='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_ScoreBar_CTF.WBP_Game_ScoreBar_CTF_C'
-local scoreBars={}
 local scoreboards={}
 local scoreBarWorld,scoreBarController,scoreBarState,scoreBarReported
 local scoreBarScanDelay=0
@@ -4996,11 +5159,9 @@ end)()
 -- removes the old pawn from the shared service's delayed poll.
 -- FIX(ta-velocity-zones) Tribes3MapTool#485, #486, T3BackEndServer#1009: the map's velocity_zones go to the same
 -- service, on the game clock, so a host correction after a predicted fling never flings the local pawn again.
--- Depends on: client_entry.py carrying velocity_zones on the map row, and the jet's acceleration limit read from
--- the game (open on T3BackEndServer#1009), never tuned.
+-- Depends on: client_entry.py carrying velocity_zones and launchers.lua measuring this pawn's jet limit.
 local observe_launchers=(function()
  local path,service,failed=@@LAUNCHERS@@,nil,false
- local LAUNCHER_JET_LIMIT_CM_S2=nil -- OPEN (T3BackEndServer#1009): the jet acceleration limit; until read, velocity zones stay off
  local gameplay
  local function now(actor)
   if not gameplay then
@@ -5043,8 +5204,7 @@ local observe_launchers=(function()
   if owner and not (same_object(owner.pawn,pawn) and same_object(owner.pc,pc)
       and same_object(owner.gs,gs) and same_object(owner.world,world)) then clear() end
   if not service then
-   service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=poll_scope,side='client',
-                                     now=now,jet_cm_s2=LAUNCHER_JET_LIMIT_CM_S2})
+   service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=poll_scope,side='client',now=now})
   end
   owner={pc=pc,pawn=pawn,gs=gs,world=world}
   service(pawn,rows,zones)
@@ -6124,6 +6284,7 @@ end)()
 
 local missionBoundaryWarnings=true
 -- Embedded in the signed client script so an update needs no new package path.
+local receiveInheritance
 local refresh_match_notices=(function()
 -- BEGIN SHARED mission_boundary_warning.lua
 -- Local HUD notices share one ClientMessage hook. No match state is changed.
@@ -6442,10 +6603,13 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
-                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1' or tag=='t3inventoryvisitv1'
+                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1' or tag=='t3inventoryvisitv1' or tag=='t3generatorpanelsv1'
       if row.visualsOnly and not visual then return end
-      if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
+      if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' or tag=='t3inheritancev1' then
        local receive=env.crewHealth
+       -- FIX(inheritance-receipts) #551
+       -- Depends on: the local controller, state and world checks surrounding this player-only dispatch.
+       if tag=='t3inheritancev1' then receive=env.inheritanceReceipt end
        if tag=='t3vehiclestationv1' then receive=env.stationReply end
        if tag=='t3vehicleshapev1' then receive=env.vehicleShape end
        if tag=='t3vehiclespawnv1' or tag=='t3vehicleposev1' then receive=env.vehicleSpawn end
@@ -6462,6 +6626,9 @@ return function(env)
        -- FIX(inventory-visit-playback) #642. Only this world's local controller can receive a station visit.
        -- Depends on: the host sending T3InventoryVisitV1 only for accepted visits.
        if tag=='t3inventoryvisitv1' then receive=env.inventoryVisit end
+       -- FIX(generator-panel-events) #641
+       -- Depends on: the optional, server-only visual notice reaching players and spectators.
+       if tag=='t3generatorpanelsv1' then receive=env.generatorPanels end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end
@@ -6549,8 +6716,9 @@ return function(env)
 end
 -- END SHARED mission_boundary_warning.lua
 end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
+ inheritanceReceipt=function(pc,text) receiveInheritance(pc,text) end,
  forceFieldRules=receive_force_field_rules,
- lightningStrike=lightning_client.receive,inventoryVisit=assetPacks.inventoryVisit,
+ lightningStrike=lightning_client.receive,inventoryVisit=assetPacks.inventoryVisit,generatorPanels=assetPacks.generatorPanels,
  crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
  vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,vehicleBoard=assetPacks.vehicleBoard,
  stationReply=assetPacks.stationReply})
@@ -8590,6 +8758,38 @@ local inheritanceSetting=(function()
   {'ForwardInheritance',{FloatProperty=true,DoubleProperty=true}},
   {'LateralInheritance',{FloatProperty=true,DoubleProperty=true}}}
  local enumValues,failed,sentPawn,sentTeam,sentValues,sentRecord,readDeferred
+ -- FIX(inheritance-receipts) #551. Reconcile a native settings change even when the pawn,
+ -- team and saved profile have stayed the same. Never write the received values to the profile.
+ -- Depends on: T3BackEndServer#740 sending T3InheritanceV1 to this controller after the native call.
+ local function matches(value,units)
+  -- Allow the native float round trip plus rounding to a millionth on the wire.
+  return math.abs(value-units/1000000)<=math.max(.000001,value*.0000001)
+ end
+ receiveInheritance=function(pc,text)
+  if failed or not sentRecord or not sentValues or type(text)~='string' or #text>40
+     or not valid(pc) or pc:HasAuthority() or not pc:IsLocalPlayerController()
+     or records[player_key(pc)]~=sentRecord then return end
+  local ps=pc.PlayerState
+  if not valid(ps) or ps:GetAddress()~=sentRecord.psAddress or ps:GetFullName()~=sentRecord.psName then return end
+  local seq,id,f,l=text:match('^(%d+)|(%d+)|(%d+)|(%d+)$')
+  if not seq then return end
+  seq,id,f,l=tonumber(seq),tonumber(id),tonumber(f),tonumber(l)
+  if seq<1 or seq>2147483647 or f>100000000 or l>100000000 then return end
+  for _,category in ipairs(categories) do
+   if enumValues[category]==id then
+    local before=sentValues[category]
+    if not before then return end
+    local seen=sentRecord.inheritanceSeen or {}
+    if seq<=(seen[category] or 0) then return end
+    sentRecord.inheritanceSeen=seen
+    seen[category]=seq
+    -- A newer matching receipt cancels a pending repair. Re-read the player's
+    -- saved choice on the regular tick rather than sending inside this callback.
+    before.refresh=not (matches(before[1],f) and matches(before[2],l))
+    return
+   end
+  end
+ end
  local function text(parameter)
   local remote,value=pcall(function() return parameter:get() end)
   if not remote then value=parameter end
@@ -8677,7 +8877,7 @@ local inheritanceSetting=(function()
    local changed={}
    for _,category in ipairs(categories) do
     local now,before=values[category],sentValues and sentValues[category]
-    if now and (not before or before[1]~=now[1] or before[2]~=now[2]) then
+    if now and (not before or before.refresh or before[1]~=now[1] or before[2]~=now[2]) then
      changed[#changed+1]=category
     end
    end
@@ -10324,6 +10524,7 @@ local thirdPersonSki=(function()
 end)()
 
 local function client_tick(sys)
+    if vehicleExit then vehicleExit.arrival() end
     local function suspend_match_services(keepFleet)
         if playerRoll then pcall(playerRoll) end
         if not keepFleet then assetPacks.reset() end
@@ -10360,6 +10561,7 @@ local function client_tick(sys)
         end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
         joined=true;lastJoin=os.time();report("JOIN_REQUESTED")
+        if vehicleExit and #pcs==1 then vehicleExit.prepare(pcs[1]) end
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
         return
     end
@@ -10530,10 +10732,14 @@ schedule=function()
             client_tick(scope())
             schedule()
         end)
+        if not ok and vehicleExit then vehicleExit.stop() end
         if not ok then stopped=true;update_match_music(nil,nil);report("RUNTIME_ERROR|"..tostring(why)) end
     end
     local ok,handle=pcall(ExecuteInGameThreadWithDelay,1000,callback)
-    if not ok or type(handle)~="number" or handle%1~=0 then stopped=true;report("RUNTIME_ERROR|timer_registration_unknown_no_retry");return end
+    if not ok or type(handle)~="number" or handle%1~=0 then
+        if vehicleExit then vehicleExit.stop() end
+        stopped=true;report("RUNTIME_ERROR|timer_registration_unknown_no_retry");return
+    end
     owned=handle;nextHandle=handle
 end
 report("RUNTIME_LOADED|client");schedule()

@@ -828,6 +828,15 @@ class DirectVehicleTest(unittest.TestCase):
         self.assertFalse(send('scout_flier', 0))
         self.http.request.assert_called_once()
 
+    def test_explicit_pad_pair_prepares_and_dispatches_private_actions(self):
+        row = self.match['assetPacks']['packs'][0]
+        self.match['assetPacks']['packs'] = [dict(row, id='T2-BASE'), dict(row, id='T2-VEH')]
+        self.assertIsNone(self.client.vehicle_sender(self.target(public=True)))
+        self.assertIsNotNone(self.client.vehicle_sender(self.target()))
+        self.assertIsNone(self.client.vehicle_sender(dict(self.target(), assetPacks=dict(packs=[dict(row, id='T2-VEH')]))))
+        self.assertTrue(self.client.vehicle_sender(self.target())('scout_flier', 0))
+        self.assertEqual(json.loads(self.http.request.call_args.kwargs['body'])['action'], 'scout_flier')
+
     def test_owned_direct_game_dispatches_without_voice_and_cleans_up(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         package, source = root/'package', root/'source'

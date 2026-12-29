@@ -1,7 +1,11 @@
 -- One fleet per owned network world on maps carrying the verified TA station and vehicle pair.
 return function(env)
  local rows,world,valid=env.rows,env.world,env.valid
+ -- FIX(vehicle-rule-scale) T3FrontEndClient#258: keep settings in gameplay units even for metre-based models.
+ -- Depends on: the fleet rule_cm from asset_pack_contract and the shared vehicle runtime.
  local choices=assert(rows.vehicles).choices
+ env.ruleCm=rows.vehicles.rule_cm
+ if env.ruleCm~=nil then assert(env.ruleCm>0 and env.ruleCm<math.huge,'vehicle rule scale') end
  local function module(name)
   return assert(loadfile(env.directory..'vehicle_'..name..'.lua'))()
  end
@@ -97,7 +101,7 @@ return function(env)
  env.hoverFactory=function(role,floor,cmPerUnit,rule,lean)
   -- FIX(vehicle-turret-turns) #944: the map's pack rows reach the hover, for its seats' turns.
   -- Depends on: asset_pack_contract.role_gameplay carrying seat_turns() on rows.roles[role].turns.
-  local h=hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules,env.flight,env.rows)
+  local h=hover(role,floor,env.ruleCm or cmPerUnit,rule,lean,env.vehicle_rules,env.flight,env.rows)
   if h.steepestProblem and not steepestTold and env.report then
    steepestTold=true
    env.report('VEHICLE_STEEPEST_DEFAULT|'..role..'|'..h.steepestProblem)
@@ -138,6 +142,18 @@ return function(env)
  env.boomFor={grav_cycle=boom(-9.7601,.6235,46.6719,110,-250,false),
               assault_tank=boom(-148.6044,.6621,170.4399,110,-500,false),
               scout_flier=boom(-155.6188,0,51.0463,110,-300,true)}
+ -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
+ -- Depends on: the paired reader folding Eye through the same model skeleton as the seat, in source units.
+ -- A socket view sits at the eye itself. The look controls orientation independently of the hull.
+ for _,choice in ipairs(choices) do
+  if choice.eye then
+   local l,k=choice.eye.location,choice.spec.scale
+   local b=boom(0,0,0,0,0,true)
+   b.pivot={X=l[1]*k,Y=l[2]*k,Z=l[3]*k}
+   if not choice.spec.forward_x then b.pivot.X,b.pivot.Y=b.pivot.Y,-b.pivot.X end
+   env.boomFor[choice.spec.role]=b
+  end
+ end
  -- vehicle-camera-ta: the arm from the pivot for a look this many degrees up (negative: down), along the look's
  -- heading (x) and up (z).
  function env.boomArm(b,pitch)

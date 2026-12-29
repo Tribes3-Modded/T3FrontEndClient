@@ -10,7 +10,9 @@ local CLASSES={{key='pathfinder',armor='Light',loadout=527},{key='sentinel',armo
 return function(env)
  local valid=env.valid
  local rules=env.vehicle_rules or {}
- local cm=(env.rows or {}).cm_per_unit
+ -- FIX(vehicle-rule-scale) T3FrontEndClient#258: keep crush threshold independent of the model unit.
+ -- Depends on: the fleet rule_cm from asset_pack_contract and the shared vehicle runtime.
+ local cm=env.ruleCm or (env.rows or {}).cm_per_unit
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
  local function number(key)

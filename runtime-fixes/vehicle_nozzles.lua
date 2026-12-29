@@ -539,5 +539,17 @@ return function(env,view)
   end
   for id,t in pairs(tracks) do if t.seen~=now then stop(id) end end
  end
+ -- FIX(vehicle-weapon-layers) #674
+ -- Depends on: the visible pose replacing the actor's rest mesh only while the original is hidden.
+ function view.shotSocket(row,name)
+  local t=tracks[row.id]
+  local a=row.actor
+  if not here(a) then return end
+  local c=t and t.row==row and t.hidden and t.pose or a.RootComponent
+  if not here(c) or not same(c:GetOwner(),a) or not c:IsVisible() then return end
+  local key=FName(name)
+  if not c:DoesSocketExist(key) then return end
+  return copy(c:GetSocketTransform(key,0))
+ end
  return {tick=tick,close=close,shown=shown,fire=fire}
 end

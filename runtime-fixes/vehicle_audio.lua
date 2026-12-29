@@ -127,17 +127,18 @@ return function(env,view)
    return {sound=wave,volume=.45,pitch=event=='ui.vehicle.exit' and .85 or 1,start=0}
   end
  end
- local function resolve(event)
-  local hit=cache[event]
+ local function resolve(event,source)
+  local key=source and (event..'|'..source) or event
+  local hit=cache[key]
   if hit==false then return false end
   local s=hit and current(hit)
   if s then return s end
   local old=hit and hit.holder
-  cache[event]=false
-  for _,spec in ipairs(env.resolveSound and env.resolveSound(event) or {}) do
+  cache[key]=false
+  for _,spec in ipairs(env.resolveSound and env.resolveSound(event,nil,source) or {}) do
    local wave=load(spec.asset,base)
    if wave then
-    return adopt(cache,event,{sound=wave,volume=spec.volume or 1,pitch=spec.pitch or 1,start=spec.start_time or 0,
+    return adopt(cache,key,{sound=wave,volume=spec.volume or 1,pitch=spec.pitch or 1,start=spec.start_time or 0,
                  att=load(spec.attenuation,attenuation)},'pack',old) or false
    end
   end
@@ -165,11 +166,18 @@ return function(env,view)
    shots[#shots+1]=k
   end
  end
- local function effect(event,pos,volume,row,once)
+ local function sustained(c)
+  -- Never abandon an auto-destroy component that cannot end by itself. A spawn may re-enter shutdown.
+  local k=keep(c)
+  if k and not closed then return k end
+  if valid(c) then pcall(function() c:Stop() end) end
+ end
+ local function effect(event,pos,volume,row,once,choice,loop)
   local gain=hear(pos)
   if gain<=0 then return end
-  local s=cue(event)
+  local s=choice or cue(event)
   if not s or closed then return end
+  if not loop and row and s.sound:GetFullName():match('^SoundWave ') and s.sound.bLooping then return end
   if once and (not s.sound:GetFullName():match('^SoundWave ') or s.sound.bLooping~=false) then return end
   local level=volume*s.volume*(s.att and 1 or gain)
   starting(s)
@@ -182,8 +190,10 @@ return function(env,view)
    if closed or current~=row or not valid(source) then return end
    local root=source.RootComponent
    if valid(root) then
-    remember(game:SpawnSoundAttached(s.sound,root,FName('None'),pos,rotation,1,
-             true,level,s.pitch,s.start,s.att,nil,true))
+    local c=game:SpawnSoundAttached(s.sound,root,FName('None'),pos,rotation,1,
+             true,level,s.pitch,s.start,s.att,nil,true)
+    if loop then return sustained(c) end
+    remember(c)
    end
   else
    remember(game:SpawnSoundAtLocation(world,s.sound,pos,rotation,level,s.pitch,s.start,s.att,nil,true))
@@ -201,20 +211,150 @@ return function(env,view)
  local function wake(row)
   if not closed then effect('vehicle.'..row.role..'.wake',row.pawn:K2_GetActorLocation(),.65) end
  end
+ -- FIX(vehicle-weapon-audio) #674: hold one firing voice per gun and move a separate voice with each projectile.
+ -- Depends on: the verified pack resolver matching source cue ids, the shot player ending each admitted flight,
+ -- and the host's accepted launch cadence. A missing stop record cannot leave a voice running forever.
+ local guns,flights,flightVoices={},{},0
+ local function prefix(row,seat)
+  return 'vehicle.'..row.role..(seat==1 and '.gunner.' or '.')
+ end
+ local function weaponCue(row,seat,w,name)
+  local id=w and w.sounds and w.sounds[name]
+  if id then return resolve(prefix(row,seat)..name,id) end
+ end
+ local function wave(s,loop)
+  return s and valid(s.sound) and (named(s.sound) or ''):match('^SoundWave ') and s.sound.bLooping==loop
+ end
+ local function one(row,seat,w,name,at,attached)
+  local s=weaponCue(row,seat,w,name)
+  if not wave(s,false) then return false end
+  effect(s.event,at,1,attached and row,nil,s)
+  return true
+ end
+ local function reload(row,at,seat,w)
+  if not closed then one(row,seat,w,'reload',at,true) end
+ end
+ local function finishGun(key,tail)
+  local g=guns[key]
+  if not g then return end
+  guns[key]=nil
+  stop(g.voice)
+  if tail then
+   local current,a=view.shotSource(g.row.id)
+   if current==g.row and same(a,held(g.source)) then
+    one(g.row,g.seat,g.weapon,'tail',g.at,true)
+   end
+  end
+ end
+ local function gun(row,at,seat,w,now,s)
+  local key=row.id..':'..seat
+  local old=guns[key]
+  local current,a=view.shotSource(row.id)
+  if current~=row or not valid(a) or not valid(a.RootComponent) or hear(at)<=0 then finishGun(key);return end
+  local c=old and held(old.voice)
+  if not (c and old.row==row and same(a,held(old.source)) and c:IsPlaying() and now<=old.untilTime) then
+   finishGun(key)
+   local src=keep(a)
+   if not src then return end
+   local voice=effect(s.event,at,.8,row,nil,s,true)
+   if not voice then return end
+   old={voice=voice,row=row,source=src,seat=seat,weapon=w}
+   guns[key]=old
+  end
+  -- There is no public trigger-up message. Allow one missed launch interval before playing the release tail.
+  old.at,old.untilTime=at,now+2*w.refire_s
+ end
+ local function quiet(f)
+  if f.voice then
+   local voice=f.voice
+   f.voice=nil
+   flightVoices=flightVoices-1
+   stop(voice)
+  end
+ end
+ local function endFlight(row,at,seat,w,key)
+  local f=flights[key]
+  if not f then return end
+  flights[key]=nil
+  quiet(f)
+ end
+ local function passBy(f,row,seat,w,at)
+  local a=f.at
+  f.at=at
+  if not a or f.passed or not w.sounds.flyby or not valid(pc.PlayerCameraManager) then return end
+  -- Use the closest point on the swept segment. A fast projectile can pass the listener between frames.
+  local eye=pc.PlayerCameraManager:GetCameraLocation()
+  local x,y,z=at.X-a.X,at.Y-a.Y,at.Z-a.Z
+  local d=x*x+y*y+z*z
+  if d<=0 then return end
+  local t=((eye.X-a.X)*x+(eye.Y-a.Y)*y+(eye.Z-a.Z)*z)/d
+  if t<=0 or t>1 then return end
+  f.passed=true
+  one(row,seat,w,'flyby',{X=a.X+x*t,Y=a.Y+y*t,Z=a.Z+z*t})
+ end
+ local function flight(row,at,seat,w,key,now)
+  if closed or not (w and w.sounds and (w.sounds.flight or w.sounds.flyby)) then return end
+  local f=flights[key]
+  if not f then f={start=now};flights[key]=f end
+  f.seen=now
+  passBy(f,row,seat,w,at)
+  local gain=hear(at)
+  if gain<=0 then quiet(f);return end
+  local s=weaponCue(row,seat,w,'flight')
+  if closed or flights[key]~=f or not wave(s,true) then quiet(f);return end
+  local level=s.volume*(s.att and 1 or gain)
+  if w.fade_in_s and w.fade_in_s>0 then level=level*math.min(1,(now-f.start)/w.fade_in_s) end
+  local c=held(f.voice)
+  if c and c:IsPlaying() then
+   c:K2_SetWorldLocation(at,false,{},true)
+   c:SetVolumeMultiplier(level)
+  elseif now>=(f.retry or 0) and level>0 then
+   quiet(f)
+   if flightVoices>=16 then return end
+   f.retry=now+1
+   starting(s)
+   local voice=sustained(game:SpawnSoundAtLocation(world,s.sound,at,rotation,level,s.pitch,s.start,s.att,nil,true))
+   if voice then
+    if flights[key]~=f then stop(voice);return end
+    f.voice=voice
+    flightVoices=flightVoices+1
+   end
+  end
+ end
+ local function updateWeapons(now,wrecked)
+  for key,g in pairs(guns) do
+   local current,a=view.shotSource(g.row.id)
+   if wrecked[g.row.id] or current~=g.row or not same(a,held(g.source)) then finishGun(key)
+   elseif now>=g.untilTime then finishGun(key,true) end
+  end
+  for key,f in pairs(flights) do
+   if now-f.seen>1 then endFlight(nil,nil,nil,nil,key) end
+  end
+ end
  -- FIX(vehicle-shot-from-shown-gun) #674: a shot is heard at the gun as shown (vehicle_shot.lua gives the muzzle).
  -- The gunner seat (1) plays the pack's vehicle.<role>.gunner.fire when the map's sound pack binds it, else the
  -- vehicle's vehicle.<role>.fire, as every other seat.
  -- Depends on: vehicle_shot.lua passing the muzzle point and the host's seat number.
- local function shot(row,at,seat)
+ local function shot(row,at,seat,w,key,now)
   if closed then return end
+  local s=weaponCue(row,seat,w,'fire')
+  if closed then return end
+  if wave(s,true) and w.refire_s and w.refire_s>0 then
+   gun(row,at,seat,w,now,s)
+   return
+  elseif wave(s,false) then
+   effect(s.event,at,.8,row,nil,s)
+   return
+  end
   local event='vehicle.'..row.role..'.fire'
   if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then event='vehicle.'..row.role..'.gunner.fire' end
   effect(event,at,.8,row)
  end
  -- FIX(vehicle-weapon-cues) #674
  -- Depends on: the end of a displayed hit passing its world point and the original seat.
- local function impact(row,at,seat)
+ local function impact(row,at,seat,w)
   if closed or seat==nil then return end
+  if one(row,seat,w,'impact',at) or one(row,seat,w,'explosion',at) then return end
   effect('vehicle.'..row.role..(seat==1 and '.gunner.impact' or '.impact'),at,1,nil,true)
  end
  -- FIX(vehicle-wreck-blast) #968: play one dry carrier report from the same point as the blast.
@@ -238,6 +378,8 @@ return function(env,view)
   pcall(release,v)
  end
  local function clear()
+  for key in pairs(guns) do finishGun(key) end
+  for key in pairs(flights) do endFlight(nil,nil,nil,nil,key) end
   for _,v in ipairs(blasts) do pcall(release,v) end
   blasts={}
   for _,t in pairs(tracks) do silence(t) end
@@ -396,6 +538,7 @@ return function(env,view)
   if now<last then clear();due=0 end
   last=now
   updateBlasts(now)
+  updateWeapons(now,wrecked)
   if now<due then return end
   due=now+.1
   for i=#shots,1,-1 do if not held(shots[i]) then table.remove(shots,i) end end
@@ -412,7 +555,8 @@ return function(env,view)
    end
   end
  end
- return {tick=tick,station=station,seat=ui,shot=shot,impact=impact,wake=wake,wreck=wreck,close=function()
+ return {tick=tick,station=station,seat=ui,shot=shot,impact=impact,wake=wake,wreck=wreck,
+  flight=flight,endFlight=endFlight,reload=reload,close=function()
   closed=true;clear()
   local a=held(holder)
   holder=nil

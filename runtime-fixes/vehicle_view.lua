@@ -107,7 +107,7 @@ return function(env,world,view,probe)
   local car=r and r.pawn or (wait.hull and same(p:GetAttachParentActor(),wait.hull) and wait.hull) or p
   local boom=assert(env.boomFor[seat.role],'no_chase_boom')
   active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r and r.actor,id=seat.id,team=seat.team,role=seat.role,
-          car=car,root=car.RootComponent,waiting=not r,
+          car=car,root=car.RootComponent,waiting=not r,model=r and r.model,
           localPilot=r and same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function' or false}
   local camera=world:SpawnActor(cls,car:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
   active.camera=camera
@@ -179,7 +179,10 @@ return function(env,world,view,probe)
  -- the camera hangs in (vehicle_client.lua drawn()); adjust() placing again when it changes.
  local function attitude(s)
   local c=valid(s.actor) and s.actor.RootComponent
+  -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
+  -- Depends on: vehicle_runtime's hull-space Eye pivot and vehicle_model undoing the visual's basis.
   local r=valid(c) and c.RelativeRotation
+  if r and s.model and s.model.bodyRotation then r=s.model.bodyRotation(r) end
   if r then return {Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll} end
  end
  local function turned(s)
@@ -226,6 +229,7 @@ return function(env,world,view,probe)
  end
  local function clearance(s,now)
   local boom=s.boom or env.boomFor[s.role].position
+  if boom.X==0 and boom.Z==0 then return 1,0,0 end
   local at=s.car:K2_GetActorLocation()
   local hull=math.rad(s.car:K2_GetActorRotation().Yaw)
   local yaw=hull+math.rad(s.look or 0)
@@ -580,7 +584,7 @@ return function(env,world,view,probe)
   end
   if s.id~=r.id or s.team~=r.team or s.role~=r.role or not same(r.pawn,p)
      or r.actor.bReplicates~=true or r.pilotPose then return false end
-  s.actor,s.localPilot,s.waitAt=r.actor,false,nil
+  s.actor,s.localPilot,s.waitAt,s.model=r.actor,false,nil,r.model
   return true
  end
  local function update(pc,now)
@@ -652,7 +656,7 @@ return function(env,world,view,probe)
     end
     if not (s.id==r.id and s.role==r.role and s.team==r.team and same(r.pawn,s.car) and same(p,s.pawn)
        and same(r.pawn.RootComponent,s.root)) then return release() end
-    s.waiting,s.actor,attempted=false,r.actor,p
+    s.waiting,s.actor,attempted,s.model=false,r.actor,p,r.model
     s.localPilot=same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function'
     env.report('VEHICLE_VIEW|bound|'..r.id)
    end

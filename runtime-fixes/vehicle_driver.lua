@@ -269,6 +269,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    s.yaw=given.yaw
    if s.pilot then s.pilot.keep(given.yaw) end
    if s.wheel then s.wheel.keep(given.yaw) end
+   if s.drive and s.drive.stopTurn then s.drive.stopTurn() end
   end
   local dx,dy=0,0
   if (not s.hover or s.wheel or s.hover.control=='mouse' or s.hover.view) and s.mouse and dt>0 then
@@ -282,7 +283,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
    aimUnread=true
    env.report('VEHICLE_AIM_UNREAD|'..s.id..'|'..s.role..'|driver')
   end
-  local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy,s.pilot,s.wheel)
+  -- FIX(vehicle-beowulf-tracks) #774: the drive supplies yaw before the normal turn sweep.
+  -- Depends on: vehicle_controls.lua passing steer, and the paired Full drive consuming it in update().
+  local tracks=s.drive and s.drive.advance
+  local command=s.step(s.read(),true,dt,s.yaw,tracks and 0 or s.hover and s.hover.turn,dx,dy,s.pilot,s.wheel)
   -- FIX(vehicle-exit-first) T3FrontEndClient#856: the exit goes out before anything else the frame does. An exit's
   -- command carries nothing but the action; the full drive's energy step read its thrust and broke off the Starter's
   -- vehicles, so neither the exit nor another seat confirmation went out until the host's 15 s ran out (#749's body).
@@ -440,6 +444,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if stuck~=false then
     if s.yaw~=yaw then pc:SetControlRotation({Pitch=s.lookPitch or 0,Yaw=yaw,Roll=0}) end
     command.heading,turn=yaw,0
+    if tracks then s.drive.stopTurn() end
     if s.pilot then s.pilot.keep(yaw) end
     if s.wheel then s.wheel.keep(yaw) end
    end
@@ -483,6 +488,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    end
    a={X=(go.X-v.X)/frame,Y=(go.Y-v.Y)/frame,Z=(go.Z-v.Z)/frame}
    command.heading=yaw
+   if tracks then s.drive.stopTurn() end
    if s.pilot then s.pilot.keep(yaw) end
    if s.wheel then s.wheel.keep(yaw) end
    if not s.held then s.held=true;env.report('VEHICLE_DRIVER|held|'..s.id) end
