@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-27
+- Updated: 2026-12-28
 - Target: not set
 - Repos: client, backend
 
@@ -45,6 +45,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #713 Objective health bars cover the target; move them above its on-screen top
 - [ ] #715 Objective bars trail the target when the view moves (updated once a second)
 - [ ] #753 TA force fields: owners see a field they can pass, rolled fields colour-matched; lobby force field rules (T3BackEndServer#995)
+- [ ] #986 Keep Tab and Results labels in sync when only score fills update
 
 ## Progress log
 
@@ -130,3 +131,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-25: #780: DeadManWalking chose the game's own objective bar; ours is no longer drawn for the generator, base turret and sensor (fix objective-bars-game-overlay-roles), and the on-screen check of the game's bar (objective-bars-yield-to-game, replaced) is removed: it used GetWidgetFromName, which UE4SS can't call, so both bars showed on GS01 test .003. Vehicle station keeps ours. Targeted tests pass, not checked in game.
 - 2026-12-25: #780: if lifting the game's overlay above a pack model fails, it now stays visible at the retail spot instead of being hidden (DMW: a bar in the wrong place beats none); guards objective-overlay-kept renamed to match. Light targeted tests pass, not checked in game.
 - 2026-12-27: #853. Overlapping throws now keep separate visual offsets per flag. Simulated two throws, a rethrow, local prediction and observer exit. In-game verification is pending.
+- 2026-12-28: Refs #986 and T3BackEndServer#1382 (dev/t24085). Recheck local Tab and Results text after the native score update. Offline tests cover both team views, overlapping boards and label replacement. Native match comparison pending.

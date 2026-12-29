@@ -2,6 +2,28 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "scoreboard-label-readback",
+      "issues": [
+        986,
+        "T3BackEndServer#1382"
+      ],
+      "summary": "Keep Tab and Results team labels in sync when the native update changes the score fills alone.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Use replicated scores in local team order, or the current Arena round wins for the board.",
+        "After UpdateScore, write only if the original local board and label are still bound and the numeric text is still stale."
+      ],
+      "guards": [
+        "test_direct_playtest_presentation.DirectPlaytestPresentationTests.test_late_results_repair_stale_labels_when_only_the_fills_update",
+        "test_direct_playtest_presentation.DirectPlaytestPresentationTests.test_late_results_readback_with_and_without_visible_tab",
+        "test_direct_playtest_presentation.DirectPlaytestPresentationTests.test_score_fallback_stops_when_the_board_or_label_changes",
+        "test_direct_playtest_presentation.DirectPlaytestPresentationTests.test_correct_score_text_does_not_need_a_second_write"
+      ],
+      "in_game": "pending: compare actual Tab and Results labels with the same match final and local team order for both teams."
+    },
+    {
       "id": "frontend-affected-test-selection",
       "issues": [
         867

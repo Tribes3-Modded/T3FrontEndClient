@@ -55,7 +55,7 @@ local function score_text(value)
     local text=object('ScoreText')
     text.value=value
     function text:GetText() return {ToString=function() return self.value end} end
-    function text:SetText(updated) self.value=updated end
+    function text:SetText(updated) self.value=updated; self.writes=(self.writes or 0)+1 end
     return text
 end
 local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_ScoreBar_CTF.WBP_Game_ScoreBar_CTF_C'
@@ -73,11 +73,41 @@ function f.addScoreboard(world,controller)
     function board:UpdateScore(score,label,fill)
         assert((label==self.ScoreText_Friendly and fill==self.FriendlyScoreFill) or
                (label==self.ScoreText_Enemy and fill==self.EnemyScoreFill))
-        label:SetText(tostring(score))
+        if not self.skipBoundText then label:SetText(tostring(score)) end
         fill.score=score
     end
     f.scoreboards[#f.scoreboards+1]=board
     return board
+end
+function f.fillsOnly(board)
+    -- Simulate a native update that advances the fill but leaves the label unbound.
+    board.skipBoundText=true
+end
+function f.changeOnUpdate(board,fault)
+    local label=board.ScoreText_Friendly
+    function board:UpdateScore(score,text,fill)
+        fill.score=score
+        if text~=label then return end
+        if fault=='owner' then
+            function self:GetOwningPlayer() return f.otherWorld end
+        elseif fault=='world' then
+            function self:GetWorld() return f.otherWorld end
+        elseif fault=='board' then self.alive=false
+        elseif fault=='label' then label.alive=false
+        elseif fault=='replace' then self.ScoreText_Friendly=score_text('0')
+        elseif fault=='recycle' then label.name='New label'
+        elseif fault=='readback' then
+            function label:GetText()
+                board.ScoreText_Friendly=score_text('0')
+                return {ToString=function() return '0' end}
+            end
+        end
+    end
+    return label
+end
+function f.boardText(board)
+    assert(board:IsVisible())
+    return board.ScoreText_Friendly:GetText():ToString(), board.ScoreText_Enemy:GetText():ToString()
 end
 local function attach_label(panel,label)
     assert(not panel.target)
@@ -331,6 +361,22 @@ class DirectPlaytestPresentationTests(unittest.TestCase):
                 self.assertEqual(tab.ScoreText_Friendly.value, str(team))
                 self.assertEqual(tab.ScoreText_Enemy.value, str(3 - team))
 
+    def test_late_results_repair_stale_labels_when_only_the_fills_update(self):
+        for team, expected in ((1, (1, 4)), (2, (4, 1))):
+            with self.subTest(team=team):
+                f = self.fixture()
+                f.ps.r_TeamId = team
+                f.setScores(1, 4)
+                f.refresh()
+                f.setPhase('GamePhase.GameplayEndedPhase', 120, 120)
+                result = f.addScoreboard(f.world, f.pc)
+                result.skipBoundText = True
+                for _ in range(10):
+                    f.refresh()
+                self.assertEqual((result.FriendlyScoreFill.score, result.EnemyScoreFill.score), expected)
+                self.assertEqual((result.ScoreText_Friendly.value, result.ScoreText_Enemy.value),
+                                 tuple(map(str, expected)))
+
     def test_tab_and_results_scoreboards_reconcile_late_and_use_local_team(self):
         f = self.fixture()
         f.ps.r_TeamId = 2
@@ -350,6 +396,67 @@ class DirectPlaytestPresentationTests(unittest.TestCase):
         f.setPartialScore(8)
         f.refresh()
         self.assertEqual(result.ScoreText_Enemy.value, '1')
+
+    def test_late_results_readback_with_and_without_visible_tab(self):
+        for team, scores in ((1, (1, 4)), (2, (4, 1))):
+            expected = tuple(map(str, scores))
+            for with_tab, stale in ((False, 'Results'), (True, 'Results'), (True, 'Tab'), (True, None)):
+                with self.subTest(team=team, with_tab=with_tab, stale=stale):
+                    f = self.fixture()
+                    f.ps.r_TeamId = team
+                    f.addWidget(f.world, f.pc)
+                    f.setScores(1, 4)
+                    boards = {}
+                    if with_tab:
+                        boards['Tab'] = f.addScoreboard(f.world, f.pc)
+                        if stale == 'Tab':
+                            f.fillsOnly(boards['Tab'])
+                    for _ in range(3):
+                        f.refresh()
+
+                    # Results joins on the next scan. Tab stays visible and is logged first.
+                    f.setPhase('GamePhase.GameplayEndedPhase', 120, 120)
+                    boards['Results'] = f.addScoreboard(f.world, f.pc)
+                    if stale == 'Results':
+                        f.fillsOnly(boards['Results'])
+                    f.refresh()
+                    events = [line for line in f.events.values()
+                              if line.startswith('CTF_CLIENT_ROUND_SCORE|boundary=result|')]
+                    self.assertTrue(events)
+                    row = dict(field.split('=', 1) for field in events[-1].split('|')[1:])
+                    self.assertEqual((row['team1'], row['team2']), ('1', '4'))
+                    self.assertEqual((row['hudFriendly'], row['hudEnemy']), expected)
+                    shown = {'log': (row['scoreboardFriendly'], row['scoreboardEnemy'])}
+                    for name, board in boards.items():
+                        self.assertEqual((board.FriendlyScoreFill.score, board.EnemyScoreFill.score), scores)
+                        shown[name] = f.boardText(board)
+                    self.assertEqual(shown, dict.fromkeys(shown, expected))
+
+    def test_score_fallback_stops_when_the_board_or_label_changes(self):
+        for fault in ('owner', 'world', 'board', 'label', 'replace', 'recycle', 'readback'):
+            with self.subTest(fault=fault):
+                f = self.fixture()
+                f.setScores(1, 4)
+                board = f.addScoreboard(f.world, f.pc)
+                old = f.changeOnUpdate(board, fault)
+                other = f.addScoreboard(f.world, f.pc)
+                f.fillsOnly(other)
+                f.refresh()
+                self.assertIsNone(old.writes)
+                if fault in ('owner', 'world', 'board'):
+                    self.assertIsNone(board.EnemyScoreFill.score)
+                self.assertEqual(f.boardText(other), ('1', '4'))
+
+    def test_correct_score_text_does_not_need_a_second_write(self):
+        f = self.fixture()
+        f.setScores(1, 4)
+        board = f.addScoreboard(f.world, f.pc)
+        board.ScoreText_Enemy.value = '04'
+        for _ in range(4):
+            f.refresh()
+        self.assertEqual(f.boardText(board), ('1', '04'))
+        self.assertEqual(board.ScoreText_Friendly.writes, 1)
+        self.assertIsNone(board.ScoreText_Enemy.writes)
 
     def test_tie_logs_overtime_and_sudden_death_with_the_same_displayed_score(self):
         f = self.fixture()
