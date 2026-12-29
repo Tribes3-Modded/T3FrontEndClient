@@ -4343,6 +4343,26 @@
       ]
     },
     {
+      "id": "channel-switch-reasons",
+      "issues": [840],
+      "summary": "Settings and channel shortcuts explain which action the player needs to take before switching between Stable and Beta.",
+      "code": ["desktop_launcher.py"],
+      "depends_on": [
+        "Windows and Linux Settings share the same channel switch handler.",
+        "Desktop.room, game_status and controls_busy reflect the current state, including after confirmation."
+      ],
+      "guards": [
+        "test_release_channel.ReleaseChannelSetting.test_no_switch_from_a_lobby_or_without_a_release",
+        "test_release_channel.ReleaseChannelSetting.test_switch_while_the_game_is_running",
+        "test_release_channel.ReleaseChannelSetting.test_switch_while_starter_is_busy",
+        "test_release_channel.ReleaseChannelSetting.test_joining_a_lobby_during_confirmation_stops_the_switch",
+        "test_release_channel.ReleaseChannelSetting.test_refused_worker_start_explains_that_starter_is_busy",
+        "test_release_channel.ShortcutChannel.test_a_shortcut_explains_why_the_channel_cannot_switch",
+        "test_release_channel.ShortcutChannel.test_a_shortcut_explains_a_refused_worker_start"
+      ],
+      "in_game": "Starter UI only. Check the dialog in a packaged Starter on Windows and Linux."
+    },
+    {
       "id": "release-listing-pages",
       "issues": [
         782
