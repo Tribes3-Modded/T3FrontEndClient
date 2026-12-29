@@ -1282,3 +1282,147 @@ class FlagReleaseWatchTests(unittest.TestCase):
                 else:
                     caught = False
             self.assertTrue(caught, f'MISSED: {name}')
+
+    def run_overlap(self, checks, ping=50, speed=0):
+        # One observer, one pair of native hooks and one clock for both flags.
+        lua = LuaRuntime()
+        module = lua.execute(self.SOURCE.read_text(encoding='utf-8'))
+        lua.execute(r'''
+local module,ping,speed=...
+local function object() return {GetAddress=function(self) return self end} end
+local function vec(x) return {X=x,Y=0,Z=0} end
+local world,viewer,queue,hooks=object(),object(),{},{}
+local now=0
+local attach='/Script/Engine.Actor:OnRep_AttachmentReplication'
+local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
+function RegisterHook(path,pre,post) hooks[path]={pre,post};return 1,2 end
+function UnregisterHook(path) hooks[path]=nil end
+function ExecuteInGameThreadAfterFrames(n,fn) assert(n==1);queue[#queue+1]=fn end
+function StaticFindObject()
+    return {GetTimeSeconds=function() return now end,RebaseZeroOriginOntoLocal=function(_,_,v) return v end}
+end
+local logs,ps={},object()
+ps.ExactPing=ping
+local service=module({world=world,controller={Pawn=viewer,PlayerState=ps},
+    valid=function(v) return v~=nil end,scope=function() end,signature=function() end,
+    report=function(line) assert(not line:find("UNAVAILABLE"),line);logs[#logs+1]=line end})
+local function flag(x,own)
+    local f,root,mesh=object(),object(),object()
+    local carrier=own and viewer or object()
+    local parent={GetOwner=function() return carrier end}
+    local ref={get=function() return f end}
+    function carrier:GetVelocity() return vec(speed) end
+    f.RootComponent,f.r_HeldBy,f.x,f.writes=root,carrier,x,0
+    f.ReplicatedMovement={LinearVelocity=vec(speed+2000)}
+    function f:GetClass() return {GetFullName=function()
+        return 'BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
+    end} end
+    function f:GetWorld() return world end
+    function f:HasAuthority() return false end
+    function f:GetOwner() return nil end
+    function f:K2_GetActorLocation() return vec(self.x) end
+    function f:K2_SetActorLocation(v) self.writes=self.writes+1;self.x=v.X;return true end
+    function f:K2_GetComponentsByClass() return {{get=function() return mesh end}} end
+    function root:GetOwner() return f end
+    function root:GetAttachParent() return self.parent end
+    mesh.RelativeLocation=vec(5)
+    function mesh:GetOwner() return f end
+    function mesh:GetAttachParent() return root end
+    function mesh:GetCollisionEnabled() return 0 end
+    function mesh:K2_GetComponentLocation() return vec(f.x+self.RelativeLocation.X) end
+    function mesh:K2_SetWorldLocation(v) self.RelativeLocation=vec(v.X-f.x) end
+    function mesh:K2_SetRelativeLocation(v) self.RelativeLocation=v end
+    function f.offset() return mesh.RelativeLocation.X-5 end
+    function f.reattach() root.parent=parent;hooks[attach][2](ref) end
+    function f.throw(gap)
+        root.parent=parent
+        hooks[attach][1](ref)
+        root.parent=nil
+        hooks[attach][2](ref)
+        f.ReplicatedMovement.Location=vec(f.x)
+        f.x=f.x-gap
+        hooks[move][2](ref)
+    end
+    return f
+end
+local function step(dt,...)
+    now=now+dt
+    for _,f in ipairs({...}) do f.x=f.x+dt*(speed+2000) end
+    local ready=queue
+    queue={}
+    for _,fn in ipairs(ready) do fn() end
+end
+''' + checks, module, ping, speed)
+
+    def test_two_watched_flags_finish_on_their_own_clocks(self):
+        for ping, speed, gap in ((50, 0, 182), (300, 8200, 1412)):
+            with self.subTest(ping=ping):
+                self.run_overlap(f'local gap={gap}\n' + r'''
+local a,b=flag(0),flag(5000)
+a.throw(gap)
+step(.02,a)
+local before=a.offset()
+assert(before<0 and before>-gap)
+b.throw(gap)
+assert(a.offset()==before and b.offset()==-gap,'second throw interrupted the first flag')
+assert(logs[1]:find('mode=watch') and logs[2]:find('mode=watch'))
+local duration=math.max(.12,gap/2500)
+local elapsed=0
+while elapsed+1/60<duration-.02 do
+    local first,second=a.offset(),b.offset()
+    step(1/60,a,b)
+    elapsed=elapsed+1/60
+    assert(a.offset()>first and a.offset()<0 and b.offset()>second and b.offset()<0)
+    assert(#queue==2)
+end
+step(duration-.01-elapsed,a,b)
+assert(a.offset()==0 and b.offset()<0 and #queue==1)
+step(.02,a,b)
+assert(b.offset()==0 and #queue==0)
+assert(a.writes==1 and b.writes==1)
+assert(math.abs(a.x-(speed+2000)*(duration+.03))<.001)
+assert(math.abs(b.x-5000-(speed+2000)*(duration+.01))<.001)
+assert(service.retire())
+''', ping, speed)
+
+    def test_flag_rethrow_and_observer_exit_invalidate_queued_frames(self):
+        self.run_overlap(r'''
+local a,b=flag(0),flag(5000)
+a.throw(182);b.throw(182)
+a.reattach()
+assert(a.offset()==0 and b.offset()==-182)
+a.throw(100)
+assert(#queue==3)  -- includes the old callback for a
+step(.02,a,b)
+assert(#queue==2 and a.offset()<0 and a.offset()>-100 and b.offset()<0,'both current releases must survive')
+assert(service.retire() and not next(hooks))
+assert(a.offset()==0 and b.offset()==0)
+step(.02)
+assert(#queue==0 and a.offset()==0 and b.offset()==0)
+assert(a.writes==2 and b.writes==1)
+''')
+
+    def test_only_another_local_throw_supersedes_the_thrower(self):
+        for ping in (0, 50):
+            with self.subTest(ping=ping):
+                self.run_overlap(r'''
+local own,watched=flag(0,true),flag(5000)
+own.throw(182)
+step(.02,own)
+local before=own.offset()
+watched.throw(182)
+assert(own.offset()==before and before<0,'watched throw cancelled the local throw')
+step(.11,own,watched)
+assert(watched.offset()<0)
+if ping>0 then assert(own.offset()>0) end
+watched.reattach()
+watched.throw(182)
+if ping>0 then assert(own.offset()>0) end
+own.reattach()
+own.throw(182)
+assert(watched.offset()==-182)
+local nextOwn=flag(8000,true)
+nextOwn.throw(182)
+assert(own.offset()==0 and nextOwn.offset()==-182 and watched.offset()==-182)
+assert(service.retire())
+''', ping)

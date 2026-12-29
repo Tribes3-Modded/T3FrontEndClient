@@ -800,6 +800,27 @@
       "in_game": "pending: watch another player throw standing and at speed on a test build; the flag leaves the carrier with no jump"
     },
     {
+      "id": "flag-release-overlap",
+      "issues": [
+        853
+      ],
+      "summary": "Starting another flag's release must leave a watched flag easing independently. Only a second local throw supersedes the first local throw.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-release-watch-ease and the local thrower identity resolved before detachment.",
+        "Each queued frame checking that its flag still owns the same blend. Retirement restores all owned offsets."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_two_watched_flags_finish_on_their_own_clocks",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_flag_rethrow_and_observer_exit_invalidate_queued_frames",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_only_another_local_throw_supersedes_the_thrower"
+      ],
+      "in_game": "pending: watch two overlapping flag throws, then leave during the handoff and rejoin."
+    },
+    {
       "id": "minimap-flag-handoff",
       "issues": [
         34,
