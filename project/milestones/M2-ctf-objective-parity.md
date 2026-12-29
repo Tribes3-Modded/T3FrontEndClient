@@ -137,3 +137,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-29: Refs #780 and #876. Check component classes before changing objective bars. The station shows health alone with the existing size and colours. Retail visual comparison pending. Branch dev/t24085.
 - 2026-12-29: Refs #853. Follow delayed flag movement consistent with flight and recover an attached flag when movement arrives first. Preserve the distance and time limits. Observer checks pending. Branch dev/t24085.
 - 2026-12-29: Refs #753 on dev/t24085. A late join keeps checking a TA field until its team and box match, without replaying the retail animation. Offline tests cover delayed data and actor replacement. Match check pending.
+- 2026-12-29: Refs #753 and #642 in #995. Run the Lua visual filter and receiver in both copies instead of assuming the rules tag ends a line. Check an unknown tag is rejected.

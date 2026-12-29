@@ -1,4 +1,5 @@
 """#981: escape route, current roster and the in-match vote transport."""
+import hidden_windows
 from pathlib import Path
 from types import SimpleNamespace
 import sys

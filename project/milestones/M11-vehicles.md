@@ -221,3 +221,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-29: Refs #982 on dev/t24085. Read mesh ownership before the last seat and controller checks. Five interrupted scans failed on the previous version, then passed with matching host and Starter code.
 - 2026-12-29: Refs #747 on dev/t24085. Register the alternating-fire test at the sight decision in vehicle_client, retaining the existing separate HUD guide tests.
 - 2026-12-29: Refs #748 and #751 in #995. Keep the same confirmed order during a brief missing controller or player state. Recheck ownership after reading the gun and stop hiding effects on shutdown. Simulated ownership and shutdown tests passed. Live verification pending.
+- 2026-12-29: Refs #862 in #995. Use the hidden-window test helper in the exit retry module. The exit and window checks passed.

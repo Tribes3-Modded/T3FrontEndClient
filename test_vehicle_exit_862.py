@@ -1,4 +1,5 @@
 """Starter #862. One Direct reader, one real Lua ride and an offline transport."""
+import hidden_windows
 import json
 from pathlib import Path
 import tempfile

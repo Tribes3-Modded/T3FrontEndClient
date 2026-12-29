@@ -350,8 +350,14 @@ class ForceFieldAccessTest(unittest.TestCase):
     def test_both_copies_of_the_notice_hook_hand_the_rules_notice_on(self):
         for path in ('lua/client.lua', 'runtime-fixes/mission_boundary_warning.lua'):
             source = (ROOT / path).read_text(encoding='utf-8')
-            self.assertIn("or tag=='t3forcefieldrulesv1'\n", source, path)
-            self.assertIn("if tag=='t3forcefieldrulesv1' then receive=env.forceFieldRules end", source, path)
+            # Exercise the visual filter and dispatch together, including when other tags follow the rules.
+            start = source.index('local visual=tag==')
+            stop = source.index('if receive and same(row.ps:GetWorld(),row.world) then', start)
+            route = self.lua.execute('return function(tag,env) local row={visualsOnly=true}\n'
+                                     + source[start:stop] + 'return receive end end')
+            env = self.lua.table(forceFieldRules='rules', crewHealth='health', inventoryVisit='visit')
+            self.assertEqual(route('t3forcefieldrulesv1', env), 'rules', path)
+            self.assertIsNone(route('t3forcefieldrulesv10', env), path)
         self.assertIn(' forceFieldRules=receive_force_field_rules,\n', (ROOT / 'lua/client.lua').read_text(encoding='utf-8'))
 
     # vehicle-force-field-pass (T3BackEndServer#995): the client's vehicle sweep leaves out the same fields as the host.

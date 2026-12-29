@@ -39,10 +39,7 @@ from match_start_line import start_line
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
-from boundary_controls import (
-    KEPT_ANOTHER, MISSING_SWITCHES, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice,
-    saved_choices, send_choices,
-)
+from boundary_controls import KEPT_ANOTHER, MISSING_SWITCHES, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
