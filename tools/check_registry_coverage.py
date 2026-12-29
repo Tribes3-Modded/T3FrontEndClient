@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -49,6 +50,7 @@ NOT_CODE_FILES = {
 }
 # Registry fields that only record status; editing them alone does not register a change.
 STATUS_FIELDS = {'in_game', 'issues'}
+GUARD_PATH = re.compile(r'(?:[\w-]+/)*[\w-]+\.[^\W\d]\w*\.[^\W\d]\w*')
 GUARDS_LINE = re.compile(r'^\s*Guards:\s*none needed\s*[-\u2013\u2014:]\s*(\S.*?)\s*$', re.IGNORECASE | re.MULTILINE)
 
 
@@ -71,9 +73,56 @@ def entry_files(entry):
     return {str(name).replace('\\', '/') for name in (entry.get('code') or entry.get('files') or [])}
 
 
+def only_guard_moves(previous, entry, replacements):
+    """Recognize ordered moves of the same guard methods during a module split."""
+    before, after = previous.get('guards'), entry.get('guards')
+    for paths in (before, after):
+        if not isinstance(paths, list) or not all(isinstance(p, str) and GUARD_PATH.fullmatch(p) for p in paths):
+            return False
+        if len(set(paths)) != len(paths):
+            return False
+    if len(before) != len(after):
+        return False
+
+    names = [path.split('.', 1)[1] for path in before]
+    moves = {}
+    for old, new in zip(before, after):
+        if old == new:
+            continue
+        module, cls, method = old.split('.')
+        new_module, new_cls, new_method = new.split('.')
+        if module == new_module or method != new_method or new in before:
+            return False
+        # A renamed class or ambiguous Class.method needs an explicit one-to-one replacement.
+        if (cls != new_cls or names.count(f'{cls}.{method}') > 1) and not any(
+                isinstance(r, dict) and r.get('fix') == entry.get('id')
+                and r.get('dropped') == [old] and r.get('by') == [new] for r in replacements):
+            return False
+        moves[old] = new
+
+    # A change note can name the same guard. Only its matching test path may follow the move.
+    if previous.get('changed') == entry.get('changed'):
+        return True
+    history = deepcopy(previous.get('changed'))
+    if not isinstance(history, list):
+        return False
+    for change in history:
+        if not isinstance(change, dict) or not isinstance(change.get('guards', []), list):
+            return False
+        for guard in change.get('guards', []):
+            if isinstance(guard, dict) and isinstance(guard.get('test'), str) and guard['test'] in moves:
+                guard['test'] = moves[guard['test']]
+    return history == entry.get('changed')
+
+
 def touched_entries(old, new):
-    """Registry entries the change adds, or edits beyond their status fields."""
+    """New entries and edits beyond status updates and guard module moves."""
     before = {entry.get('id'): entry for entry in (old or {}).get('fixes', []) if isinstance(entry, dict)}
+    prior = (old or {}).get('replaced', [])
+    records = (new or {}).get('replaced', [])
+    replacements = []
+    if isinstance(prior, list) and isinstance(records, list) and prior != records:
+        replacements = [r for r in records if r not in prior]
     rows = []
     for entry in (new or {}).get('fixes', []):
         if not isinstance(entry, dict):
@@ -83,8 +132,12 @@ def touched_entries(old, new):
             rows.append(entry)
             continue
         keys = (set(entry) | set(previous)) - STATUS_FIELDS
-        if any(entry.get(key) != previous.get(key) for key in keys):
-            rows.append(entry)
+        edits = {key for key in keys if entry.get(key) != previous.get(key)}
+        if not edits:
+            continue
+        if edits in ({'guards'}, {'guards', 'changed'}) and only_guard_moves(previous, entry, replacements):
+            continue
+        rows.append(entry)
     return rows
 
 
