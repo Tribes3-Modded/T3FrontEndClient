@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-27
+- Updated: 2026-12-28
 - Target: not set
 - Repos: client, backend
 
@@ -53,6 +53,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #968 Large explosion, expanding wave, smoke and positional sound on a confirmed wreck
 - [ ] #869 Keep a verified vehicle seat through one rotation read miss
 - [ ] #973 Drop a vehicle fire request that expires during the send wait
+- [ ] #982 Vehicles: keep the rider aligned with the occupied seat for observers (paired with [T3BackEndServer#1374](https://github.com/Tribes3-Modded/T3BackEndServer/issues/1374))
 
 ## Progress log
 
@@ -201,3 +202,5 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-27: #973 for dev/t24085, based on test f0e11cd4. The Starter drops requests that expire during the spacing wait and keeps the previous send time. Both controlled-clock guards passed with the change. Reverting it made both fail. A request at the deadline still passes. Game verification is pending.
 - 2026-12-27: T3FrontEndClient#869 (paired): retain the same local seat through one bad rotation read. A good read resets the grace. A second failed refresh drops the row and logs once. Invalid transforms or proxy ownership end the binding immediately. Cleanup leaves an unverified actor untouched. Offline checks only.
 - 2026-12-27: Refs #896. Keep the view shape warning in the match owner when the Starter rebuilds the vehicle service. The offline Lua fixture covers two rides, a restart in the same match and the first ride in a fresh match. Native verification is pending.
+- 2026-12-28: Refs #982 and [T3BackEndServer#1374](https://github.com/Tribes3-Modded/T3BackEndServer/issues/1374) in the paired local review. Verify the rider's exact hull, socket and published seat. Remember listed attachments across incomplete scans, recheck each mesh on hide, correction and restore, and correct only large visual offsets against that rider's own on-foot sample. No actor or collision moves. Paired offline fixtures pass. Two-player verification pending.
+- 2026-12-28: #982 and T3BackEndServer#1374. On shutdown, use the remaining read retries to restore each rider part. Skip transferred or persistently unreadable parts. The new test reproduced a hidden rider after one failed read and checks both ownership and the retry limit. Offline only.
