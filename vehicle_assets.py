@@ -22,31 +22,37 @@ from asset_packs import AssetPackRefused
 
 
 PACK_ID = 'TA-VEH'
-VERSION = '2026.12.26.001'
-PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 174971,
-        'sha256': 'fd4fdf34311696630070687557cf58925727fb572ff29e5edb30bb3593c220fa'}
-MANIFEST = {'bytes': 76694, 'sha256': 'aefeabbc5529609dc09e715b9002fb17c417b37ae452913ccee4ee81fc751bdf'}
+VERSION = '2026.12.29.004'
+PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 263517,
+        'sha256': '8b7257c4fa23fb42ffc6982b650904d7d90a75b34e057732275ec398380ff942'}
+MANIFEST = {'bytes': 165496, 'sha256': '45e94d6342624e1ec258094d4db45c007897a9e5747e326acca9a60da1b0b355'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-# TA-BASE 2026.12.26.002 (Map Tool 914a408) and TA-VEH 2026.12.26.001 (Map Tool 88534a3): their store manifests as
-# published. Both are cooked from FBX whose bind equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal
+# TA-BASE 2026.12.29.004 and TA-VEH 2026.12.29.004 (Map Tool 43bdfb59): their store manifests as published.
+# Both are cooked from FBX whose bind equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal
 # holds the terminal, pad and Beowulf as TA drew them, and every cooked file is mounted exactly as published.
-# FIX(ta-veh-effects-skipped) T3BackEndServer#944: TA-VEH 2026.12.26.001 adds an Effects/ folder (model.effects); no
-# Starter reads vehicle effects yet, so the vehicle cook skips that folder by name, and an unknown folder still
-# refuses the cook.
-# Depends on: the vehicle cook's own folders staying Beowulf, GravCycle and Shrike; _inventory skipping cook.skipped.
+# FIX(ta-veh-effects-skipped) T3BackEndServer#944: TA-VEH adds an Effects/ folder (model.effects). The vehicle
+# cook skips that folder by name, and an unknown folder still refuses the cook. Playback reads Effects/ from
+# the installed pack that client_preparation stages in full.
+# Depends on: the vehicle cook's own folders staying Beowulf, GravCycle, Shrike and Decals; _inventory skipping
+# cook.skipped.
+# FIX(ta-veh-decals-mounted) T3BackEndServer#1417: TA-VEH 2026.12.29.004 adds Decals/. vehicle_shot.lua loads
+# each weapon's decal.material from /Game/Community/AssetPacks/TA/VEH/Decals/, so the vehicle cook mounts that
+# folder with the hulls. COOKED admits the pack's hyphenated decal-* names. Effects/ stays skipped.
+# Depends on: pack.json naming those materials under asset_root/Decals/; COOKED matching Decals/<name>.
 VEH_OTHER_ROLES = ('Effects/',)
-BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.26.002', 'bytes': 440766,
-             'sha256': 'c1978433a94996089e9852b9ba1765e0e683071a1709c936a1fd79748e578dee'}
-BASE_MANIFEST = {'bytes': 93801, 'sha256': '40b58312a326b6ac79d2c2776a4a15deb56b6b3e1be85b08b1785b05938ffb2c'}
-# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.26.002 as published; its other
-# role folders are skipped by name, and an unknown folder still refuses the cook.
+BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.29.004', 'bytes': 487254,
+             'sha256': '6ce581ca93c8f5d4c3f6ad43f0d83652e52e13f40bc5579f45ef1c206b7f958e'}
+BASE_MANIFEST = {'bytes': 138242, 'sha256': 'f7fdf940edca88b8e245657e740a4d68cf8cbbc08d4662bed28befdc5ee56349'}
+# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.29.004 as published; its other
+# role folders are skipped by name, and an unknown folder still refuses the cook. This pack has no SentryTurret/
+# folder; the skip name stays so an older pack that still carries it is unchanged.
 # Depends on: the backend's TA_STATION_PACK naming the same version and pack.json sha256.
 # FIX(asset-pack-inventory-station-client) #905: the next TA-BASE adds InventoryStation/ and Effects/ folders; they
 # are skipped by name like the other roles, so 2026.12.21.002's station cook is unchanged.
 # Depends on: the station cook's own folders staying VehiclePad and VehicleStation.
 BASE_OTHER_ROLES = ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/', 'InventoryStation/',
                     'Effects/')
-COOKED = re.compile(r'([A-Za-z0-9_]+)/(Textures/)?[A-Za-z0-9_]+\.(uasset|uexp|ubulk)')
+COOKED = re.compile(r'([A-Za-z0-9_]+)/(Textures/)?[A-Za-z0-9_-]+\.(uasset|uexp|ubulk)')
 
 
 @dataclass(frozen=True)
@@ -73,9 +79,9 @@ class _Cook:
         return self.manifest['sha256'] + '.json'
 
 
-VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike'), 128, 49534820, VEH_OTHER_ROLES)
+VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike', 'Decals'), 142, 51385336, VEH_OTHER_ROLES)
 STATION = _Cook(BASE_PACK, BASE_MANIFEST, 'Community/AssetPacks/TA/BASE',
-                ('VehiclePad', 'VehicleStation'), 72, 29597625, BASE_OTHER_ROLES)
+                ('VehiclePad', 'VehicleStation'), 72, 29598009, BASE_OTHER_ROLES)
 
 
 def _required(announcement, workspace):
