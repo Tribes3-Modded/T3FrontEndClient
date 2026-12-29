@@ -86,6 +86,7 @@ function f.flag(team,foreign)
 end
 function f.pawn()
     local pawn=object('pawn',world)
+    pawn.PlayerState=object('player state',world)
     pawn.bInitialized,pawn.alive=true,true
     function pawn:IsAlive() return self.alive end
     return pawn
@@ -114,6 +115,7 @@ end
 function f.map(foreign,nonOwner,hidden)
     local map=object('UI_Game_Map',foreign and elsewhere or world)
     map.Flags=panel()
+    map.Players=panel()
     map.MapScale=0.01
     map.binds=0
     map.updates=0
@@ -143,30 +145,45 @@ function f.map(foreign,nonOwner,hidden)
     widgets[#widgets+1]=map
     return map
 end
+function f.add_player(map,pawn,visible)
+    local marker=object('UI_Game_Minimap_Player',world)
+    marker.CachedPlayerState=pawn.PlayerState
+    marker.visible=visible
+    marker.FlagHolder={opacity=0,GetRenderOpacity=function(self)return self.opacity end}
+    function marker:OnFlagStatusChanged(held) self.FlagHolder.opacity=held and 1 or 0 end
+    map.Players:add(marker)
+    return marker
+end
 function f.unrelated() return object('OtherWidget',world) end
 '''
 
 
 class MinimapFlagsTest(unittest.TestCase):
-    def run_lua(self, checks):
+    def run_lua(self, checks, own_arrow=True):
         source = SOURCE.read_text(encoding='utf-8')
+        switch = 'local CARRIED_FLAG_ON_OWN_ARROW=true'
+        self.assertEqual(source.count(switch), 1)
+        if not own_arrow:
+            source = source.replace(switch, 'local CARRIED_FLAG_ON_OWN_ARROW=false')
         start = source.index('local function flag_hud_holder')
-        end = source.index('local function flag_marker_projection', start)
-        self.assertIn('ctfFlagHud.minimap(pc,world,markers,now)', source[end:])
+        end = source.index('local function flag_marker_policy', start)
+        self.assertIn('ctfFlagHud.minimap(pc,world,markers,now,flags~=nil)', source[end:])
         wrapper = '''
 local function minimapFlagHud(pc,world,now)
-    local _,markers=ctfFlagHud.prepare(pc,world)
-    ctfFlagHud.minimap(pc,world,markers,now)
+    local flags,markers=ctfFlagHud.prepare(pc,world)
+    ctfFlagHud.minimap(pc,world,markers,now,flags~=nil)
 end
 '''
         self.assertTrue(LuaRuntime().execute(FIXTURE + source[start:end] + wrapper + checks))
 
-    def test_minimap_tracks_the_carried_flag_and_preserves_home_drop_and_hidden_radar(self):
+    def test_minimap_keeps_the_carried_flag_with_the_retail_badge_and_restores_the_dropped_icon(self):
         self.run_lua(r'''
 local own,enemy=f.flag(1),f.flag(2)
 local map=f.map()
 local foreign,otherPlayer,hidden=f.map(true),f.map(false,true),f.map(false,false,true)
 local runner=f.pawn()
+local player=f.add_player(map,runner,false)
+local hiddenMarker=f.add_player(hidden,runner,true)
 local function update(now)
     minimapFlagHud(f.pc,f.world,now)
 end
@@ -174,22 +191,33 @@ update(1)
 local home,away=map.Flags:GetChildAt(0),map.Flags:GetChildAt(1)
 assert(home.location==1 and away.location==2)
 assert(home.WBP_Game_MinimapFlagIcon.visible and away.WBP_Game_MinimapFlagIcon.visible)
-enemy:take(runner)
-enemy.position=410 -- The attached flag actor moves with its carrier.
+enemy:replicate_holder(runner) -- Holder info can arrive before the attached flag position.
 update(2)
 local icon=away.WBP_Game_MinimapFlagIcon
+-- #524: the carried flag stays on the minimap, and the retail carrier badge stays too.
 assert(icon.visible and icon.ShouldUpdateLocation)
 assert(icon.CachedHolderInfo.Holder==runner and icon.Text.value=='')
-assert(math.abs(away.location-4.1)<1e-8 and home.location==1)
-icon:OnFlagHeldChanged(enemy,enemy.info,enemy.info)
-assert(not icon.visible) -- A native update can hide the held flag again.
-enemy.position=550
+assert(player.FlagHolder.opacity==1 and player.visible==false)
+assert(hiddenMarker.FlagHolder.opacity==0)
+assert(away.location==2 and home.location==1)
+map.Players:RemoveChildAt(0)
+player=f.add_player(map,runner,true) -- A fresh widget never received the pickup event.
+enemy:attach(runner)
+enemy.position=550 -- The attached flag actor moves with its carrier.
 update(2.5)
-assert(icon.visible and away.location==5.5 and map.binds==1)
+assert(icon.visible and away.location==5.5 and map.binds==1 and player.FlagHolder.opacity==1)
+icon:OnFlagHeldChanged(enemy,enemy.info,enemy.info) -- A native update hides the held flag again.
+assert(not icon.visible)
+enemy.position=600
+update(2.7)
+assert(icon.visible and away.location==6)
 enemy:drop(750,true)
 update(3)
 assert(away.WBP_Game_MinimapFlagIcon.visible and away.location==7.5)
-assert(away.WBP_Game_MinimapFlagIcon.Text.value=='DROPPED')
+assert(away.WBP_Game_MinimapFlagIcon.Text.value=='DROPPED' and player.FlagHolder.opacity==0)
+enemy.position=850
+update(3.5)
+assert(away.location==8.5)
 enemy:reset()
 update(4)
 assert(away.WBP_Game_MinimapFlagIcon.Text.value=='' and away.location==2)
@@ -204,6 +232,70 @@ assert(map.binds==2 and map.Flags:GetChildAt(1)==unknown)
 for _,skip in ipairs({foreign,otherPlayer,hidden}) do assert(skip.binds==0 and skip.updates==0) end
 return true
 ''')
+
+    OWN_CARRY = r'''
+local own,enemy=f.flag(1),f.flag(2)
+local map=f.map()
+local me=f.pawn()
+f.pc.Pawn=me
+local function update(now) minimapFlagHud(f.pc,f.world,now) end
+update(1)
+local away=map.Flags:GetChildAt(1)
+local icon=away.WBP_Game_MinimapFlagIcon
+assert(icon.visible and away.location==2)
+enemy:take(me)
+enemy.position=300
+update(2)
+assert(icon.CachedHolderInfo.Holder==me and icon.Text.value=='')
+assert(icon.visible==OWN_ARROW and icon.ShouldUpdateLocation==OWN_ARROW)
+assert(away.location==(OWN_ARROW and 3 or 2))
+enemy.position=420
+update(3)
+assert(icon.visible==OWN_ARROW and away.location==(OWN_ARROW and 4.2 or 2))
+enemy:drop(500)
+update(4)
+assert(icon.visible and away.location==5 and icon.Text.value=='DROPPED')
+enemy:reset()
+update(5)
+assert(icon.visible and away.location==2 and icon.Text.value=='')
+return true
+'''
+
+    def test_both_flags_show_in_every_state_at_once(self):
+        # #34 lost home and dropped flags while carried ones showed (d10ab58); 13ae302 fixed
+        # that but lost the carried flag (#524). Every state must hold together.
+        self.run_lua(r'''
+local own,enemy=f.flag(1),f.flag(2)
+local map=f.map()
+local me,them=f.pawn(),f.pawn()
+f.pc.Pawn=me
+local function update(now) minimapFlagHud(f.pc,f.world,now) end
+local function at(m,v) return math.abs(m.location-v)<1e-8 end
+update(1)
+local ownMarker,enemyMarker=map.Flags:GetChildAt(0),map.Flags:GetChildAt(1)
+local ownIcon,enemyIcon=ownMarker.WBP_Game_MinimapFlagIcon,enemyMarker.WBP_Game_MinimapFlagIcon
+assert(ownIcon.visible and ownMarker.location==1,'home: own flag')
+assert(enemyIcon.visible and enemyMarker.location==2,'home: enemy flag')
+enemy:take(me);enemy.position=330 -- you carry the enemy flag
+own:take(them);own.position=480    -- they carry yours
+update(2)
+assert(enemyIcon.visible and at(enemyMarker,3.3),'carried by you: on your arrow')
+assert(ownIcon.visible and at(ownMarker,4.8),'carried by another player: follows them')
+enemy:drop(610)                    -- you drop it; yours is still carried
+update(3)
+assert(enemyIcon.visible and at(enemyMarker,6.1) and enemyIcon.Text.value=='DROPPED','dropped')
+assert(ownIcon.visible and at(ownMarker,4.8),'carried beside a dropped flag')
+own:reset();enemy:reset()          -- both returned home
+update(4)
+assert(ownIcon.visible and ownMarker.location==1 and enemyIcon.visible and enemyMarker.location==2,'returned')
+return true
+''')
+
+    def test_own_carried_flag_follows_your_arrow_with_the_switch_on(self):
+        self.run_lua('local OWN_ARROW=true\n' + self.OWN_CARRY)
+
+    def test_own_carried_flag_is_hidden_as_in_retail_with_the_switch_off(self):
+        self.run_lua('local OWN_ARROW=false\n' + self.OWN_CARRY, own_arrow=False)
 
     def test_death_and_detachment_override_a_stale_owner_on_the_minimap(self):
         self.run_lua(r'''

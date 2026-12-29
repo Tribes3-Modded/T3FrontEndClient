@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -136,6 +137,74 @@ class Audit(unittest.TestCase):
         self.assertEqual(lines, ['#52 is ticked in M2 but still open on GitHub.',
                                  '#77 is open but in no milestone: New bug',
                                  '#36 is closed on GitHub but not ticked in M2.'])
+
+
+class SyncGitHub(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.m = pm.parse(write(self.dir.name, 'M2-flags.md', SAMPLE))
+
+    def test_title_and_goal(self):
+        self.assertEqual(pm.github_title(self.m), 'M2 - Flags')
+        self.assertEqual(pm.goal(self.m), 'Flags behave.')
+
+    def test_plan_creates_missing_and_updates_changed(self):
+        self.assertEqual([a[0] for a in pm.plan_milestones([self.m], [])], ['create'])
+        same = {'number': 4, 'title': 'M2 - Flags', 'description': 'Flags behave.',
+                'state': 'open'}
+        self.assertEqual(pm.plan_milestones([self.m], [same]), [])
+        renamed = dict(same, title='M2 – Old name')
+        action = pm.plan_milestones([self.m], [renamed])
+        self.assertEqual((action[0][0], action[0][2]), ('update', 4))
+        done = pm.parse(write(self.dir.name, 'M3-done.md', SAMPLE.replace('M2', 'M3')
+                              .replace('in progress', 'done').replace('- [ ] #52', '- [x] #52')))
+        self.assertEqual(pm.plan_milestones([done], [])[0][3]['state'], 'closed')
+
+    def test_plan_issue_milestones_skips_correct_and_missing(self):
+        changes = pm.plan_issue_milestones([self.m], {'M2': 4}, {52: 0, 36: 4})
+        self.assertEqual(changes, [(52, 4)])
+        self.assertEqual(pm.plan_issue_milestones([self.m], {'M2': 4}, {}), [])
+
+    def test_dry_run_never_writes_and_writes_are_retried(self):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return SimpleNamespace(returncode=1 if len(calls) == 1 else 0, stdout='{}',
+                                   stderr='boom')
+        self.assertEqual(pm.GitHubCli(dry_run=True, run=run).call('api', 'x', write=True), '')
+        self.assertEqual(calls, [])
+        with unittest.mock.patch.object(pm.time, 'sleep'):
+            self.assertEqual(pm.GitHubCli(run=run).call('api', 'x', write=True, body={}), '{}')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][-2:], ['--input', '-'])
+
+    def test_project_skipped_without_scope(self):
+        def run(cmd, **kw):
+            return SimpleNamespace(returncode=1, stdout='',
+                                   stderr='error: your authentication token is missing '
+                                          'required scopes [read:project]')
+        self.assertEqual(pm.sync_project(pm.GitHubCli(run=run), 'o/r', 'o', [self.m], {}), 2)
+
+    def test_client_syncs_its_own_repository_and_no_project_by_default(self):
+        self.assertEqual(pm.DEFAULT_REPO, 'Tribes3-Modded/T3FrontEndClient')
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return SimpleNamespace(returncode=0, stdout='[]' if 'milestones' in cmd[-1] else '', stderr='')
+        real = pm.GitHubCli
+        with unittest.mock.patch.object(pm, 'load', return_value=[self.m]),                 unittest.mock.patch.object(pm, 'GitHubCli', lambda dry: real(dry, run=run)):
+            self.assertEqual(pm.main(['sync-github', '--dry-run']), 0)
+        self.assertTrue(calls)
+        self.assertTrue(all(c[1] != 'project' for c in calls))
+        self.assertTrue(all('T3FrontEndClient' in ' '.join(c) for c in calls))
+
+    def test_rule_tells_everyone_to_sync(self):
+        for path in ('AGENTS.md', 'project/README.md'):
+            self.assertIn('project_milestones.py sync-github',
+                          (ROOT / path).read_text(encoding='utf-8'))
 
 
 class MilestoneTrailer(unittest.TestCase):

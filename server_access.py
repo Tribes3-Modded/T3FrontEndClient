@@ -33,8 +33,9 @@ class ServerAccess:
             raise ValueError('Unsupported server-access configuration.')
         self.endpoint = endpoint_url(settings.get('endpoint'))
         self.code = enrollment_code(settings['enrollment_code']) if 'enrollment_code' in settings else None
+        from community_transport import starter_https_handler
         self.opener = opener or urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), NoRedirects())
+            urllib.request.ProxyHandler({}), NoRedirects(), starter_https_handler())
         self.browser = browser or webbrowser.open
 
     @classmethod

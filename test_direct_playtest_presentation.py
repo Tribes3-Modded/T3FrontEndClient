@@ -5,6 +5,8 @@ import unittest
 
 from lupa.lua54 import LuaRuntime
 
+from community_maps import rounds_goal
+
 
 FIXTURE = r"""
 local f={events={},widgets={},scoreboards={},team1=0,team2=0}
@@ -77,6 +79,29 @@ function f.addScoreboard(world,controller)
     f.scoreboards[#f.scoreboards+1]=board
     return board
 end
+local function attach_label(panel,label)
+    assert(not panel.target)
+    panel.target,label.parent=label,panel
+    local slot=object('score target slot')
+    slot.SetAnchors=function() end
+    slot.SetAlignment=function() end
+    slot.SetAutoSize=function() end
+    slot.SetPosition=function() end
+    slot.SetZOrder=function() end
+    slot.SetHorizontalAlignment=function() end
+    slot.SetVerticalAlignment=function() end
+    return slot
+end
+function f.addPanel(bar,kind)
+    local panel=object('Class /Script/UMG.'..(kind or 'CanvasPanel'))
+    function panel:GetClass() return self end
+    function panel:GetParent() return nil end
+    function panel:GetChildrenCount() return 0 end
+    panel.AddChildToCanvas=attach_label
+    panel.AddChildToOverlay=attach_label
+    bar.FriendlyObjectives=panel
+    return panel
+end
 function f.addWidget(world,controller)
     local bar=object('ScoreBar')
     bar.UI_Game_Scorebar_ScoreCount=object('Friendly')
@@ -127,8 +152,29 @@ f.visual.TracerFX1P=object('native tracer')
 f.visual.FireActions=array({effect('MuzzleFlash','NS_ShockLance_Standard_MuzzleFlash_1P')})
 f.visual.HitImpactFXList=array({effect('HitFX','NS_Shocklance_HitFX')})
 local function StaticFindObject(path)
+    if path=='/Script/UMG.TextBlock' then return object(path) end
     assert(path==visualPath)
     if not f.unloaded then return f.visual end
+end
+local function StaticConstructObject(class)
+    assert(class.name=='/Script/UMG.TextBlock')
+    f.labelCreations=(f.labelCreations or 0)+1
+    local label=object('score target')
+    function label:GetParent() return self.parent end
+    function label:RemoveFromParent()
+        self.parent.target=nil
+        self.parent=nil
+    end
+    function label:SetText(text)
+        self.text=text
+        self.writes=(self.writes or 0)+1
+    end
+    label.SetVisibility=function() end
+    label.SetColorAndOpacity=function() end
+    label.SetShadowColorAndOpacity=function() end
+    label.SetShadowOffset=function() end
+    label.SetRenderTranslation=function() end
+    return label
 end
 """
 
@@ -144,6 +190,53 @@ class DirectPlaytestPresentationTests(unittest.TestCase):
             f.configure=configure_shock_lance
             return f
         """)
+
+    def test_ctf_score_target_updates_without_rewriting_team_counters(self):
+        f = self.fixture()
+        bar = f.addWidget(f.world, f.pc)
+        panel = f.addPanel(bar)
+        f.setScores(1, 2)
+        f.gs.r_ScoreToWin = 5
+        f.refresh()
+        self.assertEqual(panel.target.text, 'Target: 5')
+        self.assertEqual(bar.calls, 2)
+        f.gs.r_ScoreToWin = 9
+        f.refresh()
+        f.refresh()
+        self.assertEqual(panel.target.text, 'Target: 9')
+        self.assertEqual(panel.target.writes, 2)
+        self.assertEqual(f.labelCreations, 1)
+        self.assertEqual(bar.calls, 2)
+
+    def test_target_handles_unlimited_and_missing_replication(self):
+        f = self.fixture()
+        panel = f.addPanel(f.addWidget(f.world, f.pc), 'Overlay')
+        f.gs.r_ScoreToWin = 0
+        f.refresh()
+        self.assertIsNone(panel.target)
+        f.gs.r_ScoreToWin = -1
+        f.refresh()
+        self.assertEqual(panel.target.text, 'No score limit')
+        f.gs.r_ScoreToWin = None
+        f.refresh()
+        self.assertIsNone(panel.target)
+
+    def test_target_detaches_from_an_old_panel_and_disappears_when_hidden(self):
+        f = self.fixture()
+        bar = f.addWidget(f.world, f.pc)
+        first = f.addPanel(bar)
+        foreign = f.addPanel(f.addWidget(f.otherWorld, f.pc))
+        f.gs.r_ScoreToWin = 5
+        f.refresh()
+        self.assertIsNotNone(first.target)
+        self.assertIsNone(foreign.target)
+        replacement = f.addPanel(bar)
+        f.refresh()
+        self.assertIsNone(first.target)
+        self.assertEqual(replacement.target.text, 'Target: 5')
+        bar.hidden = True
+        f.refresh()
+        self.assertIsNone(replacement.target)
 
     def test_both_team_views_follow_the_same_replicated_scores(self):
         f = self.fixture()
@@ -211,6 +304,32 @@ class DirectPlaytestPresentationTests(unittest.TestCase):
         bar.failFriendly = False
         f.refresh()
         self.assertEqual(bar.UI_Game_Scorebar_ScoreCount.ScoreText.value, '4')
+
+    def test_arena_tab_tracks_round_wins_not_respawn_pools(self):
+        for team in (1, 2):
+            with self.subTest(team=team):
+                f = self.fixture()
+                f.ps.r_TeamId = team
+                tab = f.addScoreboard(f.world, f.pc)
+                foreign = f.addScoreboard(f.otherWorld, f.pc)
+                for number, live, pools, wins in (
+                    (2, True, (0, 0), (1, 0)),
+                    (2, False, (0, 0), (1, 1)),
+                    (3, True, (8, 6), (1, 1)),
+                ):
+                    f.setScores(*pools)
+                    f.gs.r_ScoreToWin = rounds_goal(2, wins, number, live)
+                    f.refresh()
+                    self.assertEqual(tab.ScoreText_Friendly.value, str(wins[team - 1]))
+                    self.assertEqual(tab.ScoreText_Enemy.value, str(wins[2 - team]))
+                    self.assertEqual(foreign.ScoreText_Friendly.value, '0')
+                    self.assertEqual(foreign.ScoreText_Enemy.value, '0')
+                # When the host clears the encoded goal, use native final scores.
+                f.gs.r_ScoreToWin = 2
+                f.setScores(1, 2)
+                f.refresh()
+                self.assertEqual(tab.ScoreText_Friendly.value, str(team))
+                self.assertEqual(tab.ScoreText_Enemy.value, str(3 - team))
 
     def test_tab_and_results_scoreboards_reconcile_late_and_use_local_team(self):
         f = self.fixture()

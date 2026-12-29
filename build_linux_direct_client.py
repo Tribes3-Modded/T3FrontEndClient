@@ -17,7 +17,7 @@ from tools.verify_player_release import safe_name
 
 INVITATION = 'group-invitation.json'
 RELEASE = 'DIRECT-RELEASE.json'
-LAUNCH_FILES = (EXECUTABLE, 'linux_launcher.py', 'linux_bootstrap.pyw', 'README-Linux-Direct.txt')
+LAUNCH_FILES = (EXECUTABLE, 'linux_launcher.py', 'linux_bootstrap.pyw', 'starter_tls.py', 'README-Linux-Direct.txt')
 WINDOWS_SHORTCUTS = {'Start Direct Starter.bat', 'Change Host Invitation.bat', 'direct_starter.pyw',
                      'change_invitation.pyw', 'READ THIS FIRST.txt'}
 

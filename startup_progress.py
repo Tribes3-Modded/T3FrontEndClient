@@ -2,7 +2,7 @@
 PREFIX = 'CLIENT_STARTUP|phase='
 PHASES = {
     'checking_match': 'Checking the selected match…',
-    'waiting_public_seat': 'Waiting for the Public CTF server to open your seat…',
+    'waiting_public_seat': 'Waiting for the public server to open your seat…',
     'preparing_client': 'Finishing game file preparation…',
     'checking_prepared': 'Checking prepared game files…',
     'verifying_maps': 'Checking map files…',
@@ -32,6 +32,16 @@ def observed_phase(lines):
         if line.startswith(PREFIX) and line[len(PREFIX):] in PHASES:
             phase = line[len(PREFIX):]
     return phase
+
+
+def archive_caption(lines):
+    from verified_file_cache import archive_progress
+    for line in reversed(lines):
+        if line.startswith((PREFIX, 'STARTUP_PHASE|')):
+            break
+        if text := archive_progress(line):
+            return text
+    return None
 
 
 def observed_failure(lines):

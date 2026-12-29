@@ -47,6 +47,39 @@ class DirectNetworkTests(unittest.TestCase):
             self.assertEqual(target['endpoint'], '127.0.0.1:20500')
             proxy.assert_called_once_with('127.0.0.1', grant)
 
+    def test_join_rereads_the_server_catalog_for_a_newly_added_map(self):
+        # A host can add a map after this Starter read its catalog; joining that match must not fail until
+        # the Starter restarts (atl1, Dec 4).
+        from community_transport import CommunityError
+        from direct_client import DirectClient
+
+        connection = {'format': 1, 'hostname': 'localhost', 'public_address': '127.0.0.1',
+                      'https_port': 18443, 'first_udp_port': 18000, 'last_udp_port': 18000,
+                      'access_token': 'x'*43}
+        client = DirectClient(connection, test_source='127.0.0.2')
+        self.addCleanup(client.close)
+        client.server_maps = {'Stonehenge': 'Stonehenge'}
+        reads = []
+
+        def capabilities():
+            reads.append(True)
+            client.server_maps = {'Stonehenge': 'Stonehenge', 'DMW_S5Icedance_T2': 'S5 Icedance T2 v002'}
+
+        client.capabilities = capabilities
+        match = {'id': 'match', 'map': 'DMW_S5Icedance_T2', 'contentHash': 'a'*64,
+                 'address': '127.0.0.1', 'port': 18004,
+                 'udpGrant': {'matchId': 'match', 'id': 'grant', 'port': 18004}}
+        with patch('direct_client.UdpClient') as proxy:
+            proxy.return_value.port = 20500
+            self.assertEqual(client._validated_target(match, 'DMW_S5Icedance_T2')['endpoint'], '127.0.0.1:20500')
+            self.assertEqual(len(reads), 1)
+            # A map the server still does not list fails after one fresh read.
+            with self.assertRaisesRegex(CommunityError, 'valid map version'):
+                client._validated_target(dict(match, map='Missing'), 'Missing')
+            self.assertEqual(len(reads), 2)
+            client._validated_target(dict(match, map='Stonehenge'), 'Stonehenge')
+            self.assertEqual(len(reads), 2)
+
     def test_stock_invitation_accepts_migrated_ports_with_pinned_address_and_grant(self):
         from community_transport import CommunityError
         from direct_client import DirectClient

@@ -8,6 +8,10 @@ Publish `starter-file-<sha256>.bin` assets on the GitHub `starter-updates-v1` re
 
 The r12 channel covers the allowlisted Python and Lua paths in `starter_update.py`. A build that changes the bootstrap, packaged Python runtime, or map fingerprint runtime still needs a complete ZIP. Compatible cooked map updates use the existing server catalog. Test updates with a disposable r12 install and preserve the `.starter-update/previous` backup when debugging startup failures.
 
+Versioned Windows and Linux Starters carry the same seven shared fingerprint inputs as the host release
+(T3BackEndServer#218). Update the paired `map_runtime` hashes in both repositories whenever one of those
+files changes. The release builders check those pins and keep the legacy updater's packaged behavior.
+
 For weather changes, include the managed `client.py` path. The signer embeds
 the current `lua/weather.lua` bytes in that payload so older full ZIPs receive
 the same runtime without adding a new path to their update allowlist. An
@@ -87,6 +91,26 @@ bridge earlier would move players to a Starter that cannot join yet.
 **Afterwards** the old feed must stay published while old Starters still exist: a later Direct revision built
 from current source would replace the bridged `direct_client.py`. Renew the same index when it expires
 (a signed index is valid for 90 days) instead of building a new revision.
+
+## Windows HTTPS certificate errors
+
+If Starter reports an expired certificate during an update or sign-in, check
+**Settings → Time & language → Date & time**, select **Sync now**, and run
+Windows Update to refresh the trusted roots. Close Starter completely and
+reopen it.
+
+For one affected player, trusting Let's Encrypt's **ISRG Root X1** restored
+sign-in. If support confirms this root is missing and Windows Update does
+not restore it, use the [official ISRG Root X1 download](https://letsencrypt.org/certs/isrgrootx1.der).
+Before importing it, run `Get-FileHash .\isrgrootx1.der -Algorithm SHA256`
+from the download folder. The hash should be
+`96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6`.
+On a personal Windows PC, use **Install Certificate → Local Machine →
+Trusted Root Certification Authorities**, then close and reopen Starter.
+On a managed PC, ask the administrator to restore the trusted root.
+
+If the error persists, share the certificate error lines from
+`%LOCALAPPDATA%\Tribes3DirectStarter\launcher.log` with support.
 
 ## Ubuntu Direct Starter updates
 
@@ -180,5 +204,44 @@ updates deliver the picker and runtime code. Keep the preview meshes and the
 cooked companion files out of source control. The client verifies the entire
 cook against the pinned digest, stages the matching material folder only into
 the owned game session, then removes it after the game stops. Missing or changed
-files fall back to the stock finish. Other players keep their own view of the
-weapon. The first-person ammo display continues to use the retail material.
+files fall back to the stock finish. The first-person ammo display continues
+to use the retail material.
+
+On hosts that support shared weapon finishes, both the player and the viewer
+need an installed, verified private companion pack to see the custom finish.
+Starter checks the complete pack and can use another installed copy if a
+preferred library fails verification. A legacy pack displays the finishes it
+contains and uses the retail finish for unavailable choices.
+
+### Holiday Showdown champions
+
+Extract the organizer's private ZIP so that `ChampionWeaponSkins/` is
+inside the selected weapon-library folder. Starter detects the pack when
+you open **Armor → Weapons**. If you do not have a library configured,
+select the parent of `ChampionWeaponSkins/` using **Open weapon library**.
+
+Choose **First person** and the champion variant for the Light Spinfusor,
+Thumper, or Mortar Launcher, then select **Equip for next match**. The
+current starting loadout keeps one custom weapon finish. Removing the ZIP's
+extracted folder or selecting the stock weapon restores the stock finish.
+
+Champion finishes are shown in the winner’s own first-person view.
+
+## Windows HTTPS trust bundle
+
+Windows Starter uses Windows trust first. A certificate verification failure during a
+handshake can try the bundled public roots once on a new connection. Both attempts
+verify the server name and the complete certificate chain. Local hosts supplied
+with an explicit TLS context keep that context. Linux continues to use system trust.
+
+The Windows release and signed bridge build from the same reviewed snapshot in
+`third_party/certifi/`. Before cutting a release, check the current [Certifi release
+on PyPI](https://pypi.org/project/certifi/) and review any trust changes in a PR.
+Copy `certifi/cacert.pem` and the accompanying license from the verified wheel,
+then record its version and SHA-256. The snapshot in this revision is
+`certifi-2026.11.20-py3-none-any.whl`, SHA-256
+`7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f`.
+
+If an older Starter fails TLS before it can download the signed bridge, use a
+browser to download the verified Windows installer for the release that includes
+this fix. Launch that installer to receive the bundled roots.

@@ -14,16 +14,102 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from ubuntu_join_worker import serve, status
+from ubuntu_join_worker import serve, status, voice_preferences
+
+
+class VoicePreferencesTest(unittest.TestCase):
+    def test_live_poll_keeps_mute_through_read_failures(self):
+        previous = {'enabled': False, 'key': 75}
+        with patch.dict(sys.modules, {'direct_network': SimpleNamespace(read_json=Mock())}):
+            read = sys.modules['direct_network'].read_json
+            for error in (OSError('busy'), ValueError('invalid'), FileNotFoundError()):
+                read.side_effect = error
+                self.assertEqual(voice_preferences('voice', previous), previous)
+            self.assertEqual(voice_preferences('voice'), {})
+            read.side_effect = None
+            read.return_value = {'key': 74}
+            self.assertEqual(voice_preferences('voice', previous), {'enabled': False, 'key': 74})
+            for bad in ([], {}, {'enabled': 'false'}):
+                read.return_value = bad
+                self.assertEqual(voice_preferences('voice', previous), previous)
+                self.assertFalse(voice_preferences('voice')['enabled'])
+            read.return_value = {'enabled': True, 'key': 74}
+            self.assertEqual(voice_preferences('voice', previous), read.return_value)
 
 if sys.platform == 'linux':
-    from ubuntu_starter import APP_ID, HANDOFF_WAIT, MARKER, SNAP_LOCK, GameHandoff, dispatch, main, steam_persona
+    from ubuntu_starter import (APP_ID, HANDOFF_WAIT, MARKER, SNAP_LOCK, GameHandoff, deferred_release_offer, dispatch,
+                                main, steam_persona)
     from ubuntu_startup import StarterBusy, exclusive
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Uses the Linux Starter lock')
+class UbuntuStartupReleaseTests(unittest.TestCase):
+    def test_before_game_switch_waits_for_steam_to_release_the_dispatcher(self):
+        import ubuntu_starter
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            with exclusive(state / 'steam-session.lock'):
+                with self.assertRaisesRegex(StarterBusy, 'still closing'):
+                    ubuntu_starter.wait_for_menu_exit(state, timeout=0)
+            ubuntu_starter.wait_for_menu_exit(state, timeout=0)
+
+    def test_failed_prelaunch_install_retries_current_menu_only_once(self):
+        import ubuntu_starter
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.dict(sys.modules, direct_client=SimpleNamespace(), tkinter=SimpleNamespace(messagebox=Mock())),
+              patch('code_sets.running_release', return_value={'channel': 'test'}),
+              patch.object(ubuntu_starter, 'open_menu', side_effect=[
+                  ('retry', 'Update unavailable'), ('closed', None)]) as menu):
+            self.assertEqual(main([], owned_state=Path(temp)), 0)
+            self.assertEqual(menu.call_count, 2)
+
+    def test_not_now_starts_the_current_release_without_a_second_window(self):
+        import ubuntu_starter
+        warning = Mock()
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.dict(sys.modules, direct_client=SimpleNamespace(),
+                         tkinter=SimpleNamespace(messagebox=SimpleNamespace(showwarning=warning))),
+              patch('code_sets.running_release', return_value={'channel': 'test'}),
+              patch.object(ubuntu_starter, 'open_menu', side_effect=[('retry', None), ('closed', None)]) as menu):
+            self.assertEqual(main([], owned_state=Path(temp)), 0)
+            self.assertEqual(menu.call_count, 2)
+        warning.assert_not_called()
+
+    def test_channel_restart_releases_the_starter_lock_before_exec(self):
+        import ubuntu_startup
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary) / 'base'
+            state = Path(temporary) / 'state'
+            selected = base / '.phoenix-linux-releases' / 'releases' / 'test-v2026.12.02.009'
+            base.mkdir()
+            state.mkdir()
+            (base / 'linux-support.json').touch()
+            (base / 'linux_release.py').touch()
+
+            def native(_args, *, owned_state):
+                self.assertEqual(owned_state, state)
+                with self.assertRaises(StarterBusy), exclusive(state / 'starter.lock'):
+                    self.fail('The running Starter should own the lock.')
+                return 0
+
+            def restart(folder, arguments):
+                with exclusive(state / 'starter.lock'):
+                    self.assertEqual((folder, arguments), (selected, []))
+
+            with (patch.object(sys, 'path', sys.path.copy()),
+                  patch.object(ubuntu_startup, 'ROOT', base),
+                  patch.object(ubuntu_startup, 'private_area', return_value=state),
+                  patch.object(ubuntu_startup, 'launch_release', side_effect=restart) as launch,
+                  patch('linux_release.active_folder', side_effect=(base, selected)),
+                  patch('ubuntu_starter.main', side_effect=native)):
+                self.assertEqual(ubuntu_startup.main([]), 0)
+            launch.assert_called_once()
 
 
 class UbuntuJoinWorkerTest(unittest.TestCase):
     def join(self, sync, caps, *, session=None, through_bridge=False, spectator=False,
-             public=False, team=None, flag_marker_size=None):
+             public=False, team=None, flag_marker_percent=None, server_label=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root/'joins'/'fixture'
@@ -37,8 +123,10 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
             }
             if session is not None:
                 request['direct_session'] = session
-            if flag_marker_size is not None:
-                request['flag_marker_size'] = flag_marker_size
+            if flag_marker_percent is not None:
+                request['flag_marker_percent'] = flag_marker_percent
+            if server_label is not None:
+                request['match_server_label'] = server_label
             watch_id, watch_token = 'fixture-watch-id', 'T' * 32
             if spectator:
                 request.update(role='spectator', watch_id=watch_id, watch_token=watch_token)
@@ -101,10 +189,11 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
                 else:
                     self.assertEqual(serve(directory, package, game_dir, workspace, None), 0)
             lobby = direct.DirectGame.call_args.args[0]
+            self.assertEqual(lobby.match_server_label, server_label)
             map_sync.assert_called_once_with(lobby, package, workspace)
             direct.DirectGame.assert_called_once_with(lobby, package, game_dir, workspace,
                                                     workspace/'direct-desktop-control', map_sync=sync,
-                                                    flag_marker_size=flag_marker_size or 1, weapon_state=directory.parent.parent)
+                                                    flag_marker_percent=flag_marker_percent or 100, weapon_state=directory.parent.parent)
             outcome = json.loads((directory/'status.json').read_bytes())
             if spectator:
                 game.start_spectating.assert_called_once_with(watch_id)
@@ -141,7 +230,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
 
     def test_proton_bridge_passes_cli_paths_and_flag_size_to_the_join_worker(self):
         sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
-        self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_size=3)
+        self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_percent=75,
+                  server_label='Palo Alto (US West)')
 
     def test_proton_worker_preserves_public_team_or_defaults_to_auto(self):
         for team in ('blue', 'red', 'auto', None):
@@ -181,17 +271,19 @@ class UbuntuHandoffTest(unittest.TestCase):
 
     def test_explicit_join_is_claimed_once_and_uses_separate_prefix(self):
         calls = []
+        self.lobby.match_server_label = 'Palo Alto (US West)'
         handoff = GameHandoff(self.lobby,self.state,launch=lambda argv,**_:calls.append(argv))
         self.assertEqual(handoff.snapshot()['status'],'idle')
         self.assertFalse(calls)
         with (patch('ubuntu_starter.shutil.which',return_value='/usr/bin/steam'),
-              patch('player_profile.load_flag_marker_size', return_value=3)):
+              patch('player_profile.load_flag_marker_percent', return_value=75)):
             self.assertEqual(handoff.start(expected_map='Stonehenge2026',expected_match_id='match'),'starting')
         request = handoff.directory
         self.assertEqual((request/'request.json').stat().st_mode & 0o777,0o600)
         details = json.loads((request/'request.json').read_bytes())
         self.assertEqual(details['direct_session'], self.lobby.direct_session)
-        self.assertEqual(details['flag_marker_size'], 3)
+        self.assertEqual(details['flag_marker_percent'], 75)
+        self.assertEqual(details['match_server_label'], 'Palo Alto (US West)')
         self.assertEqual(self.lobby.direct_session, 'b'*32)
         argv = ['proton', 'run', 'original.exe', calls[0][-1]]
         self.assertEqual(calls[0][:3],['/usr/bin/steam','-applaunch',APP_ID])
@@ -241,6 +333,36 @@ class UbuntuHandoffTest(unittest.TestCase):
                         patch('ubuntu_starter.run_in_terminal', side_effect=run):
                     self.assertEqual(dispatch(command), 0)
                 self.assertEqual(handoff.snapshot()['status'], 'finished')
+
+    def test_a_menu_start_hands_its_times_to_proton_and_says_when_the_game_was_closed(self):
+        import ubuntu_menu
+        from release_installs import START_TIMES_ENV
+
+        def handed(last):
+            request = self.state/'joins'/os.urandom(16).hex()
+            request.mkdir(parents=True)
+            (request/'request.json').write_text(json.dumps(ubuntu_menu.menu_request({})), encoding='utf-8')
+            seen = {}
+
+            def run(_argv, env, *_):
+                seen['times'] = env[START_TIMES_ENV]
+                status(request, last)  # Proton ends without a final report
+                return 0
+
+            with patch.dict(os.environ, XDG_DATA_HOME=str(self.state.parent)), \
+                    patch('ubuntu_starter.prepare_launch', return_value=([], {}, self.state)), \
+                    patch('ubuntu_starter.run_in_terminal', side_effect=run):
+                self.assertEqual(dispatch(['proton', 'run', 'original.exe', MARKER + request.name]), 0)
+            return seen['times'], json.loads((request/'status.json').read_bytes())
+
+        times, outcome = handed('playing')
+        stages = [item.partition('=') for item in times.split(';')]
+        self.assertEqual([name for name, _, _ in stages], ['asked-steam', 'steam-handed-over', 'proton-paths-ready'])
+        self.assertEqual(sorted(float(moment) for _, _, moment in stages), [float(moment) for _, _, moment in stages])
+        self.assertEqual(outcome['status'], 'failed')
+        self.assertTrue(outcome['error'].startswith('The game was closed while the menu was open. Log: '))
+        _, outcome = handed('starting')
+        self.assertTrue(outcome['error'].startswith('Proton exited with code 0 before reporting game status.'))
 
     def test_ordinary_steam_play_preserves_its_command(self):
         command = ['steam-runtime','proton','run','ordinary-game.exe','-argument']
@@ -339,5 +461,128 @@ class UbuntuHandoffTest(unittest.TestCase):
         self.assertEqual(steam_persona('/snap/bin/steam', home), 'Pilot "One" {CTF}')
 
 
+def linux_starter_module():
+    """ubuntu_starter, importable on the Windows CI runner too (its terminal modules are only used later)."""
+    import types
+    stubs = {name: types.ModuleType(name) for name in ('pty', 'termios', 'fcntl') if name not in sys.modules}
+    with patch.dict(sys.modules, stubs):
+        sys.modules.pop('ubuntu_starter', None)
+        import ubuntu_starter
+    return ubuntu_starter
+
+
+class UbuntuUnreachableServerTest(unittest.TestCase):
+    """#249: the Linux Starter explains an unreachable server in the branded window, not only on stderr."""
+
+    def setUp(self):
+        self.starter = linux_starter_module()
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        self.state = Path(self.home.name)
+
+    def direct(self, error):
+        class CommunityError(Exception):
+            pass
+
+        def walk(root, *, profile, report):
+            raise error
+        return SimpleNamespace(ConnectReport=Mock(return_value=SimpleNamespace(channel=None)),
+                               CommunityError=CommunityError, preferred_group_lobby=Mock(side_effect=walk))
+
+    def run_main(self, direct, args=(), recovered=None):
+        on_ready = Mock()
+        with (patch.dict(sys.modules, direct_client=direct),
+              patch('code_sets.running_release', return_value={'channel': 'stable', 'version': '2026.12.04.001'}),
+              patch.object(self.starter, 'recover_unreachable', return_value=recovered) as recover,
+              patch.object(self.starter, 'show_starter', return_value=None) as show,
+              patch.object(self.starter.os, 'umask', create=True)):
+            code = self.starter.main(list(args), owned_state=self.state, on_ready=on_ready)
+        return code, recover, show, on_ready
+
+    def test_failed_sign_in_shows_the_window_and_quit_exits_cleanly(self):
+        direct = self.direct(TimeoutError('timed out'))
+        code, recover, show, on_ready = self.run_main(direct)
+        self.assertEqual(code, 0)
+        recover.assert_called_once_with(direct.ConnectReport.return_value, self.state)
+        self.assertIs(direct.preferred_group_lobby.call_args.kwargs['report'], direct.ConnectReport.return_value)
+        show.assert_not_called()
+        on_ready.assert_called_once()  # the verified update stays
+
+    def test_retry_that_connects_opens_the_starter(self):
+        lobby = Mock()
+        code, recover, show, _ready = self.run_main(self.direct(TimeoutError()), recovered=(lobby, ('id', 'Atlanta')))
+        self.assertEqual(code, 0)
+        self.assertIs(show.call_args.args[0], lobby)
+        self.assertEqual(show.call_args.kwargs['selected'], ('id', 'Atlanta'))
+        lobby.close.assert_called()
+
+    def test_check_lobby_keeps_the_console_error(self):
+        with self.assertRaises(TimeoutError):
+            self.run_main(self.direct(TimeoutError('timed out')), args=['--check-lobby'])
+
+    def test_window_has_no_invitation_or_offline_and_no_display_falls_back_to_the_console(self):
+        import tkinter
+        report = SimpleNamespace(headline=lambda: "Can't reach the server", summary=lambda: 'Starter tried Atlanta.')
+        recover = Mock(return_value=('quit', None))
+        with (patch('tkinter.Tk') as tk_root,
+              patch.dict(sys.modules, direct_client=SimpleNamespace(recover_from_connect_failure=recover))):
+            self.assertIsNone(self.starter.recover_unreachable(report, self.state))
+        kwargs = recover.call_args.kwargs
+        self.assertEqual((kwargs['saved'], kwargs['local_available'], kwargs['voice']), (None, False, False))
+        tk_root.return_value.destroy.assert_called_once()
+        with (patch('tkinter.Tk', side_effect=tkinter.TclError('no display')),
+              patch.dict(sys.modules, direct_client=SimpleNamespace(recover_from_connect_failure=recover))):
+            with self.assertRaisesRegex(RuntimeError, "Can't reach the server. Starter tried Atlanta."):
+                self.starter.recover_unreachable(report, self.state)
+
+
+class UbuntuShortcutChannelTest(unittest.TestCase):
+    """The Linux menu entries pass --channel stable|test to the base install (#154)."""
+
+    def startup(self):
+        import types
+        stubs = {name: types.ModuleType(name) for name in ('fcntl',) if name not in sys.modules}
+        with patch.dict(sys.modules, stubs):
+            sys.modules.pop('ubuntu_startup', None)
+            import ubuntu_startup
+        return ubuntu_startup
+
+    def test_a_leading_channel_picks_this_launchs_release_and_is_removed(self):
+        startup = self.startup()
+        with (patch('linux_release.shortcut_folder', return_value=Path('beta')) as pick,
+              patch('linux_release.write_menu_entries') as menu, patch('sys.stderr')):
+            self.assertEqual(startup.shortcut_channel(['--channel', 'test']), ([], Path('beta')))
+            pick.assert_called_once_with(startup.ROOT, 'test')
+            menu.assert_called_once_with(startup.ROOT)
+            self.assertEqual(startup.shortcut_channel(['--channel=stable']), ([], Path('beta')))
+            self.assertEqual(pick.call_args.args, (startup.ROOT, 'stable'))
+
+    def test_other_arguments_are_left_alone_and_a_bad_channel_never_stops_the_starter(self):
+        startup = self.startup()
+        with (patch('linux_release.shortcut_folder') as pick, patch('linux_release.write_menu_entries') as menu):
+            self.assertEqual(startup.shortcut_channel(['--dispatch', '--channel', 'test']),
+                             (['--dispatch', '--channel', 'test'], None))
+            menu.assert_not_called()  # a dispatch is not a player's launch
+            with patch('sys.stderr'):
+                self.assertEqual(startup.shortcut_channel(['--channel', 'beta']), ([], None))
+            pick.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Imports the Linux Starter')
+class DeferredReleaseOfferTests(unittest.TestCase):
+    def test_a_release_held_in_a_lobby_or_match_is_offered_once_the_player_is_out(self):
+        held = ('test-v2026.12.11.004', 'This server runs the test release 2026.12.11.004.')
+        self.assertIsNone(deferred_release_offer(held, held[0], {'code': 'ABC'}, 'idle'))
+        self.assertIsNone(deferred_release_offer(held, held[0], None, 'playing'))
+        self.assertIsNone(deferred_release_offer(held, held[0], None, 'idle', closing=True))
+        self.assertEqual(deferred_release_offer(held, held[0], None, 'finished'), held[1])
+
+    def test_a_held_offer_for_an_older_server_release_is_dropped(self):
+        held = ('test-v2026.12.11.003', 'old')
+        self.assertIsNone(deferred_release_offer(held, 'test-v2026.12.11.004', None, 'idle'))
+        self.assertIsNone(deferred_release_offer(held, None, None, 'idle'))
+        self.assertIsNone(deferred_release_offer(None, 'test-v2026.12.11.004', None, 'idle'))

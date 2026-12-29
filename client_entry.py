@@ -131,6 +131,36 @@ def pack_event_sound(graph):
         return {'choices': choices}
 
 
+# The first released T2-ENV pack has two exit waves with a quiet lead-in (#332).
+# Pin both the compressed samples and their decoder metadata so a recook with
+# the same package name does not inherit an offset measured on different audio.
+T2_EXIT_START_TIMES = {
+    'SW_general_water_exit': (
+        '3e35c72e3fa7792997c37b5086a314faa8654dea8eb1ee3a2316d39638fc17a4',
+        '7a396bb6fcc27c6eef88fb494e3765dbe663bb0fef88195419f948abf2fa4b56',
+        0.060,
+    ),
+    'SW_general_water_exit2': (
+        '67ac886b4b2fa9561275314d1ec7324aefa80c6f977157d69d8234d93ed2fffa',
+        'a2784bbd70e7cbfdb7ac6d61613221ba4912c6ddea4999bf9b02e8ba9381d92c',
+        0.020,
+    ),
+}
+
+
+def apply_t2_exit_start_times(bindings, files):
+    prefix = 'Community/SoundPacks/T2/ENV/Armor'
+    for name, (bulk_hash, export_hash, start_time) in T2_EXIT_START_TIMES.items():
+        stem = f'{prefix}/{name}'
+        if (files.get(f'content/{stem}.ubulk', {}).get('sha256') != bulk_hash
+                or files.get(f'content/{stem}.uexp', {}).get('sha256') != export_hash):
+            continue
+        asset = f'/Game/{stem}.{name}'
+        for event, binding in bindings.items():
+            if (event == 'liquid.water.exit' or event.startswith('liquid.water.exit.')) and binding.get('asset') == asset:
+                binding['start_time'] = start_time
+
+
 def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None):
     from hashlib import sha256
 
@@ -190,6 +220,30 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                     and any(weights) and all(options)):
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
+    if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
+        apply_t2_exit_start_times(bindings, files)
+        # The first T2-ENV release lists these sounds in its wave inventory without canonical bindings.
+        waves = document.get('waves')
+        if isinstance(waves, list):
+            sounds = [('armor.jet.underwater', 'thrust_uw', True),
+                      ('armor.underwater.bubbles', 'bubbletrail2', True),
+                      ('armor.underwater.breath', 'breath_uw', True),
+                      ('armor.underwater.breath.female', 'breath_fem_uw', True),
+                      ('armor.underwater.breath.bioderm', 'breath_bio_uw', True)]
+            for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
+                for depth in ('water', 'uw', 'wade') if weight == 'light' else ('water', 'uw'):
+                    for foot in ('LF', 'RF'):
+                        sounds.append((f'armor.footstep.{weight}.{depth}.{foot.lower()}',
+                                       f'{prefix}_{foot}_{depth}', False))
+            for event, source, looping in sounds:
+                asset = f'/Game/Community/SoundPacks/T2/ENV/Armor/SW_{source}'
+                if event not in bindings and any(
+                    isinstance(wave, dict) and wave.get('object_path') == f'audio/fx/armor/{source}.wav'
+                    and wave.get('asset') == asset and isinstance(wave.get('properties'), dict)
+                    and wave['properties'].get('looping') is looping
+                    for wave in waves
+                ):
+                    bindings[event] = {'asset': pack_asset_path(asset)}
     if kind == 'pack' and not (events or bindings):
         raise ValueError(f'Sound pack has no supported events or bindings: {path}')
     play_ambience = kind == 'map-override' and document.get('ambient_playback') == 'runtime'
@@ -212,8 +266,8 @@ def placed_sounds(rows):
         outer, inner = 3000, 0
         node = row.get('ambient')
         event = row.get('event')
-        if isinstance(node, dict) and isinstance(node.get('properties'), dict):
-            settings = node['properties']
+        if isinstance(node, dict) and isinstance(node.get('properties', {}), dict):
+            settings = node.get('properties', {})
             outer, inner = settings.get('RadiusMax_cm', outer), settings.get('RadiusMin_cm', inner)
             slots = node.get('slots', [])
             if not isinstance(slots, list) or len(slots) > 32:
@@ -224,8 +278,14 @@ def placed_sounds(rows):
                     continue
                 asset = pack_asset_path(slot.get('asset'))
                 weight = slot.get('weight', 1)
-                if asset and type(weight) in (int, float) and 0 < weight <= 1e6:
-                    choices.append({'asset': asset, 'weight': weight})
+                if not asset or type(weight) not in (int, float) or not 0 < weight <= 1e6:
+                    continue
+                # Map Tool SoundSlots carry per-wave scales, independent of distance gain.
+                controls = pack_controls({'volume': slot.get('volume_scale', 1),
+                                          'pitch': slot.get('pitch_scale', 1)})
+                if controls:
+                    choices.append({'asset': asset, 'weight': weight,
+                                    'volume': controls['volume'], 'pitch': controls['pitch']})
             if choices:
                 binding['choices'] = choices
         elif isinstance(event, str) and SOURCE_SOUND_EVENT.fullmatch(event):
@@ -246,32 +306,57 @@ def pack_lua(value):
 
 
 def apply_weapon_loadout(template, choice):
-    from player_profile import validated_weapon_loadout
-    marker = 'local choice = nil -- Starter weapon loadout'
-    if template.count(marker) != 1:
-        raise ValueError('This build cannot apply the Starter weapon loadout.')
+    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, validated_weapon_loadout, weapon_skin_choices
+
     choice = validated_weapon_loadout(choice)
-    skin = choice.pop('skin', None)
-    if skin:
-        skin_marker = 'local starterWeaponSkinChoice = nil -- Starter weapon skin'
-        if template.count(skin_marker) != 1:
-            raise ValueError('This build cannot apply the Starter weapon skin.')
-        template = template.replace(skin_marker, 'local starterWeaponSkinChoice = ' + pack_lua(skin))
-    return template.replace(marker, 'local choice = ' + pack_lua(choice))
+    skins = weapon_skin_choices(choice)
+    champions = [skin for skin in skins.values() if skin in CHAMPION_WEAPON_SKINS]
+    bindings = (
+        ('choice', 'weapon loadout', {key: choice[key] for key in ('loadout', 'slots')} if 'slots' in choice else None),
+        ('starterWeaponSkinChoice', 'weapon skin', shared_light_finish(choice)),
+        ('starterChampionSkinChoices', 'champion weapon skins', champions),
+    )
+    for name, label, value in bindings:
+        if value:
+            marker = f'local {name} = nil -- Starter {label}'
+            if template.count(marker) != 1:
+                raise ValueError(f'This build cannot apply the Starter {label}.')
+            template = template.replace(marker, f'local {name} = ' + pack_lua(value))
+    return template
 
 
-def verified_sound_packs(root, files, definitions):
+def installed_sound_packs(workspace, package):
+    """Verified sound packs the Starter downloaded for its channel (T3BackEndServer#117); none on any problem."""
+    try:
+        from sound_packs import SoundPackCache, index_channel, stage_rows
+        rows, versions = stage_rows(SoundPackCache(workspace, index_channel(ROOT)),
+                                    bundled={row['path'] for row in package['files']})
+    except Exception as exc:  # noqa: BLE001 - a pack problem only means retail T3 sounds
+        print(f'Installed sound packs unavailable. {exc}', flush=True)
+        return []
+    for pack_id, version in sorted(versions.items()):
+        print(f'SOUND_PACK_STAGED|id={pack_id}|version={version}', flush=True)
+    return rows
+
+
+def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_root=None):
+    """Packaged sound packs, plus packs the Starter downloaded (rows under ``downloaded_root``)."""
+    downloaded = {row['path']: row for row in downloaded or ()
+                  if isinstance(row, dict) and isinstance(row.get('path'), str)}
+
     def optional(path, kind, **identity):
         try:
+            if path in downloaded and path not in files:
+                return packaged_sounds(downloaded_root, downloaded, path, kind, **identity)
             return packaged_sounds(root, files, path, kind, **identity)
-        except (OSError, ValueError, RecursionError) as exc:
+        except (OSError, ValueError, RecursionError, TypeError, KeyError) as exc:
             print(f'Optional sound pack descriptor unavailable. {exc}')
             return None
 
     packs, overrides = {}, {}
     for name in SOUND_SETS:
         paths = {kind: f'sound-packs/{name}-{kind}/pack.json' for kind in ('ENV', 'MUS')}
-        if any(path in files for path in paths.values()):
+        if any(path in files or path in downloaded for path in paths.values()):
             packs[name] = {kind: pack for kind, path in paths.items()
                            if (pack := optional(path, 'pack', sound_set=name, pack_type=kind))}
         elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name):
@@ -298,7 +383,8 @@ def write_launcher_script(binary, template):
 
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
-                          weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False):
+                          weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
+                          sound_packs=None, minimap_visibility=None):
     """Extend the map catalog with descriptors verified during map preparation."""
     from hashlib import sha256
     from community_maps import BY_ID, lua_map_definitions
@@ -309,8 +395,10 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         generated = run / 'public-maps.lua'
         bundled = root / 'lua/community_maps.lua'
         lines = [f'local maps=assert(loadfile({json.dumps(bundled.as_posix(), ensure_ascii=False)}))()']
-        for key in sorted(definitions.keys() - BY_ID.keys()):
+        for key in sorted(definitions):
             definition = definitions[key]
+            if key in BY_ID and definition.package == BY_ID[key].package:
+                continue
             world = f'{definition.package}.{definition.level}:'
             lines.append(f'maps[{json.dumps(key)}]={{name={json.dumps(key)},package={json.dumps(definition.package)},'
                          f'world={json.dumps(world)},native=true,'
@@ -351,7 +439,9 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
                 output.write(raw)
         adapters.append((definition.id, source))
 
-    sound_catalog = verified_sound_packs(root, files, selected_maps)
+    sound_catalog = verified_sound_packs(root, files, selected_maps, sound_packs, run)
+    for name, kinds in sorted(sound_catalog['packs'].items()):
+        print(f'SOUND_SET_AVAILABLE|set={name}|packs={",".join(sorted(kinds))}', flush=True)
     authored = {map_id for map_id, _ in adapters}
     calls = [f'apply_pack({json.dumps(map_id)}, {{}})' for map_id in sound_catalog['maps']
              if map_id not in authored]
@@ -361,6 +451,14 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         if selected is None or public:
             raise ValueError('The weather override requires a verified private match map.')
         calls.append(f'assert(maps[{json.dumps(selected.id)}]).weather_off=true')
+    if minimap_visibility is not None:
+        if selected is None or public:
+            raise ValueError('The minimap override requires a verified private match map.')
+        sensorless = 'row.radars_per_team==0'
+        if minimap_visibility == 'hidden':
+            sensorless += ' or row.radars_per_team==nil'
+        calls.append(f'do local row=assert(maps[{json.dumps(selected.id)}]); '
+                     f'if {sensorless} then row.match_hide_minimap=true end end')
     if minimap is not None and selected is not None:
         entry = minimap_payload(selected.id, minimap)
         settings = entry['settings'].copy()
@@ -426,7 +524,8 @@ local function pack_candidates(layers, event, variation)
  local function add(asset, spec)
   if asset and not seen[asset] then
    candidates[#candidates+1]={asset=asset,volume=spec.volume or 1,pitch=spec.pitch or 1,
-    volume_jitter=spec.volume_jitter,pitch_jitter=spec.pitch_jitter,attenuation=spec.attenuation}
+    volume_jitter=spec.volume_jitter,pitch_jitter=spec.pitch_jitter,attenuation=spec.attenuation,
+    start_time=spec.start_time}
    seen[asset]=true
   end
  end
@@ -489,6 +588,43 @@ local function apply_pack(id, authored)
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
 end
 
+local function apply_turret_count(row,layout)
+ local count=type(layout)=='table' and layout.turrets_per_team
+ if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
+end
+
+local function apply_force_fields(row,layout)
+ if type(layout)~='table' or type(layout.power_groups)~='table' then return end
+ local gates=layout.powered_shields
+ if type(gates)~='table' or #gates==0 or #gates>32 then return end
+ local function in_range(value,minimum,maximum)
+  return type(value)=='number' and value>=minimum and value<=maximum
+ end
+ local modes={team=true,all=true,enemy=true,none=true}
+ local has_access_type=false
+ for index in pairs(gates) do
+  if math.type(index)~='integer' or index<1 or index>#gates then return end
+ end
+ for index=1,#gates do
+  local gate=gates[index]
+  if type(gate)~='table' or (gate.team~=1 and gate.team~=2)
+      or type(gate.power_group)~='string' or layout.power_groups[gate.power_group]==nil
+      or not in_range(gate.yaw_degrees,-360,360)
+      or (gate.passable~=nil and modes[gate.passable]~=true) then return end
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or #point~=3 or type(half)~='table' or #half~=2
+      or not in_range(point[1],-2e6,2e6) or not in_range(point[2],-2e6,2e6)
+      or not in_range(point[3],-2e6,2e6) or not in_range(half[1],0,1000) or half[1]==0
+      or not in_range(half[2],0,1000) or half[2]==0 then return end
+  has_access_type=has_access_type or gate.passable~=nil
+ end
+ if has_access_type then
+  row.force_fields=gates
+  -- The host's own rows, kept apart from a source-game style's force_fields: client.lua mirrors who may pass.
+  row.shield_access=gates
+ end
+end
+
 local function apply_weather(id,path)
  local row=assert(maps[id],'weather_catalog_map_missing')
  local env={assert=assert,type=type,ipairs=ipairs,pairs=pairs,setmetatable=setmetatable,
@@ -496,7 +632,18 @@ local function apply_weather(id,path)
  local adapter, metadata=assert(loadfile(path,'t',env))()
  if type(adapter)=='function' and type(metadata)=='table' then adapter=metadata end
  if type(adapter)~='table' then return end
+ -- Map Tool equipment layouts bind to a world identity, including for author-named maps.
+ local editor=adapter.editor_layout
+ if type(editor)=='table' and editor.format==1 and editor.map_id==id
+     and editor.package==row.package and editor.world==row.world then
+  apply_turret_count(row,editor.layout)
+  apply_force_fields(row,editor.layout)
+ end
+ -- A Map Tool draft keeps its layout in editor_layout and its sound set, liquids and music at the top level
+ -- (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes).
+ local draft
  if id:match('^DraftT2%d%d%d$') and type(adapter.editor_layout)=='table' then
+  if adapter.format==1 and adapter.map_id==id then draft=adapter end
   adapter=adapter.editor_layout
  end
  local authored,layout=adapter.descriptor
@@ -505,7 +652,8 @@ local function apply_weather(id,path)
   assert(type(authored)=='table' and authored.name==id and authored.package==row.package
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
- elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil or adapter.liquids~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+ elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil
+     or adapter.weather_drawn~=nil or (draft and draft.weather_drawn~=nil) or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (id:match('^DraftT2%d%d%d$') and adapter.layout.turrets_per_team~=nil)))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -513,6 +661,12 @@ local function apply_weather(id,path)
   authored=adapter
   layout=authored.layout
  else return end
+ if draft then
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones',
+                   'force_field_source','force_fields','weather_drawn'}) do
+   if authored[key]==nil then authored[key]=draft[key] end
+  end
+ end
  local radars
  if type(layout)=='table' then radars=layout.radars_per_team end
  assert(radars==nil or (type(radars)=='number' and radars%1==0 and radars>=0 and radars<=10),'radar_catalog_count_required')
@@ -521,14 +675,16 @@ local function apply_weather(id,path)
  row.radars_per_team=radars
  row.hide_minimap=hide
  if id:match('^DraftT2%d%d%d$') and type(layout)=='table' then
-  local count=layout.turrets_per_team
-  if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
+  apply_turret_count(row,layout)
  end
  if authored.weather~=nil then
   assert(authored.weather==false or type(authored.weather)=='table','weather_catalog_config_required')
   row.weather=authored.weather or nil
   row.weather_authored=true
  end
+ -- Weather the map draws itself, under its own name (lua/weather.lua checks it in game). A map may have this,
+ -- the weather above, or both.
+ row.weather_drawn=authored.weather_drawn
  if authored.liquids~=nil then
   if type(authored.liquids)=='table' then
    row.liquids=authored.liquids
@@ -536,6 +692,13 @@ local function apply_weather(id,path)
   else
    print('Map objectives ignored invalid liquids for '..id)
   end
+ end
+ -- TA conduits (T3BackEndServer#376): runtime-fixes/lift_zones.lua validates the rows in game.
+ if type(authored.lift_zones)=='table' then row.lift_zones=authored.lift_zones end
+ -- Source-game force-field styles (T3BackEndServer#338): client.lua checks each row before drawing it.
+ if type(authored.force_field_source)=='string' and type(authored.force_fields)=='table' then
+  row.force_field_source=authored.force_field_source
+  row.force_fields=authored.force_fields
  end
  if authored.emergency_lighting~=nil then
   assert(type(authored.emergency_lighting)=='boolean','emergency_lighting_setting_required')
@@ -555,10 +718,12 @@ end
 """
 
 
-def main():
+def main(argv=None, *, retail_join=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--endpoint')
     parser.add_argument('--prepare-only', action='store_true')
+    # The in-game menu is running its game from the kept game folder: add this match's maps and change nothing else.
+    parser.add_argument('--menu-open', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--prepared')
     parser.add_argument('--prepared-sha256')
     parser.add_argument('--map-revision', help=argparse.SUPPRESS)
@@ -567,12 +732,17 @@ def main():
     parser.add_argument('--spectate', action='store_true')
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
-    parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
+    parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
+    parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
-    parser.add_argument('--weapon-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
+    parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
+    parser.add_argument('--boundary-wall', choices=('block', 'ignore'))
     parser.add_argument('--no-boundary-warning', action='store_true')
+    parser.add_argument('--minimap-visibility', choices=('hidden', 'hidden_if_sensorless'), help=argparse.SUPPRESS)
     parser.add_argument('--match-id')
     parser.add_argument('--watch-id')
     parser.add_argument('--test-source', choices=ISOLATED_TEST_SOURCES, help=argparse.SUPPRESS)
@@ -582,13 +752,32 @@ def main():
     parser.add_argument('--rehash', action='store_true')
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--seconds', type=float, help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.weapon_loadout is not None:
         from player_profile import validated_weapon_loadout
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('A weapon loadout requires a player match.')
         args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
-    if bool(args.weapon_library) != bool((args.weapon_loadout or {}).get('skin')):
+    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, weapon_skin_choices
+    loadout = args.weapon_loadout or {}
+    champion = any(skin in CHAMPION_WEAPON_SKINS for skin in weapon_skin_choices(loadout).values())
+    has_legacy_skin = shared_light_finish(loadout) is not None
+    if champion != (args.champion_weapon_library is not None):
+        raise ValueError('A champion finish requires a selected champion weapon library.')
+    args.weapon_finishes = None
+    if args.weapon_finish_match is not None:
+        execution = str(retail_join.artifacts / 'owner/execution.json') if retail_join is not None else os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
+        if (args.prepare_only or args.check or not execution
+                or re.fullmatch('[0-9a-f]{32}', args.weapon_finish_match) is None
+                or args.spectate and args.weapon_finish_match != args.match_id):
+            raise ValueError('Shared weapon finishes require an owned match.')
+        owner = Path(execution).resolve()
+        if owner.name != 'execution.json' or owner.parent.name != 'owner' or not owner.parent.parent.is_dir():
+            raise ValueError('Shared weapon finishes require the owned match directory.')
+        args.weapon_finishes = owner.parent.parent/'weapon-finishes.txt'
+    if (has_legacy_skin and not args.weapon_library
+            or args.weapon_library and not has_legacy_skin and args.weapon_finishes is None
+            or len(args.weapon_library) > 4):
         raise ValueError('A weapon skin requires a selected local weapon library.')
     projectile_settings = {}
     if args.projectile_inheritance is not None:
@@ -599,7 +788,7 @@ def main():
     if args.no_weather and (args.public_session or not args.expected_map):
         raise ValueError('The weather override requires a verified private match map.')
     if args.public_session and (args.spectate or args.prepare_only or args.check or not args.expected_map):
-        raise ValueError('Public CTF requires an admitted match and its verified map.')
+        raise ValueError('The public lobby requires an admitted match and its verified map.')
     if args.spectate:
         if (args.prepare_only or args.check or args.expected_map is None or args.expected_content_hash is None
                 or not re.fullmatch('[0-9a-f]{32}', args.match_id or '')
@@ -612,6 +801,8 @@ def main():
     startup = StartupTiming()
     if bool(args.prepared) != bool(args.prepared_sha256):
         raise ValueError('Prepared client requires its exact descriptor and digest.')
+    if args.menu_open and not args.prepare_only:
+        raise ValueError('Only a preparation can be told that the in-game menu is open.')
     if args.prepare_only and (args.prepared or args.endpoint or args.check):
         raise ValueError('File preparation cannot join a match.')
     if args.map_revision is not None and not args.prepare_only:
@@ -633,12 +824,78 @@ def main():
         raise ValueError('The lobby must provide both the selected map and content fingerprint.')
     if args.expected_content_hash is not None and not re.fullmatch('[0-9a-f]{64}',args.expected_content_hash):
         raise ValueError('Invalid expected map content fingerprint.')
-    from client_preparation import lock_stable_game
-    with (nullcontext() if args.check else lock_stable_game(ROOT, source, workspace)) as stable:
-        prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings)
+    from client_preparation import lock_stable_game, open_menu_game
+    # One kept game for the menu and for classic matches (#394). The menu holds its lock while its game runs
+    # from it, so a match prepared or joined from the menu only adds its maps to that running game. A menu that
+    # runs a folder of its own (stable is None there) leaves the kept game to the match, as before #394.
+    shared = getattr(retail_join, 'stable', None)
+    menu_open = args.menu_open or shared is not None
+    if args.menu_open:
+        try:
+            shared = open_menu_game(ROOT, source, workspace)
+        except (OSError, ValueError) as exc:
+            menu_fallback(exc)
+    with (nullcontext(shared) if args.check or menu_open else lock_stable_game(ROOT, source, workspace)) as stable:
+        return prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings,
+                               retail_join=retail_join, menu_open=menu_open)
 
 
-def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings):
+def menu_fallback(reason):
+    # The Starter copies this line into its own log (community_game).
+    print('CLIENT_MENU_FALLBACK|This match is prepared in a folder of its own, not inside the open menu\'s game: '
+          + ' '.join(str(reason).split()), flush=True)
+
+
+def apply_match_weapon_choices(template, args, game, resources):
+    from player_profile import (CHAMPION_WEAPON_SKINS, available_weapon_skins, shared_light_finish,
+                                staged_weapon_skin, weapon_skin_choices, with_weapon_skins)
+
+    loadout = getattr(args, 'weapon_loadout', None) or {}
+    shared_finishes = getattr(args, 'weapon_finishes', None)
+    skins = weapon_skin_choices(loadout)
+    champions = {item: skin for item, skin in skins.items() if skin in CHAMPION_WEAPON_SKINS}
+    if champions:
+        try:
+            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game,
+                                                       next(iter(champions.values()))))
+        except (OSError, ValueError) as exc:
+            for item in champions:
+                skins.pop(item)
+            print(f'Champion skin pack unavailable. Using stock finishes for its weapons. {exc}', flush=True)
+    skin = shared_light_finish(loadout)
+    installed = set()
+    if skin or shared_finishes is not None:
+        for library in args.weapon_library:
+            try:
+                mounted = resources.enter_context(staged_weapon_skin(library, game))
+            except (OSError, ValueError) as exc:
+                print(f'Weapon skin library unavailable. {exc}', flush=True)
+                continue
+            installed = available_weapon_skins(mounted)
+            break
+    if skin and skin not in installed:
+        skins.pop('1')
+        print('Selected weapon skin unavailable. Using the stock finish.', flush=True)
+    loadout = with_weapon_skins(loadout, skins)
+    if shared_finishes is not None:
+        marker = 'local sharedFinishes = nil -- Starter shared weapon finishes'
+        status = b'stock'
+        if installed and template.count(marker) == 1:
+            config = {'path': shared_finishes.as_posix(), 'allowed': dict.fromkeys(sorted(installed), True)}
+            template = template.replace(marker, 'local sharedFinishes = ' + pack_lua(config))
+            applied = shared_light_finish(loadout)
+            status = f'verified:{applied}'.encode('ascii') if applied in installed else b'verified'
+        try:
+            signal = shared_finishes.with_suffix('.status.tmp')
+            signal.write_bytes(status)
+            signal.replace(shared_finishes.with_suffix('.status'))
+        except OSError:
+            pass  # Cosmetic sharing remains optional for the owned game process.
+    return apply_weapon_loadout(template, loadout) if loadout else template
+
+
+def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings, retail_join=None,
+                    menu_open=False):
     from client_preparation import CONTRACT, stage, consume
 
     if args.prepared:
@@ -647,7 +904,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         startup_progress('checking_prepared')
         with startup.phase('prepared-validation'):
             prepared=consume(ROOT,source,workspace,args.prepared,args.prepared_sha256,
-                             expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
+                             expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable,
+                             additive=menu_open)
         package=json.loads((ROOT/'package-manifest.json').read_text())
     else:
         startup_progress('verifying_package')
@@ -678,12 +936,25 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             return
         startup_progress('staging_game')
         with startup.phase('client-preparation'):
-            descriptor=stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
-                             custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=stable, minimap=minimap,
-                             session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True))
+            def staged(slot, additive):
+                return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
+                             custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
+                             session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
+                             sound_packs=installed_sound_packs(workspace, package), additive=additive)
+            if menu_open and stable is not None:
+                # Anything unexpected while adding maps to the menu's running game must not cost the player the
+                # match: prepare a folder of its own, which the menu links the maps from, as before #394.
+                try:
+                    descriptor=staged(stable, True)
+                except Exception as exc:
+                    menu_fallback(exc)
+                    descriptor=staged(None, False)
+            else:
+                descriptor=staged(stable, False)  # the kept game, or a folder of its own when main() fell back
         if args.prepare_only:return
         prepared=consume(ROOT,source,workspace,descriptor['path'],descriptor['sha256'],
-                         expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
+                         expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable,
+                         additive=menu_open)
     verification=prepared['verification'];run=Path(prepared['run']);game=Path(prepared.get('stable_game', run/'game'))
     private_executable_sha256=prepared['private_executable_sha256']
     contract=package.get('startup_contract')
@@ -695,11 +966,16 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         raise ValueError('This client does not support the native spectator contract. Update the community client.')
     policy=json.loads((ROOT/'connection-policy.json').read_text(encoding='utf-8'))
     destination=validate_destination(args.endpoint,policy,test_source=args.test_source)
+    if retail_join is not None:
+        if not args.prepared or args.headless or args.test_source:
+            raise ValueError('The retail home requires a prepared Windows match.')
+        retail_join.mount_match(game, prepared['game_outputs'])
+        game = retail_join.game
     if not running_image('steam.exe'):
         raise RuntimeError('Start Steam and sign in first.')
     from local_http_proxy import loopback_http_failure_preflight
     loopback_http_failure_preflight()
-    from player_profile import ProfileSession, load_flag_marker_size
+    from player_profile import ProfileSession, load_flag_marker_percent
     from client_bootstrap import apply as bootstrap_runtime, map_name as bootstrap_map
     from community_maps import BY_ID, custom_definitions
     definitions = {**BY_ID, **custom_definitions(package.get('map_definitions', {})),
@@ -716,21 +992,14 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives=prepared.get('map_objectives'), weather_off=args.no_weather,
                                             objectives_cache=workspace if prepared.get('map_objective_cache') else None,
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
-                                            minimap=prepared.get('map_minimap'))
+                                            minimap=prepared.get('map_minimap'),
+                                            sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility)
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
-    with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
-                        diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
-                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as resources:
-        weapon_loadout = dict(getattr(args, 'weapon_loadout', None) or {})
-        if 'skin' in weapon_loadout:
-            from player_profile import staged_weapon_skin
-            try:
-                resources.enter_context(staged_weapon_skin(args.weapon_library, game))
-            except (OSError, ValueError) as exc:
-                weapon_loadout.pop('skin')
-                print(f'Weapon skin unavailable. Using the stock finish. {exc}', flush=True)
-        if weapon_loadout:
-            template = apply_weapon_loadout(template, weapon_loadout)
+    with (nullcontext(retail_join) if retail_join is not None else
+          ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
+                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
+                         bootstrap_map=selected_bootstrap)) as player_profile, ExitStack() as resources:
+        template = apply_match_weapon_choices(template, args, game, resources)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
         print('CLIENT_PREPARATION_CONSUMED|fileCopyBytes=0|bulkHashBytes=0', flush=True)
@@ -755,11 +1024,33 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if not water_runtime.is_file():
                 raise ValueError('The Damnation water runtime is incomplete. Update the community client.')
             template = template.replace('@@DAMNATION_WATER@@', json.dumps(water_runtime.as_posix(), ensure_ascii=False))
+        if '@@LIFT_ZONES@@' in template:
+            # TA conduits (T3BackEndServer#376). A package without the shared module plays without them.
+            lift_runtime = ROOT / 'runtime-fixes/lift_zones.lua'
+            template = template.replace('@@LIFT_ZONES@@', json.dumps(lift_runtime.as_posix(), ensure_ascii=False)
+                                        if lift_runtime.is_file() and not args.spectate else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
+        server_label = getattr(args, 'match_server_label', None)
+        if (not args.headless and isinstance(server_label, str) and server_label.strip()
+                and len(server_label) <= 160 and server_label.isprintable()):
+            label_literal = json.dumps(server_label.strip(), ensure_ascii=False)
+            template = template.replace('local matchServerLabel=nil\n', f'local matchServerLabel={label_literal}\n', 1)
         if args.show_flag_indicators:
-            default_size = 'local markerScale=0.25\n'
-            size = (args.flag_marker_size or load_flag_marker_size()) / 4
+            default_size = 'local markerScale=1.0\n'
+            size = (args.flag_marker_percent or load_flag_marker_percent()) / 100
             template = template.replace(default_size, f'local markerScale={size}\n', 1)
+            if not args.flag_marker_percent:
+                # Follow the saved size during the match too (#491). A size passed on the
+                # command line (the Linux join worker) stays fixed for the match.
+                from player_profile import flag_marker_size_path
+                size_file = 'local markerSizeFile=nil\n'
+                assert template.count(size_file) == 1, 'flag marker size file switch missing'
+                live = json.dumps(flag_marker_size_path().as_posix(), ensure_ascii=False)
+                template = template.replace(size_file, f'local markerSizeFile={live}\n', 1)
+        if args.boundary_wall is not None:
+            marker = 'local blockPerimeter=nil'
+            assert template.count(marker) == 1, 'boundary wall switch missing'
+            template = template.replace(marker, 'local blockPerimeter=' + ('true' if args.boundary_wall == 'block' else 'false'))
         if args.no_boundary_warning:
             # The lobby turned boundary warnings off for this match (#96).
             switch_on = 'local missionBoundaryWarnings=true' + chr(10)
@@ -785,10 +1076,16 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                     soundtrack = f'{{directory={session},routes={{{keys}}}}}'
             template = template.replace('@@MAP_SOUNDTRACK@@', soundtrack)
         weather_module = weather_runtime_path(ROOT, run, package)
-        for key, value in dict(EXPECTED=engine_command_line(argv[2:]), OUTPUT=(run / 'events.txt').as_posix(), DESTINATION=destination, FLAG_MARKERS=(ROOT / 'lua/flag_markers.lua').as_posix(), FLAG_PROJECTION=(ROOT / 'lua/flag_projection.lua').as_posix(), JETPACK_INPUT=(ROOT / 'lua/jetpack_input.lua').as_posix(), GEOMETRY=(ROOT/'lua/geometry_runtime.lua').as_posix(), LEVEL_SETTINGS=(ROOT/'lua/level_settings.lua').as_posix(), MAP_DEFINITIONS=map_definitions.as_posix(), SNOWBLIND_WEATHER=weather_module.as_posix(), SPECTATOR_ROLE='spectator' if args.spectate else 'player', SPECTATOR_RUNTIME=(ROOT/'lua/spectator_client.lua').as_posix(), SPECTATOR_MATERIAL_RUNTIME=(ROOT/'lua/spectator_materials.lua').as_posix(), MATCH_LEASE=args.match_id or '', WATCH_ID=args.watch_id or '').items():
+        if retail_join is not None:
+            template = (template.replace('local joined=false', 'local joined=true', 1)
+                        .replace('local externalTravel=false', 'local externalTravel=true', 1))
+        expected = retail_join.expected if retail_join is not None else engine_command_line(argv[2:])
+        for key, value in dict(EXPECTED=expected, OUTPUT=(run / 'events.txt').as_posix(), DESTINATION=destination, FLAG_MARKERS=(ROOT / 'lua/flag_markers.lua').as_posix(), FLAG_PROJECTION=(ROOT / 'lua/flag_projection.lua').as_posix(), JETPACK_INPUT=(ROOT / 'lua/jetpack_input.lua').as_posix(), GEOMETRY=(ROOT/'lua/geometry_runtime.lua').as_posix(), LEVEL_SETTINGS=(ROOT/'lua/level_settings.lua').as_posix(), MAP_DEFINITIONS=map_definitions.as_posix(), SNOWBLIND_WEATHER=weather_module.as_posix(), SPECTATOR_ROLE='spectator' if args.spectate else 'player', SPECTATOR_RUNTIME=(ROOT/'lua/spectator_client.lua').as_posix(), SPECTATOR_MATERIAL_RUNTIME=(ROOT/'lua/spectator_materials.lua').as_posix(), MATCH_LEASE=args.match_id or '', WATCH_ID=args.watch_id or '').items():
             template = template.replace('@@' + key + '@@', json.dumps(value, ensure_ascii=False))
         if '@@' in template:
             raise RuntimeError('Incomplete client runtime template.')
+        if retail_join is not None:
+            return retail_join.travel(destination, template, run, spectate=args.spectate)
         write_launcher_script(binary, template)
         save(run / 'session.json', dict(build=package['build_id'], capability='join-only',
                                        role='spectator' if args.spectate else 'player', match_id=args.match_id, watch_id=args.watch_id,

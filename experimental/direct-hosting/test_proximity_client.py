@@ -68,6 +68,40 @@ class PushToTalkTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in connection.sendall.call_args_list],
                          [VOICE_KEEPALIVE, VOICE_AUDIO + sample, VOICE_RELEASE, VOICE_AUDIO + sample])
 
+    def test_mute_survives_reconnect_and_rebinding_even_after_a_failed_save(self):
+        invitation = {'format': 1, 'hostname': 'localhost', 'public_address': '127.0.0.1',
+                      'https_port': 443, 'first_udp_port': 18443, 'last_udp_port': 18443,
+                      'access_token': 'x'*43}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'proximity-voice.json'
+
+            def client():
+                return DirectClient(invitation, test_source='127.0.0.2', proximity_settings=path)
+
+            path.write_text('{"key": 75}', encoding='utf-8')
+            current = client()
+            self.assertTrue(current.proximity_enabled.is_set())
+            self.assertEqual(current.proximity_key, ord('K'))
+            with patch('direct_client.write_json', side_effect=OSError('full')):
+                with self.assertRaises(OSError):
+                    current.set_proximity_voice(False)
+                self.assertFalse(current.proximity_enabled.is_set())
+                with self.assertRaises(OSError):
+                    current.set_proximity_voice(True)
+                self.assertFalse(current.proximity_enabled.is_set())
+            current.set_proximity_voice(False)
+            self.assertFalse(client().proximity_enabled.is_set())
+            current.bind_proximity_key(ord('J'))
+            reopened = client()
+            self.assertEqual(reopened.proximity_key, ord('J'))
+            self.assertEqual(reopened.proximity_status, 'Proximity voice muted')
+            self.assertFalse(reopened.proximity_enabled.is_set())
+            reopened.set_proximity_voice(True)
+            self.assertEqual(client().proximity_status, 'Hold J to talk')
+            for bad in ('{"enabled":"false"}', 'broken', '[]'):
+                path.write_text(bad, encoding='utf-8')
+                self.assertFalse(client().proximity_enabled.is_set())
+
     def test_binding_persists_and_invalid_saved_key_falls_back_to_f9(self):
         invitation = {'format': 1, 'hostname': 'localhost', 'public_address': '127.0.0.1',
                       'https_port': 443, 'first_udp_port': 18443, 'last_udp_port': 18443,

@@ -8,7 +8,7 @@ from unittest.mock import Mock, call
 
 from lupa.lua54 import LuaRuntime
 
-from client_entry import write_map_definitions
+from client_entry import T2_EXIT_START_TIMES, write_map_definitions
 from community_maps import MapDefinition
 from map_soundtracks import REMOTE_TRACKS, _play_soundtracks, fetch_track
 from tools.build_starter_update import soundtrack_entry
@@ -201,6 +201,68 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result.music_candidates[1].volume, 0.4)
         self.assertAlmostEqual(result.music_candidates[2].pitch, 0.9)
 
+    def test_downloaded_packs_beside_the_session_select_the_maps_set(self):
+        """Packs the Starter downloaded (#117) are staged as run/sound-packs/<id>/pack.json, not in the package."""
+        splash = 'liquid.water.enter.easy'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
+        files = [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())]
+        pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                'bindings': {splash: {'asset': SOURCE+'DownloadedSplash'}}}
+        raw = json.dumps(pack).encode()
+        name = 'sound-packs/T2-ENV/pack.json'
+        (self.run/name).parent.mkdir(parents=True)
+        (self.run/name).write_bytes(raw)
+        downloaded = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}]
+        path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files},
+                                     sound_packs=downloaded)
+        result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertEqual(result.sound_set, 'T2')
+        self.assertEqual([item.asset for item in result.resolve_sound(splash).values()],
+                         [SOURCE+'DownloadedSplash.DownloadedSplash'])
+
+        rerun = self.run/'tampered'
+        (rerun/name).parent.mkdir(parents=True)
+        (rerun/name).write_bytes(raw.replace(b'Downloaded', b'Tampered!!'))
+        path = write_map_definitions(self.root, rerun, {MAP.id: MAP}, MAP, {'files': files}, sound_packs=downloaded)
+        result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertIsNone(result.sound_set)  # a changed descriptor falls back to retail T3
+
+    def test_released_t2_exit_offsets_follow_only_the_measured_waves(self):
+        prefix = '/Game/Community/SoundPacks/T2/ENV/Armor/'
+        medium, light = prefix + 'SW_general_water_exit', prefix + 'SW_general_water_exit2'
+        entry = prefix + 'SW_general_water_smallsplash'
+        exit_event = 'liquid.water.exit'
+        entry_event = 'liquid.water.enter.easy'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
+        package = {'files': [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())]}
+        pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                'bindings': {exit_event + '.medium': {'asset': medium},
+                             exit_event + '.light': {'asset': light},
+                             entry_event: {'asset': entry}}}
+        raw, name = json.dumps(pack).encode(), 'sound-packs/T2-ENV/pack.json'
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                run = self.run / str(changed)
+                (run / name).parent.mkdir(parents=True)
+                (run / name).write_bytes(raw)
+                downloaded = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}]
+                for wave, (bulk_hash, export_hash, _) in T2_EXIT_START_TIMES.items():
+                    stem = prefix.replace('/Game/', 'content/') + wave
+                    for ext, digest in (('ubulk', bulk_hash), ('uexp', export_hash)):
+                        if changed and wave == 'SW_general_water_exit' and ext == 'uexp':
+                            digest = '0' * 64
+                        downloaded.append({'path': f'{stem}.{ext}', 'bytes': 1, 'sha256': digest})
+                path = write_map_definitions(self.root, run, {MAP.id: MAP}, MAP, package, sound_packs=downloaded)
+                result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+                medium_cue = result.resolve_sound(exit_event, exit_event + '.medium')[1]
+                light_cue = result.resolve_sound(exit_event, exit_event + '.light')[1]
+                entry_cue = result.resolve_sound(entry_event)[1]
+                self.assertEqual(medium_cue.asset, medium + '.SW_general_water_exit')
+                self.assertEqual(light_cue.asset, light + '.SW_general_water_exit2')
+                self.assertEqual(medium_cue.start_time, None if changed else 0.060)
+                self.assertEqual(light_cue.start_time, 0.020)
+                self.assertIsNone(entry_cue.start_time)
+
     def test_split_packs_resolve_separately_and_cannot_fill_another_pack_type(self):
         splash = 'liquid.water.enter.easy'
         descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
@@ -237,6 +299,39 @@ class MapMusicTests(unittest.TestCase):
                 else:
                     self.assertIsNone(result.music_candidates)
 
+    def test_first_t2_env_pack_exposes_verified_loops_and_footsteps(self):
+        from client_entry import verified_sound_packs
+
+        root = '/Game/Community/SoundPacks/T2/ENV/Armor/'
+        existing = {'liquid.water.enter.medium': {'asset': root + 'SW_water'}}
+        cases = [('armor.jet.underwater', 'thrust_uw', True), ('armor.underwater.bubbles', 'bubbletrail2', True)]
+        cases.extend([('armor.underwater.breath', 'breath_uw', True),
+                      ('armor.underwater.breath.female', 'breath_fem_uw', True),
+                      ('armor.underwater.breath.bioderm', 'breath_bio_uw', True)])
+        for foot in ('lf', 'rf'):
+            for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
+                for depth in ('water', 'uw'):
+                    cases.append((f'armor.footstep.{weight}.{depth}.{foot}', f'{prefix}_{foot.upper()}_{depth}', False))
+            cases.append((f'armor.footstep.light.wade.{foot}', f'light_{foot.upper()}_wade', False))
+        for event, source, looping in cases:
+            asset = root + f'SW_{source}'
+            wave = {'object_path': f'audio/fx/armor/{source}.wav', 'asset': asset, 'properties': {'looping': looping}}
+            for name, waves, explicit, expected in (
+                ('published', [wave], {}, f'{asset}.SW_{source}'),
+                ('missing', [], {}, None),
+                ('wrong_loop', [{**wave, 'properties': {'looping': not looping}}], {}, None),
+                ('wrong_path', [{**wave, 'object_path': 'other.wav'}], {}, None),
+                ('bound', [wave], {event: {'asset': root + 'SW_new'}}, root + 'SW_new.SW_new'),
+            ):
+                with self.subTest(event=event, name=name):
+                    pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                            'waves': waves, 'bindings': {**existing, **explicit}}
+                    path = 'sound-packs/T2-ENV/pack.json'
+                    row = self.row(path, json.dumps(pack).encode())
+                    catalog = verified_sound_packs(self.root, {path: row}, [])
+                    binding = catalog['packs']['T2']['ENV']['bindings'].get(event, {})
+                    self.assertEqual(binding.get('asset'), expected)
+
     def test_mus_playlist_keeps_the_existing_windows_route(self):
         playlist = 'playlist_t1_4'
         asset = '/Game/Community/SoundPacks/T1/MUS/Playlist4'
@@ -268,7 +363,13 @@ class MapMusicTests(unittest.TestCase):
             'format': 1, 'kind': 'map-override', 'set': 'TA', 'map_id': MAP.id,
             'bindings': {event: {'asset': SOURCE+'MapSplash'}},
             'ambient_playback': 'runtime',
-            'ambients': [{'position_cm': [10, 20, 30], 'event': source}],
+            'ambients': [{'position_cm': [10, 20, 30], 'event': source},
+                         {'position_cm': [0, 0, 0], 'ambient': {'slots': [
+                             {'asset': SOURCE+'Wind', 'volume_scale': 0.5, 'pitch_scale': 0.75},
+                             {'asset': SOURCE+'Unsafe', 'pitch_scale': True},
+                             {'asset': SOURCE+'Unsafe', 'volume_scale': -1},
+                             {'asset': SOURCE+'Birds', 'weight': 2},
+                         ]}}],
         }
         selected = {
             'format': 1, 'kind': 'pack', 'set': 'TA',
@@ -297,6 +398,12 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result[2].pitch, 1.3)
         self.assertEqual(row.ambient_sounds[1].event, source)
         self.assertEqual(row.ambient_sounds[1].z, 30)
+        inline = row.ambient_sounds[2]
+        self.assertEqual(inline.radius, 3000)
+        self.assertEqual(len(inline.choices), 2)
+        wind, birds = inline.choices[1], inline.choices[2]
+        self.assertEqual((wind.asset, wind.volume, wind.pitch), (SOURCE+'Wind.Wind', 0.5, 0.75))
+        self.assertEqual((birds.weight, birds.volume, birds.pitch), (2, 1, 1))
         self.assertEqual(row.resolve_sound(source)[1].asset, SOURCE+'SelectedSplash.SelectedSplash')
         self.assertEqual(row.music_route, 't2_desert')
 
