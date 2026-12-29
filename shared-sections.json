@@ -1,21 +1,21 @@
 {
   ".gitmessage": "19579f8726f3517d3201ce2ca1470d16ee97838cceda6d73df1e1c581c339c1c",
-  "CONTRIBUTING.md": "5033ffd8b5772682fe592121e60e8e9c7598531001ef1599e74d55d1950a7ef5",
+  "CONTRIBUTING.md": "77460f0adfe3e3f73a8b10d5d96300d6d3607a92f1422903457b7b861b81561c",
   "branch-lifecycle": "210a1f143a61e961ce60574ad9bca2af299fad3b90e7af789bf6073006a9b3c2",
-  "one-session-per-module": "47d76bba715fe0cacbb3455499ef04e658902ed3f721b792f3c94c5f9ece6074",
+  "one-session-per-module": "f96e2bffc70b0dccd55fd2de62467dbf1b4bf18ad0a3db900b80f7e6f8f488b6",
   "priority-order": "2d22adc0992197388b77b6b57e041eaea3432d8aaa1b2ab6c61a760622eb964d",
   "private-reports": "37476245ac4ad606b79de1f04a029757ec578da871ec879db66af0a75c991fbc",
   "rollout": "bac7b05fa490c0703814013c75b38b67a8ad821aec9548383448ca85dc78ba57",
   "rules-for-everybody": "8099f71649968ae76cf6e8013190166d866c5b3738bcec17ed433d7a6155e395",
-  "shared-branches": "88596a12b40e2a1396831aad6eea77d98ec965668e8516f9c95355de967ef7b5",
+  "shared-branches": "9e5d8526245d80f263a9e67cf7d40f947e23b1f1f2ce47bdbf674aaf1d71b481",
   "talk-on-github": "d0d2b2af2479b7a2d1acd4a055424bf9e7c5d68842c5898b46c505d076574767",
   "tools/agent_commit_guard.py": "1c14d7af7724107be2735ae14bf896c8ea67d2406c1f4459ea5c60848386eee5",
   "tools/check_all.py": "167d0b4b996c7d56bfd38a162f1b739a57634fee751f632014ad0d1108cd6cc2",
   "tools/check_commit_message.py": "9d56953dd6cdef9d1b6f5f706277b9a989c4417d5cfd1a197102c1e597a1d717",
-  "tools/check_fix_removal.py": "bd94fcb93b6dced79f4b95b06bcdbdf9cb624fce45c5b3d53b4651a4102c0bf5",
+  "tools/check_fix_removal.py": "2ecb27c54b8c8091abdfd0a5b01f63043ebff90fd5aad044e51ab6ed9267059d",
   "tools/check_line_endings.py": "f0de32c0da875bdb1ba59e3ffc6c4b93dd58f4663854206423db83e051f60ea7",
   "tools/check_public_wording.py": "117d37aafdaa62b808c70134a46e9a57c6f37b263313680df13d7afca2a5690a",
   "tools/check_shared_sections.py": "78f84a9a1b157c03237d4b50d0709834392c5b676d4bd14c0858e5b3abcee5e9",
   "tools/install_git_hooks.py": "d84c3c4f3eb7dcd40252228ea2aa75f116a79d9eda68f8760a34b8337c40206e",
-  "working-rules": "779a2568abc4f26bc12a9ce8235938c0844ac65f1c4d24d5a4405f29cb6022cb"
+  "working-rules": "a12b41e7d29de076441b258c3b5ad824a37c99300b3e83164a6ef0b24fcaac42"
 }
