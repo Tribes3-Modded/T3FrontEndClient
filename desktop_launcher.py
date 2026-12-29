@@ -1080,6 +1080,24 @@ def show_message(title, text, *, parent):
     _prompt(parent, title, text, (('OK', None),), closed=None)
 
 
+# FIX(channel-switch-reasons) #840
+# Depends on: Settings and shortcuts checking the same lobby, game and foreground action state.
+def _channel_switch_blocked(app, name, *, parent, notify, refused=False):
+    if app.closing:
+        return True
+    if app.room is not None:
+        reason = f'Leave your lobby before switching to {name}.'
+    elif app.game_status not in ('idle', 'stopped', 'finished', 'failed'):
+        reason = f'Close TRIBES 3 before switching to {name}.'
+    elif app.controls_busy or refused:
+        reason = f'Starter is busy. Wait for it to finish, then switch to {name}.'
+    else:
+        return False
+    notify(reason)
+    show_message('Release channel', reason, parent=parent)
+    return True
+
+
 class MenuArt(tk.Canvas):
     """Paint the bundled landscapes directly in the UI, with a shaded text area."""
 
@@ -5329,12 +5347,14 @@ class Desktop:
         if missing is None or self.closing:
             return
         name = rc.label(missing)
+        if _channel_switch_blocked(self, name, parent=self.root, notify=self.show_release_progress):
+            return
 
         def install(report):
             return self.install_shortcut_channel(missing, report)
 
         if not self.start_release_switch(f'the newest {name} release', install):
-            self.show_release_progress(f'Starter is busy. Use Settings to switch to {name}.')
+            _channel_switch_blocked(self, name, parent=self.root, notify=self.show_release_progress, refused=True)
 
     def install_shortcut_channel(self, channel, report):
         from release_channel import switch
@@ -5429,11 +5449,10 @@ class Desktop:
             wanted = choice.get()
             if wanted == current or self.closing:
                 return
-            if (self.room is not None or self.controls_busy
-                    or self.game_status not in ('idle', 'stopped', 'finished', 'failed')):
-                status.set('Leave your lobby, close TRIBES 3 and wait for Starter to finish before switching.')
-                return
             name = rc.label(wanted)
+            if _channel_switch_blocked(self, name, parent=window, notify=status.set):
+                return
+            status.set('')
             if not ask_yes_no(
                     'Release channel',
                     f'Switch to {name}?\n\n{rc.DESCRIPTIONS[wanted]}\n\nStarter restarts in the newest {name} '
@@ -5442,13 +5461,17 @@ class Desktop:
                     'and player key are shared between Stable and Beta.', parent=window):
                 return
 
+            # The confirmation runs the UI loop, so the lobby or game may have changed.
+            if _channel_switch_blocked(self, name, parent=window, notify=status.set):
+                return
+
             def install(report):
                 return self.install_release_channel(wanted, report)
 
             if self.start_release_switch(f'the newest {name} release', install):
                 window.destroy()
             else:
-                status.set('Starter is busy. Try again in a moment.')
+                _channel_switch_blocked(self, name, parent=window, notify=status.set, refused=True)
 
         for channel in ('stable', 'test'):
             tk.Radiobutton(row, text=rc.label(channel), value=channel, variable=choice, command=update,
