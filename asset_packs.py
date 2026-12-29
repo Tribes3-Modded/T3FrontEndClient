@@ -372,6 +372,12 @@ def install_model(workspace, pack_id, version, *, store, opener, pack_json=None,
             continue
         _download_model_file(workspace, store, opener, row, check)
         fetched += 1
+    # FIX(asset-pack-fleet-fallback) #613
+    # Depends on: vehicle_assets checking this manifest against its independent TA pin before mounting any cook.
+    # A complete model install must also work for the first vehicle join when the store goes offline.
+    if pack_id in ('TA-BASE', 'TA-VEH'):
+        path = Path(workspace) / CACHE / 'content' / (hashlib.sha256(raw).hexdigest() + '.json')
+        _atomic(path, lambda stream: stream.write(raw))
     record = json.dumps({'id': pack_id, 'version': version, 'files': rows}, sort_keys=True).encode()
     if len(record) > MODEL_RECORD:
         raise ModelUnavailable('The model record is too large.')
@@ -383,8 +389,7 @@ def install_model(workspace, pack_id, version, *, store, opener, pack_json=None,
 def staged_model_rows(workspace):
     """Installed model files to stage, as (row, cached path) pairs, and {pack id: version}.
 
-    Only a pack whose every model file is cached with the record's size is staged; the stage copy checks each
-    file's SHA-256 again."""
+    Skip the entire optional model when a file is absent or damaged, before preparing the game."""
     folder = Path(workspace) / CACHE / 'models'
     rows, versions = [], {}
     try:
@@ -393,7 +398,7 @@ def staged_model_rows(workspace):
         return [], {}
     for name in names:
         pack_id = name[:-len('.json')]
-        found = _complete_model(workspace, pack_id)
+        found = _complete_model(workspace, pack_id, verify=True)
         if found is None:
             continue
         rows.extend(found[1])
@@ -401,7 +406,7 @@ def staged_model_rows(workspace):
     return rows, versions
 
 
-def _complete_model(workspace, pack_id):
+def _complete_model(workspace, pack_id, *, verify=False):
     """(version, [(row, cached path)]) when every file of the installed model is cached, else None."""
     record = _model_record(workspace, pack_id)
     if record is None:
@@ -410,10 +415,21 @@ def _complete_model(workspace, pack_id):
         files = model_rows({'kind': 'assetpack', 'id': pack_id, 'version': record['version'],
                             'files': record.get('files')}, pack_id, record['version'])
         paths = [model_content_file(workspace, row['sha256']) for row in files]
-        if not all(path.is_file() and not path.is_symlink() and path.stat().st_size == row['bytes']
-                   for path, row in zip(paths, files)):
-            return None
-    except (ModelUnavailable, OSError):
+        # FIX(asset-pack-fleet-fallback) #613
+        # Depends on: verified_file_cache reusing digests only for unchanged identities and preparation
+        # checking again before linking. Keep bulk reads off the background installer dispatch path.
+        if verify:
+            from verified_file_cache import digest
+        installed_at = (Path(workspace) / CACHE / 'models' / (pack_id + '.json')).stat().st_mtime_ns
+        for path, row in zip(paths, files):
+            if not path.is_file() or path.is_symlink():
+                return None
+            info = path.stat()
+            if info.st_size != row['bytes'] or (verify and digest(path) != row['sha256']):
+                return None
+            if not verify and info.st_mtime_ns > installed_at:
+                return None  # Recheck a modified cache in the installer thread and repair it if necessary.
+    except (ValueError, OSError):
         return None
     return record['version'], list(zip(files, paths))
 
@@ -800,6 +816,11 @@ def _model(document, role, asset_root):
         if panels:
             drawn['loop']['panels'] = panels
             drawn['loop']['panel_mesh'] = drawn['mesh']
+            # FIX(generator-panel-events) #641
+            # Depends on: shared pack validation of the source's PlayRestoreHealthEffects speed.
+            response = apc.panel_response(document, entry)
+            if response:
+                drawn['loop']['restore_speed'] = response['restore_speed']
     # FIX(asset-pack-model-variants) T3BackEndServer#1124: each of the role's model variants, drawn like the role's
     # model with its own team looks (never the role's). A variant out of shape is left out, so a placement naming it
     # keeps the retail look rather than the role's model.
@@ -821,7 +842,7 @@ def _model(document, role, asset_root):
 # FIX(turret-state-poses) #640
 # Depends on: model.animation trigger events, blend seconds and first-frame positions. These are
 # poses, not moving clips. Never infer an event from sequence names or a position in the child list.
-def _turret_poses(model):
+def _turret_poses(model, deployed=False):
     animation = model.get('animation')
     if not isinstance(animation, dict):
         return None
@@ -840,7 +861,27 @@ def _turret_poses(model):
         events = ('powered', 'unpowered', 'destroyed')
         result = {}
         folder = model['mesh'].rsplit('/', 1)[0] + '/'
-        for row in animation['triggers']:
+        # FIX(turret-deployment-clip) #640 #661
+        # Depends on: the paired validator admitting one immediate deploy event on an opted-in sentry.
+        triggers = animation['triggers']
+        if deployed and len(triggers) == 1 and triggers[0].get('event') == 'deploy':
+            row = triggers[0]
+            clip = clips[row['play']]
+            path = object_path(clip['asset'])
+            rate = clip.get('rate', 1)
+            first, last = clip['poses']['first'], clip['poses']['last']
+            if (set(row) != {'event', 'play', 'blend', 'source'} or row['blend'] != 0
+                    or row['play'] not in animation['states']['children'] or animation.get('controls')
+                    or type(clip['frames']) is not int or clip['frames'] < 2
+                    or not _number(clip['length'], 0, 60) or clip['length'] <= 0
+                    or not _number(rate, 0, 100) or rate <= 0
+                    or not path or path.rsplit('/', 1)[0] + '/' != folder
+                    or not all(isinstance(points, list) and len(points) == len(bones)
+                               and all(apc.vector(point) for point in points) for points in (first, last))):
+                return None
+            return dict(bones=bones, deploy=dict(asset=path, length=clip['length'], rate=rate,
+                                                 points=first, last=last))
+        for row in triggers:
             event = row['event']
             if event not in events:
                 continue
@@ -861,6 +902,36 @@ def _turret_poses(model):
         return None
 
 
+# FIX(turret-mounted-recoil) #785
+# Depends on: the pack validator checking recoil against the named part's skeleton, independently of the body.
+def _turret_aim(entry, model, asset_root):
+    aim = model['aim']
+    rows = aim.get('recoil') or []
+    out = {'look_at': aim.get('look_at') or [],
+           'recoil': [r for r in rows if isinstance(r, dict) and r.get('part', 'role') == 'role']}
+    try:
+        gameplay = entry.get('gameplay') or {}
+        turn_ids = {r['id'] for r in gameplay.get('turns') or []}
+        parts = []
+        for raw in (gameplay.get('parts') or [])[:MAX_PARTS]:
+            part = _part(raw, model.get('parts'), asset_root.rstrip('/') + '/', turn_ids)
+            if part is None:
+                continue
+            if part['kind'] == 'skeletal':
+                bones = apc._mount_tree(raw.get('skeleton'))
+                kicks = [r for r in rows if isinstance(r, dict) and r.get('part') == part['id']
+                         and r.get('bone') in bones]
+                if kicks:
+                    part['recoil'] = kicks
+            parts.append(part)
+        if parts:
+            apc.lua_value(parts)
+            out['parts'] = parts
+    except (TypeError, KeyError, AttributeError, apc.AssetPackError):
+        pass  # A missing or malformed mount must never redirect a kick to the body.
+    return out
+
+
 def _drawn(role, entry, model, asset_root):
     """{mesh, kind, ...} for one model (the role's or a variant's) under the asset root, else None."""
     if not isinstance(entry, dict) or not isinstance(model, dict):
@@ -879,8 +950,11 @@ def _drawn(role, entry, model, asset_root):
     if role in apc.TURRET_ROLES:
         drawn['turret'] = True
     if drawn.get('turret') and kind == 'skeletal' and isinstance(aim, dict):
-        drawn['aim'] = {'look_at': aim.get('look_at') or [], 'recoil': aim.get('recoil') or []}
-        poses = _turret_poses(model)
+        drawn['aim'] = _turret_aim(entry, model, asset_root)
+        gameplay = entry.get('gameplay')
+        deployed = (role == 'sentry_turret' and isinstance(gameplay, dict)
+                    and gameplay.get('deployed_sentry') is True)
+        poses = _turret_poses(model, deployed)
         if poses is not None:
             drawn['aim']['poses'] = poses
     elif drawn.get('turret') and kind == 'skeletal':
@@ -897,6 +971,8 @@ def _drawn(role, entry, model, asset_root):
     if states:
         drawn['states'] = states
     _add_state_effects(drawn, model, asset_root)
+    if drawn.get('turret') and kind == 'skeletal':
+        _turret_effects(drawn, model, asset_root)
     teams = _team_looks(role, entry, model, asset_root)
     if teams:
         drawn['teams'] = teams
@@ -936,6 +1012,22 @@ def _add_state_effects(drawn, model, root):
                 rows.append(row)
     if rows:
         drawn['destroyed_effects'] = rows
+
+
+# FIX(turret-cue-effects) #648. Keep only converted one-shots in this installed role's effect table.
+# Depends on: Map Tool model.weapons.turret naming UE3 sources and notify_effect checking the local layers.
+def _turret_effects(drawn, model, root):
+    weapons, effects = model.get('weapons'), model.get('effects')
+    turret = weapons.get('turret') if isinstance(weapons, dict) else None
+    if not isinstance(turret, dict) or not isinstance(effects, dict):
+        return
+    for event in ('muzzle', 'impact'):
+        name = turret.get(event)
+        effect = effects.get(name) if isinstance(name, str) and name else None
+        if isinstance(effect, dict) and effect.get('source') == name:
+            row = notify_effect(effect, root)
+            if row:
+                drawn.setdefault('turret_effects', {})[event] = row
 
 
 def _model_states(model, asset_root):
@@ -1070,6 +1162,99 @@ def notify_effect(row, root):
     return dict(one_shot=True, duration_s=duration, units_per_metre=units, start_parameter='Effect start', layers=out)
 
 
+# FIX(vehicle-weapon-layers) #674
+# Depends on: the staged model version matching the announced pack and Map Tool #453 effect layer paths.
+def _weapon_effect(effect, root, moving):
+    """Split converted meshes from world-space strips. Only moving shots can own indefinite loops."""
+    if not isinstance(effect, dict):
+        return None
+    loop = effect.get('one_shot') is False
+    if loop and (not moving or 'duration_s' in effect):
+        return None
+    # A flight ends at the host's end or withdrawal. Even an unbounded template cannot exceed the wire limit.
+    source = dict(effect, one_shot=True, duration_s=30) if loop else effect
+    row = notify_effect(source, root)
+    if not row:
+        return None
+    if loop:
+        row.update(one_shot=False, duration_s=60)
+    regular, strips = [], []
+    for layer, pair in zip(effect['layers'], row['layers']):
+        if 'strip' not in layer:
+            regular.append(pair)
+            continue
+        strip = layer['strip']
+        if not moving or not isinstance(strip, dict) or strip.get('kind') not in ('beam', 'ribbon'):
+            return None
+        life, rate = strip.get('lifetime_s'), strip.get('rate')
+        if (not apc.finite(life, 30) or life <= 0 or not apc.finite(rate, 10000)
+                or rate < 0 or (not rate and strip['kind'] == 'ribbon')):
+            return None
+        strips.append(dict(kind=strip['kind'], rate=rate, lifetime_s=life, layer=pair))
+    row.update(layers=regular, strips=strips)
+    return row
+
+
+def _weapon_art(model, root):
+    """Return optional cosmetics only. Never copy gameplay values, arbitrary keys or unverified paths to Lua."""
+    out = {}
+    if not isinstance(model, dict) or not isinstance(root, str):
+        return out
+    weapons, effects = model.get('weapons'), model.get('effects', {})
+    if not isinstance(weapons, dict) or not isinstance(effects, dict):
+        return out
+    for source, seat in (('driver', 'driver'), ('gunner:1', 'gunner')):
+        weapon = weapons.get(source)
+        if not isinstance(weapon, dict):
+            continue
+        art = {}
+        for event in ('muzzle', 'flight', 'tracer', 'impact', 'explosion'):
+            name = weapon.get(event)
+            if isinstance(name, str):
+                template = effects.get(name)
+                # A looping muzzle belongs to one firing interval. A missing or invalid interval fails validation.
+                if (event == 'muzzle' and isinstance(template, dict) and template.get('one_shot') is False
+                        and 'duration_s' not in template):
+                    template = dict(template, one_shot=True, duration_s=weapon.get('refire_s'))
+                effect = _weapon_effect(template, root, event in ('flight', 'tracer'))
+                if effect:
+                    art[event] = effect
+        if 'muzzle' in art:
+            sockets = weapon.get('sockets')
+            offset, scale = weapon.get('offset', [0, 0, 0]), weapon.get('scale', [1, 1, 1])
+            if (isinstance(sockets, list) and 1 <= len(sockets) <= 8
+                    and all(isinstance(s, str) and re.fullmatch('[a-zA-Z0-9_]{1,128}', s) for s in sockets)
+                    and apc.vector(offset, 3, 10000) and apc.vector(scale, 3, 100) and min(scale) > 0):
+                art.update(sockets=sockets, offset=offset, scale=scale)
+            else:
+                del art['muzzle']
+        decal = weapon.get('decal')
+        if isinstance(decal, dict):
+            path, size, seconds = decal.get('material'), decal.get('size'), decal.get('seconds')
+            if (isinstance(path, str) and path.startswith(root.rstrip('/') + '/Decals/')
+                    and ASSET_PATH.fullmatch(path) and path.split('.')[-1] == path.split('.')[0].rsplit('/', 1)[-1]
+                    and apc.vector(size, 3, 10000) and min(size) > 0 and apc.finite(seconds, 300) and seconds > 0):
+                art['decal'] = dict(material=path, size=size, seconds=seconds)
+        cues = weapon.get('sounds')
+        if isinstance(cues, dict):
+            sounds = {}
+            for name in ('fire', 'flight', 'impact', 'explosion', 'reload', 'flyby', 'tail'):
+                cue = cues.get(name)
+                if isinstance(cue, str) and re.fullmatch('[a-zA-Z0-9_]+(?:[.][a-zA-Z0-9_]+)*', cue) and len(cue) <= 256:
+                    sounds[name] = cue
+            if sounds:
+                art['sounds'] = sounds
+                interval = weapon.get('refire_s')
+                if apc.finite(interval, 60) and interval > 0:
+                    art['refire_s'] = interval
+                for key in ('fade_in_s', 'fade_out_s'):
+                    if apc.finite(weapon.get(key), 30) and weapon[key] >= 0:
+                        art[key] = weapon[key]
+        if art:
+            out[seat] = art
+    return out
+
+
 def _pad_notifies(spec, document):
     model = document['roles']['vehicle_pad']['model']
     effects = model.get('effects')
@@ -1125,6 +1310,16 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
         gameplay = apc.runtime_rows(packs, units)
     except apc.AssetPackError as exc:
         raise AssetPackRefused(f'This match uses asset packs this Starter cannot read ({exc}).') from exc
+    # FIX(vehicle-pad-fleet) #258, #785
+    # Depends on: identical runtime_rows on the host and exact staged versions for both mandatory models.
+    pad_fleet = (gameplay.get('vehicles') or {}).get('pack')
+    if 'T2-VEH' in announced:
+        if pad_fleet != 'T2-VEH':
+            raise AssetPackRefused('This vehicle pack needs its own station and pad.')
+        for item in announcement['packs']:
+            installed = staged.get(item['id']) if staged is not None else installed_model(workspace, item['id'])
+            if installed != item['version']:
+                raise AssetPackRefused(f"Missing the announced vehicle model {item['id']} {item['version']}.")
     supported = CLIENT_ROLES
     if gameplay.get('vehicles'):
         supported = supported.union(apc.VEHICLE_SEATS)
@@ -1142,12 +1337,24 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
         if fleet:
             if role in apc.VEHICLE_SEATS:
                 document = documents[row['pack']]
+                if pad_fleet:
+                    entry = document['roles'][role]
+                    anim = apc._fleet_clip(entry, document['asset_root'])
+                    if anim and any(t['event'] == 'vehicle_spawned' for t in anim['triggers']):
+                        row['spawn_animation'] = dict(anim, mesh=object_path(entry['model']['mesh']))
                 if document['roles'][role].get('gameplay', {}).get('parts'):
                     installed = staged.get(row['pack']) if staged is not None else installed_model(workspace, row['pack'])
                     if installed == document['version']:
                         mounts = _vehicle_mounts(document, role, row)
                         if mounts:
                             row['mounted_model'] = mounts
+                model = document['roles'][role].get('model')
+                if isinstance(model, dict) and model.get('weapons'):
+                    version = staged.get(row['pack']) if staged is not None else installed_model(workspace, row['pack'])
+                    if version == document['version']:
+                        art = _weapon_art(model, document.get('asset_root'))
+                        if art:
+                            row['weapons'] = art
             if role == 'vehicle_pad':
                 pack = next(item for item in announcement['packs'] if item['id'] == row['pack'])
                 installed = staged.get(pack['id']) if staged is not None else installed_model(workspace, pack['id'])

@@ -11,6 +11,9 @@ import uuid
 
 from client_preparation import (MAX_PREPARED_IDENTITIES, empty_client_job, logged_stage,
                                 remove_staged_game, stable_lobby_path, staged_session)
+# FIX(vehicle-pad-fleet) #258, #785
+# Depends on: the verified Direct announcement naming the full station and vehicle pair.
+from asset_pack_contract import vehicle_session
 from community_transport import CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
@@ -335,7 +338,7 @@ class CommunityGame:
                     with self.lock:self.startup_phase='checking_maps'
                     revision = self._map_revision(target)
                 if (public_name is None and pug_target is None
-                        and any(row['id']=='TA-VEH' for row in (target.get('assetPacks') or {}).get('packs', ()))):
+                        and vehicle_session(target.get('assetPacks'))):
                     vehicle_packs = self._asset_packs(target, startup_contract)
                 with self.lock:self.startup_phase='preparing_client'
                 prepared=(self._prepared_for_join(revision, vehicle_packs=vehicle_packs)
@@ -472,7 +475,7 @@ class CommunityGame:
                 argv += ['--headless', '--test-source', self.lobby.test_source]
             relay = None
             if (self.role != 'spectator' and asset_packs is not None
-                    and any(pack['id'] == 'TA-VEH' for pack in asset_packs['packs'])):
+                    and vehicle_session(asset_packs)):
                 bind = getattr(self.lobby, 'vehicle_sender', None)
                 sender = bind(target) if bind and self.role == 'player' and pug_target is None else None
                 if sender is None or prepared is None:

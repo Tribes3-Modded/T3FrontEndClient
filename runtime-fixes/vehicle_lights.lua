@@ -50,7 +50,9 @@ return function(env)
  local function update(cue,u)
   local pad=cue.pad
   local frame=pad.frame
-  local unit=env.rows.cm_per_unit*frame.scale
+  -- FIX(vehicle-rule-scale) T3FrontEndClient#258: keep the local deployment lamps in gameplay units.
+  -- Depends on: the fleet rule_cm from asset_pack_contract and the shared vehicle runtime.
+  local unit=(env.ruleCm or env.rows.cm_per_unit)*frame.scale
   local radius=355*unit*(1-u^3)
   local height=(110+40*u)*unit
   local angle=2*math.pi*(u+u^2)

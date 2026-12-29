@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -178,6 +179,20 @@ class VehicleAssetsTests(unittest.TestCase):
             self.assertEqual(original.read_bytes(), b'tank')
         self.assertEqual(sorted(p.name for p in cache.iterdir()), before)  # no render copy is made
 
+    def test_a_complete_background_install_can_mount_the_pinned_cook_offline(self):
+        asset_packs.install_model(self.root, 'TA-VEH', vehicles.VERSION,
+                                  store=('https://store.example', 'test'), opener=self.open,
+                                  manifest_sha256=digest(self.manifest)['sha256'], emit=lambda _: None)
+        self.log.clear()
+        path = vehicles.fetch(self.announcement, self.root, emit=lambda _: None)
+        self.assertEqual(path.read_bytes(), self.manifest)
+        self.assertFalse(self.log)
+        with self.stage() as mounted:
+            self.assertEqual((mounted/'Beowulf/SK.uasset').read_bytes(), b'tank')
+        path.write_bytes(b'x' * len(self.manifest))
+        with self.assertRaises(asset_packs.AssetPackRefused):
+            vehicles.fetch(self.announcement, self.root, emit=lambda _: None)
+
     def test_a_damaged_cached_tank_is_refused(self):
         # Replaces test_changing_geometry_or_pack_identity_cannot_apply_a_wrong_fix: with no repair left, a cached
         # file that no longer matches the pinned manifest still never reaches the game.
@@ -350,7 +365,7 @@ class VehicleAssetsTests(unittest.TestCase):
                                   manifest_sha256=digest(self.manifest)['sha256'], emit=lambda _: None)
         self.log.clear()
         self.fetch()
-        self.assertEqual(self.log, [self.key])  # no second download of the model files
+        self.assertEqual(self.log, [])  # the pinned manifest and all cooked bytes were already verified
         rows, versions = asset_packs.staged_model_rows(self.root)
         self.assertEqual(versions, {'TA-VEH': vehicles.VERSION})
         for row, cached in rows:
@@ -493,6 +508,118 @@ class VehicleAssetsTests(unittest.TestCase):
             bad = self.manifest.replace(b'Beowulf/SK.uasset', replacement.encode())
             with self.assertRaises(asset_packs.AssetPackRefused):
                 vehicles._inventory(bad, replace(vehicles.VEHICLE, manifest=digest(bad)))
+
+
+class FleetPackTests(unittest.TestCase):
+    """#613 and #785. The channel and the match must agree before any T2 hull can be staged."""
+    def setUp(self):
+        from test_asset_pack_models import FakeStore, STORE, VERSION, row
+        from map_sync import MapSync
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.game = self.root / 'client-0123456789ab/game'
+        self.store = FakeStore({}, {})
+        self.packs, self.manifests, self.releases = [], {}, []
+        self.announcement = dict(style=asset_pack_contract.DEFAULT_STYLE, packs=self.packs)
+        for kind, roles in [('BASE', ['vehicle_pad', 'vehicle_station']),
+                            ('VEH', ['grav_cycle', 'scout_flier', 'assault_tank'])]:
+            ident = 'T2-' + kind
+            root = '/Game/Community/AssetPacks/T2/' + kind
+            doc = dict(format=1, kind='asset-pack', set='T2', pack_type=kind, pack=ident, source_game='tribes2',
+                       version=VERSION, asset_root=root, roles={})
+            files = []
+            for role in roles:
+                folder = root + '/' + role
+                model = dict(mesh=folder + '/Hull', materials=[dict(instance=folder + '/Skin')])
+                game = {}
+                names = ['Hull', 'Skin']
+                if role == 'assault_tank':
+                    game['parts'] = [dict(id='turret')]
+                    model['parts'] = dict(turret=dict(mesh=folder + '/Gun', materials=[]))
+                    names.append('Gun')
+                doc['roles'][role] = dict(model=model, gameplay=game)
+                for name in names:
+                    for extension in ['uasset', 'uexp']:
+                        path = 'content/' + folder[6:] + '/' + name + '.' + extension
+                        data = path.encode()
+                        files.append(row(path, data))
+                        self.store.blobs[files[-1]['sha256']] = data
+            # This cosmetic is unavailable. Its absence cannot block a vehicle match.
+            files.append(row('content/' + root[6:] + '/Effects/Optional.uasset', b'missing'))
+            raw = json.dumps(doc).encode()
+            files.append(row('pack.json', raw))
+            pack = dict(id=ident, version=VERSION, **digest(raw))
+            self.packs.append(pack)
+            self.store.blobs[pack['sha256']] = raw
+            self.manifests[ident] = dict(format=1, id=ident, kind='assetpack', version=VERSION, files=files)
+            self.releases.append(dict(id=ident, kind='assetpack', version=VERSION, released=True))
+        self.publish()
+        self.sync = MapSync.__new__(MapSync)
+        self.sync.workspace = self.root
+        self.sync.store_lock = threading.Lock()
+        self.sync.pack_store, self.sync.pack_opener, self.sync.lobby = STORE, self.store, None
+        self.sync._check_cancelled = lambda: None
+        self.sync._content_release = lambda: ('test', VERSION)
+        self.sync.install_announced_models = lambda announcement: []
+
+    def publish(self):
+        for release in self.releases:
+            raw = json.dumps(self.manifests[release['id']]).encode()
+            release['manifestSha256'] = digest(raw)['sha256']
+            self.store.documents[f"assetpacks/{release['id']}/{release['version']}.json"] = raw
+        self.store.documents['index/test.json'] = json.dumps(dict(items=self.releases)).encode()
+
+    def fetch(self):
+        return self.sync.fetch_asset_packs(self.announcement)
+
+    def test_both_pack_orders_prepare_and_recheck_the_visible_fleet(self):
+        for _ in range(2):
+            self.packs.reverse()
+            self.fetch()
+            self.assertNotIn('files/' + digest(b'missing')['sha256'], self.store.asked)
+            stale = [({'path': 'content/Community/AssetPacks/T2/VEH/stale.uasset'}, None)]
+            plan, versions = vehicles.compatible_models(self.announcement, self.root, (stale, {'T2-VEH': 'old'}))
+            self.assertEqual(len(plan), 22)
+            self.assertEqual(versions, {p['id']: p['version'] for p in self.packs})
+            for row, cached in plan:
+                target = self.game / 'Topaz/Content' / row['path'][8:]
+                target.parent.mkdir(exist_ok=True, parents=True)
+                target.write_bytes(cached.read_bytes())
+            with vehicles.staged(self.announcement, self.root, self.game, prepared=versions):
+                pass
+            with self.assertRaises(asset_packs.AssetPackRefused):
+                with vehicles.staged(self.announcement, self.root, self.game, prepared={}):
+                    self.fail('used an unprepared fleet')
+            target.write_bytes(b'x' * target.stat().st_size)
+            with self.assertRaises(asset_packs.AssetPackRefused):
+                with vehicles.staged(self.announcement, self.root, self.game, prepared=versions):
+                    self.fail('used a corrupted fleet')
+
+    def test_no_release_or_missing_required_mount_refuses_before_staging(self):
+        from community_transport import CommunityError
+        self.releases[1]['released'] = False
+        self.publish()
+        with self.assertRaisesRegex(CommunityError, 'matching released'):
+            self.fetch()
+        self.releases[1]['released'] = True
+        files = self.manifests['T2-VEH']['files']
+        files[:] = [r for r in files if not r['path'].endswith('/Gun.uexp')]
+        self.publish()
+        with self.assertRaisesRegex(CommunityError, 'required vehicle models'):
+            self.fetch()
+
+    def test_unrelated_or_changed_cooks_never_supply_a_vehicle(self):
+        from community_transport import CommunityError
+        self.manifests['T2-VEH']['files'][-1]['sha256'] = '0' * 64
+        self.publish()
+        with self.assertRaisesRegex(CommunityError, 'required vehicle models'):
+            self.fetch()
+        self.store.documents['index/test.json'] = self.store.documents['index/test.json'].replace(
+            self.releases[-1]['manifestSha256'].encode(), b'a' * 64)
+        with self.assertRaisesRegex(CommunityError, 'manifest differs'):
+            self.fetch()
+        self.packs.pop(0)
+        with self.assertRaisesRegex(CommunityError, 'matching T2 base'):
+            self.fetch()
 
 
 class PreparedPublishedPacksTests(unittest.TestCase):

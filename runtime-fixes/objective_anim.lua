@@ -64,48 +64,91 @@ return function(env)
   assert(mesh.name=='SkeletalMesh '..loop.panel_mesh,'panel_mesh')
   return {owner=stamp(owner),world=stamp(owner:GetWorld()),component=stamp(c),mesh=mesh}
  end
- local function panels(id,item)
+ local function panels(id,item,snapshot,dt)
   local c,state=item.component,item.panels
   local actor=c:GetOwner()
   assert(matches(actor,state.owner),'panel_owner')
   local hp,maximum=actor:GetHealth(),actor:GetHealthMax()
   if type(maximum)~='number' or not (maximum>0 and maximum<math.huge) then return end
   local weight
-  if hp==0 and actor:IsOnline()==false then weight=1
+  if snapshot then
+   if not (hp>0 and hp<maximum and math.floor(hp/maximum*10000+.5)==snapshot.hp)
+      or actor.r_TeamId~=snapshot.team or actor:HasAuthority() or not snapshot.owned() then return end
+   state.serial=snapshot.serial
+   weight=snapshot.text
+  elseif hp==0 and actor:IsOnline()==false then weight=1
   elseif hp==maximum and actor:IsOnline()==true then weight=0
   else return end
   if weight==state.weight and not state.failed or (state.failed and weight==1) then return end
   if weight==0 and not state.dirty then return end
   local function check()
+   if snapshot then assert(snapshot.owned() and actor.r_TeamId==snapshot.team,'panel_viewer') end
    assert(matches(actor:GetWorld(),state.world) and matches(c:GetSkeletalMeshAsset(),state.mesh)
           and matches(c:GetOwner(),state.owner) and matches(c,state.component) and items[id]==item,'stale_panel')
   end
-  local function write(row)
+  local rows=snapshot and snapshot.rows
+  -- TrPowerGenerator.PlayRestoreHealthEffects uses FInterpTo toward zero on both channels.
+  -- The native game reports full health, but does not identify the repair tool or automatic timer.
+  if weight==0 and not state.failed and item.loop.restore_speed and state.previous then
+   rows={}
+   for i,pair in ipairs(state.previous) do
+    local a=M.ease(pair[1],0,dt,item.loop.restore_speed)
+    local b=M.ease(pair[2],0,dt,item.loop.restore_speed)
+    rows[i]={a,b}
+    if a>0 or b>0 then weight='restoring' end
+   end
+  end
+  local function write(row,i)
+   local morph=rows and rows[i][1] or weight
+   local amount=rows and rows[i][2] or weight
    local target,scalar=FName(row.target),FName(row.scalar)
    check()
-   c:SetMorphTarget(target,weight,true)
+   c:SetMorphTarget(target,morph,true)
    check()
-   assert(math.abs(c:GetMorphTarget(target)-weight)<.001,'panel_morph_readback')
+   assert(math.abs(c:GetMorphTarget(target)-morph)<.001,'panel_morph_readback')
    check()
-   c:SetScalarParameterValueOnMaterials(scalar,weight)
+   c:SetScalarParameterValueOnMaterials(scalar,amount)
   end
   -- A native setter may fail after a write. Keep a failed deformation until full repair so the
   -- still-owned component can be cleared. A bad target must not prevent clearing its siblings.
   check()
   state.dirty=true
   local problem
-  for _,row in ipairs(item.loop.panels) do
-   local ok,why=pcall(write,row)
+  state.weight=nil
+  for i,row in ipairs(item.loop.panels) do
+   local ok,why=pcall(write,row,i)
    if not ok then
     if weight==1 then error(why,0) end
     problem=why
    end
   end
   if problem then error(problem,0) end
-  state.weight,state.dirty=weight,weight==1
+  if weight==1 then
+   rows={}
+   for i in ipairs(item.loop.panels) do rows[i]={1,1} end
+  end
+  state.previous=weight~=0 and rows or nil
+  state.weight,state.dirty=weight,weight~=0
  end
  local function panelFailure(id,why)
   report('ASSET_PACK_PANELS_SKIPPED|id='..tostring(id)..'|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
+ end
+ -- FIX(generator-panel-events) #641
+ -- Depends on: the ordered five pairs for back/Front/Left/Right/Top and matching replicated health.
+ -- Parse the entire snapshot before the first write. Never guess a panel from missing or delayed health.
+ function M.snapshot(id,team,serial,hp,text,world,owned)
+  local item=items[id]
+  local state=item and item.panels
+  if not state or state.failed or serial<=(state.serial or 0) or not matches(world,state.world) then return end
+  local rows={}
+  for field in (text..'|'):gmatch('([^|]*)|') do
+   local m,s=field:match('^(%d+),(%d+)$')
+   if not m or #m>5 or #s>5 or tonumber(m)>10000 or tonumber(s)>10000 or #rows>=5 then return end
+   rows[#rows+1]={tonumber(m)/10000,tonumber(s)/10000}
+  end
+  if #rows~=5 then return end
+  local ok,why=pcall(panels,id,item,{rows=rows,team=team,serial=serial,hp=hp,text=text,owned=owned})
+  if not ok and not state.warned then panelFailure(id,why);state.warned=true end
  end
  -- Start the loop on a checked skeletal component. holds(name) is read every tick.
  function M.bind(id,component,loop,holds)
@@ -144,7 +187,7 @@ return function(env)
    end)
    if not ok then still(id,item,why)
    elseif item.panels then
-    local applied,problem=pcall(panels,id,item)
+    local applied,problem=pcall(panels,id,item,nil,dt)
     if not applied then
      local state=item.panels
      if not state.failed then panelFailure(id,problem) end

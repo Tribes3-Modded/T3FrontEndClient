@@ -928,6 +928,9 @@ def render_vehicle_key(template, args, profile=None):
             pass  # A new profile uses just the game's own default mappings.
         else:
             template = template.replace('local vehicleBindings=nil', 'local vehicleBindings=' + pack_lua(hints), 1)
+    # FIX(vehicle-seat-input) #859
+    # Depends on: the same selected key reaching the travel and seat code on Windows and Proton.
+    template = template.replace('local seatKey=nil', 'local seatKey=' + json.dumps(key, ensure_ascii=True), 1)
     return template.replace(marker, 'local vehicleKey=' + json.dumps(key, ensure_ascii=True), 1)
 
 
@@ -1335,7 +1338,10 @@ local function music_route(music)
  return playlist,playlist
 end
 
-local function pack_candidates(layers, event, variation)
+-- FIX(vehicle-weapon-audio) #674
+-- Depends on: the weapon field naming an event in the selected ENV pack. Try authored bindings in
+-- the current layer before the source cue, preserving map overrides above all pack defaults.
+local function pack_candidates(layers, event, variation, source)
  if not event then return end
  local candidates, seen={}, {}
  local function add(asset, spec)
@@ -1371,6 +1377,7 @@ local function pack_candidates(layers, event, variation)
  for _,layer in ipairs(layers) do
   add_binding(layer[1],variation,layer[2])
   add_binding(layer[1],event,layer[2])
+  if source and event:match('^vehicle%.') then add_sound(layer[1].events[source],{}) end
  end
  if #candidates>0 then return candidates end
 end
@@ -1477,7 +1484,7 @@ local function apply_pack(id, authored)
  end
  local environmental_layers=layers_for(environmental)
  if #environmental_layers>0 then
-  row.resolve_sound=function(event, variation) return pack_candidates(environmental_layers,event,variation) end
+  row.resolve_sound=function(event, variation, source) return pack_candidates(environmental_layers,event,variation,source) end
  end
  -- TA-ENV may not be published yet. A verified, already staged T2-ENV
  -- can supply vehicle audio only. Leave the map's other sound layers alone.
@@ -2068,8 +2075,10 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 # it always goes through the same model plan.
                 # Depends on: vehicle_assets.compatible_models mounting every pinned cook as published whatever the
                 # setting.
+                # FIX(asset-pack-fleet-fallback) #613
+                # Depends on: matching the fleet checked by map_sync and verified again at the final mount.
                 if ({'TA-BASE', 'TA-VEH'} & set(asset_pack_models[1]) or
-                        (announcement and any(row['id'] == 'TA-VEH' for row in announcement['packs']))):
+                        (announcement and any(row['id'] in ('TA-VEH', 'T2-VEH') for row in announcement['packs']))):
                     from vehicle_assets import compatible_models
                     asset_pack_models = compatible_models(announcement, workspace, asset_pack_models)
                 return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
@@ -2145,7 +2154,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                          bootstrap_map=selected_bootstrap)) as player_profile, ExitStack() as resources:
         if args.asset_packs:
             announcement = asset_pack_announcement(args.asset_packs)
-            if announcement and any(row['id'] == 'TA-VEH' for row in announcement['packs']):
+            if announcement and any(row['id'] in ('TA-VEH', 'T2-VEH') for row in announcement['packs']):
                 from vehicle_assets import staged as staged_vehicles
                 resources.enter_context(staged_vehicles(announcement, workspace, game,
                                                        prepared=staged_asset_pack_models(prepared)))

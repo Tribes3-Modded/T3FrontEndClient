@@ -64,7 +64,7 @@ return function(env)
   record.body=body
   local responses={}
   for i=0,31 do responses[i]=capsule:GetCollisionResponseToChannel(i) end
-  -- Only TA hull boxes receive the physical disc, stock blast test and
+  -- Only hull boxes receive the physical disc, stock blast test and
   -- mortar. Never change the parked infantry's collision profile.
   responses[1],responses[15],responses[23]=2,2,2
   for i,shape in ipairs(shapes) do
@@ -87,7 +87,10 @@ return function(env)
   assert(seats[role],'invalid vehicle role')
   local rows=env.rows
   local row=rows.roles[role]
-  assert(row and row.pack=='TA-VEH','TA-VEH role required')
+  -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
+  -- Depends on: the paired pack reader normalizing vehicle boxes to +Y forward before world_shapes.
+  local pack=(rows.vehicles and rows.vehicles.pack) or 'TA-VEH'
+  assert(row and row.pack==pack and pack:match('^[A-Z0-9]+%-VEH$'),'vehicle role required')
   local shapes=assert(env.shapes.world_shapes(row,identity,rows.cm_per_unit))
   assert(#shapes>0 and #shapes==#row.shapes,'missing vehicle boxes')
   for _,s in ipairs(shapes) do
@@ -95,7 +98,7 @@ return function(env)
   end
   local class=env.load_class('Character')
   assert(valid(class) and class:GetFullName()=='Class /Script/Engine.Character','invalid vehicle class')
-  return class,shapes,{role=role,team=team,seats={table.unpack(seats[role])},boxes={}}
+  return class,shapes,{role=role,team=team,seats=row.driver_only and {'Seat_Driver'} or {table.unpack(seats[role])},boxes={}}
  end
  -- Keep the exact Lua handle per service. After despawn even GetAddress is
  -- unsafe, and another pawn may already occupy that slot in the shared index.

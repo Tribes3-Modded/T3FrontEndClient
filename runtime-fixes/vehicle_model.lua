@@ -8,6 +8,19 @@ return function(env)
  local spec=env.choice.spec
  assert(env.choice.seats.Seat_Driver and env.choice.seats.Seat_Driver.name=='Seat_Driver',
         'missing_driver_socket')
+ -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
+ -- Depends on: vehicle_spawn using the common +Y body frame, including projected X-forward boxes.
+ -- A mesh authored facing X is drawn a quarter turn round the body's *local* Z.
+ -- Compose the two rotations before extracting angles, even when pitched and banked.
+ local function quarter(r,sign)
+  if not spec.forward_x then return r end
+  local p,b=math.rad(r.Pitch),math.rad(r.Roll)
+  local sp,cp,sb,cb=math.sin(p),math.cos(p),math.sin(b),math.cos(b)
+  local yaw=r.Yaw+math.deg(math.atan(sign*cb,sign*sb*sp))
+  return {Pitch=math.deg(math.asin(-sign*sb*cp)),Yaw=(yaw+180)%360-180,
+          Roll=math.deg(math.atan(sign*sp,cb*cp))}
+ end
+ local function bodyRotation(r) return quarter(r,-1) end
  local className='Class /Script/Engine.SkeletalMeshActor'
  local zero={X=0,Y=0,Z=0}
  local asset,materials,actor,world,team,localVisual
@@ -26,7 +39,8 @@ return function(env)
    and same(pawn:GetWorld(),world)
  end
  local function load(package,kind)
-  assert(package:match('^/Game/Community/AssetPacks/TA/VEH/[%w_]+/[%w_]+$'),'foreign_vehicle_asset')
+  local family=assert((spec.pack or 'TA-VEH'):match('^([A-Z0-9]+)%-VEH$'),'vehicle_pack')
+  assert(package:match('^/Game/Community/AssetPacks/'..family..'/VEH/[%w_]+/[%w_]+$'),'foreign_vehicle_asset')
   local path=package..'.'..package:match('([^/]+)$')
   local obj=StaticFindObject(path)
   if not valid(obj) then obj=env.load(path) end
@@ -39,7 +53,7 @@ return function(env)
   world=w
   if env.host or asset then return end
   local mesh=load(spec.mesh,'SkeletalMesh')
-  assert(#spec.paints>=1 and #spec.paints<=2,'bad_paint_count')
+  assert(#spec.paints>=1 and #spec.paints<=(spec.forward_x and 256 or 2),'bad_paint_count')
   materials={}
   for i,name in ipairs(spec.paints) do materials[i]=load(name,'MaterialInstanceConstant') end
   asset=mesh
@@ -79,7 +93,7 @@ return function(env)
    -- Requiring both bounds also rejects NaN before a rotation retry.
    if not (math.abs(scale[axis]-spec.scale)<=.015 and math.abs(c.RelativeLocation[axis])<=1) then return false end
   end
-  local r=c.RelativeRotation
+  local r=bodyRotation(c.RelativeRotation)
   -- Replicated rotations can encode -10 degrees as 350.
   if aligned({Pitch=(r.Pitch+180)%360-180,Yaw=r.Yaw,Roll=(r.Roll+180)%360-180},SLACK) then return true end
   if math.abs(r.Pitch)<math.huge and math.abs(r.Roll)<math.huge and math.abs(r.Yaw)<math.huge then
@@ -102,7 +116,7 @@ return function(env)
   assert(env.host and (spec.role=='assault_tank' or spec.role=='grav_cycle' or spec.role=='scout_flier')
          and craft(pawn) and pawn:HasAuthority() and linked(actor,pawn) and actor:HasAuthority()
          and aligned(r),'invalid_vehicle_tilt')
-  actor.RootComponent:K2_SetRelativeRotation(r,false,{},true)
+  actor.RootComponent:K2_SetRelativeRotation(quarter(r,1),false,{},true)
   assert(ready(actor),'vehicle_tilt_failed')
  end
  local function spawnVisual(pawn,t,seat)
@@ -124,7 +138,7 @@ return function(env)
   -- Attach to the network-addressable capsule, never a host-only added component.
   assert(c:K2_AttachToComponent(pawn.RootComponent,FName(anchor(t)),2,2,2,false),'vehicle_visual_attach')
   c:K2_SetRelativeLocation(zero,false,{},true)
-  c:K2_SetRelativeRotation({Pitch=0,Yaw=-90,Roll=0},false,{},true)
+  c:K2_SetRelativeRotation({Pitch=0,Yaw=spec.forward_x and 0 or -90,Roll=0},false,{},true)
   c:SetRelativeScale3D({X=spec.scale,Y=spec.scale,Z=spec.scale})
   return a,c
  end
@@ -291,6 +305,7 @@ return function(env)
  end
  -- Cosmetic only. Never attach this actor to a pawn or register it for gameplay.
  local function observer(w,pos,rot)
+  rot=quarter(rot,1)
   local sys=scope()
   assert(env.host==false and valid(env.pc) and same(env.pc:GetWorld(),w)
      and env.pc:IsLocalPlayerController() and not env.pc:HasAuthority()
@@ -339,9 +354,9 @@ return function(env)
  local function pilotPose(pawn,rot)
   if not localVisual or localVisual.seat or not aligned(rot) then return end
   local c=find(pawn,actor)
-  if c then c:K2_SetRelativeRotation(rot,false,{},true) end
+  if c then c:K2_SetRelativeRotation(quarter(rot,1),false,{},true) end
  end
- return {observer=observer,prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
+ return {bodyRotation=bodyRotation,observer=observer,prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
          accepts=function(w,a,pawn)
           scope()
           assert(not env.host and valid(w) and (not world or same(w,world)),'invalid_vehicle_observer')
@@ -374,7 +389,7 @@ return function(env)
          -- FIX(vehicle-rider-seat) T3BackEndServer#1288, #1121: where a rider sits on the hull's own capsule, the
          -- parent every Starter has (the host's model never reaches them, GS01 .005: none_near). The seat's place in
          -- the model (asset_pack_contract._seat_place) turned and scaled as spawnVisual() hangs the model on the capsule:
-         -- at its centre, Yaw -90, spec.scale. visible: whether the source draws the rider there (hidden unless said).
+         -- at its centre, Yaw -90 for a Y-forward mesh or zero for X-forward, spec.scale. visible: whether the source draws the rider there (hidden unless said).
          -- Depends on: spawnVisual() keeping that transform; the contract's place, bone and visible on each seat.
          seatPlace=function(passenger)
           local name=passenger and ({grav_cycle='Seat_Rear',assault_tank='Seat_Top'})[spec.role] or 'Seat_Driver'
@@ -385,6 +400,10 @@ return function(env)
           for i=1,3 do
            assert(type(l[i])=='number' and math.abs(l[i])<=2000 and type(r[i])=='number' and math.abs(r[i])<=360,
              'invalid_seat_place')
+          end
+          if spec.forward_x then
+           return {name=name,bone=seat.bone,visible=seat.visible==true,
+                   location={l[1]*k,l[2]*k,l[3]*k},rotation={r[1],r[2],r[3]}}
           end
           return {name=name,bone=seat.bone,visible=seat.visible==true,
                   location={l[2]*k,-l[1]*k,l[3]*k},rotation={r[1],r[2]-90,r[3]}}

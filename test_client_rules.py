@@ -38,6 +38,24 @@ class ClientRulesTests(unittest.TestCase):
         known = read_client_rules_header([client.request_headers()[CLIENT_RULES_HEADER]])
         self.assertEqual(known['vehicle.handling'], ('simple', 'full'))
 
+    def test_guard_the_beowulf_advertises_all_full_drive_rules(self):
+        client = object.__new__(CommunityClient)
+        client.authority, client.starter_release = 'host', None
+        known = read_client_rules_header([client.request_headers()[CLIENT_RULES_HEADER]])
+        tank = {
+            'engine_torque': 7000, 'engine_damping': 3.5, 'inside_track_torque': 0.225, 'turn_in_place': 0.45,
+            'gravity': 1040, 'gravity_scale': 2, 'boost_multiplier': 1.5, 'max_speed': 1800, 'energy_pool': 100,
+            'boost_use': 25, 'energy_recharge': 10, 'dive_multiplier': 1.1, 'mass': 200.9, 'half_track': 141.3,
+            'physics_step': 0.02, 'solver_iterations': 8,
+        }
+        for name in tank:
+            self.assertEqual(known['vehicle.assault_tank_' + name], ())
+        vehicle = {'handling': 'full', **{'assault_tank_' + key: value for key, value in tank.items()}}
+        self.assertEqual(self.target(clientRules={'vehicle': vehicle})['clientRules']['vehicle'], vehicle)
+        # A host without the drive sends no gate. The Starter never supplies one on its own.
+        old = {'vehicle': {'handling': 'full'}}
+        self.assertEqual(self.target(clientRules=old)['clientRules'], old)
+
     def test_the_starter_says_which_rules_it_knows(self):
         client = object.__new__(CommunityClient)
         client.authority, client.starter_release = 'host', None

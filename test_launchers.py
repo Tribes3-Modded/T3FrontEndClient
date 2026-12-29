@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 DRAFT = MapDefinition('DraftTA_Blueshift', 'Blueshift (TA)', 'DraftTA_Blueshift', 'Arena_DraftTA_Blueshift_P')
 BLUESHIFT = json.loads((ROOT / 'testdata/launchers/DraftTA_Blueshift.launchers.json').read_text(encoding='utf-8'))
 ROWS = {row['id']: row for row in BLUESHIFT['launchers']}
-JET_CM_S2 = 1500.0  # a fixture value: the live jet limit is open on T3BackEndServer#1009
+JET_BOOST = 1475.0  # Initialized Light capture. Other boost values below are synthetic.
 BRAKE = dict(id='brake', box_min_cm=[0.0, -500.0, 0.0], box_max_cm=[400.0, 500.0, 600.0], team=0, physics='keep',
              retrigger_s=0.1, scale=[0.5, 0.5, 0.5])
 
@@ -89,7 +89,7 @@ class LauncherCatalogTest(unittest.TestCase):
 
 
 class LauncherRuntimeTest(unittest.TestCase):
-    def run_observer(self, scenario, jet=JET_CM_S2):
+    def run_observer(self, scenario, jet=JET_BOOST):
         """Run the client observer and the real launcher poll with simulated Unreal actors on Blueshift."""
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
 
@@ -106,9 +106,10 @@ class LauncherRuntimeTest(unittest.TestCase):
         lua.globals().gate_out = lua.eval(lua_table(outside(ROWS['triggervolume_1'])))
         lua.globals().gate_in = lua.eval(lua_table(centre(ROWS['triggervolume_1'])))
         lua.globals().gate_velocity = lua.eval(lua_table(ROWS['triggervolume_1']['velocity_cm_s']))
+        lua.globals().boost = jet
         lua.globals().zones = lua.eval(lua_table([BRAKE]))
         lua.execute(valid + same + '''
-local errors,timers,fires,offs={},{},{},{}
+local errors,timers,fires,offs,ready={},{},{},{},{}
 local clock=0
 function StaticFindObject(path)
  assert(path=='/Script/Engine.Default__GameplayStatics')
@@ -117,6 +118,7 @@ end
 local function report(text)
  if text:find('ERROR') or text:find('UNAVAILABLE') then table.insert(errors,text) end
  if text:find('LAUNCHER_FIRE') or text:find('VELOCITY_ZONE_FIRE') then table.insert(fires,text) end
+ if text:find('VELOCITY_ZONES_READY') then table.insert(ready,text) end
  if text:find('VELOCITY_ZONES_OFF') then table.insert(offs,text) end
 end
 local function scope() end
@@ -153,6 +155,15 @@ local function pawn(id,map,gs,team)
  p.CharacterMovement=actor(id+100,'Movement',gs.world)
  p.CharacterMovement.Velocity={X=0,Y=0,Z=0}
  p.CharacterMovement.MaxAcceleration=2048
+ p.Attributes=actor(id+300,'Attributes',gs.world)
+ function p.Attributes:GetOuter() return p end
+ function p.CharacterMovement:GetOuter() return p end
+ p.Attributes.JetpackVerticalBoost={CurrentValue=boost,BaseValue=1}
+ p.CharacterMovement.JetpackAccelerationMultiplier=1
+ p.CharacterMovement.DevJetpackAcceleration=1
+ local name='JetpackVerticalAccelerationMultiplierLight'
+ p.CharacterMovement.JetpackVerticalAccelerationMultiplier=actor(id+400,
+    'CurveFloat /Game/Common/Curves/PlayerMovement/'..name..'.'..name,gs.world)
  function p.CharacterMovement:GetGravityZ() return -980 end
  p.CapsuleComponent=actor(id+200,'Capsule',gs.world)
  function p.CapsuleComponent:GetScaledCapsuleRadius() return 42 end
@@ -175,8 +186,7 @@ local function cross(p,launched)
 end
 local first=pawn(30,A,gsA)
 pc.Pawn=first
-''' + observer.replace('@@LAUNCHERS@@', 'launcher_file').replace(
-            'LAUNCHER_JET_LIMIT_CM_S2=nil', f'LAUNCHER_JET_LIMIT_CM_S2={jet}' if jet else 'LAUNCHER_JET_LIMIT_CM_S2=nil') + '''
+''' + observer.replace('@@LAUNCHERS@@', 'launcher_file') + '''
 local function activate(p)
  pc.Pawn,pc.world=p,gsA.world
  observe_launchers(pc,gsA)
@@ -224,6 +234,82 @@ cross(pc.Pawn,false)
 cross(first,false)
 ''')
 
+    def test_zone_activation_reads_the_current_boost_and_both_factors(self):
+        self.run_observer('''
+local p=pawn(44,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+p.CharacterMovement.JetpackAccelerationMultiplier=2
+p.CharacterMovement.DevJetpackAcceleration=0.75
+p.at,p.CharacterMovement.Velocity={-120,0,300},{X=3000,Y=0,Z=0}
+observe_launchers(pc,gsZ)
+poll()
+assert(#ready==1 and ready[1]=='VELOCITY_ZONES_READY|side=client|jet_cm_s2=1950',ready[1])
+p.at={-30,0,300}
+poll()
+assert(#fires==1 and p.CharacterMovement.Velocity.X==1500)
+''', jet=1000)
+
+    def test_both_boost_samples_constrain_prediction(self):
+        # 4 cm beyond a 90 cm step exceeds the 1000 boost's 2.95 cm allowance.
+        # 4000 on either side allows 4.70 cm. These inputs are synthetic.
+        for before, after, fires in ((1000, 1000, 0), (4000, 1000, 1), (1000, 4000, 1)):
+            with self.subTest(before=before, after=after):
+                self.run_observer('''
+local p=pawn(47,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+p.at,p.CharacterMovement.Velocity={-120,0,300},{X=3000,Y=0,Z=0}
+observe_launchers(pc,gsZ)
+poll()
+p.Attributes.JetpackVerticalBoost.CurrentValue=%d
+p.at={-26,0,300}
+poll()
+assert(#fires==%d, #fires)
+''' % (after, fires), jet=before)
+
+    def test_an_unreadable_boost_cannot_replay_or_bridge_an_entry(self):
+        self.run_observer('''
+local p=pawn(45,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+local attrs=p.Attributes
+local v={X=3000,Y=0,Z=0}
+p.at,p.CharacterMovement.Velocity={-210,0,300},v
+observe_launchers(pc,gsZ)
+poll()
+p.at={-120,0,300}
+p.Attributes=first.Attributes -- stale attribute set from another life
+poll()
+assert(#offs==1)
+p.at,p.Attributes={-30,0,300},attrs
+poll() -- no sweep over an unknown sample, no local fling on arrival
+assert(#fires==0 and p.CharacterMovement.Velocity.X==3000)
+p.at={-120,0,300}
+poll()
+p.at={-30,0,300}
+poll()
+assert(#fires==1 and p.CharacterMovement.Velocity.X==1500)
+''')
+
+    def test_one_way_zone_uses_measured_limit_and_accepts_correction(self):
+        self.run_observer('''
+zones[1].scale=nil
+zones[1].gate={axis='x',op='>',value_cm_s=0}
+zones[1].set_cm_s={500,0,800}
+local p=pawn(46,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+local function sample(x,v)
+ p.at,p.CharacterMovement.Velocity={x,0,300},{X=v,Y=0,Z=0}
+ poll()
+end
+observe_launchers(pc,gsZ)
+sample(510,-3000);sample(420,-3000)
+assert(#fires==0)
+sample(-120,3000);sample(-30,3000)
+assert(#fires==1 and p.CharacterMovement.Velocity.Z==800)
+for _=1,5 do sample(-300,0) end
+sample(5,3000)
+assert(#fires==1 and p.CharacterMovement.Velocity.Z==0)
+''')
+
     # Guard (ta-velocity-zones): the capsule reaches x=-43 halfway between these two samples.
     def test_the_local_brake_uses_velocity_at_contact(self):
         self.run_observer('''
@@ -247,9 +333,19 @@ pc.Pawn,pc.world=p,gsZ.world
 p.at,p.CharacterMovement.Velocity={0,0,300},{X=200,Y=10}
 observe_launchers(pc,gsZ)
 poll()
+poll()
 assert(#offs==1 and #fires==0)
+-- Recover without sweeping the gap. A subsequent valid entry still predicts.
+p.CharacterMovement.Velocity={X=3000,Y=0,Z=0}
+poll()
+assert(#fires==0)
+p.at={-120,0,300}
+poll()
+p.at={-30,0,300}
+poll()
+assert(#fires==1 and p.CharacterMovement.Velocity.X==1500)
 activate(first)
-assert(#fires==1 and #offs==1)
+assert(#fires==2 and #offs==1)
 ''')
 
     # Guard (ta-velocity-zones): the local pawn on a map with only velocity zones is braked once per entry, and a
@@ -362,7 +458,7 @@ assert(#fires==1,#fires)
         self.assertEqual(source.count('@@LAUNCHERS@@'), 1)
         self.assertIn("rows,zones=row.launchers,row.velocity_zones;break", source)
         self.assertIn("  service(pawn,rows,zones)\n", source)
-        self.assertIn("now=now,jet_cm_s2=LAUNCHER_JET_LIMIT_CM_S2})", source)
+        self.assertIn("side='client',now=now})", source)
         self.assertIn('        observe_lift_zones(pc,gs)\n        observe_launchers(pc,gs)\n', source)
         self.assertEqual(source.count('        observe_launchers(nil,nil)\n'), 3)
         entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')

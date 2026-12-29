@@ -852,7 +852,7 @@ def role_gameplay(role, entry):
     return row, None
 
 
-# Only this verified pair defines a playable fleet. An unrelated vehicle pack
+# The station-origin fleet requires this verified pair. An unrelated vehicle pack
 # cannot acquire another game's hull, input mapping or socket semantics.
 # TA-VEH 2026.12.26.001 (Map Tool 88534a3, built by asset_pack_build.py): 2026.12.21.001's skeletons, sockets,
 # collision and meshes unchanged; adds model.driven, model.effects and gameplay.seats for all three vehicles, and the
@@ -1180,8 +1180,189 @@ def _seat_rows(gameplay):
     return found
 
 
+# FIX(vehicle-pad-fleet) T3FrontEndClient#258, T3FrontEndClient#785, T3BackEndServer#1070.
+# Depends on: verified BASE and VEH descriptors, pad_origin spawns, connected skeletons and gameplay.seats.
+# The published station-origin pair above keeps its exact pin and layout. Never borrow its mounts or seat offsets.
+PAD_FLEET = frozenset({'T2-BASE', 'T2-VEH'})
+
+
+def vehicle_session(announcement):
+    """Whether the exact Direct target needs the vehicle preparation and private action relay."""
+    ids = tuple(row['id'] for row in (announcement or {}).get('packs', ()))
+    return 'TA-VEH' in ids or (len(ids) == 2 and set(ids) == PAD_FLEET)
+
+
+def _bounds(points):
+    limits = [(min(axis), max(axis)) for axis in zip(*points)]
+    return ([.5 * (a + b) for a, b in limits], [.5 * (b - a) for a, b in limits])
+
+
+def _flight_box(hull, scale):
+    # The mobile sweep and its replicated projectile queries use the same oriented boxes. Bound each
+    # convex piece separately, not the entire craft. Source +X forward becomes flight-body +Y forward.
+    centre, half = _bounds(hull['vertices'])
+    if not vector(centre, limit=10000 / scale) or not vector(half, limit=10000 / scale) or min(half) <= 0:
+        raise ValueError('Invalid vehicle bounds.')
+    return dict(kind='box', centre=[-centre[1], centre[0], centre[2]],
+                half_extent=[half[1], half[0], half[2]], rotation=[0, 0, 0])
+
+
+def _pad_touch(station):
+    # Touch is a proximity test only. Leave the station's actual convex collision unchanged.
+    points = [v for hull in station['shapes'] for v in hull['vertices']]
+    centre, half = _bounds(points)
+    radius = max(math.hypot(x - centre[0], y - centre[1]) for x, y, _ in points)
+    return dict(kind='cylinder', centre=centre, radius=radius, half_height=half[2], rotation=[0, 0, 0])
+
+
+def _fleet_spec(entry, role, root, scale):
+    model = entry['model']
+    paints = sorted(model['materials'], key=lambda p: p['slot'])
+    if (model.get('mesh_kind') != 'skeletal' or not 1 <= len(paints) <= 256
+            or any(type(p['slot']) is not int or p['slot'] != i for i, p in enumerate(paints))
+            or not finite(scale, limit=1000) or scale <= 0):
+        raise ValueError('Invalid fleet model.')
+    spec = dict(role=role, mesh=model['mesh'], scale=scale, paints=[p['instance'] for p in paints])
+    for path in [spec['mesh'], *spec['paints']]:
+        if not re.fullmatch(re.escape(root) + r'/[A-Za-z0-9_]+/[A-Za-z0-9_]+', path):
+            raise ValueError('Foreign fleet asset.')
+    return spec
+
+
+def _fleet_clip(entry, root):
+    result = _scenery_animation(entry)
+    if result and all(isinstance(clip['asset'], str) and
+                      re.fullmatch(re.escape(root) + r'/[A-Za-z0-9_]+/[A-Za-z0-9_]+', clip['asset'])
+                      for clip in result['sequences']):
+        return result
+
+
+def _pad_choice(entry, role, spec, spawn):
+    gameplay = entry['gameplay']
+    seats = _seat_rows(gameplay)
+    # The writer matches socket names case-insensitively, keeping each model's original spelling.
+    sockets = {s['name'].casefold(): s for s in entry['model']['sockets']}
+    keys = VEHICLE_SEATS[role][:1] if role == 'grav_cycle' else VEHICLE_SEATS[role]
+    if (not _mount_tree(gameplay['skeleton']) or len(sockets) != len(entry['model']['sockets'])
+            or len(seats) != len(gameplay['seats']) or len(seats) != len(keys)):
+        raise ValueError('Ambiguous fleet seat.')
+    places = {}
+    for n, key in enumerate(keys):
+        socket = sockets[f'mount{n}']
+        name = socket['name']
+        # The shared rider protocol names the slot. The actual socket and place come from this model.
+        places[key] = dict(name=key, bone='Driver' if n == 0 else 'Passenger', socket=name,
+                           location=socket['location'], rotation=socket['rotation'],
+                           place=_seat_place(gameplay, socket, seats[name]), visible=seats[name]['visible'])
+    rotation = spawn['rotation']
+    if (not vector(spawn['location']) or not vector(rotation, limit=360) or rotation[0] != 0
+            or (rotation[2] != 0 and rotation != [0, 0, 180])):
+        raise ValueError('Invalid pad spawn.')
+    # Earlier pad_origin exports put the documented half-turn in the last component.
+    return dict(spec=spec, seats=places, eye=_seat_place(gameplay, sockets['eye'], None),
+                offset=spawn['location'], yaw=rotation[1] or rotation[2])
+
+
+def _pad_fleet(docs, rows):
+    try:
+        base = docs['T2-BASE'][2]
+        hulls = docs['T2-VEH'][2]
+        spawn = base['roles']['vehicle_pad']['gameplay']['spawn']
+        offsets = {v['vehicle']: v for v in spawn['vehicles']}
+        if (spawn['relative_to']['value'] != 'pad_origin' or set(offsets) != set(VEHICLE_SEATS)
+                or len(offsets) != len(spawn['vehicles'])):
+            raise ValueError('Incomplete pad choices.')
+        choices, scenery = [], {}
+        touch = _pad_touch(rows['roles']['vehicle_station'])
+        for role in (*VEHICLE_SEATS, 'vehicle_station', 'vehicle_pad'):
+            row = rows['roles'][role]
+            document = hulls if role in VEHICLE_SEATS else base
+            root = '/Game/Community/AssetPacks/' + document['pack'].replace('-', '/')
+            if row['pack'] != document['pack'] or document.get('asset_root') != root:
+                raise ValueError('Wrong fleet owner.')
+            entry = document['roles'][role]
+            spec = _fleet_spec(entry, role, root, row['source_scale'] * rows['cm_per_unit'])
+            spec['pack'] = row['pack']
+            if role not in VEHICLE_SEATS:
+                if role == 'vehicle_station':
+                    entry = dict(entry, gameplay=dict(entry['gameplay'], collision=[touch]))
+                animation = _fleet_clip(entry, root)
+                if animation:
+                    spec['animation'] = animation
+                scenery[role] = spec
+                continue
+            spec['forward_x'] = True
+            choice = _pad_choice(entry, role, spec, offsets[role])
+            row['forward_x'] = True
+            row['driver_only'] = len(choice['seats']) == 1
+            row['shapes'] = [_flight_box(hull, spec['scale']) for hull in row['shapes']]
+            if role == 'scout_flier':
+                bores = _vehicle_bores(entry['gameplay'])
+                if bores:
+                    row['bores'] = bores
+            choices.append(choice)
+        # The writer may include scenery or future hulls which the pad never offers.
+        for role, row in list(rows['roles'].items()):
+            if row['pack'] == hulls['pack'] and role not in VEHICLE_SEATS:
+                del rows['roles'][role]
+                rows['retail'][role] = 'no pad spawn'
+        station = rows['roles']['vehicle_station']
+        rows['vehicles'] = dict(choices=choices, scenery=scenery, rule_cm=1.92, pack=hulls['pack'], sha256=docs[hulls['pack']][1],
+                                touch=dict(source_scale=station['source_scale'], pivot=station['pivot'], shapes=[touch]))
+        lua_value(rows['vehicles'])
+    except (TypeError, ValueError, AttributeError, KeyError, ArithmeticError, IndexError) as exc:
+        raise AssetPackError('The pad fleet needs matching station, pad, hull, seat and Eye data.') from exc
+
+
+def _vehicle_bores(gameplay):
+    """Fold two fixed driver barrels into X-forward model space, in launch order.
+
+    The launch record has no weapon selector. Never reinterpret a second
+    weapon, a movable turret or a swappable part as an alternating barrel.
+    """
+    try:
+        muzzles, parts = gameplay['muzzles'], role_parts(gameplay)
+        if (not isinstance(muzzles, list) or len(muzzles) != 2 or gameplay.get('turns')
+                or not _mount_tree(gameplay['skeleton']) or len(parts) != len(gameplay['parts'])
+                or len({m['part'] for m in muzzles}) != len(muzzles)):
+            return []
+        raw = {p['id']: p for p in gameplay['parts']}
+        bores = []
+        for muzzle in muzzles:
+            part, child = parts[muzzle['part']], raw[muzzle['part']]
+            if (muzzle['seat'] != 'driver' or type(muzzle['weapon']) is not int or muzzle['weapon'] != 0
+                    or part['parent'] != 'role' or part['swap_group'] or part['turn_speed']
+                    or not _mount_tree(child['skeleton']) or not child.get('fires')):
+                return []
+            def socket(name):
+                return dict(bone=name, location=[0, 0, 0], rotation=[0, 0, 0])
+
+            # Same as vehicle_nozzles.mount: parent * offset * inverse(child) * muzzle.
+            parent = _seat_place(gameplay, socket(part['parent_socket']), None)
+            tip = _seat_place(child, muzzle, None)
+            point, turn = tip['location'], _rotator_quat(tip['rotation'])
+            if part['child_socket']:
+                origin = _seat_place(child, socket(part['child_socket']), None)
+                x, y, z, w = _rotator_quat(origin['rotation'])
+                inverse = (-x, -y, -z, w)
+                point = _rotate(inverse, [a-b for a, b in zip(point, origin['location'])])
+                turn = _quat_mul(inverse, turn)
+            for frame in (part['offset'], parent):
+                q = _rotator_quat(frame['rotation'])
+                point = [a+b for a, b in zip(_rotate(q, point), frame['location'])]
+                turn = _quat_mul(q, turn)
+            if not vector(point):
+                return []
+            bores.append(dict(location=point, direction=list(_rotate(turn, (1, 0, 0)))))
+        return bores
+    except (KeyError, TypeError, AttributeError, ValueError, ArithmeticError):
+        return []
+
+
 def _vehicle_options(packs, rows):
     docs = {i: (v, sha, d) for i, v, sha, d in packs}
+    if len(packs) == 2 and docs.keys() == PAD_FLEET:
+        return _pad_fleet(docs, rows)
     if docs.get('TA-VEH', ())[:2] != TA_VEHICLE_PACK:
         return
     if docs.get('TA-BASE', ())[:2] != TA_STATION_PACK:
@@ -1233,6 +1414,34 @@ def _vehicle_options(packs, rows):
         raise AssetPackError('The TA vehicle and station data are incomplete.') from exc
 
 
+# FIX(generator-panel-events) T3BackEndServer#857, T3FrontEndClient#641
+# Depends on: source citations in a versioned generator model and the five named panel boxes.
+def panel_response(document, entry):
+    """Optional metadata. Never derive a response from a total health reading or a game name."""
+    try:
+        data = entry['model']['panel_response']
+        numbers = ('source_health', 'max_morph_damage', 'spread_divisor', 'restore_speed', 'shield_fraction')
+        if set(data) != {*numbers, 'source_sha256', 'citations'}:
+            return None
+        refs = data['citations']
+        if (set(refs) != {'hit', 'repair', 'all', 'threshold', 'curve'}
+                or not all(isinstance(v, str) and 0 < len(v.strip()) <= 512 for v in refs.values())):
+            return None
+        sha = data['source_sha256']
+        if not SHA256.fullmatch(sha) or not any(src['sha256'] == sha for src in document['sources']):
+            return None
+        if not all(finite(data[k]) and data[k] > 0 for k in numbers[:-1]):
+            return None
+        if not finite(data['shield_fraction'], 1) or data['shield_fraction'] <= 0:
+            return None
+        bones = {s.get('bone') for s in entry['gameplay']['collision'] if s['kind'] == 'box'}
+        if not {'Top', 'Front', 'back', 'Left', 'Right'} <= bones:
+            return None
+        return {key: data[key] for key in numbers}
+    except (AttributeError, KeyError, OverflowError, TypeError):
+        return None
+
+
 def runtime_rows(packs, units_per_metre):
     """Runtime data for one map: {cm_per_unit, packs, roles, retail}.
 
@@ -1259,6 +1468,8 @@ def runtime_rows(packs, units_per_metre):
                 continue
             retail.pop(role, None)
             roles[role] = dict(row, pack=ident)
+            if role == 'generator' and (response := panel_response(document, entries[role])):
+                roles[role]['panel_response'] = response
     rows = {'cm_per_unit': 100.0 / units_per_metre, 'packs': listed, 'roles': roles, 'retail': retail}
     _vehicle_options(packs, rows)
     return rows

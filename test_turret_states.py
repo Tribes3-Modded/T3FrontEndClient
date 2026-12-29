@@ -76,6 +76,150 @@ class TurretStateTests(unittest.TestCase):
         turns = asset_packs.turret_turns(T2_TURRET, PACK_ROOT)
         lua.globals().turns = lua.execute('return ' + asset_packs.apc.lua_value(turns))
 
+    @staticmethod
+    def sentry(change=None, enabled=True):
+        data = turret()
+        animation = data['animation']
+        clip = animation['sequences'][0]
+        clip.update(length=1, frames=30, rate=2)
+        clip['poses']['last'] = [[0, 0, 30] for _ in BONES]
+        animation['triggers'] = [dict(event='deploy', play='Raised', blend=0, source='mock')]
+        if change:
+            change(animation)
+        entry = dict(model=data, gameplay=dict(deployed_sentry=enabled))
+        return asset_packs._drawn('sentry_turret', entry, data, PACK_ROOT)['aim']
+
+    def test_deploy_requires_an_explicit_one_shot_and_checked_endpoints(self):
+        self.assertIn('poses', self.sentry())
+        self.assertNotIn('poses', self.sentry(enabled=False))
+        for change in (lambda a: a['triggers'][0].update(delay=.2),
+                       lambda a: a['triggers'][0].update(direction='reverse'),
+                       lambda a: a['sequences'][0].update(rate=0),
+                       lambda a: a['sequences'][0].update(length=float('nan')),
+                       lambda a: a['states'].update(loop=True),
+                       lambda a: a['sequences'][0]['poses']['last'].pop(),
+                       lambda a: a['sequences'][0].update(asset=PACK_ROOT + '/Other/A_Bad')):
+            row = self.sentry(change)
+            self.assertNotIn('poses', row)
+            self.assertTrue(row['look_at'])
+
+    def deploy(self):
+        self.lua.globals().spec = self.lua.execute('return ' + asset_packs.apc.lua_value(self.sentry()))
+        self.lua.execute('''
+            local add=owner.AddComponentByClass
+            function owner:AddComponentByClass(class)
+             local c=add(self,class)
+             if class.path=='/Script/Engine.SkeletalMeshComponent' then
+              function c:SetPosition(pos,notify)
+               assert(not notify and pos<=1);self.position=pos
+              end
+              function c:GetSocketTransform(n,space)
+               local height=10+20*self.position
+               if space==3 and n~='Root' then height=0 end
+               return {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=bad and 999 or height}}
+              end
+             end
+             return c
+            end
+            anim.bind('d',source,owner,spec,'sentry_turret')
+        ''')
+
+    def test_deploy_samples_the_source_once_under_live_aim(self):
+        self.deploy()
+        self.lua.execute('''
+            for i=1,3 do anim.tick(.125) end
+            local p=added[1]
+            assert(p.Tip.Translation.Z==10 and p.DumTurn.Rotation.Z>0)
+            owner.rotation=-30
+            anim.tick(.125)
+            assert(p.Tip.Translation.Z==15 and p.DumTurn.Rotation.Z<0)
+            for i=1,10 do anim.tick(.125) end
+            assert(p.Tip.Translation.Z==30 and added[2].destroyed and #added==2)
+            owner.rotation=45;anim.tick(.1)
+            assert(p.DumTurn.Rotation.Z>0 and p.Tip.Translation.Z==30)
+        ''')
+
+    def test_bad_deploy_endpoint_restores_reference_and_keeps_aim(self):
+        self.deploy()
+        self.lua.execute('''
+            for i=1,6 do anim.tick(.125) end
+            assert(added[1].Tip.Translation.Z==25)
+            bad=true
+            for i=1,42 do anim.tick(.125) end
+            assert(added[2].destroyed and #added==2)
+            assert(added[1].Tip.Translation.Z==0 and added[1].Root.Translation.Z==0)
+            assert(added[1].DumTurn.Rotation.Z>0)
+        ''')
+
+    def mounted(self, choice, missing=False):
+        import copy
+        entry = copy.deepcopy(T2_TURRET)
+        entry['model']['aim'] = turret()['aim']
+        zero = [0, 0, 0]
+        for part in entry['gameplay']['parts']:
+            part['skeleton'] = [dict(name='Other' if missing else 'Tip', location=zero, rotation=zero)]
+            part['child_socket'] = None
+        def motion(amplitude):
+            return dict(amplitude=amplitude, frequency=zero, phase=[0, 0, 1.5707963267948966],
+                        phase_start=['ERS_Zero'] * 3)
+        entry['model']['aim']['recoil'] = [dict(part='barrel_aa', bone='Tip', bone_space=True, duration=.5,
+            rotation=motion(zero), location=motion([0, 0, -8]), blend_in=0, blend_out=0, strength=1)]
+        aim = asset_packs._drawn('base_turret', entry, entry['model'], PACK_ROOT)['aim']
+        self.assertEqual(aim['recoil'], [])
+        self.lua.globals().spec = self.lua.execute('return ' + asset_packs.apc.lua_value(aim))
+        self.lua.globals().chosen = choice
+        self.lua.execute("""
+            local add=owner.AddComponentByClass
+            function owner:AddComponentByClass(class)
+             local c=add(self,class)
+             for _,n in ipairs({'GetNumMaterials','GetNumBones','GetBoneName','GetParentBone','K2_GetComponentRotation'}) do
+              c[n]=source[n]
+             end
+             function c:GetSocketTransform(n,space)
+              local z=self.anim and n=='Tip' and 2 or 0
+              return {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=z}}
+             end
+             return c
+            end
+            function turret_aim() return anim end
+            function turret_choice(i) return {barrel=chosen} end
+            local item={role='base_turret',id='t',component=source,owner=owner,model={aim=spec,turret=true}}
+        """ + self.dispatch() + """
+            anim.tick(.1)
+            anim.fired(owner)
+            anim.tick(.25)
+            assert(anim.active() and added[1].Tip.Translation.Z==0)
+        """)
+
+    @staticmethod
+    def dispatch():
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = text.index('     -- FIX(turret-role-animation)')
+        return text[start:text.index('     if item.scenery', start)]
+
+    def test_selected_part_recoils_over_its_fire_clip_and_restores(self):
+        self.mounted('barrel_aa')
+        self.lua.execute("""
+            assert(#added==3 and added[3].visible and not added[2].visible)
+            assert(added[2].anim.path:find('Fire1',1,true))
+            assert(added[3].Tip.Translation.Z==-2)
+            anim.tick(.3);assert(added[3].Tip.Translation.Z==2)
+            anim.fired(owner);assert(added[2].anim.path:find('Fire2',1,true))
+            anim.set_alternate(owner,source,true);assert(not added[3].visible)
+            anim.set_alternate(owner,source,false);assert(added[3].visible and not added[2].visible)
+            anim.stop();assert(added[2].destroyed and added[3].destroyed)
+        """)
+
+    def test_other_or_missing_part_never_kicks_a_matching_body_bone(self):
+        self.mounted('barrel_plasma')
+        self.lua.execute("assert(#added==2 and added[2].visible and added[2].anim.path:find('Plasma',1,true))")
+        self.setUp()
+        self.mounted('barrel_aa', missing=True)
+        self.lua.execute("assert(#added==2 and added[2].visible and added[2].anim.path:find('Fire1',1,true))")
+        self.setUp()
+        self.mounted(None)
+        self.lua.execute("assert(#added==1 and added[1].visible)")
+
     def test_trigger_mapping_is_explicit_and_confined_to_the_mesh(self):
         self.assertIn('poses', model(turret())['aim'])
         for change in (lambda a: a['triggers'].pop(),

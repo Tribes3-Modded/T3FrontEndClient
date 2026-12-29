@@ -57,7 +57,7 @@ local menu, worldKey, networkWorld, drawn, settled
 local lastState, lastReply, pendingJoin, departure
 local activePage
 local showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll
-local pages = {play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
+local pages = {stream=true, play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
 local lastError, drawAttempts, inputPending = nil, 0, true
 local viewportWidth, viewportHeight, viewportScale
 local readyToLoadAfter = 0
@@ -259,6 +259,234 @@ local function refresh_caption()
         captionLabel:SetText(FText(text))
         captionValue = text
     end
+end
+
+-- FIX(capture-lobby-controls) #351
+-- Depends on: the per-launch panel folder and a fresh Starter view. Only the Starter resolves a row into an action.
+local streamView
+local streamLabels = {}
+for label in ([[
+Public|Public vote|Lobbies|Private|Servers|Working|Connecting to server|Lobby unavailable|No matches available
+Next matches|Previous matches|Join by code|Create lobby|Cancel creation|Cancel start|Cancelling
+Lock after start - On|Lock after start - Off|Join Phoenix|Join Diamond Sword|Start match|Join game
+Your team - Phoenix|Your team - Diamond Sword|Phoenix # / Diamond Sword # / Waiting #
+Copy lobby code|Code copied|New setup|Stop match|Exit lobby
+Server selection unavailable|No listed servers|Finish current activity to switch|Refreshing servers
+Refresh servers|Next servers|Previous servers|Public lobby unavailable|Checking public lobby|Public lobby
+Match in progress|Preparing public match|Voting for next round|Loading next round|Players # / #
+Join public match|Rejoin public match|Join queue|Join team A|Join team B|Leave queue|Leave public match
+Queue position # / #|Joining public match|Leaving public match
+]]):gmatch("[^|\n]+") do streamLabels[label] = true end
+for _, phase in ipairs({"Setup","Starting","Ready","Finished","Stopped","Failed"}) do
+    streamLabels[phase], streamLabels[phase .. " - Leader"] = true, true
+end
+for _, region in ipairs({"", " - Primary", " - US East", " - US West", " - US Central", " - Europe", " - Japan"}) do
+    local label = "Server #" .. region
+    streamLabels[label], streamLabels[label .. " - Connected"] = true, true
+end
+for _, mode in ipairs({"CTF","TDM","Arena","Other"}) do
+    streamLabels["Mode - " .. mode] = true
+    for _, verb in ipairs({"Join lobby", "Join match", "Rejoin", "Closed"}) do
+        local label = verb .. " # - " .. mode .. " - # / #"
+        streamLabels[label], streamLabels["Remote " .. label] = true, true
+    end
+end
+for _, mode in ipairs({"", " CTF", " TDM", " Arena"}) do
+    for _, votes in ipairs({" vote", " votes"}) do
+        local label = "Option #" .. mode .. " / #" .. votes
+        streamLabels[label], streamLabels[label .. " Selected"] = true, true
+    end
+end
+
+local function read_stream(now)
+    local file = io.open(STARTER_PANELS .. "/stream-v1.txt", "rb")
+    if not file then return end
+    local raw = file:read(769) or ""
+    file:close()
+    local expires, token, body = raw:match("^(%d+)|([0-9a-f]+)\n(.+\n)$")
+    if not expires or #raw > 768 or #token ~= 24 or not tonumber(expires)
+        or tonumber(expires) <= now or tonumber(expires) > now + 7 then return end
+    local rows = {}
+    for line in body:gmatch("([^\n]*)\n") do
+        local kind, text = line:match("^([SAC])|([A-Za-z0-9 /%-]+)$")
+        if not text or #text > 48 or text:find("%d%d%d%d") or not streamLabels[(text:gsub("%d+", "#"))]
+            or (kind == "C") ~= (text == "Join by code") then return end
+        rows[#rows+1] = {kind=kind, text=text}
+    end
+    if #rows >= 5 and #rows <= 12 then return token, rows end
+end
+
+local function stream_send(token, index, code)
+    local path = STARTER_PANELS .. "/stream-action-v1.txt"
+    local file = io.open(path .. ".tmp", "wb")
+    if not file then return false end
+    local written = file:write(token, "|", tostring(index), "|", code, "\n")
+    if file:close() and written and os.rename(path .. ".tmp", path) then return true end
+    os.remove(path .. ".tmp")
+    return false
+end
+
+-- A Slate checkbox latches even a click shorter than one menu poll. The face behind it draws the button.
+local function stream_widgets()
+    local tree, view = menu.WidgetTree, {buttons={}}
+    local function make(name)
+        local class = StaticFindObject("/Script/UMG." .. name)
+        assert(valid(class))
+        local item = StaticConstructObject(class, tree)
+        assert(valid(item))
+        return item
+    end
+    view.layer = make("CanvasPanel")
+    local function place(item, left, top, right, bottom)
+        local slot = view.layer:AddChildToCanvas(item)
+        slot:SetAnchors({Minimum={X=left,Y=top}, Maximum={X=right,Y=bottom}})
+        slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        slot:SetZOrder(20)
+        item:SetVisibility(1)
+    end
+    local function button(left, top, right, bottom)
+        local face, text, hit = make("Border"), make("TextBlock"), make("CheckBox")
+        text:SetColorAndOpacity({SpecifiedColor={R=.96,G=.97,B=1,A=1},ColorUseRule=0})
+        face:AddChild(text)
+        face:SetHorizontalAlignment(2)
+        face:SetVerticalAlignment(2)
+        place(face, left, top, right, bottom)
+        place(hit, left, top, right, bottom)
+        hit:SetRenderOpacity(.001)
+        return {face=face, text=text, hit=hit}
+    end
+    view.back = make("Border")
+    view.back:SetBrushColor({R=.006,G=.014,B=.025,A=.96})
+    place(view.back, .27, .068, .965, .951)
+    view.switch = button(.738, .083, .946, .149)
+    view.hint = button(.288, .083, .73, .149)
+    for index=1,12 do
+        if index <= 4 then
+            local x = .288 + (index - 1) * .166
+            view.buttons[index] = button(x, .165, x+.160, .233)
+        else
+            local y = .25 + (index-5)*.085
+            view.buttons[index] = button(.288, y, .946, y+.074)
+        end
+    end
+    local root = tree.RootWidget:AddChildToCanvas(view.layer)
+    root:SetAnchors({Minimum={X=0,Y=0},Maximum={X=1,Y=1}})
+    root:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+    root:SetZOrder(20)
+    view.layer:SetVisibility(4)
+    return view
+end
+
+local function stream_button(button, label, enabled, selected)
+    if not label and not button.label then return false end
+    local hit, face = button.hit, button.face
+    local pushed = hit:IsChecked()
+    if pushed then hit:SetIsChecked(false) end
+    if not label then
+        face:SetVisibility(1)
+        hit:SetVisibility(1)
+        button.label = nil
+        return false
+    end
+    local changed = label ~= button.label
+    if changed then
+        button.label = label
+        button.text:SetText(FText(label))
+    end
+    local hot = enabled and (hit:IsHovered() or hit:HasKeyboardFocus())
+    local style = hot and "hot" or selected and "current" or enabled and "idle" or "disabled"
+    if style ~= button.style then
+        face:SetBrushColor(hot and {R=.72,G=.23,B=.024,A=1}
+            or selected and {R=.39,G=.114,B=.014,A=1}
+            or enabled and {R=.036,G=.108,B=.168,A=1} or {R=.012,G=.028,B=.046,A=1})
+        button.style = style
+    end
+    face:SetVisibility(3)
+    hit:SetVisibility(enabled and 0 or 1)
+    return enabled and not changed and pushed
+end
+
+local function stream_code(view)
+    if not view.code then
+        local tree = menu.WidgetTree
+        local class = StaticFindObject("/Script/UMG.EditableTextBox")
+        assert(valid(class))
+        local box = StaticConstructObject(class, tree)
+        assert(valid(box))
+        box:SetIsPassword(true)
+        box:SetHintText(FText("Lobby code"))
+        local slot = view.layer:AddChildToCanvas(box)
+        slot:SetAnchors({Minimum={X=.309,Y=.746}, Maximum={X=.925,Y=.838}})
+        slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        slot:SetZOrder(21)
+        view.code = box
+    end
+    view.code:SetText(FText(""))
+    view.code:SetVisibility(0)
+    view.code:SetKeyboardFocus()
+end
+
+local function refresh_stream(active)
+    if not STARTER_PANELS or not valid(menu) then return end
+    if not streamView then
+        if activePage ~= "home" and activePage ~= "stream" then return end
+        streamView = stream_widgets()
+    end
+    local view = streamView
+    local open = activePage == "stream"
+    if not open and activePage ~= "home" and not view.open then
+        view.layer:SetVisibility(1)
+        view.switch.label = nil
+        return
+    end
+    view.layer:SetVisibility(4)
+    view.open = open
+    view.back:SetVisibility(open and 3 or 1)
+    if stream_button(view.switch, open and "Back home" or activePage == "home" and "Stream Play", active) then
+        select_page(open and "home" or "stream")
+        return
+    end
+    local token, rows
+    if open and active then token, rows = read_stream(os.time()) end
+    local changed = token ~= view.token or not active
+    if changed then
+        view.token, view.wait, view.message, view.entering = token, nil, nil, nil
+        if view.code then
+            view.code:SetText(FText(""))
+            view.code:SetVisibility(1)
+        end
+    end
+    local message = not token and "Connecting to Starter" or view.wait and "Working"
+        or view.message or "Stream Play"
+    stream_button(view.hint, open and message, false)
+    local selected
+    for index, button in ipairs(view.buttons) do
+        local row = rows and rows[index]
+        local enabled = row and row.kind ~= "S" and not view.wait
+        if stream_button(button, row and row.text, enabled, index <= 4 and row and row.kind == "S")
+            and not changed then selected = index end
+    end
+    if not selected then return end
+    local code = ""
+    if rows[selected].kind == "C" then
+        if not view.code or not view.entering or view.entering ~= token then
+            stream_code(view)
+            view.entering, view.message = token, "Enter code then Join by code"
+            return
+        end
+        code = string_value(view.code:GetText())
+        if #code ~= 6 or code:find("[^A-Za-z2-9]") then
+            view.message = "Use six letters or digits 2-9"
+            return
+        end
+    end
+    if view.code then
+        view.code:SetText(FText(""))
+        view.code:SetVisibility(1)
+        view.entering = nil
+    end
+    view.wait = stream_send(token, selected, code)
+    if not view.wait then view.message = "Try again" end
 end
 
 local function load_menu_class()
@@ -1045,6 +1273,16 @@ local function install_match_runtime(match)
         end
     end
     env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
+    -- FIX(vehicle-seat-input) #859
+    -- Depends on: each match owning its travel setup and releasing it on cancellation and failed travel.
+    match.prepareExit = function(pc)
+        local prepare = rawget(env, "PhoenixPrepareVehicleExit")
+        if prepare then pcall(prepare, pc) end
+    end
+    match.stopInput = function()
+        local stop = rawget(env, "PhoenixStopVehicleExit")
+        if stop then pcall(stop) end
+    end
     -- FIX(player-camera-roll) #45: release this match's optional effect before timer callbacks are cancelled.
     -- Depends on: the match environment owning its own PhoenixStopPlayerRoll function.
     match.stopRoll = function()
@@ -1053,6 +1291,7 @@ local function install_match_runtime(match)
     end
     match.cleanup = function()
         match.stopRoll()
+        match.stopInput()
         for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
     end
     assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
@@ -1161,6 +1400,7 @@ local function check_retail_match(pc, standalone)
             -- #833, #981: stop match work before travel, including the pause and hint polls below.
             retailMatch.returning = true
             if retailMatch.stopRoll then retailMatch.stopRoll() end
+            if retailMatch.stopInput then retailMatch.stopInput() end
             if retailMatch.pausePage == "roster" then pendingPage = "match" end
             open_menu(pc)
             return
@@ -1202,6 +1442,7 @@ local function check_retail_match(pc, standalone)
     menu_graphics(pc, false)
     match_display()
     report("RETAIL_MATCH_TRAVEL_REQUESTED")
+    if retailMatch.prepareExit then retailMatch.prepareExit(pc) end
     gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
 end
 
@@ -1228,6 +1469,7 @@ local function tick()
     local standalone = system:IsStandalone(pc)
     if key ~= worldKey then
         worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
+        streamView = nil
         drawAttempts, inputPending = 0, true
         focusStamp, menuController, skipFocusPoll = nil, nil, false
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
@@ -1287,7 +1529,7 @@ local function tick()
         tree.RootWidget = canvas
         candidate:AddToViewport(100)
         menu = candidate
-        captionLabel, captionTime, captionValue = nil, nil, nil
+        captionLabel, captionTime, captionValue, streamView = nil, nil, nil, nil
         if LOGO and valid(menu.HomeLogoImage) then
             local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
             if valid(rendering) then
@@ -1374,6 +1616,15 @@ local function tick()
     end
 
     pcall(refresh_caption)
+    if streamView ~= false then
+        local ok = pcall(refresh_stream, focusStamp ~= "inactive" and viewportWidth ~= nil)
+        if not ok then
+            if streamView then pcall(function() streamView.layer:RemoveFromParent() end) end
+            report("STREAM_PLAY_UNAVAILABLE")
+            if activePage == "stream" then select_page("home") end
+            streamView = false
+        end
+    end
     local state = read("menu-state.txt")
     if state and state ~= lastState then
         local status, rows = "", {}

@@ -139,7 +139,10 @@ return function(env)
     -- Depends on: fleet.lookup clearing rotationMiss only after checking the local model again.
     if not same(r.hull.body,driven) then
      if not r.rotationMiss then
+      -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
+      -- Depends on: vehicle_model undoing the mesh's local quarter turn before copying attitude onto boxes.
       local rot=r.actor.RootComponent.RelativeRotation
+      if r.model and r.model.bodyRotation then rot=r.model.bodyRotation(rot) end
       r.hull.body:K2_SetRelativeRotation({Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll},false,{},true)
      end
     end
@@ -619,7 +622,8 @@ return function(env)
       and not ps.bIsSpectator and not ps.bOnlySpectator then return p,ps.r_TeamId end
   end
   local function secondSeat(r,team)
-   return r.team==team and (r.role=='grav_cycle' or r.role=='assault_tank')
+   local role=env.rows.roles and env.rows.roles[r.role]
+   return not (role and role.driver_only) and r.team==team and (r.role=='grav_cycle' or r.role=='assault_tank')
       and valid(r.pawn) and valid(r.actor) and valid(r.hull.body)
   end
   local function passengerFor(p,team,pc)

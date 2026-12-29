@@ -1,6 +1,6 @@
 -- Vehicle shots as the host announces them (T3VehicleShotV1), drawn from the gun as this player shows the vehicle.
--- Cosmetic only: the host decides every shot, hit and damage. Only a local, nonreplicating pad owns the temporary
--- lights.
+-- Cosmetic only: the host decides every shot, hit and damage. A local, nonreplicating pad owns temporary
+-- pack layers, decals and lights. Older or incomplete packs retain the resident fallback.
 -- FIX(vehicle-shot-from-shown-gun) #674 (backend #926): every vehicle shot starts at the muzzle of the vehicle as this
 -- player sees it, at any speed and ping, and then eases onto the host's path, on it before the shot lands.
 --   Records: 'L|vehicle|shot|seat|barrel|start|velocity cm/s|life ms|age ms' as a shot leaves (life 0: an instant ray,
@@ -22,7 +22,7 @@
 return function(env,view)
  local valid,world=env.valid,env.world
  local colors={{R=.12,G=.72,B=1,A=1},{R=1,G=.24,B=.05,A=1}}
- -- Engine point lights, one look per event kind, until the pack names its own effects (Tribes3MapTool#453).
+ -- Engine point lights illuminate the nearby surface, including when no pack layers are available.
  local LOOK={muzzle={intensity=580,radius=565,seconds=.06},
              flight={intensity=425,floor=185,radius=565},
              impact={intensity=580,radius=565,seconds=.1}}
@@ -103,13 +103,150 @@ return function(env,view)
  -- called, the trail is hidden first.
  -- Depends on: NiagaraComponent.DeactivateImmediate, or SetVisibility and Deactivate; the trail being ours alone (spawned
  -- here, auto-destroy, no pooling).
+ local player,marks=nil,{}
  local function stopTrail(shot)
+  if shot.playing then
+   shot.playing=false
+   shot.sound('endFlight',shot.row,shot.at or shot.from,shot.seat,shot.weapon,shot.key,shot.time)
+   for _,part in ipairs(shot.parts) do player.stop(part) end
+   shot.parts,shot.strips={},{}
+  end
   local c=shot.trail
   shot.trail=nil
   if not here(c) then return end
   if pcall(function() c:DeactivateImmediate() end) then return end
   pcall(function() c:SetVisibility(false,true) end)
   pcall(function() c:Deactivate() end)
+ end
+
+ -- FIX(vehicle-weapon-layers) #674
+ -- Depends on: asset_packs projecting only installed weapons. The existing shot parser owns the timing,
+ -- gun, seat, trajectory, effects lifetime and contact decision for every viewer.
+ local function converted(shot,effect,pos,q,now)
+  if not effect or #effect.layers==0 or not localOwner(owners[shot.team]) then return end
+  if not player then
+   player=assert(loadfile(env.directory..'vehicle_anim.lua'))()({
+    effectsOnly=true,world=world,valid=valid,load=env.load,report=env.report})
+  end
+  return player.play(effect,owners[shot.team],pos,q,shot.scale,now)
+ end
+ local function orientation(d)
+  return {Yaw=math.deg(math.atan(d.Y,d.X)),Pitch=math.deg(math.atan(d.Z,math.sqrt(d.X*d.X+d.Y*d.Y))),Roll=0}
+ end
+ local function gun(shot)
+  local w=shot.weapon
+  local socket=w.sockets[#w.sockets==1 and 1 or shot.barrel]
+  if not socket or not view.shotSocket or view.shotSource(shot.id)~=shot.row then return end
+  local t=view.shotSocket(shot.row,socket)
+  if not t or view.shotSource(shot.id)~=shot.row then return end
+  local q=t.Rotation
+  local d=env.shapes.rotate(q,w.offset)
+  t.Translation=add(t.Translation,{X=d[1],Y=d[2],Z=d[3]},shot.scale)
+  return t
+ end
+ local function followGun(shot)
+  local w=shot.weapon
+  if not w.muzzle then return end
+  local t=gun(shot)
+  if not t then return end
+  local effect={layers=w.muzzle.layers,units_per_metre=w.muzzle.units_per_metre,
+                start_parameter=w.muzzle.start_parameter,duration_s=w.muzzle.duration_s,axes=w.scale}
+  local flash=converted(shot,effect,t.Translation,t.Rotation,shot.t0)
+  if flash then
+   flash.follow=function() return assert(gun(shot)) end
+   shot.muzzleFx=flash
+  end
+ end
+ local function segment(shot,strip,at,now)
+  local d=sub(at,strip.at)
+  local size=len(d)
+  if size==0 then return false end
+  local spec=strip.spec
+  local effect={layers={spec.layer},duration_s=spec.lifetime_s,start_parameter=strip.row.start_parameter,
+                units_per_metre=strip.row.units_per_metre,segment=d,distance=strip.distance}
+  local part=converted(shot,effect,strip.at,shot.rotation,now)
+  strip.at,strip.distance=at,strip.distance+size
+  if not part then return false end
+  shot.parts[#shot.parts+1]=part
+  return true
+ end
+ local function startFlight(shot,now,d)
+  shot.rotation=orientation(d)
+  local shown=false
+  for _,event in ipairs({'flight','tracer'}) do
+   local row=shot.weapon[event]
+   if row then
+    local r=converted(shot,row,shot.from,shot.rotation,now)
+    if r then
+     r.follow=function() return {Translation=shot.at,Rotation=shot.rotation} end
+     shot.parts[#shot.parts+1]=r
+     shown=true
+    end
+    for _,spec in ipairs(row.strips) do
+     local strip={row=row,spec=spec,at=shot.from,distance=0,time=now}
+     if spec.kind=='beam' then
+      if shot.e and segment(shot,strip,shot.e,now) then shown=true end
+     else
+      shot.strips[#shot.strips+1]=strip
+      shown=true
+     end
+    end
+   end
+  end
+  return shown
+ end
+ local function move(shot,at,now)
+  shot.at,shot.time=at,now
+  shot.sound('flight',shot.row,at,shot.seat,shot.weapon,shot.key,now)
+  for i=#shot.parts,1,-1 do
+   if shot.parts[i].finish<=now then table.remove(shot.parts,i) end
+  end
+  for _,strip in ipairs(shot.strips) do
+   if now-strip.time>=1/strip.spec.rate then
+    strip.time=now
+    segment(shot,strip,at,now)
+   end
+  end
+ end
+ local function markOwned(m)
+  return localOwner(m.owner) and here(m.c) and same(m.c:GetOwner(),m.owner)
+   and m.c:GetAddress()==m.address and m.c:GetFullName()==m.name
+ end
+ local function erase(i)
+  local m=table.remove(marks,i)
+  pcall(function() if markOwned(m) then m.c:K2_DestroyComponent(m.owner) end end)
+ end
+ local function decorate(shot,now)
+  -- V1 gives a contact point but no surface normal. Project along the incident ray.
+  local delta=sub(shot.e,shot.s)
+  local q=orientation(delta)
+  local w,owner=shot.weapon,owners[shot.team]
+  converted(shot,w.explosion or w.impact,shot.e,q,now)
+  local decal=w.decal
+  if not decal or len(delta)==0 or not localOwner(owner) then return end
+  local path=decal.material
+  local mat=StaticFindObject(path)
+  if not valid(mat) then mat=env.load(path) end
+  local cls=StaticFindObject('/Script/Engine.DecalComponent')
+  if not valid(mat) or mat:GetFullName()~='Material '..path or not valid(cls) or not localOwner(owner) then return end
+  if #marks>=32 then erase(1) end
+  local c=owner:AddComponentByClass(cls,true,
+   {Translation=shot.e,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+  if not here(c) or not same(c:GetOwner(),owner) then return end
+  local m={c=c,address=c:GetAddress(),name=c:GetFullName(),owner=owner,finish=now+decal.seconds}
+  marks[#marks+1]=m
+  local ok=pcall(function()
+   c:SetMobility(2)
+   c.DecalSize={X=decal.size[1],Y=decal.size[2],Z=decal.size[3]}
+   c:K2_SetWorldLocationAndRotation(shot.e,q,false,{},true)
+   c:SetDecalMaterial(mat)
+   c:SetFadeOut(0,decal.seconds,false)
+  end)
+  if not ok then erase(#marks) end
+ end
+ local function clearArt()
+  if player then player.close();player=nil end
+  for i=#marks,1,-1 do erase(i) end
  end
 
  -- Shots -----------------------------------------------------------------------------------------------------------
@@ -123,6 +260,7 @@ return function(env,view)
  end
  local function clear()
   for _,shot in pairs(shots) do stopTrail(shot) end
+  clearArt()
   for i=#lights,1,-1 do release(lights[i]) end
   lights,shots,done,shotCount,frame,purge={},{},{},0,0,0
  end
@@ -200,13 +338,31 @@ return function(env,view)
   shot.flash=lamp('muzzle',shot.team,shot.from,now)
   if shot.flash then shot.flash.shot=shot end
   shot.sound=sound
+  local role=env.rows.roles and env.rows.roles[shot.row.role]
+  local art=role and role.weapons
+  if art and shot.seat~=nil then
+   shot.weapon=art[shot.seat==1 and 'gunner' or 'driver']
+   if shot.weapon then
+    shot.scale=role.source_scale*env.rows.cm_per_unit
+    pcall(followGun,shot)
+    sound('shot',shot.row,shot.from,shot.seat,shot.weapon,shot.key,now)
+    return
+   end
+  end
   sound('shot',shot.row,shot.from,shot.seat)
  end
  -- The flight light, and the resident trail, from the muzzle along the drawn path.
  local function fly(shot,now,direction)
   shot.glow=lamp('flight',shot.team,shot.from,now)
+  if shot.glow then shot.glow.shot=shot end
+  if shot.weapon then
+   shot.playing,shot.parts,shot.strips=true,{},{}
+   shot.at,shot.time=shot.from,now
+   shot.sound('flight',shot.row,shot.at,shot.seat,shot.weapon,shot.key,now)
+   local ok,shown=pcall(startFlight,shot,now,direction)
+   if ok and shown then return end
+  end
   if shot.glow then
-   shot.glow.shot=shot
    local ok,component=pcall(trail,shot.from,direction)
    if ok then shot.trail=component end
   end
@@ -214,7 +370,12 @@ return function(env,view)
  -- FIX(vehicle-weapon-cues) #674
  -- Depends on: tick admitting an impact once only for a confirmed end before expiry.
  local function impact(shot,now)
-  shot.sound('impact',shot.row,shot.e,shot.seat)
+  if shot.weapon then
+   if shot.playing then shot.sound('flight',shot.row,shot.e,shot.seat,shot.weapon,shot.key,now) end
+   shot.at,shot.time=shot.e,now
+   pcall(decorate,shot,now)
+  end
+  shot.sound('impact',shot.row,shot.e,shot.seat,shot.weapon,shot.key,now)
   local entry=lamp('impact',shot.team,shot.e,now)
   if entry then entry.until_=now+LOOK.impact.seconds end
  end
@@ -287,6 +448,8 @@ return function(env,view)
   if kind=='out' then
    -- X is final. The host's per-update limit can drop the preceding launch or the following end.
    -- Remember the key even without a launch so the end cannot become an old-format shot.
+   if s then s.time=now end
+   if s and s.muzzleFx and player then player.stop(s.muzzleFx) end
    if s then forget(s)
    elseif view.shotSource(v[1]) then done[key]=now+KEEP end
    return
@@ -325,6 +488,7 @@ return function(env,view)
   if now<frame then return end
   frame=now+1/60
   for _,s in pairs(shots) do
+   s.time=now
    if s.land and now>=s.land then
     if s.hit then impact(s,now) end
     forget(s)
@@ -335,9 +499,14 @@ return function(env,view)
     -- the light goes out there; the shot is kept a little longer for a hit record that arrives late.
     if s.glow then release(s.glow);s.glow=nil end
     stopTrail(s)
+   elseif not s.ended and s.life==0 and now-s.t0>2 then
+    forget(s)
+   elseif s.playing and not s.glow and not s.trail then
+    pcall(move,s,drawn(s,now),now)
    elseif s.glow or s.trail then
     -- vehicle-shot-trail-ends: the trail follows the shot also when its light was taken for room.
     local at=drawn(s,now)
+    if s.playing then pcall(move,s,at,now) end
     if s.glow and not alive(s.glow) then release(s.glow);s.glow=nil end
     if s.glow then
      local u=s.ray and math.min(1,(now-s.t0)/s.flight) or math.min(1,(now-s.t0)/math.max(s.T,.09))
@@ -346,6 +515,11 @@ return function(env,view)
     end
     if here(s.trail) then s.trail:K2_SetWorldLocation(at,false,{},true) end
    end
+  end
+  if player then player.tick(now) end
+  for i=#marks,1,-1 do
+   local ok,live=pcall(markOwned,marks[i])
+   if not ok or not live or now>=marks[i].finish then erase(i) end
   end
   for i=#lights,1,-1 do
    local entry=lights[i]

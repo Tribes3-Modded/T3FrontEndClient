@@ -50,11 +50,11 @@ class GeneratorPanelTest(unittest.TestCase):
                     pack['pack'] = 'T2-BASE'
                 self.assertNotIn('panels', asset_packs._model(pack, 'generator', ASSET_ROOT)['loop'])
 
-    def scene(self):
+    def scene(self,pack=None):
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute(COMPONENT)
         lua.globals().factory = lua.execute(MODULE.read_text(encoding='utf-8'))
-        loop = asset_packs._model(generator(), 'generator', ASSET_ROOT)['loop']
+        loop = asset_packs._model(pack or generator(), 'generator', ASSET_ROOT)['loop']
         lua.globals().loop = lua.table_from(loop, recursive=True)
         lua.execute("""
           FName=function(n) return n end
@@ -131,3 +131,97 @@ class GeneratorPanelTest(unittest.TestCase):
                   tick(0,false);tick(25,true);assert(writes==failed)
                   tick(100,true);expect(0);assert(writes==failed+10 and warnings==1)
                 """)
+
+    def events(self):
+        run = self.scene()
+        client = (MODULE.parents[1] / 'lua/client.lua').read_text(encoding='utf-8')
+        helpers = client[client.index(' local function remember(o)'):client.index(' local function bind_station(item)')]
+        route = client[client.index(' local function observe_stations'):client.index(' local function play_visit')]
+        run("""
+          actor.r_TeamId=1
+          function actor:HasAuthority()return false end
+          local function viewerObject(id)
+           local t={}
+           function t:GetAddress()return id end
+           function t:GetFullName()return 'Test '..id end
+           function t:GetWorld()return world end
+           function t:HasAuthority()return false end
+           return t
+          end
+          clock=10
+          gs=viewerObject(5);pc=viewerObject(6);pc.PlayerState=viewerObject(7)
+          function gs:GetServerWorldTimeSeconds()return clock end
+          function pc:IsLocalPlayerController()return true end
+          local world='world'
+          local function valid(x)return x~=nil end
+          local objectives=player
+          local role={panel_response={}}
+          local descriptors={B={asset_pack_gameplay={roles={generator=role}}}}
+        """ + helpers + route + """
+          observe_stations(gs,pc,descriptors.B)
+          send=generatorPanels
+          function disable()role.panel_response=nil end
+          function front(m,s) assert(morphs.SKL_STN_BaseGenerator_Front==m and scalars.SCL_Damage_Front==s) end
+          one='B|gen|1|1|10000|8000|0,0|5000,2500|0,0|0,0|0,0'
+          two='B|gen|1|2|10000|7000|2500,1250|5000,2500|0,0|0,0|0,0'
+          repair='B|gen|1|3|10000|8000|1250,625|3750,1875|0,0|0,0|0,0'
+        """)
+        return run
+
+    def test_apply_independent_morph_and_material_and_repair(self):
+        self.events()("""
+          tick(80,true);send(pc,one);front(.5,.25);assert(writes==10)
+          send(pc,one);assert(writes==10)
+          tick(70,true);send(pc,two);front(.5,.25)
+          assert(morphs.SKL_STN_BaseGenerator_Back==.25 and scalars.SCL_Damage_Back==.125)
+          tick(80,true);send(pc,repair);front(.375,.1875)
+          assert(morphs.SKL_STN_BaseGenerator_Back==.125 and scalars.SCL_Damage_Back==.0625)
+          send(pc,one);front(.375,.1875)
+          tick(100,true);expect(0)
+          local plays=0
+          for _,row in ipairs(c.calls)do if row[1]=='Play'then plays=plays+1 end end
+          assert(plays==1 and warnings==0)
+        """)
+
+    def test_require_matching_health_viewer_art_source_and_packet(self):
+        self.events()("""
+          tick(70,true);send(pc,one);tick(80,true)
+          send(gs,one);clock=14;send(pc,one);clock=10
+          for _,bad in ipairs({'C'..one:sub(2),one:gsub('gen','unknown'),one:gsub('gen|1','gen|2'),
+            one:gsub('5000','10001'),one:gsub('2500','-1'),one..'|1,1',one:sub(1,-5),one..'|'}) do
+           send(pc,bad)
+          end
+          assert(writes==0);send(pc,one);front(.5,.25)
+        """)
+        for change in ('disable()', 'player.stop()', 'actor.r_TeamId=2', 'pc.PlayerState=nil', 'c.asset={}',
+                       'function actor:HasAuthority()return true end'):
+            with self.subTest(change=change):
+                self.events()('tick(80,true);' + change + ';send(pc,one);assert(writes==0)')
+
+    def test_source_rate_eases_full_restore_without_restarting(self):
+        pack = generator()
+        pack['sources'] = [{'name': 'synthetic', 'sha256': '1' * 64}]
+        pack['roles']['generator']['model']['panel_response'] = dict(
+            source_sha256='1' * 64, source_health=12000, max_morph_damage=250, spread_divisor=6,
+            shield_fraction=.8, restore_speed=8,
+            citations={k: 'fixture' for k in ('hit', 'repair', 'all', 'threshold', 'curve')})
+        self.scene(pack)("""
+          tick(0,false);expect(1)
+          actor.hp=100;actor.online=true
+          player.tick(.0625);expect(.5)
+          player.tick(.0625);expect(.25)
+          player.tick(.125);expect(0)
+          assert(warnings==0 and writes==40)
+        """)
+
+    def test_visual_dispatch_both_copies(self):
+        for path in ('lua/client.lua', 'runtime-fixes/mission_boundary_warning.lua'):
+            source = (MODULE.parents[1] / path).read_text(encoding='utf8')
+            start = source.index('local visual=tag==')
+            end = source.index('if receive and same(row.ps:GetWorld(),row.world) then', start)
+            select = LuaRuntime().execute('return function(tag) local row,env={visualsOnly=true},{generatorPanels=1}\n'
+                                          + source[start:end] + 'return receive end end')
+            self.assertEqual(select('t3generatorpanelsv1'), 1)
+            self.assertIsNone(select('t3generatorpanelsv2'))
+        self.assertIn('generatorPanels=assetPacks.generatorPanels', (MODULE.parents[1] / 'lua/client.lua').read_text(
+            encoding='utf8'))

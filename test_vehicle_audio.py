@@ -288,6 +288,143 @@ class VehicleAudioTests(unittest.TestCase):
         """)
 
 
+class WeaponAudioTests(unittest.TestCase):
+    """The effect caller supplies only host-accepted shots and checked model weapon rows."""
+    start = VehicleAudioTests.start
+    check_events = VehicleAudioTests.check_events
+
+    SETUP = """
+        pilot={id=19,role='fixture'}
+        craft=object()
+        craft.name='Actor Pilot'
+        craft.RootComponent=object()
+        view={shotSource=function(id) if id==19 then return pilot,craft end end,eachReplica=function() end}
+        w={refire_s=.1,sounds={fire='Fire',tail='Tail',impact='Hit',flight='Flight',flyby='By',reload='Reload'}}
+        local load,spawn,attach=env.load,clock.SpawnSoundAtLocation,clock.SpawnSoundAttached
+        local loops={Fire=true,Flight=true}
+        function env.load(path)
+         local o=load(path)
+         o.bLooping=loops[path] or false
+         return o
+        end
+        function env.resolveSound(event,variation,source)
+         if source then
+          assert(event:match('^vehicle%.fixture%.'))
+          return {{asset=source}}
+         end
+        end
+        function clock:SpawnSoundAtLocation(world,wave,pos,...)
+         local c=spawn(self,world,wave,{X=100},...)
+         c.at=pos
+         function c:K2_SetWorldLocation(at) self.at=at end
+         return c
+        end
+        function clock:SpawnSoundAttached(wave,root,name,at,rot,relative,...)
+         assert(relative==1 and root==craft.RootComponent)
+         local c=attach(self,wave,root,name,{X=0,Y=0,Z=0},rot,0,...)
+         c.at=at
+         return c
+        end
+        function point(x) return {X=x,Y=0,Z=0} end
+        function fire(t) serviceFx.shot(pilot,point(10),1,w,t,t) end
+        function fly(key,x,t) serviceFx.flight(pilot,point(x),1,w,key,t) end
+        function finish(key) serviceFx.endFlight(pilot,nil,1,w,key) end
+        serviceFx=modules.audio(env,view)
+    """
+
+    def test_fire_renewal_timeout_and_source_replacement(self):
+        # FIX(vehicle-weapon-audio) guard
+        self.start(self.SETUP)("""
+            fire(0);fire(.1);fire(.2)
+            local c=voices.Fire[1]
+            assert(#voices.Fire==1 and not c.stopped and c.at.X==10)
+            serviceFx.tick(.39,nil,{})
+            assert(not c.stopped and not voices.Tail)
+            serviceFx.tick(.41,nil,{});serviceFx.tick(.5,nil,{})
+            assert(c.stopped and #voices.Tail==1)
+            fire(.6)
+            assert(#voices.Fire==2)
+            craft.name='Actor Replacement'
+            serviceFx.tick(.61,nil,{})
+            assert(voices.Fire[2].stopped and #voices.Tail==1)
+            serviceFx.close()
+            assert(voices.Tail[1].stopped)
+        """)
+
+    def test_flight_follows_each_shot_and_stops_on_cancel_rewind_and_close(self):
+        # FIX(vehicle-weapon-audio) guard
+        self.start(self.SETUP)("""
+            fly('a',-100,0);fly('b',300,0)
+            local a,b=voices.Flight[1],voices.Flight[2]
+            fly('a',200,.05);fly('b',400,.05);fly('a',400,.1)
+            assert(#voices.Flight==2 and a.at.X==400 and b.at.X==400)
+            assert(#voices.By==1 and voices.By[1].at.X==0)
+            finish('b');finish('b')
+            assert(b.stopped and not a.stopped)
+            serviceFx.tick(.1,nil,{});serviceFx.tick(.05,nil,{})
+            assert(a.stopped and voices.By[1].stopped)
+            fly('a',500,.15);serviceFx.close();fly('b',100,.2)
+            assert(#voices.Flight==3 and voices.Flight[3].stopped)
+        """)
+
+    def test_flight_budget_and_reentrant_stop(self):
+        # FIX(vehicle-weapon-audio) guard
+        self.start(self.SETUP)("""
+            for n=1,32 do fly(n,10,0) end
+            assert(#voices.Flight==16)
+            finish(8);fly(20,20,.1)
+            assert(#voices.Flight==17 and voices.Flight[8].stopped)
+            serviceFx.tick(2,nil,{})
+            for _,v in ipairs(voices.Flight) do assert(v.stopped) end
+            local spawn=clock.SpawnSoundAtLocation
+            function clock:SpawnSoundAtLocation(...)
+             local c=spawn(self,...)
+             serviceFx.close()
+             return c
+            end
+            fly(33,10,2.1)
+            assert(#voices.Flight==18 and voices.Flight[18].stopped)
+        """)
+
+    def test_one_shot_cues_and_reused_voices(self):
+        # FIX(vehicle-weapon-audio) guard
+        self.start(self.SETUP)("""
+            w.sounds.fire='Single'
+            fire(0);fire(.1)
+            assert(#voices.Single==2)
+            serviceFx.impact(pilot,point(900),1,w)
+            serviceFx.reload(pilot,point(17),1,w)
+            assert(#voices.Hit==1 and voices.Hit[1].at.X==900)
+            assert(#voices.Reload==1 and voices.Reload[1].at.X==17)
+            w.sounds.impact='Flight';w.sounds.explosion='Blast'
+            serviceFx.impact(pilot,point(1000),1,w)
+            assert(voices.Blast[1].at.X==1000 and not voices.Flight)
+            fly('a',100,0)
+            local original=voices.Flight[1]
+            original.name='AudioComponent Foreign'
+            fly('a',300,.1);finish('a');serviceFx.close()
+            assert(original.at.X==100 and not original.stopped)
+        """)
+
+    def test_source_loop_resolution_keeps_map_binding_first(self):
+        # FIX(vehicle-weapon-audio) guard
+        import client_entry
+        lua = LuaRuntime()
+        text = client_entry._MAP_WEATHER_LUA
+        resolve = lua.execute(text[text.index('local function pack_candidates'):text.index('-- TA map music')]
+                              + 'return pack_candidates')
+        name = 'Cue.Weapon.Flight'
+        event = 'vehicle.fixture.flight'
+        path = '/Game/Community/SoundPacks/TA/ENV/SW_Flight'
+        graph = dict(kind='looping', children=[dict(kind='wave', asset=path)])
+        pack = dict(events={name: client_entry.pack_event_sound(graph)}, bindings={})
+        override = dict(events={}, bindings={event: dict(asset='Map')})
+        layers = lua.execute('return ' + client_entry.pack_lua([[override, pack], [pack]]))
+        self.assertEqual([x.asset for x in resolve(layers, event, None, name).values()], ['Map', path+'.SW_Flight'])
+        self.assertIsNone(resolve(layers, 'vehicle.fixture.fire', None, 'Missing'))
+        self.assertIsNone(resolve(layers, 'liquid.water.exit', None, name))
+
+
 class VehicleSoundHeldTests(unittest.TestCase):
     """FIX(vehicle-sound-held) T3BackEndServer#1248: a sound kept between rides can't reach the engine after a collection."""
     LOOP = """

@@ -37,7 +37,10 @@ return function(env)
   sensor={name='Radar Sensor',width=75,marker=96,shield=true},
   -- FIX(station-health-only) #876: no name or shield above a station, on foot or while riding.
   -- Depends on: the station's hidden radar supplying health and the draw pass hiding unused widgets.
-  vehicle_station={width=75,marker=48,shield=false},
+  -- FIX(station-hud-strip) #876: use the CTF score bar's slim team accents at twice their brush size.
+  -- Depends on: WBP_Game_ScoreBar_CTF Image_3 (friendly) and Image_147 (enemy), 32 x 2, opacity .25.
+  -- The station uses that aspect ratio at 64 x 4 UI units. Generator dimensions are unmeasured.
+  vehicle_station={width=64,height=4,marker=48,shield=false},
  }
  -- FIX(objective-bars-game-overlay-roles) #780: DeadManWalking prefers the game's own objective bar ("we prefer the
  -- retail health bar, it's cleaner", Dec 25). A role whose retail objective carries the game's overlay (generator,
@@ -70,6 +73,9 @@ return function(env)
  M.ENEMY={R=248/255,G=83/255,B=83/255,A=1}
  M.SHIELD={R=83/255,G=83/255,B=1,A=1}
  M.BACK={R=0,G=0,B=0,A=0.5}
+ -- Linear brush colours from the same team accents for a missing or rebuilding HUD.
+ local HUD_FRIEND={R=0,G=.174647,B=.846873,A=1}
+ local HUD_ENEMY={R=.73791,G=0,B=.013702,A=1}
  local function finite(v) return type(v)=='number' and v==v and v>-math.huge and v<math.huge end
  local function fraction(value,max)
   if not finite(value) or not finite(max) or max<=0 then return 0 end
@@ -77,15 +83,23 @@ return function(env)
  end
  -- The overlay's parts relative to the projected marker point, in UI units: an optional name and each bar as a
  -- background and a fill from its left edge. nil for a role TA draws no bar for.
- function M.layout(role,friendly,health,healthMax,shield,shieldMax)
+ function M.layout(role,friendly,health,healthMax,shield,shieldMax,hudColour)
   local ta=M.ROLES[role]
   if not ta then return nil end
   local colour=friendly and M.FRIEND or M.ENEMY
   local left=-ta.width/2
   local parts={}
   if ta.name then parts.name={text=ta.name,y=M.NAME_Y,colour=colour} end
-  parts.health={x=left,y=M.BAR_Y,width=ta.width,height=M.BAR_HEIGHT,fill=fraction(health,healthMax)*ta.width,
-                colour=colour}
+  -- Keep the bottom aligned with the model lift and collision clearance at every viewport scale.
+  local height=ta.height or M.BAR_HEIGHT
+  local h={x=left,y=M.BAR_Y+M.BAR_HEIGHT-height,width=ta.width,height=height,
+           fill=fraction(health,healthMax)*ta.width,colour=colour,back=M.BACK}
+  if role=='vehicle_station' then
+   local c=hudColour or (friendly and HUD_FRIEND or HUD_ENEMY)
+   h.colour=c
+   h.back={R=c.R,G=c.G,B=c.B,A=.25}
+  end
+  parts.health=h
   if ta.shield and shieldMax~=nil then
    parts.shield={x=left,y=M.BAR_Y-M.SHIELD_HEIGHT,width=ta.width,height=M.SHIELD_HEIGHT,
                  fill=fraction(shield,shieldMax)*ta.width,colour=M.SHIELD}
@@ -93,11 +107,13 @@ return function(env)
   return parts
  end
  -- TA's marker point: the source actor's location raised by its MarkerOffset (TA units, not draw scaled).
- function M.marker(role,frame,cm_per_unit)
+ -- FIX(station-hud-units) #876: frame.position is already in centimetres. Convert only the TA offset.
+ -- Depends on: client.lua passing the same rule unit for the marker and TrHUD aim reach.
+ function M.marker(role,frame,rule_cm)
   local ta=M.ROLES[role]
-  if not ta or type(frame)~='table' or type(frame.position)~='table' or not finite(cm_per_unit) then return nil end
+  if not ta or type(frame)~='table' or type(frame.position)~='table' or not finite(rule_cm) then return nil end
   local p=frame.position
-  return {X=p[1],Y=p[2],Z=p[3]+ta.marker*cm_per_unit}
+  return {X=p[1],Y=p[2],Z=p[3]+ta.marker*rule_cm}
  end
  -- Where the overlay's origin goes (UI units), so the block's bottom (the health bar) sits GAP above the target's
  -- on-screen top. box={min=,max=} is the target's world box; its top is the highest projected top-face corner, as
@@ -239,7 +255,7 @@ return function(env)
    attach(pc)
   end
   local h=parts.health
-  place('healthBack',at.X+h.x,at.Y+h.y,h.width,h.height,M.BACK)
+  place('healthBack',at.X+h.x,at.Y+h.y,h.width,h.height,h.back)
   place('healthFill',at.X+h.x,at.Y+h.y,h.fill,h.height,h.colour)
   local s=parts.shield
   if s then
@@ -257,6 +273,26 @@ return function(env)
   name.widget:SetVisibility(3)
  end
 
+ -- The score HUD applies GetColorByName('Friendly'/'Enemy') to these two images. Read only the
+ -- local player's current pair at aim time. Copy the channels, never retain a widget or native struct.
+ local function hud_colour(pc,friendly)
+  local function tint(image)
+   if not valid(image) then return end
+   local c=image.ColorAndOpacity
+   if not c then return end
+   local r,g,b,a=c.R,c.G,c.B,c.A
+   if finite(r) and finite(g) and finite(b) and finite(a) and a>0
+      and r>=0 and g>=0 and b>=0 and r+g+b>0 then
+    return {R=r,G=g,B=b,A=1}
+   end
+  end
+  for _,bar in ipairs(env.score_bars()) do
+   if valid(bar) and same(bar:GetOwningPlayer(),pc) and same(bar:GetWorld(),pc:GetWorld()) then
+    local a,b=tint(bar.FriendlyScoreFill),tint(bar.EnemyScoreFill)
+    if a and b and (a.R~=b.R or a.G~=b.G or a.B~=b.B) then return friendly and a or b end
+   end
+  end
+ end
  local function team_of(actor)
   local team=-1
   pcall(function() team=actor:GetTeamId() end)
@@ -348,7 +384,7 @@ return function(env)
   end
  end
  -- The aim poll (every AIM_SECONDS): the traces that pick or clear the target, its health and its layout.
- local function aim(pc,cm_per_unit)
+ local function aim(pc,rule_cm)
   local pawn,ps=pc.Pawn,pc.PlayerState
   local camera=pc.PlayerCameraManager
   if not (valid(pawn) and valid(ps) and valid(camera)) then return end
@@ -357,7 +393,7 @@ return function(env)
   local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
   assert(valid(sys),'kismet_system')
   local from,rotation=camera:GetCameraLocation(),camera:GetCameraRotation()
-  local entry=M.aimed(entries,from,M.forward(rotation),M.REACH_UNITS*cm_per_unit,native_hit,native_clear(pc,pawn,sys))
+  local entry=M.aimed(entries,from,M.forward(rotation),M.REACH_UNITS*rule_cm,native_hit,native_clear(pc,pawn,sys))
   if not entry then return end
   local health,max,shield,shieldMax=read_health(entry)
   if not health then return end
@@ -366,7 +402,12 @@ return function(env)
   -- Pack actors never move: the box read once keeps the block locked to the target (FIX(objective-bar-frame-loop)).
   entry.box=entry.box or native_box(entry,sys)
   local ok,top=pcall(model_top,entry,sys)
-  return {entry=entry,top=ok and top,parts=M.layout(entry.role,team==viewer,health,max,shield,shieldMax)}
+  local friendly,tint=team==viewer
+  if entry.role=='vehicle_station' and env.score_bars then
+   local read,c=pcall(hud_colour,pc,friendly)
+   if read then tint=c end
+  end
+  return {entry=entry,top=ok and top,parts=M.layout(entry.role,friendly,health,max,shield,shieldMax,tint)}
  end
  -- The frame step: reproject the shown target's cached box and redraw. No traces (FIX(objective-bar-frame-loop)).
  local function place(pc,target)

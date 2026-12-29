@@ -7,8 +7,12 @@ return function(env,actor,placement)
  local folder=folders[role]
  local spec=folder and rows.vehicles and rows.vehicles.scenery and rows.vehicles.scenery[role]
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ -- FIX(vehicle-pad-fleet) #258, #785
+ -- Depends on: the shared fleet projection validating both pack roots and contiguous paint slots.
+ local pad=spec and spec.pack=='T2-BASE' and rows.vehicles.pack=='T2-VEH'
+ local root=pad and '/Game/Community/AssetPacks/T2/BASE/' or '/Game/Community/AssetPacks/TA/BASE/'
  local function load(package,kind)
-  assert(package:match('^/Game/Community/AssetPacks/TA/BASE/'..folder..'/[%w_]+$'),'foreign_scenery_asset')
+  assert(package:match('^'..root..folder..'/[%w_]+$'),'foreign_scenery_asset')
   local path=package..'.'..package:match('([^/]+)$')
   local obj=StaticFindObject(path)
   if not valid(obj) then obj=env.load(path) end
@@ -33,7 +37,7 @@ return function(env,actor,placement)
   local class=StaticFindObject('/Script/Engine.SkeletalMeshComponent')
   assert(valid(class) and class:GetFullName()=='Class /Script/Engine.SkeletalMeshComponent','scenery_class')
   local mesh=load(spec.mesh,'SkeletalMesh')
-  assert(#spec.paints==2,'scenery_material_count')
+  assert(#spec.paints==2 or (pad and #spec.paints>0 and #spec.paints<=256),'scenery_material_count')
   local materials={}
   for i,name in ipairs(spec.paints) do materials[i]=load(name,'MaterialInstanceConstant') end
   component=actor:AddComponentByClass(class,true,transform,false)

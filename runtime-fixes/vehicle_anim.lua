@@ -70,6 +70,17 @@ local function effectPlayer(env)
    l.mid=remember(mid)
    mid:SetScalarParameterValue(FName(row.start_parameter),r.start)
    mid:SetScalarParameterValue(FName('Effect scale'),scale*row.units_per_metre/100)
+   -- FIX(vehicle-weapon-layers) #674
+   -- Depends on: the strip material using a world-space segment and the socket using local axis scales.
+   if row.axes then
+    mid:SetVectorParameterValue(FName('Effect axis scale'),{R=row.axes[1],G=row.axes[2],B=row.axes[3],A=1})
+   end
+   if row.segment then
+    local d=row.segment
+    mid:SetVectorParameterValue(FName('Effect segment'),{R=d.X,G=d.Y,B=d.Z,A=1})
+    mid:SetScalarParameterValue(FName('Effect distance'),row.distance)
+    c:SetBoundsScale(1+math.sqrt(d.X*d.X+d.Y*d.Y+d.Z*d.Z)/100)
+   end
    rotate(mid,q)
   end
   for _,l in ipairs(r.layers) do
@@ -169,6 +180,7 @@ return function(env)
   -- Only the playing sequence is held by the component. A Lua reference
   -- to a previous sequence can outlive the asset after garbage collection.
   local asset=load(th.anim.path)
+  if item.current then assert(item.current(),'changed_vehicle') end
   c:SetAnimationMode(SINGLE_NODE,true)
   c:SetAnimation(asset)
   c:SetPlayRate(th.rate)
@@ -679,7 +691,93 @@ return function(env)
   end)
   return inside
  end
- local function tick(now)
+ -- FIX(vehicle-spawn-clips) #258: the host starts a clip once. A later replica takes over the
+ -- same timeline from an observer, including any scheduled start and any looping rest.
+ -- Depends on: the exact pack's projected spawn_animation and the current viewer's spawnedModel.
+ -- The animation belongs only to the fitted cosmetic mesh. No pawn, query shape or transform writes.
+ local arrivals,recent={},{}
+ local hasSpawns=false
+ for _,role in pairs(rows.roles or {}) do
+  if role.spawn_animation then hasSpawns=true;break end
+ end
+ local function spawn(id,now)
+  if not hasSpawns or arrivals[id]~=nil then return end
+  if #recent>=64 then arrivals[table.remove(recent,1)]=nil end
+  recent[#recent+1]=id
+  arrivals[id]={id=id,at=now}
+ end
+ local function vehicleItem(row,spec,resolve)
+  local id,role,a=row.id,row.role,row.actor
+  local c=a.RootComponent
+  local item={id=id,role=role,owner=a,source=c,spec=spec,anims={},threads={},
+              ownerAddress=a:GetAddress(),ownerName=a:GetFullName(),
+              sourceAddress=c:GetAddress(),sourceName=c:GetFullName()}
+  local mesh=c:GetSkeletalMeshAsset()
+  function item.current()
+   return kept(item) and same(a:GetWorld(),env.world) and same(a.RootComponent,c)
+    and same(a.SkeletalMeshComponent,c) and same(c:GetOwner(),a)
+    and same(c:GetSkeletalMeshAsset(),mesh) and mesh:GetFullName()=='SkeletalMesh '..spec.mesh
+    and c:GetCollisionEnabled()==0 and a:GetActorEnableCollision()==false
+    and (not a:HasAuthority() or (a.bReplicates==false and (row.observer or row.pilotPose)))
+    and same(row.actor,a) and row.role==role and resolve(id)==row
+  end
+  for _,seq in ipairs(spec.sequences) do
+   item.anims[seq.name]={path=seq.asset,length=seq.length,rate=seq.rate,thread=seq.thread and seq.thread.name or 'main'}
+  end
+  return item
+ end
+ local function advanceSpawn(r,now,resolve)
+  if now<(r.last or r.at) then return false end
+  r.last=now
+  if r.nextCheck and now<r.nextCheck then return true end
+  local row=resolve(r.id)
+  if not row or not valid(row.actor) or not valid(row.actor.RootComponent) then
+   return not r.item and now-r.at<1.25
+  end
+  if not r.item and now-r.at>=1.25 then return false end
+  if r.row~=row then
+   local role=rows.roles and rows.roles[row.role]
+   local spec=role and role.spawn_animation
+   if not spec or row.id~=r.id then return false end
+   if r.row and (r.item.role~=row.role or tonumber(r.row.team)~=tonumber(row.team)) then return false end
+   local trigger
+   for _,event in ipairs(spec.triggers) do
+    if event.event=='vehicle_spawned' then
+     if trigger or event.hold then return false end
+     trigger=event
+    end
+   end
+   if not trigger then return false end
+   r.row,r.item,r.trigger=row,vehicleItem(row,spec,resolve),trigger
+  end
+  local item=r.item
+  -- After the final key the mesh advances itself. Just watch for a replica taking over.
+  if item.shown and not item.parts then r.nextCheck=now+.15;return true end
+  if not item.current() then return false end
+  local due=r.at+(r.trigger.delay or 0)
+  if now<due then return true end
+  if not item.shown then
+   play(item,r.trigger.play,due,r.trigger,true)
+   local key=item.anims[r.trigger.play].thread
+   local th=item.threads[key]
+   show(item,key,th,now,clock(th,now))
+   if item.spec.parts then item.parts=partsSetup(item,item.source) end
+   report(item,'ASSET_PACK_ANIM','|event=vehicle_spawned|play='..r.trigger.play)
+  end
+  if item.parts then
+   partsTick(item,now)
+   if ended(item.threads[item.shown],now) then item.parts=nil end
+  end
+  return true
+ end
+ local function tick(now,resolve)
+  for id,r in pairs(arrivals) do
+   if r and resolve then
+    local ok,keep=pcall(advanceSpawn,r,now,resolve)
+    if not ok then env.report('VEHICLE_SPAWN_CLIP_SKIP|id='..id..'|'..tostring(keep):sub(1,110)) end
+    if not ok or not keep then arrivals[id]=false end
+   end
+  end
   effects.tick(now)
   for _,item in ipairs(order) do
    if item.pending and item.last and now<item.last then item.pending=nil end
@@ -766,6 +864,7 @@ return function(env)
   guarded(item,fire,item,'boarded',now)
  end
  local function close()
+  arrivals,recent={},{}
   effects.close()
   for _,item in ipairs(order) do
    if item.pose then dropSpin(item) end
@@ -773,5 +872,5 @@ return function(env)
    item.delayed=nil
   end
  end
- return {tick=tick,pad=pad,board=board,close=close}
+ return {tick=tick,pad=pad,board=board,spawn=spawn,close=close}
 end

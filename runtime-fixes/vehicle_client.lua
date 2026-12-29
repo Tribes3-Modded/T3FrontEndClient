@@ -96,6 +96,92 @@ return function(env)
   return pc:IsInputKeyDown(key) or (taps and pc:WasInputKeyJustPressed(key))
  end
  local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ -- FIX(vehicle-seat-input) #859: the seat claims only the chosen physical key.
+ -- Depends on: lua/client.lua staging one action before travel. UE 5.3
+ -- UUserWidget::ListenForInputAction consumes the matching key's events before
+ -- lower components, leaving IsInputKeyDown available to both seat readers.
+ do
+  local input=env.vehicle_exit
+  env.seatInput=function() end
+  if input and input.action and input.key==useName then
+   local action=input.action
+   local warning,nextScan
+   local function warn()
+    if not warning then warning=true;pcall(env.report,'VEHICLE_EXIT_INPUT_UNAVAILABLE|listener') end
+   end
+   local function owned(w)
+    return valid(w) and same(w:GetWorld(),world) and same(w:GetOwningPlayer(),pc)
+   end
+   -- Only remove our two event bindings. Remember a refused removal separately
+   -- for each edge, including across a clean service restart. The first retry
+   -- is immediate, then one more tick and a final cleanup attempt on shutdown.
+   local function release(final)
+    local r=input.listener
+    if not r then return true end
+    local limit=final==false and 3 or 4
+    local budget=final==false and 2 or 4
+    while valid(r.widget) and r.tries<limit and budget>0 do
+     r.tries=r.tries+1
+     budget=budget-1
+     for event=0,1 do
+      if r[event] and pcall(function() r.widget:StopListeningForInputAction(r.action,event) end) then
+       r[event]=nil
+      end
+     end
+     if not r[0] and not r[1] then break end
+    end
+    if valid(r.widget) and (r[0] or r[1]) then
+     if r.tries>=limit then warn() end
+     return false
+    end
+    input.listener=nil
+    return true
+   end
+   input.release=release
+   local function update(seat,closing,now)
+    if input.release~=release then return end
+    if not valid(pc) or not same(pc:GetWorld(),world) or not pc:IsLocalPlayerController() then
+     release(closing);return
+    end
+    local r=input.listener
+    if r and (r.tries>0 or not same(r.pc,pc) or not same(r.world,world) or not owned(r.widget)) then
+     if not release(closing) then return end
+     r=nil
+    end
+    if not seat then
+     if r and pc:IsInputKeyDown(use) then
+      -- A new runtime inherits the same local player's listener. Its predecessor's
+      -- deferred callback must never take the new service's listener off the stack.
+      if closing then
+       ExecuteInGameThreadAfterFrames(1,function()
+        if input.release==release and not pcall(update,false,true) then release() end
+       end)
+      end
+     else release(closing) end
+     return
+    end
+    if r or warning or pc:IsInputKeyDown(use) then return end -- allow a boarding press to finish
+    if nextScan and now<nextScan and now>=nextScan-.2 then return end
+    nextScan=now+.2
+    for _,w in ipairs(FindAllOf('UI_Game_Overlays_C') or {}) do
+     if owned(w) and w.bStopAction==false and not w:IsListeningForInputAction(action) then
+      local listener={widget=w,pc=pc,world=world,action=action,tries=0}
+      input.listener=listener
+      -- No callback. The existing driver/passenger edge detection sends the exit once.
+      listener[0]=true
+      w:ListenForInputAction(action,0,true,nil)
+      listener[1]=true
+      w:ListenForInputAction(action,1,true,nil)
+      assert(w:IsListeningForInputAction(action))
+      return
+     end
+    end
+   end
+   env.seatInput=function(seat,closing,now)
+    if not pcall(update,seat,closing,now) then release();warn() end
+   end
+  end
+ end
  -- FIX(vehicle-driver-view) #258
  -- Depends on: The Starter role being known before replicated player flags, plus live possession and team checks.
  local function localPlayer()
@@ -175,7 +261,9 @@ return function(env)
   if v and v==v and v>=0 and v<math.huge then return v end
   return default
  end
- local STOP_SPEED=setting('station_stop_speed',0)*env.rows.cm_per_unit
+ -- FIX(vehicle-rule-scale) T3FrontEndClient#258: apply the station speed threshold in gameplay units.
+ -- Depends on: the fleet rule_cm from asset_pack_contract and the shared vehicle runtime.
+ local STOP_SPEED=setting('station_stop_speed',0)*(env.ruleCm or env.rows.cm_per_unit)
  local HOLD=setting('station_hold_ms',1000)/1000
  local touched,held
  -- FIX(vehicle-station-hold-once) #856 [MUST STAY ACTIVE]: the engine counts SetIgnoreMoveInput holds (clamped at 0),
@@ -561,6 +649,15 @@ return function(env)
    left,size,tenths=tonumber(left),tonumber(size),tonumber(tenths)
    if left>size or size>1000 or tenths>600 or (left==0 and tenths==0)
       or text~=('ammo|%d|%d|%d|%d'):format(row.id,left,size,tenths) then return end
+   -- FIX(vehicle-weapon-layers) #674
+   -- Depends on: the current pilot's validated magazine transition, never the repeating timer updates.
+   if tenths>0 and not (ammo and ammo.reload) then
+    local spec=env.rows.roles and env.rows.roles[row.role]
+    local weapon=spec and spec.weapons and spec.weapons.driver
+    if weapon and weapon.sounds and weapon.sounds.reload then
+     pcall(function() sound('reload',row,bound:K2_GetActorLocation(),0,weapon,nil,lastTick) end)
+    end
+   end
    ammo={left=left,size=size,reload=tenths>0 and lastTick+tenths/10,expires=lastTick+1.5}
    if refusal==fireMessages.reloading then refusal=nil end
    due=0
@@ -902,6 +999,9 @@ return function(env)
   -- Depends on: fleet.lookup marking only a retained local row with rotationMiss.
   local shown=not row.rotationMiss and valid(c) and c.RelativeRotation
   if not shown then return ray(...) end
+  -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
+  -- Depends on: vehicle_model.bodyRotation returning the shown orientation in the common query frame.
+  if row.model and row.model.bodyRotation then shown=row.model.bodyRotation(shown) end
   local r=body.RelativeRotation
   local was={Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
   body:K2_SetRelativeRotation({Pitch=shown.Pitch,Yaw=shown.Yaw,Roll=shown.Roll},false,{},true)
@@ -917,7 +1017,7 @@ return function(env)
    -- The observer's mesh root already has the displayed pose. It has no collision hull to turn.
    local current,a=view.shotSource(row.id)
    if current~=row or not valid(a.RootComponent) then return end
-   local _,start,_,b=ray(row.role,seat==1,a.RootComponent,barrel-1,1,turretShown[row.id] or aims[row.id])
+   local _,start,_,b=ray(row.role,seat==1,a.RootComponent,barrel-1,1,turretShown[row.id] or aims[row.id],true)
    if b==barrel then return start end
    return
   end
@@ -997,7 +1097,15 @@ return function(env)
   if wrecked[id] then return end
   local count=0
   for _ in pairs(pending) do count=count+1 end
-  if count<8 and not pending[id] then pending[id]=lastTick+1.25 end
+  if count<8 and not pending[id] then
+   pending[id]=lastTick+1.25
+   anim('spawn',id,lastTick)
+  end
+ end
+ -- FIX(vehicle-spawn-clips) #258: only the deployment message starts the clock, never a pose or a rebind.
+ -- Depends on: T3VehicleSpawnV1 using the same unique hull ID as the replica and observer records.
+ local function spawnedModel(id)
+  if not wrecked[id] and localViewer(pc) and env.matchLive() then return view.replica(id) or poses[id] end
  end
  local function startEffect(row)
   -- Borrow the short jet ignition asset, never the player's component.
@@ -1533,6 +1641,7 @@ return function(env)
   if riderState and (not owner or not same(riderState,pc.PlayerState) or now<lastTick) then
    riderState,riderId=nil,nil
   end
+  env.seatInput(owner and (row or bound),false,now)
   local leaving=ok and passenger and pressed(use)
   if leaving and exitArmed and seated then
    action,pawn,id='exit',pc.Pawn,row.id
@@ -1688,7 +1797,7 @@ return function(env)
   sound('tick',now,driving and boost and row,wrecked)
   fx('tick',now)
   lights('tick',now)
-  anim('tick',now)
+  anim('tick',now,spawnedModel)
   debris('tick',now)
   blast('tick',now)
   nozzles('tick',now,turretShown,poses)
@@ -1715,6 +1824,7 @@ return function(env)
     pcall(env.report,'VEHICLE_CLOSE_ERROR|'..name..'|'..tostring(why):sub(1,120))
    end
   end
+  step('input',env.seatInput,false,true)
   step('view',view.close)
   step('gun',restoreGun)
   step('sight',giveSightBack)
