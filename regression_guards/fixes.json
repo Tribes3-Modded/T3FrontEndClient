@@ -3759,6 +3759,24 @@
       "in_game": "pending (host side)"
     },
     {
+      "id": "gameplay-preset-save",
+      "issues": [
+        773
+      ],
+      "summary": "Save rule set waits for the settings list when the lobby has confirmed gameplay changes.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "community_transport sets gameplaySettingsFailed when the list cannot load. The room keeps confirmed choices in gameplay."
+      ],
+      "guards": [
+        "test_gameplay_controls.LauncherTests.test_save_keeps_the_existing_rule_set_until_gameplay_settings_load",
+        "test_gameplay_controls.LauncherTests.test_save_without_gameplay_choices_still_works_on_older_hosts_and_failed_lists"
+      ],
+      "in_game": "Pending. Resume a lobby with a changed timer and an unavailable settings list. Retry, save the rule set and reload the timer."
+    },
+    {
       "id": "settings-list-request",
       "issues": [
         931
