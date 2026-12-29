@@ -161,8 +161,21 @@ return function(env)
   -- wins: a body, hull or seat that can't be read is shown. The player's own body is shown the moment it is theirs again.
   -- Depends on: view.tick() calling look() every scan and own() every frame; close() calling showAll().
   local looks,meshClass,flagClass,lookFault={},nil,nil,false
-  -- The rider's own parts, by name. A getter that can't be read leaves its part drawn.
   local PARTS={'GetMesh3P','GetGunMesh3P','GetJetpackMesh'}
+  local function ownedMesh(c,body)
+   if not valid(meshClass) then meshClass=StaticFindObject('/Script/Engine.MeshComponent') end
+   return valid(meshClass) and valid(body) and valid(c) and c:IsA(meshClass)
+      and same(body:GetWorld(),world) and same(c:GetWorld(),world) and same(c:GetOwner(),body)
+  end
+  -- Getters can change while a rider is hidden. A saved address alone is not ownership.
+  local function currentPart(c,body)
+   for _,name in ipairs(PARTS) do
+    local ok,part=pcall(function() return body[name](body) end)
+    if ok and same(part,c) then return ownedMesh(c,body),name end
+   end
+   return false
+  end
+  -- The rider's own parts, by name. A getter that can't be read leaves its part drawn.
   local function parts(body)
    if not valid(meshClass) then meshClass=StaticFindObject('/Script/Engine.MeshComponent') end
    assert(valid(meshClass),'mesh_class_required')
@@ -182,6 +195,27 @@ return function(env)
    end
    return kept
   end
+  -- Remember a bound attachment even if enumeration misses its rider. This can only
+  -- suppress pose-only recovery, never authorize a write. A real detach ends that ride.
+  local listed={}
+  local function remember(body,root,hull)
+   listed[body:GetAddress()]={body=body,name=body:GetFullName(),root=root,
+                              hull=hull,hullName=hull:GetFullName(),parent=hull.RootComponent}
+  end
+  local function attached(l)
+   return valid(l.body) and valid(l.hull) and same(l.body:GetWorld(),world) and same(l.hull:GetWorld(),world)
+      and l.body:GetFullName()==l.name and l.hull:GetFullName()==l.hullName
+      and same(l.body.RootComponent,l.root) and same(l.hull.RootComponent,l.parent)
+      and same(l.root:GetAttachParent(),l.parent)
+  end
+  local function pruneListed()
+   for key,l in pairs(listed) do
+    local ok,still=pcall(attached,l)
+    if ok and still then l.misses=nil
+    elseif not ok and (l.misses or 0)<5 then l.misses=(l.misses or 0)+1
+    else listed[key]=nil end
+   end
+  end
   -- The parked bodies at a seat the rows don't draw, by address. A hull that can't be read hides nobody.
   local function hiddenSeats()
    local want={}
@@ -199,10 +233,10 @@ return function(env)
        local seat=c:GetAttachSocketName():ToString():lower()
        local body=c:GetOwner()
        if (seat=='driver' or seat=='passenger') and valid(body) and not body:HasAuthority()
-          and same(body.RootComponent,c) and same(body:GetAttachParentActor(),car) and env.infantry(body)
-          and not valid(body.Controller) and not valid(body.PlayerState)
-          and r.model.seatPlace(seat=='passenger').visible==false then
-        want[body:GetAddress()]=body
+          and same(body.RootComponent,c) and same(body:GetAttachParentActor(),car) and env.infantry(body) then
+        remember(body,c,car)
+        if not valid(body.Controller) and not valid(body.PlayerState)
+           and r.model.seatPlace(seat=='passenger').visible==false then want[body:GetAddress()]=body end
        end
       end
      end
@@ -212,13 +246,140 @@ return function(env)
   end
   local function restore(key)
    local l=looks[key]
-   looks[key]=nil
-   for _,c in ipairs(l.parts) do
-    pcall(function() if valid(c) then c:SetVisibility(true,false) end end)
+   -- Only a failed read may be temporary. A changed owner, getter or identity retires
+   -- that part for good. Always allow the remaining verified parts to be shown.
+   for a,part in pairs(l.had) do
+    local writing=false
+    local ok=pcall(function()
+     local c,body=part.mesh,l.body
+     if valid(c) and valid(body) and body:GetAddress()==key and body:GetFullName()==l.name
+        and c:GetAddress()==a and c:GetFullName()==part.name
+        and ownedMesh(c,body) and same(body[part.getter](body),c) and ownedMesh(c,body) then
+      writing=true
+      c:SetVisibility(true,false)
+     end
+    end)
+    if not ok and not writing and (part.misses or 0)<5 then part.misses=(part.misses or 0)+1
+    else l.had[a]=nil end
    end
+   if not next(l.had) then looks[key]=nil end
   end
   local function showAll()
    for key in pairs(looks) do restore(key) end
+  end
+  -- FIX(vehicle-rider-attachment) T3BackEndServer#1374: a pose-only model has no owner.
+  -- Depends on: the host attaching the infantry capsule at Driver/Passenger with the pack's
+  -- seatPlace offset. Match only a unique offset on that socket, never a nearby vehicle.
+  local homes,seats={},nil
+  local function offset(c)
+   local p=c.RelativeLocation
+   if p and math.abs(p.X)<1e7 and math.abs(p.Y)<1e7 and math.abs(p.Z)<1e7 then return {p.X,p.Y,p.Z} end
+  end
+  local function gap2(a,b)
+   return (a[1]-b[1])^2+(a[2]-b[2])^2+(a[3]-b[3])^2
+  end
+  local function seatRows()
+   if seats then return seats end
+   local result={driver={},passenger={}}
+   for _,choice in ipairs(env.rows.vehicles.choices) do
+    -- The descriptor is pure. Do not spawn an observer, load assets or allocate a fleet id.
+    local model=assert(env.fleet.observer(choice.spec.role))
+    for _,seat in pairs(choice.seats) do
+     local name=seat.bone:lower()
+     if result[name] then
+      local place=model.seatPlace(name=='passenger')
+      assert(place.name==seat.name and place.bone==seat.bone,'wrong_seat')
+      result[name][#result[name]+1]={place=place,role=choice.spec.role}
+     end
+    end
+   end
+   seats=result
+   return seats
+  end
+  local function resolve(socket,p)
+   if not p or gap2(p,{0,0,0})<=1 then return end
+   local found
+   for _,row in ipairs(seatRows()[socket] or {}) do
+    if gap2(p,row.place.location)<=1 then
+     if found then return end
+     found=row
+    end
+   end
+   return found
+  end
+  -- Only correct a displaced render mesh for which this same body supplied its own
+  -- on-foot offset. Never reposition a replicated actor, capsule or collision part.
+  local function meshHome(body,root,key,parked,nextHomes)
+   local mesh=body:GetMesh3P()
+   if not (ownedMesh(mesh,body) and same(mesh:GetAttachParent(),root) and mesh:GetCollisionEnabled()==0) then return end
+   local meshName=mesh:GetFullName()
+   if type(meshName)~='string' or meshName=='' then return end
+   local p=offset(mesh)
+   if not p then return end
+   if not parked then
+    if gap2(p,{0,0,0})<=250^2 then
+     nextHomes[key]={body=body,name=body:GetFullName(),mesh=mesh,meshName=meshName,root=root,p=p}
+    end
+    return
+   end
+   local old=homes[key]
+   if not (old and same(old.body,body) and old.name==body:GetFullName()
+       and same(old.root,root) and same(old.mesh,mesh) and old.meshName==meshName) then return end
+   old.gaps=0
+   nextHomes[key]=old
+   -- Leave small animation and network smoothing offsets alone.
+   if gap2(p,old.p)>100^2 and same(body:GetMesh3P(),mesh) and same(mesh:GetAttachParent(),root)
+      and mesh:GetCollisionEnabled()==0 and ownedMesh(mesh,body) then
+    local v=old.p
+    mesh:K2_SetRelativeLocation({X=v[1],Y=v[2],Z=v[3]},false,{},true)
+   end
+  end
+  local function riderScan(want)
+   local nextHomes={}
+   if not (ctx.replica and env.rows and env.rows.vehicles
+       and env.fleet.observer and env.matchLive and env.matchLive()) then homes,listed={},{};return end
+   if type(FindAllOf)~='function' then homes={};return end
+   local bound={}
+   for _,row in pairs(active) do
+    if valid(row.pawn) then bound[row.pawn:GetAddress()]=row end
+   end
+   local function inspect(body)
+    if not (valid(body) and body.bReplicates==true and not body:HasAuthority()
+       and same(body:GetWorld(),world) and env.infantry(body)) then return end
+    local root,key=body.RootComponent,body:GetAddress()
+    if not (valid(root) and same(root,body.CapsuleComponent) and same(root:GetOwner(),body)) then return end
+    -- Possession, attachment and the seat offset need not arrive in the same scan.
+    -- Keep only this body's sample through at most five incomplete scans. No writes here.
+    local old=homes[key]
+    if old and (old.gaps or 0)<5 and same(old.body,body) and same(old.root,root)
+       and old.name==body:GetFullName() and same(old.mesh,body:GetMesh3P()) then
+     old.gaps=(old.gaps or 0)+1
+     nextHomes[key]=old
+    end
+    local parent=root:GetAttachParent()
+    if not valid(parent) then
+     if valid(body.PlayerState) and body.PlayerState.r_bDead==false then meshHome(body,root,key,false,nextHomes) end
+     return
+    end
+    if valid(body.Controller) or valid(body.PlayerState) then return end
+    local hull=body:GetAttachParentActor()
+    if not (valid(hull) and hull.bReplicates==true and not hull:HasAuthority()
+       and same(hull:GetWorld(),world) and hull:GetClass():GetFullName()=='Class /Script/Engine.Character'
+       and same(parent,hull.CapsuleComponent) and same(parent,hull.RootComponent) and same(parent:GetOwner(),hull)) then return end
+    -- If a previously bound hull drops (including a wreck), preserve the normal reveal
+    -- while the old attachment catches up. Do not reclassify it as a pose-only ride.
+    local known=bound[hull:GetAddress()]
+    if known then remember(body,root,hull)
+    elseif listed[key] and same(listed[key].hull,hull) then return end
+    local row=resolve(root:GetAttachSocketName():ToString():lower(),offset(root))
+    if not row then return end
+    if known and known.role~=row.role then return end
+    if row.place.visible==false then
+     if not known then want[key]=body end
+    else meshHome(body,root,key,true,nextHomes) end
+   end
+   for _,body in ipairs(FindAllOf('ValCharacter') or {}) do pcall(inspect,body) end
+   homes=nextHomes
   end
   local function look()
    local ok,why=pcall(function()
@@ -226,19 +387,27 @@ return function(env)
     env.signature('/Script/Engine.SceneComponent:SetVisibility',{{'bNewVisibility','BoolProperty',0},{'bPropagateToChildren','BoolProperty',1}})
     pcall(env.signature,'/Script/Valhalla.ValCharacter:GetMesh3P',{{'ReturnValue','ObjectProperty',0}})
     pcall(env.signature,'/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+    pruneListed()
     local want=hiddenSeats()
+    if not pcall(riderScan,want) then homes={} end
     for key,l in pairs(looks) do
      if not (valid(l.body) and want[key]==l.body) then restore(key) end
     end
     for key,body in pairs(want) do
-     local l=looks[key] or {body=body,parts={},had={}}
+     local l=looks[key] or {body=body,name=body:GetFullName(),had={}}
      looks[key]=l
      local done=pcall(function()
       for _,c in ipairs(parts(body)) do
-       local a=c:GetAddress()
+       local a,name=c:GetAddress(),c:GetFullName()
        if c:IsVisible() then
-        if not l.had[a] then l.had[a]=true;l.parts[#l.parts+1]=c end
-        c:SetVisibility(false,false)
+        local old=l.had[a]
+        local stable=type(name)=='string' and name~='' and name==c:GetFullName()
+           and type(l.name)=='string' and l.name~='' and l.name==body:GetFullName() and same(l.body,body)
+        local verified,getter=currentPart(c,body)
+        if stable and verified and (not old or (same(old.mesh,c) and old.name==name and old.getter==getter)) then
+         l.had[a]={mesh=c,name=name,getter=getter}
+         c:SetVisibility(false,false)
+        end
        end
       end
      end)

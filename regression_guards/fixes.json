@@ -2,6 +2,37 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-rider-attachment",
+      "issues": [
+        982,
+        "T3BackEndServer#1374"
+      ],
+      "summary": "Identify a parked body by its exact parent and a unique published seat offset even if the fleet model is missing. Use only its own previously observed non-colliding visual mesh to recover large drift.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "vehicle_seat.lua sets the Driver or Passenger attachment on the hull capsule and applies the seatPlace transform from vehicle_model.lua.",
+        "vehicle_runtime.lua supplies a live match and verified vehicle choices. Only the Starter scans replicated bodies. A missing, changed or ambiguous seat cannot hide a new rider.",
+        "An attached rider seen on a listed hull stays known across a missed scan. Each written mesh must still belong to this rider in this world. Release the record on detach or replacement."
+      ],
+      "guards": [
+        "test_vehicle_rider_look.RiderLookTests.test_guard_hidden_rider_without_a_model_needs_an_exact_seat",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_only_the_same_visible_riders_own_displaced_mesh_is_repaired",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_seat_replication_can_take_several_scans",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_dropped_bound_hull_does_not_hide_a_rider_again",
+        "test_vehicle_rider_look.RiderLookTests.test_unverified_seats_or_visual_parts_stay_untouched",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_bound_rider_stays_shown_across_incomplete_scans",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_listed_child_survives_a_missed_first_enumeration",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_restore_only_the_original_verified_rider_mesh",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_no_write_after_an_ownership_change_during_visibility_read",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_visible_correction_requires_a_verified_mesh",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_recycled_address_cannot_hide_a_replacement",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_transient_restore_only_retries_original_parts"
+      ],
+      "in_game": "pending: remote tank crew, bike seats and Shrike pilot during boarding, motion and exit"
+    },
+    {
       "id": "vehicle-shot-hull-seam",
       "issues": [
         "T3BackEndServer#1380"

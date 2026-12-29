@@ -167,6 +167,237 @@ class RiderLookTests(unittest.TestCase):
         self.lua = vm
         return vm.execute
 
+    def rider_fixture(self):
+        run = self.load()
+        self.lua.globals().make_model = self.lua.execute(
+            STATION.with_name('vehicle_model.lua').read_text(encoding='utf-8'))
+        run("""
+            function row(role,driver,other)
+             local function s(name,bone,x)
+              return {name=name,bone=bone,visible=role~='assault_tank',
+                      place={location={0,x,0},rotation={0,90,0}}}
+             end
+             local seats={Seat_Driver=s('Seat_Driver','Driver',driver)}
+             if other then
+              local key=role=='assault_tank' and 'Seat_Top' or 'Seat_Rear'
+              seats[key]=s(key,'Passenger',other)
+             end
+             return {spec={role=role,scale=2},seats=seats}
+            end
+            function setup(choices)
+             env.rows={vehicles={choices=choices}}
+             env.fleet.observer=function(role)
+              for _,c in ipairs(choices) do
+               if c.spec.role==role then return make_model({choice=c}) end
+              end
+             end
+            end
+            setup({row('assault_tank',10,20),row('grav_cycle',30,40),row('scout_flier',50)})
+            env.matchLive=function() return true end
+            g=object('Unlisted');g.bReplicates=true
+            function g:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+            g.RootComponent=component(g,false);g.CapsuleComponent=g.RootComponent
+            walker=body();walker.PlayerState={r_bDead=false}
+            function FindAllOf(name) assert(name=='ValCharacter');return {walker} end
+            mesh=walker.Mesh
+            mesh.RelativeLocation={X=3,Y=-2,Z=-83}
+            function mesh:GetCollisionEnabled() return 0 end
+            function mesh:K2_SetRelativeLocation(p) self.moved=(self.moved or 0)+1;self.RelativeLocation=p end
+            function aboard(socket,x)
+             walker.PlayerState=nil
+             seat(walker,g,socket)
+             walker.RootComponent.RelativeLocation={X=x,Y=0,Z=0}
+            end
+            function drift() mesh.RelativeLocation={X=350,Y=-2,Z=-83} end
+        """)
+        return run
+
+    def test_guard_hidden_rider_without_a_model_needs_an_exact_seat(self):
+        # T3BackEndServer#1374. The rendered model and the attached body can arrive independently.
+        for socket, x in (('Driver', 20), ('Passenger', 40)):
+            with self.subTest(socket=socket):
+                run = self.rider_fixture()
+                run(f"aboard('{socket}',{x}+.2);scan();assert(hidden(walker) and untouched(walker))")
+                run("unhang(walker.RootComponent);scan();assert(shown(walker))")
+
+    def test_guard_only_the_same_visible_riders_own_displaced_mesh_is_repaired(self):
+        for socket, x in (('Driver', 60), ('Passenger', 80), ('Driver', 100)):
+            with self.subTest(socket=socket, x=x):
+                run = self.rider_fixture()
+                run(f"scan();aboard('{socket}',{x});drift();scan();scan()")
+                run("""
+                    local p=mesh.RelativeLocation
+                    assert(shown(walker) and untouched(walker) and mesh.moved==1)
+                    assert(p.X==3 and p.Y==-2 and p.Z==-83)
+                    unhang(walker.RootComponent);drift();scan();assert(mesh.moved==1)
+                """)
+
+    def test_guard_seat_replication_can_take_several_scans(self):
+        run = self.rider_fixture()
+        run("""
+            scan();walker.PlayerState=nil;drift();scan()
+            aboard('Driver',0);scan();assert(not mesh.moved)
+            walker.RootComponent.RelativeLocation.X=60;scan()
+            assert(mesh.moved==1 and mesh.RelativeLocation.Z==-83)
+        """)
+        run = self.rider_fixture()
+        run("""
+            scan();walker.PlayerState=nil;drift()
+            for i=1,6 do scan() end
+            aboard('Driver',60);scan();assert(not mesh.moved)
+        """)
+
+    def test_guard_dropped_bound_hull_does_not_hide_a_rider_again(self):
+        self.rider_fixture()("""
+            g=hull(12,'assault_tank',{driver=false})
+            g.bReplicates=true
+            function g:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+            aboard('Driver',20);scan();assert(hidden(walker))
+            rows[12]=nil;scan();scan();assert(shown(walker))
+        """)
+
+    def test_unverified_seats_or_visual_parts_stay_untouched(self):
+        for setup in (
+            "aboard('Driver',0)",
+            "aboard('Passenger',100)",
+            "aboard('Driver',20);g.bReplicates=false",
+            "aboard('Driver',20);walker.bReplicates=false",
+            "aboard('Driver',20);walker.Controller=object('PC')",
+            "aboard('Driver',20);g.RootComponent.owner=object('Other')",
+            "aboard('Driver',20);unhang(walker.RootComponent)",
+            "aboard('Driver',20);walker.RootComponent.owner=object('Other')",
+            "aboard('Driver',20);walker.PlayerState=object('New')",
+            "aboard('Driver',20);env.matchLive=function() return false end",
+            "setup({row('assault_tank',10,20),row('grav_cycle',10,40)});aboard('Driver',20)",
+            "aboard('Driver',60);function mesh:GetCollisionEnabled() return 1 end",
+            "aboard('Driver',60);mesh.owner=object('Other')",
+            "walker=body();walker.Mesh=mesh;mesh.owner=walker;mesh.parent=walker.RootComponent;aboard('Driver',60)",
+        ):
+            with self.subTest(setup=setup):
+                run = self.rider_fixture()
+                run("scan();" + setup + ";drift();scan();assert(shown(walker) and not mesh.moved)")
+        self.rider_fixture()("aboard('Driver',60);drift();scan();assert(not mesh.moved)")
+        self.rider_fixture()("scan();aboard('Driver',60);mesh.RelativeLocation.X=8;scan();assert(not mesh.moved)")
+
+    def test_guard_bound_rider_stays_shown_across_incomplete_scans(self):
+        # Losing an enumeration or reading possession out of order cannot turn a wreck into a new ride.
+        for gap in (
+            "local find=FindAllOf;FindAllOf=function() return {} end;scan();FindAllOf=find",
+            "local find=FindAllOf;FindAllOf=function() error('busy') end;scan();FindAllOf=find",
+            "walker.PlayerState=object('PS');scan();walker.PlayerState=nil",
+            "walker.Controller=object('PC');scan();walker.Controller=nil",
+            "local find=FindAllOf;FindAllOf=nil;scan();FindAllOf=find",
+            "setmetatable(walker,{__index=function(_,k) if k=='PlayerState' then error('busy') end end});"
+            "scan();setmetatable(walker,nil)",
+        ):
+            with self.subTest(gap=gap):
+                run = self.rider_fixture()
+                run("""
+                    g=hull(12,'assault_tank',{driver=false})
+                    g.bReplicates=true
+                    function g:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+                    aboard('Driver',20);scan();assert(hidden(walker))
+                    local saved=rows[12];rows[12]=nil
+                """ + gap + """
+                    assert(shown(walker));scan();scan();assert(shown(walker),'a dropped hull hid its rider again')
+                    rows[12]=saved;scan();assert(hidden(walker),'real rebind lost its rider')
+                    rows[12]=nil;scan();assert(shown(walker))
+                    unhang(walker.RootComponent);scan()
+                    aboard('Driver',20);scan();assert(hidden(walker),'verified reboard was blocked')
+                """)
+
+    def test_guard_listed_child_survives_a_missed_first_enumeration(self):
+        self.rider_fixture()("""
+            g=hull(12,'assault_tank',{driver=false})
+            g.bReplicates=true
+            function g:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+            local find=FindAllOf;FindAllOf=function() return {} end
+            aboard('Driver',20);scan();assert(hidden(walker))
+            rows[12]=nil;scan();assert(shown(walker))
+            FindAllOf=find;scan();assert(shown(walker),'bound child was classified as a new ride')
+            unhang(walker.RootComponent)
+            local prior=g
+            g=object('Other');g.bReplicates=true;g.GetClass=prior.GetClass
+            g.RootComponent=component(g,false);g.CapsuleComponent=g.RootComponent
+            aboard('Driver',20);scan();assert(hidden(walker),'a different hull inherited the old suppression')
+        """)
+
+    def test_guard_restore_only_the_original_verified_rider_mesh(self):
+        for listed in (True, False):
+            for fault in (
+                "mesh.owner=body()", "mesh.owner=carried(walker,true)", "mesh.dead=true",
+                "mesh.mesh=false", "mesh.name='OtherMesh'", "walker.Mesh=component(walker,true)",
+                "function walker:GetMesh3P() error('unavailable') end",
+                "function mesh:GetOwner() error('unreadable') end",
+                "function mesh:GetWorld() return object('OtherWorld') end",
+            ):
+                with self.subTest(listed=listed, fault=fault):
+                    if listed:
+                        run = self.load()
+                        run("walker=d;mesh=d.Mesh")
+                    else:
+                        run = self.rider_fixture()
+                        run("aboard('Driver',20);scan()")
+                    run("assert(hidden(walker));local n=mesh.sets;" + fault + """
+                        unhang(walker.RootComponent);scan();station.close()
+                        assert(mesh.sets==n,'wrote to a foreign or unreadable mesh on restore')
+                        assert(walker.Gun.visible and walker.Gun.sets==2 and untouched(walker))
+                    """)
+
+    def test_guard_no_write_after_an_ownership_change_during_visibility_read(self):
+        self.rider_fixture()("""
+            function mesh:IsVisible() self.owner=body();return true end
+            aboard('Driver',20);scan()
+            assert(not mesh.sets,'ownership changed during visibility check')
+            assert(not walker.Gun.visible)
+            station.close();assert(walker.Gun.visible)
+        """)
+
+    def test_guard_visible_correction_requires_a_verified_mesh(self):
+        for fault in ("mesh.mesh=false", "mesh.name='ChangedMesh'", "function mesh:GetFullName() return nil end",
+                      "function mesh:GetWorld() return object('OtherWorld') end",
+                      "function mesh:GetOwner() error('unreadable') end",
+                      "function mesh:GetCollisionEnabled() self.owner=body();return 0 end"):
+            with self.subTest(fault=fault):
+                self.rider_fixture()("scan();aboard('Driver',60);" + fault +
+                                     ";drift();scan();assert(not mesh.moved and shown(walker))")
+
+    def test_guard_recycled_address_cannot_hide_a_replacement(self):
+        for same_name in (True, False):
+            with self.subTest(same_name=same_name):
+                run = self.rider_fixture()
+                run("""
+                    aboard('Driver',20);scan();assert(hidden(walker))
+                    local old=walker.Mesh;old.dead=true
+                    local fresh=component(walker,true)
+                    function fresh:GetAddress() return old end
+                    walker.Mesh=fresh
+                """ + ("" if same_name else "fresh.name='NewMesh'") + """
+                    scan();unhang(walker.RootComponent);scan()
+                    assert(fresh.visible and not fresh.sets,'replacement mesh inherited a stale hide')
+                """)
+
+    def test_guard_transient_restore_only_retries_original_parts(self):
+        for key in ("mesh.GetOwner", "walker.GetMesh3P"):
+            for delay in (1, 5, 6):
+                with self.subTest(key=key, delay=delay):
+                    run = self.rider_fixture()
+                    run("aboard('Driver',20);scan();assert(hidden(walker))")
+                    run(f"saved={key};{key}=function() error('busy') end")
+                    run("unhang(walker.RootComponent)")
+                    run(f"for i=1,{delay} do scan() end")
+                    run("assert(not mesh.visible and walker.Gun.visible)")
+                    run(f"{key}=saved;scan();scan()")
+                    run("assert(mesh.visible and mesh.sets==2)" if delay<=5 else "assert(not mesh.visible and mesh.sets==1)")
+        self.rider_fixture()("""
+            aboard('Driver',20);scan();assert(hidden(walker))
+            local get=mesh.GetOwner
+            function mesh:GetOwner() error('busy') end
+            unhang(walker.RootComponent);scan();mesh.GetOwner=get
+            mesh.owner=body();scan();mesh.owner=walker;scan()
+            assert(not mesh.visible and mesh.sets==1,'retried after a verified transfer')
+        """)
+
     def way_out(self, name, source=None):
         who, way = WAYS_OUT[name]
         run = self.load(source)
@@ -272,6 +503,10 @@ class RiderLookTests(unittest.TestCase):
                   self.test_guard_an_unknown_attached_actor_stays_drawn)
         # Everything attached hidden, as before the fix: every guard fails.
         self.addCleanup(setattr, self, 'override', None)
+        # Simulate the old unrestricted traversal past both selection and the final ownership check.
+        final_check = "local verified,getter=currentPart(c,body)"
+        self.assertEqual(source.count(final_check), 1)
+        source = source.replace(final_check, "local verified,getter=true,'GetMesh3P'")
         self.override = source.replace(old, walk.replace(' KEEP', '') + old)
         for guard in guards:
             with self.subTest(guard=guard.__name__):
@@ -322,7 +557,8 @@ class RiderLookTests(unittest.TestCase):
         named = source.replace("'GetJetpackMesh'}", "'GetJetpackMesh','GetPing'}")
         self.way_out('exit', named)
         with self.assertRaises(Exception):
-            self.way_out('exit', named.replace("    if c:IsA(meshClass) and same(o,body)", "    if same(o,body)"))
+            no_type = named.replace("    if c:IsA(meshClass) and same(o,body)", "    if same(o,body)")
+            self.way_out('exit', no_type.replace("and valid(c) and c:IsA(meshClass)", "and valid(c)"))
         # The hiding itself: without it the riders are drawn.
         old = "        c:SetVisibility(false,false)\n"
         with self.assertRaises(Exception):
