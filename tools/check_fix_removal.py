@@ -21,7 +21,7 @@ The only way out is a replacement record, never a deletion. Add it to "replaced"
 ``by`` names entries of this registry; for ``dropped`` guard tests or files it names what the entry lists now. A
 marked fix may only be replaced by another marked fix. The pull request's base branch decides who approves a new record:
 
-- into ``test``, nobody: authors approve their own pull requests there;
+- into ``test``, nobody extra: a replacement record needs no second admin there; the pull request still follows the review rule for ``test``;
 - a promotion between shared branches needs the approval GitHub's rules ask for, and this check lists the new records;
 - any other branch straight at ``production`` or ``main`` needs an admin other than the author, on the newest commit.
 
@@ -273,7 +273,7 @@ def is_promotion(pr, repo):
 
 
 def needs_approval(pr, repo):
-    """A new record needs another admin, except into test (authors approve their own there) and on a promotion."""
+    """A new record needs another admin, except into test and on a promotion."""
     return (pr.get('base') or {}).get('ref') != 'test' and not is_promotion(pr, repo)
 
 
