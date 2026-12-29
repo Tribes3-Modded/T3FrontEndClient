@@ -244,6 +244,7 @@ return function(env)
    end
    return want
   end
+  local restoreRetries=5
   local function restore(key)
    local l=looks[key]
    -- Only a failed read may be temporary. A changed owner, getter or identity retires
@@ -259,7 +260,7 @@ return function(env)
       c:SetVisibility(true,false)
      end
     end)
-    if not ok and not writing and (part.misses or 0)<5 then part.misses=(part.misses or 0)+1
+    if not ok and not writing and (part.misses or 0)<restoreRetries then part.misses=(part.misses or 0)+1
     else l.had[a]=nil end
    end
    if not next(l.had) then looks[key]=nil end
@@ -437,7 +438,11 @@ return function(env)
   end
   local function close()
    if closed then return end
-   showAll() -- vehicle-rider-seat-shown: the vehicles stop or the map ends
+   -- No later scan runs after close. Spend only the remaining read retries.
+   for _=1,1+restoreRetries do
+    if not next(looks) then break end
+    showAll() -- vehicle-rider-seat-shown: the vehicles stop or the map ends
+   end
    if driver then driver.close() end
    if camera then camera.close() end
    if removeGround then removeGround();removeGround=nil end

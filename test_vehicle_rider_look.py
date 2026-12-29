@@ -377,6 +377,33 @@ class RiderLookTests(unittest.TestCase):
                     assert(fresh.visible and not fresh.sets,'replacement mesh inherited a stale hide')
                 """)
 
+    def test_guard_close_retries_only_unreadable_rider_parts(self):
+        for key in ("d.Mesh.GetOwner", "d.GetMesh3P"):
+            for delay, transfer in ((1, False), (5, False), (6, False), (1, True)):
+                with self.subTest(key=key, delay=delay, transfer=transfer):
+                    run = self.load()
+                    run(f'''
+                        local saved={key}
+                        local calls=0
+                        assert(hidden(d))
+                        {key}=function(self)
+                            calls=calls+1
+                            if calls<={delay} then
+                                if {str(transfer).lower()} then d.Mesh.owner=body() end
+                                error('busy')
+                            end
+                            return saved(self)
+                        end
+                        station.close();station.close()
+                        if {delay}==6 then assert(calls==6) end
+                        assert(d.Gun.visible and d.Gun.sets==2)
+                        if {delay}<6 and not {str(transfer).lower()} then
+                            assert(d.Mesh.visible and d.Mesh.sets==2,'left rider hidden on close')
+                        else
+                            assert(not d.Mesh.visible and d.Mesh.sets==1,'unverified restore')
+                        end
+                    ''')
+
     def test_guard_transient_restore_only_retries_original_parts(self):
         for key in ("mesh.GetOwner", "walker.GetMesh3P"):
             for delay in (1, 5, 6):

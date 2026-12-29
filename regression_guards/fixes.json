@@ -28,6 +28,7 @@
         "test_vehicle_rider_look.RiderLookTests.test_guard_no_write_after_an_ownership_change_during_visibility_read",
         "test_vehicle_rider_look.RiderLookTests.test_guard_visible_correction_requires_a_verified_mesh",
         "test_vehicle_rider_look.RiderLookTests.test_guard_recycled_address_cannot_hide_a_replacement",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_close_retries_only_unreadable_rider_parts",
         "test_vehicle_rider_look.RiderLookTests.test_guard_transient_restore_only_retries_original_parts"
       ],
       "in_game": "pending: remote tank crew, bike seats and Shrike pilot during boarding, motion and exit"
