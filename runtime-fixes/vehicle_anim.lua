@@ -4,7 +4,119 @@
 -- FIX(vehicle-scenery-animation) #638
 -- Depends on: client.lua passing sceneryMeshes only after the #633 reference pose check; the scenery row's
 -- animation (asset_pack_contract._scenery_animation); the host's T3VehiclePadV1 and T3VehicleBoardV1.
+-- FIX(vehicle-pack-notifies) #258, T3BackEndServer#1255
+-- Depends on: asset_packs.notify_effect checking layer paths and duration. Only the material
+-- rotates and scales particles. The mesh stays upright at unit size, even on a tilted socket.
+local function effectPlayer(env)
+ local valid,world=env.valid,env.world
+ local live,count,closed={},0,false
+ local function remember(o)
+  assert(valid(o),'effect_object')
+  return {o=o,address=o:GetAddress(),name=o:GetFullName()}
+ end
+ local function held(r)
+  return valid(r.o) and r.o:GetAddress()==r.address and r.o:GetFullName()==r.name
+ end
+ local function same(a,b)
+  return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
+ end
+ local function owned(r,l)
+  local a=r.owner.o
+  return held(r.owner) and a.bReplicates==false and same(a:GetWorld(),world)
+   and (not l or held(l) and same(l.o:GetOwner(),a))
+ end
+ local function stop(r)
+  if not live[r] then return end
+  live[r]=nil
+  for _,l in ipairs(r.layers) do
+   count=count-1
+   pcall(function() if owned(r,l) then l.o:K2_DestroyComponent(r.owner.o) end end)
+  end
+ end
+ local function load(path,class)
+  local o=StaticFindObject(path)
+  if not valid(o) then o=env.load(path) end
+  assert(valid(o) and o:GetFullName()==class..' '..path,'effect_asset='..path)
+  return o
+ end
+ local function rotate(mid,q)
+  if type(q)=='table' and q.Yaw then
+   local y,p,r=math.rad(q.Yaw)/2,math.rad(q.Pitch)/2,math.rad(q.Roll)/2
+   local cy,sy,cp,sp,cr,sr=math.cos(y),math.sin(y),math.cos(p),math.sin(p),math.cos(r),math.sin(r)
+   q={X=cr*sp*sy-sr*cp*cy,Y=-cr*sp*cy-sr*cp*sy,Z=cr*cp*sy-sr*sp*cy,W=cr*cp*cy+sr*sp*sy}
+  end
+  mid:SetVectorParameterValue(FName('Effect rotation'),{R=q.X,G=q.Y,B=q.Z,A=1})
+  mid:SetScalarParameterValue(FName('Effect rotation w'),q.W)
+ end
+ local function build(r,row,pos,q,scale)
+  local class=StaticFindObject('/Script/Engine.StaticMeshComponent')
+  assert(valid(class),'effect_class')
+  for _,layer in ipairs(row.layers) do
+   local mesh,mat=load(layer.mesh,'StaticMesh'),load(layer.material,'Material')
+   assert(live[r] and owned(r),'effect_owner')
+   local c=r.owner.o:AddComponentByClass(class,true,
+    {Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+   local l=remember(c)
+   assert(owned(r,l),'effect_component')
+   r.layers[#r.layers+1]=l;count=count+1
+   c:SetVisibility(false,false)
+   c:SetCollisionEnabled(0)
+   c:SetGenerateOverlapEvents(false)
+   c:SetCastShadow(false)
+   c:SetMobility(2)
+   assert(c:SetStaticMesh(mesh)~=false,'effect_mesh')
+   c:K2_SetWorldLocation(pos,false,{},true)
+   local mid=c:CreateDynamicMaterialInstance(0,mat,FName('None'))
+   l.mid=remember(mid)
+   mid:SetScalarParameterValue(FName(row.start_parameter),r.start)
+   mid:SetScalarParameterValue(FName('Effect scale'),scale*row.units_per_metre/100)
+   rotate(mid,q)
+  end
+  for _,l in ipairs(r.layers) do
+   assert(live[r] and owned(r,l),'effect_owner')
+   l.o:SetVisibility(true,false)
+  end
+ end
+ local function play(row,owner,pos,q,scale,now)
+  if closed or not row or count+#row.layers>96 then return end
+  local ok,a=pcall(remember,owner)
+  if not ok then return end
+  local r={owner=a,layers={},start=now,finish=now+row.duration_s}
+  live[r]=true
+  local done,why=pcall(build,r,row,pos,q,scale)
+  if done then return r end
+  stop(r)
+  pcall(env.report,'ASSET_PACK_EFFECT_UNAVAILABLE|'..tostring(why):sub(1,120))
+ end
+ local function update(r)
+  local t=r.follow and r.follow()
+  for _,l in ipairs(r.layers) do
+   if not owned(r,l) or not held(l.mid) then return false end
+   if t then
+    l.o:K2_SetWorldLocation(t.Translation,false,{},true)
+    rotate(l.mid.o,t.Rotation)
+   end
+  end
+  return true
+ end
+ local function tick(now)
+  for r in pairs(live) do
+   if now<r.start or now>=r.finish then stop(r)
+   else
+    local ok,keep=pcall(update,r)
+    if not ok or not keep then stop(r) end
+   end
+  end
+ end
+ return {play=play,stop=stop,tick=tick,close=function()
+  closed=true
+  for r in pairs(live) do stop(r) end
+ end}
+end
+
 return function(env)
+ local effects=effectPlayer(env)
+ if env.effectsOnly then return effects end
  local valid,rows=env.valid,env.rows
  local scenery=rows.vehicles and rows.vehicles.scenery or {}
  local SINGLE_NODE,COMPONENT_SPACE,RTS_COMPONENT=1,1,2
@@ -368,7 +480,7 @@ return function(env)
   item.anims,item.threads={},{}
   for _,row in ipairs(item.spec.sequences) do
    load(row.asset) -- validate every sequence before enabling the station
-   item.anims[row.name]={path=row.asset,length=row.length,rate=row.rate,thread=row.thread and row.thread.name or 'main'}
+   item.anims[row.name]={path=row.asset,effects=row.effects,length=row.length,rate=row.rate,thread=row.thread and row.thread.name or 'main'}
    item.threaded=item.threaded or row.thread~=nil
   end
   if item.spec.flipbooks then item.flips=flipbooks(item,c) end
@@ -468,6 +580,16 @@ return function(env)
  end
  local function start(item,row,event,now)
   play(item,row.play,now,row)
+  if item.role=='vehicle_pad' then
+   item.pending=nil
+   local anim=item.anims[row.play]
+   if event=='request' and anim.effects and anim.rate>0 and not row.hold and row.direction~='reverse' then
+    item.pending={}
+    for _,note in ipairs(anim.effects) do
+     item.pending[#item.pending+1]={at=now+note.time/anim.rate,note=note}
+    end
+   end
+  end
   if row.spin~=nil and item.target then
    for i,spinRow in ipairs(item.spec.spins) do item.target[i]=row.spin and spinRow.degrees_per_second or 0 end
   end
@@ -481,6 +603,18 @@ return function(env)
    and item.source:GetFullName()==item.sourceName
    and valid(item.owner) and item.owner:GetAddress()==item.ownerAddress
    and item.owner:GetFullName()==item.ownerName
+ end
+ local function notify(item,note,now)
+  local socket=FName(note.socket)
+  local function frame()
+   local c=item.pose or item.source
+   assert(not item.dead and kept(item) and valid(c) and same(c:GetOwner(),item.owner)
+     and c:DoesSocketExist(socket),'effect_socket')
+   return c:GetSocketTransform(socket,0)
+  end
+  local t=frame()
+  local r=effects.play(note.effect,item.owner,t.Translation,t.Rotation,scenery[item.role].scale,now)
+  if r and note.attach then r.follow=frame end
  end
  local function playDue(item,now)
   local queued,left=item.delayed,{}
@@ -537,7 +671,9 @@ return function(env)
   return inside
  end
  local function tick(now)
+  effects.tick(now)
   for _,item in ipairs(order) do
+   if item.pending and item.last and now<item.last then item.pending=nil end
    if not item.dead then
     -- A new world starts its clock again: rows queued in the old one are dropped.
     if item.delayed and item.last and now<item.last then item.delayed=nil end
@@ -579,6 +715,19 @@ return function(env)
      if item.holding then guarded(item,release,item,now) end
      if item.threaded then guarded(item,uncover,item,now) end
      if item.parts then partsTick(item,now) end
+     if item.pending then
+      for i=#item.pending,1,-1 do
+       local q=item.pending[i]
+       if now>=q.at then
+        table.remove(item.pending,i)
+        if now<q.at+q.note.effect.duration_s then
+         local ok,why=pcall(notify,item,q.note,now)
+         if not ok then report(item,'ASSET_PACK_EFFECT_UNAVAILABLE','|reason='..tostring(why):sub(1,120)) end
+        end
+       end
+      end
+      if #item.pending==0 then item.pending=nil end
+     end
      if item.flips then
       local ok,why=pcall(flip,item,now)
       if not ok then
@@ -608,6 +757,7 @@ return function(env)
   guarded(item,fire,item,'boarded',now)
  end
  local function close()
+  effects.close()
   for _,item in ipairs(order) do
    if item.pose then dropSpin(item) end
    item.dead=true

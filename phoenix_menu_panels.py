@@ -93,6 +93,35 @@ def atomic_bytes(path, payload):
     pending.replace(path)
 
 
+# FIX(lobby-view-summary) #351: both Unreal views consume the same public-safe caption.
+# Depends on: the Starter owning lobby state and a private, per-launch panel directory.
+def lobby_caption(room):
+    # Never echo a name, code, server response, user text or endpoint onto a recording.
+    if not isinstance(room, dict) or not isinstance(room.get('players'), list):
+        return ''
+    phase = room.get('phase')
+    phases = {'setup': 'Lobby', 'starting': 'Starting', 'ready': 'Ready', 'finished': 'Finished'}
+    label = phases.get(phase) if isinstance(phase, str) else None
+    count = len(room['players'])
+    if not label or not 1 <= count <= 999:
+        return ''
+    return f"{label}  /  {count} player{'s' if count != 1 else ''}"
+
+
+def publish_lobby_caption(panel, desktop, page, now):
+    caption = lobby_caption(getattr(desktop, 'room', None)) if page not in (None, 'match', 'roster') else ''
+    previous = getattr(panel, '_lobby_caption', '')
+    if caption == previous and (not caption or 0 <= now - panel._caption_time < 3):
+        return
+    # Readers expire a stalled writer. Never block menu input on a sharing violation.
+    try:
+        atomic_bytes(panel.request.with_name('lobby-view-v1.txt'),
+                     f'{now + 7}|{caption}'.encode('ascii') if caption else b'')
+    except OSError:
+        return
+    panel._lobby_caption, panel._caption_time = caption, now
+
+
 def build_fullscreen_status(desktop, palette):
     import tkinter as tk
     from tkinter import ttk
@@ -1145,6 +1174,7 @@ class PanelWindow:
 
         def update_page():
             page = requested_page(self.request)
+            publish_lobby_caption(self, desktop, page, int(time.time()))
             # FIX(public-mode-vote) #981
             # Depends on: the retail pause menu being the top route. Recheck the seat on every UI tick.
             if page == 'roster':

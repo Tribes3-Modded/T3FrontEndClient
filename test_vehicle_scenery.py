@@ -187,6 +187,29 @@ class VehicleSceneryTests(unittest.TestCase):
                 assert(logs[#logs]:find('ASSET_PACK_MODEL_POSE|id=test|role='..placement.role..'|ok=1|bones=3',1,true))
                 """, role)
 
+    def test_fleet_station_follows_power_without_replacing_its_collision(self):
+        self.run_ticks("""
+        local art=row.asset_pack_models.vehicle_station
+        art.mesh=spec.mesh..'.SK_STN_Vehicle'
+        art.states={unpowered=spec.mesh..'_Off.SK_STN_Vehicle_Off'}
+        function actor:GetWorld() return world end
+        function actor:GetAddress() return self end
+        local on=true
+        local generator={r_TeamId=1,IsOnline=function() return on end,GetClass=function() return object('Fixture') end}
+        gs.r_Generators={GetArrayNum=function() return 1 end,{Get=function() return generator end}}
+        pose='ref'
+        tick(1)
+        function added:GetOwner() return actor end
+        function added:GetWorld() return world end
+        tick(3)
+        assert(fleet.sceneryMeshes[placement.id]==added and added.visible)
+        on=false;tick(2)
+        assert(added.visible and added.mesh:GetFullName()=='SkeletalMesh '..art.states.unpowered,table.concat(logs,'|'))
+        on=true;tick(2)
+        assert(added.visible and added.mesh:GetFullName()=='SkeletalMesh '..art.mesh)
+        assert(fleet.sceneryMeshes[placement.id]==added and added.collision==0)
+        """)
+
     def test_bad_pose_removes_only_scenery(self):
         for pose in ('exploded', 'tilted', 'unreadable', 'nan'):
             with self.subTest(pose=pose):

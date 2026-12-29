@@ -1,36 +1,53 @@
-local legacyBlizzardWorld='/Game/Maps/Community/Snowblind/Arena_Snowblind_Blizzard_P.Arena_Snowblind_Blizzard_P:'
+-- FIX(map-cooked-visuals) #738: the original snow layout is a set of cooked cosmetic actors, not a level.
+-- Depends on: all 48 indexed groups in this world and no authored weather, including an explicit false.
+local function inherited_snow(row)
+ return not (row.weather_authored or row.weather~=nil or row.weather_drawn~=nil or row.weather_camera~=nil)
+end
+local function safe_snow(actor,world,valid)
+ if not valid(actor) or actor.bReplicates then return false end
+ local owner,mesh=actor:GetWorld(),actor.StaticMeshComponent
+ return valid(owner) and owner:GetAddress()==world:GetAddress() and valid(mesh) and mesh:GetCollisionEnabled()==0
+end
+local function snow_groups(prefix,world,valid)
+ local clouds={}
+ for index=0,47 do
+  local path=prefix..'PersistentLevel.Snowblind_Snowfall_'..index
+  local actor=StaticFindObject(path)
+  if not valid(actor) then return nil,index>0 end
+  if actor:GetFullName()~='StaticMeshActor '..path or not safe_snow(actor,world,valid) then return end
+  clouds[#clouds+1]={actor=actor,index=index,speed=180+(index*37)%201,yaw=(index%4)*90}
+ end
+ return clouds
+end
+
 local originalFactory=(function()
--- Local cosmetic motion for the separately cooked Blizzard level.
--- Team objectives, pawn movement and weather lighting remain owned by the map/game.
 return function(env)
  local valid,report=env.valid,env.report
- local prefix=legacyBlizzardWorld
- local states={}
+ local eligible={}
+ for _,row in pairs(env.descriptors or {})do
+  if row.world and inherited_snow(row) then eligible[row.world]=row end
+ end
+ local states,attempts={},{}
  return function(context,pc)
-  if not valid(context) or context:HasAuthority() or not context:GetFullName():find(prefix,1,true) then return end
-  -- An authored descriptor takes precedence over the original Blizzard path.
-  for _,row in pairs(env.descriptors or {})do
-   if row.world==prefix and (row.weather_authored or row.weather_off) then return end
-  end
-  if not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
+  if not valid(context) or context:HasAuthority() then return end
+  local prefix=context:GetFullName():match(' (/Game/Maps/Community/[^ ]+:)PersistentLevel%.')
+  if not eligible[prefix] or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
   local world=context:GetWorld()
   if not valid(world) or pc:GetWorld():GetAddress()~=world:GetAddress() then return end
-  local key=context:GetFullName()..'|'..string.format('%x',context:GetAddress())
+  local key=prefix..'|'..string.format('%x',world:GetAddress())
   if states[key] then return end
-  local clouds={}
-  for _,actor in ipairs(FindAllOf('StaticMeshActor') or {}) do
-   if valid(actor) and actor:GetWorld():GetAddress()==world:GetAddress() then
-    local index=actor:GetFullName():match('^StaticMeshActor '..prefix:gsub('([^%w])','%%%1')..'PersistentLevel%.Snowblind_Snowfall_(%d+)$')
-    if index then
-     index=tonumber(index)
-     assert(index>=0 and index<48,'snowfall_group_index_changed')
-     clouds[#clouds+1]={actor=actor,index=index,speed=180+(index*37)%201,yaw=(index%4)*90}
-    end
-   end
+  local clouds,incomplete=snow_groups(prefix,world,valid)
+  if not clouds then
+   attempts[key]=(attempts[key] or 0)+1
+   if not incomplete or attempts[key]>=3 then states[key]=true end
+   return
   end
-  assert(#clouds==48,'snowfall_expected_48_cooked_groups_got_'..#clouds)
-  table.sort(clouds,function(a,b) return a.index<b.index end)
-  for index,cloud in ipairs(clouds) do assert(cloud.index==index-1,'snowfall_group_identity_repeated') end
+  if eligible[prefix].weather_off then
+   states[key]=true
+   for _,cloud in ipairs(clouds)do cloud.actor:SetActorHiddenInGame(true) end
+   report('SNOWFALL_HIDDEN|groups=48')
+   return
+  end
   local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
   assert(valid(gameplay),'snowfall_gameplay_statics_missing')
   states[key]=true
@@ -49,7 +66,7 @@ return function(env)
      local dt=last and math.max(0,math.min(now-last,1)) or 0
      last=now
      for _,cloud in ipairs(clouds) do
-      assert(valid(cloud.actor),'snowfall_owned_group_lost')
+      assert(safe_snow(cloud.actor,world,valid),'snowfall_owned_group_lost')
       local old=cloud.z or (location.Z-1900+(cloud.index+.5)*4500/48)
       cloud.z=location.Z-1900+((old-cloud.speed*dt-(location.Z-1900))%4500)
       local dx=now*(240+(cloud.index*7)%220)+(cloud.index*317)%8000
@@ -186,16 +203,10 @@ local function suppress_weather(env,camera_targets)
  if not selected then return function() end end
 
  local names={}
- local legacyBlizzard=selected.world==legacyBlizzardWorld
  local prefix='StaticMeshActor '..selected.world..'PersistentLevel.'
  local lighting=selected.weather and selected.weather.lighting
- local legacySnow=legacyBlizzard and not selected.weather_authored
- if legacySnow then
-  for i=0,47 do names[prefix..'Snowblind_Snowfall_'..i]=true end
- else
-  for _,row in ipairs(selected.weather and selected.weather.actors or {})do
-   names[prefix..row.actor]=true
-  end
+ for _,row in ipairs(selected.weather and selected.weather.actors or {})do
+  names[prefix..row.actor]=true
  end
  -- Weather the map draws itself is hidden too, whatever else the map has.
  local drawnRows=type(selected.weather_drawn)=='table' and selected.weather_drawn.actors

@@ -50,7 +50,9 @@ TIMEOUT = 15
 # Depends on: asset_pack_shapes.lua PLAIN_ROLES naming inventory_station.
 # FIX(asset-pack-repair-station-client) #816: a repair station uses the plain actor and its own pack model.
 # Depends on: the shared shape builder accepting teams 1, 2 and 255 and the contract excluding held tools.
-CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor', 'inventory_station', 'repair_station'}) | apc.NO_RETAIL_ROLES
+# FIX(deployed-sentry-pack) #661
+# Depends on: client.lua finding live deployments in the shared collision scan.
+CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sentry_turret', 'sensor', 'inventory_station', 'repair_station'}) | apc.NO_RETAIL_ROLES
 # Roles drawn as a look only, on the actor the game already has (flag-stand-pack-model, T3BackEndServer#881).
 DRAWN_ONLY_ROLES = frozenset({'flag_stand'})
 MAX_OBJECTIVES = 8 * 1024 * 1024
@@ -641,6 +643,69 @@ def turret_turns(entry, asset_root):
         return None
 
 
+# FIX(vehicle-part-pose) #785: keep a vehicle's local meshes in the same mount order as the pack.
+# Depends on: asset_pack_contract retaining the whole fixed seat and vehicle_nozzles drawing only that seat.
+def _vehicle_mounts(document, role, row):
+    """Optional, model-only. Never admit a fleet or derive a firing solution from a look."""
+    try:
+        entry = document['roles'][role]
+        model, gameplay = entry['model'], entry['gameplay']
+        parts = gameplay.get('parts')
+        if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_PARTS:
+            return None
+        root = document['asset_root'].rstrip('/') + '/'
+        if root != '/Game/Community/AssetPacks/' + row['pack'].replace('-', '/') + '/':
+            return None
+        mesh = object_path(model['mesh'])
+        if not mesh or not mesh.startswith(root) or model.get('mesh_kind') != 'skeletal':
+            return None
+        # Only the two seats represented on the current aim wire. Never guess a missing turn or swap.
+        turns = row.get('mounted_turns', [])
+        declared = apc.role_parts(gameplay)
+        if len(declared) != len(parts) or (gameplay.get('turns') and
+                                          (not turns or row.get('parts') != declared)):
+            return None
+        if turns and turns[0]['seat'] not in ('driver', 'gunner:1'):
+            return None
+        result = {'mesh': mesh, 'parts': []}
+        trees = {'role': apc._mount_tree(gameplay['skeleton'])}
+        for raw in parts:
+            ident = raw['id']
+            part = declared[ident]
+            parent, child = part['parent'], part['child_socket']
+            if part['swap_group'] or part['turn_speed'] or part['parent_socket'] not in trees.get(parent, {}):
+                return None
+            trees[ident] = apc._mount_tree(raw['skeleton'])
+            if not trees[ident] or (child and child not in trees[ident]):
+                return None
+            look = model['parts'][ident]
+            path = object_path(look['mesh'])
+            materials = _material_rows(look.get('materials'), root)
+            if not path or not path.startswith(root) or look.get('mesh_kind') != 'skeletal' or not materials:
+                return None
+            spec = dict(id=ident, parent=parent, parent_socket=part['parent_socket'], child_socket=child,
+                        offset=part['offset'], mesh=path, materials=materials)
+            if turns and turns[0]['part'] == ident:
+                spec['turns'] = turns
+            else:
+                clips = _fire_rows(look, root)
+                if clips:
+                    spec['fire'] = clips
+            result['parts'].append(spec)
+        # The launch record carries a seat and barrel index, but no weapon selector. A seat with
+        # multiple weapons cannot be resolved. Never play another weapon's fire animation for it.
+        muzzles = gameplay.get('muzzles') or []
+        if isinstance(muzzles, list) and len(muzzles) <= 64 and all(isinstance(m, dict) for m in muzzles):
+            for seat in ('driver', 'gunner:1'):
+                own = [m for m in muzzles if m.get('seat') == seat]
+                if own and all(m.get('weapon') == 0 and m.get('part') in declared for m in own):
+                    result['driver' if seat == 'driver' else 'gunner'] = [m['part'] for m in own]
+        apc.lua_value(result)
+        return result
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError, apc.AssetPackError):
+        return None
+
+
 # FIX(flag-stand-open-close) T3FrontEndClient#643: the TA flag stand's Open and Close, each team's own, as TA plays
 # them from TrCTFBase.OnFlagTaken (Open) and OnFlagComesHome (Close). Both clips or none: a pack without them
 # (TA-BASE .002), or with a clip out of shape, leaves the stand still.
@@ -693,16 +758,48 @@ def _events(role, kind, model, asset_root):
     return _event_clips(animation, asset_root, ('use_enter',))
 
 
+# FIX(generator-panel-endpoints) #641
+# Depends on: the TA-BASE source mesh, imported target set and zero damage defaults.
+def _generator_panels(entry):
+    """TA generator only. The Map Tool checks all five imported targets against its staged morph set."""
+    model = entry['model']
+    if (entry.get('source_mesh') != 'GEN_BaseGenerator.Models.SKL_STN_BaseGenerator'
+            or model.get('mesh') != '/Game/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator'
+            or model.get('mesh_kind') != 'skeletal'
+            or model.get('morph_sets') != [{'name': 'MTS_STN_BaseGenerator',
+                                            'source': 'Default__TrPowerGenerator.ObjectiveMesh.MorphSets'}]):
+        return None
+    try:
+        bones = {apc._shape(row, 'generator').get('bone') for row in entry['gameplay']['collision']}
+        parameters = model['materials'][0]['parameters']
+        panels = []
+        for bone in ('back', 'Front', 'Left', 'Right', 'Top'):
+            suffix = bone.capitalize()
+            scalar = 'SCL_Damage_' + suffix
+            defaults = [p['value'] for p in parameters if p['name'] == scalar]
+            if bone not in bones or len(defaults) != 1 or not apc.finite(defaults[0]) or defaults[0] != 0:
+                return None
+            panels.append({'target': 'SKL_STN_BaseGenerator_' + suffix, 'scalar': scalar})
+        return panels
+    except (AttributeError, TypeError, KeyError, IndexError):
+        return None
+
+
 def _model(document, role, asset_root):
     """{mesh, kind} for a role's model under the pack's asset root, else None (retail look)."""
     # FIX(asset-pack-skeletal-models) #614
     # Depends on: pack.json naming each model's package path and mesh_kind; lua/client.lua draw_model drawing a
-    # skeletal kind with SkeletalMeshComponent.SetSkeletalMeshAsset. Static pose only: no animation or damage morphs.
+    # skeletal kind with SkeletalMeshComponent.SetSkeletalMeshAsset. Animation and damage require separate checks below.
     entry = document.get('roles', {}).get(role)
     model = entry.get('model') if isinstance(entry, dict) else None
     drawn = _drawn(role, entry, model, asset_root)
     if drawn is None:
         return None
+    if role == 'generator' and document.get('pack') == 'TA-BASE' and drawn.get('loop'):
+        panels = _generator_panels(entry)
+        if panels:
+            drawn['loop']['panels'] = panels
+            drawn['loop']['panel_mesh'] = drawn['mesh']
     # FIX(asset-pack-model-variants) T3BackEndServer#1124: each of the role's model variants, drawn like the role's
     # model with its own team looks (never the role's). A variant out of shape is left out, so a placement naming it
     # keeps the retail look rather than the role's model.
@@ -799,6 +896,7 @@ def _drawn(role, entry, model, asset_root):
     states = _model_states(model, asset_root)
     if states:
         drawn['states'] = states
+    _add_state_effects(drawn, model, asset_root)
     teams = _team_looks(role, entry, model, asset_root)
     if teams:
         drawn['teams'] = teams
@@ -815,6 +913,31 @@ TEAM_KEYS = {'1': 1, '2': 2, str(apc.NEUTRAL_TEAM): apc.NEUTRAL_TEAM}
 
 # FIX(asset-pack-model-states) #776: project only checked state meshes, never UE3 effect names or source paths.
 # Depends on: match_rows selecting the installed pack version, and lua/client.lua using the team's own base mesh.
+def _add_state_effects(drawn, model, root):
+    # A UE3 template name by itself is never loadable. Only link the matching
+    # converted material layers in the same versioned, installed model.
+    states, effects = model.get('states'), model.get('effects')
+    if not isinstance(states, dict) or not isinstance(effects, dict):
+        return
+    destroyed = states.get('destroyed')
+    names = destroyed.get('effects') if isinstance(destroyed, dict) else None
+    if not isinstance(names, list):
+        return
+    rows = []
+    seen = set()
+    for name in names:
+        if not isinstance(name, str) or name in seen:
+            continue
+        seen.add(name)
+        effect = effects.get(name)
+        if isinstance(effect, dict) and effect.get('source') == name:
+            row = notify_effect(effect, root)
+            if row:
+                rows.append(row)
+    if rows:
+        drawn['destroyed_effects'] = rows
+
+
 def _model_states(model, asset_root):
     states = model.get('states')
     if not isinstance(states, dict):
@@ -863,6 +986,7 @@ def _team_looks(role, entry, model, asset_root):
             states = _model_states(look, asset_root)
             if states:
                 row['states'] = states
+            _add_state_effects(row, look, asset_root)
             # flag-stand-open-close: a team's own stand mesh plays that team's own Open and Close.
             events = _events(role, kind, look, asset_root)
             if events is not None:
@@ -919,6 +1043,57 @@ def _loop(animation, asset_root):
         return None
 
 
+# FIX(vehicle-pack-notifies) #258, T3BackEndServer#1255
+# Depends on: a verified, installed pack with the Map Tool's one-shot material layers.
+def notify_effect(row, root):
+    """Only expose finite, local one-shots. An unsupported effect leaves the animation intact."""
+    if not isinstance(row, dict) or not isinstance(root, str):
+        return None
+    duration, units, layers = row.get('duration_s'), row.get('units_per_metre'), row.get('layers')
+    if (row.get('one_shot') is not True or row.get('start_parameter') != 'Effect start'
+            or not apc.finite(duration, 30) or duration <= 0 or not apc.finite(units, 10000) or units <= 0
+            or not isinstance(layers, list) or not 1 <= len(layers) <= 32):
+        return None
+    prefix = root.rstrip('/') + '/Effects/'
+    out = []
+    for layer in layers:
+        if not isinstance(layer, dict):
+            return None
+        pair = {}
+        for field in ('mesh', 'material'):
+            path = layer.get(field)
+            if (not isinstance(path, str) or not path.startswith(prefix) or not ASSET_PATH.fullmatch(path)
+                    or path.rsplit('/', 1)[-1].split('.')[0] != path.split('.')[-1]):
+                return None
+            pair[field] = path
+        out.append(pair)
+    return dict(one_shot=True, duration_s=duration, units_per_metre=units, start_parameter='Effect start', layers=out)
+
+
+def _pad_notifies(spec, document):
+    model = document['roles']['vehicle_pad']['model']
+    effects = model.get('effects')
+    if not isinstance(effects, dict) or not spec.get('animation'):
+        return
+    clips = spec['animation']['sequences']
+    for seq in model['animation']['sequences']:
+        clip = next((c for c in clips if c['name'] == seq['name'] and c['asset'] == seq['asset']), None)
+        notifies = seq.get('notifies')
+        if clip is None or not isinstance(notifies, list) or len(notifies) > 64:
+            continue
+        for note in notifies:
+            if not isinstance(note, dict) or note.get('kind') != 'AnimNotify_PlayParticleEffect':
+                continue
+            source, socket, at = note.get('effect'), note.get('socket'), note.get('time')
+            if (not isinstance(source, str) or not isinstance(socket, str)
+                    or not re.fullmatch('[A-Za-z0-9_]{1,128}', socket) or type(note.get('attach')) is not bool
+                    or not apc.finite(at) or not 0 <= at <= clip['length']):
+                continue
+            effect = notify_effect(effects.get(source), document.get('asset_root'))
+            if effect and len(clip.get('effects', ())) < 8:
+                clip.setdefault('effects', []).append(dict(time=at, socket=socket, attach=note['attach'], effect=effect))
+
+
 def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=None):
     """{gameplay, models} for the selected map, from the cached pack.json files ``fetch`` verified.
 
@@ -963,12 +1138,34 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
     # keeps the retail look.
     models = {}
     for role, row in sorted(gameplay['roles'].items()):
-        if gameplay.get('vehicles') and (role in apc.VEHICLE_SEATS or role in apc.NO_RETAIL_ROLES):
+        fleet = gameplay.get('vehicles') and (role in apc.VEHICLE_SEATS or role in apc.NO_RETAIL_ROLES)
+        if fleet:
+            if role in apc.VEHICLE_SEATS:
+                document = documents[row['pack']]
+                if document['roles'][role].get('gameplay', {}).get('parts'):
+                    installed = staged.get(row['pack']) if staged is not None else installed_model(workspace, row['pack'])
+                    if installed == document['version']:
+                        mounts = _vehicle_mounts(document, role, row)
+                        if mounts:
+                            row['mounted_model'] = mounts
+            if role == 'vehicle_pad':
+                pack = next(item for item in announcement['packs'] if item['id'] == row['pack'])
+                installed = staged.get(pack['id']) if staged is not None else installed_model(workspace, pack['id'])
+                if installed == pack['version']:
+                    _pad_notifies(gameplay['vehicles']['scenery'][role], documents[pack['id']])
             emit(f'ASSET_PACK_ROLE|id={row["pack"]}|role={role}|look=station_fleet')
-            continue
+            if role in apc.VEHICLE_SEATS:
+                continue
         pack = next(item for item in announcement['packs'] if item['id'] == row['pack'])
         installed = staged.get(pack['id']) if staged is not None else installed_model(workspace, pack['id'])
         model = _model(documents[pack['id']], role, documents[pack['id']].get('asset_root'))
+        if fleet:
+            # The scenery player owns the station and pad. Share only state art, never a second model or loop.
+            if (installed == pack['version'] and model and model['kind'] == 'skeletal'
+                    and (model.get('states') or model.get('destroyed_effects'))):
+                models[role] = {key: model[key] for key in ('mesh', 'kind', 'states', 'destroyed_effects')
+                                if key in model}
+            continue
         if installed == pack['version'] and model is not None:
             models[role] = dict(model, pack=pack['id'], version=pack['version'])
             state = 'model'

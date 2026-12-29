@@ -1,6 +1,7 @@
 """Starter #776: state meshes on checked pack models, using the real pack runtime."""
 import json
 import unittest
+from unittest import mock
 
 import asset_pack_contract as apc
 import asset_packs
@@ -112,6 +113,42 @@ class ModelStatesTest(unittest.TestCase):
             [6]=function() assert(visual.mesh.path==root..'/Live.Live') end
         """, "g.PoweredComp={r_bGeneratorPowered=true,r_bOwnerDowned=false}")
 
+    def test_partial_state_write_recovers_after_transient_rollback_failure(self):
+        for static in (False, True):
+            with self.subTest(static=static):
+                drawn = (dict(kind='static', mesh=ROOT+'/SM_Base.SM_Base',
+                              states={'destroyed': ROOT+'/SM_Down.SM_Down'}) if static else self.drawn())
+                setter = 'SetStaticMesh' if static else 'SetSkinnedAssetAndUpdate'
+                self.simulate(drawn, """
+                    [4]=function() owner.hp=0 end,
+                    [6]=function() owner.hp=100 end,
+                    [10]=function() assert(visual.visible and not visual.mesh.path:find('Down')) end
+                """, """
+                    local original=mesh.SETTER
+                    local failed=false
+                    function mesh:SETTER(m,b)
+                     if m.path:find('Down') then
+                      original(self,m,b)
+                      if STATIC then return false else error('late') end
+                     elseif not failed then failed=true;error('transient') end
+                     return original(self,m,b)
+                    end
+                """.replace('SETTER', setter)
+                   .replace('STATIC', 'true' if static else 'false'))
+
+    def test_ownership_loss_during_setter_prevents_rollback(self):
+        self.simulate(self.drawn(), """
+            [4]=function() owner.hp=0 end,
+            [6]=function() owner.hp=100 end,
+            [10]=function() assert(changes==1) end
+        """, """
+            function mesh:SetSkinnedAssetAndUpdate(m,b)
+             changes=changes+1;set(self,m,b)
+             function mesh:GetOwner() return nil end
+             error('owner changed')
+            end
+        """)
+
     def test_bad_mesh_never_replaces_checked_look(self):
         for fault in ('missing', 'false readback', 'bad pose', 'setter threw', 'wrong type'):
             with self.subTest(fault=fault):
@@ -151,6 +188,73 @@ class ModelStatesTest(unittest.TestCase):
             end
         """)
 
+    def test_fleet_only_binds_state_art_at_the_installed_version(self):
+        pack = json.loads(fixtures.DATA)
+        pack.update(asset_root=ROOT)
+        pack['roles']['vehicle_station'] = dict(model=model())
+        gameplay = dict(vehicles={'scenery': {}}, roles={'vehicle_station': {'pack': 'TA-BASE'}}, retail={})
+        with mock.patch.object(apc, 'runtime_rows', return_value=gameplay), \
+                mock.patch.object(apc, 'load_pack', return_value=pack), \
+                mock.patch.object(asset_packs, 'cached', return_value=fixtures.DATA):
+            for version in (None, '2026.12.10.001', fixtures.VERSION):
+                staged = {'TA-BASE': version}
+                result = asset_packs.match_rows(fixtures.ANNOUNCEMENT, fixtures.OBJECTIVES, None,
+                                                emit=lambda _: None, staged=staged)
+                if version == fixtures.VERSION:
+                    self.assertEqual(result['models']['vehicle_station'], self.drawn())
+                else:
+                    self.assertNotIn('vehicle_station', result['models'])
+
+    def test_only_matching_converted_destruction_templates_are_projected(self):
+        art = model()
+        art['states']['destroyed']['effects'] = ['P.FX', 'P.FX', 'P.Raw']
+        self.assertNotIn('destroyed_effects', asset_packs._drawn('generator', {}, art, ROOT))
+        layer = dict(mesh=ROOT+'/Effects/M.M', material=ROOT+'/Effects/L.L')
+        row = dict(one_shot=True, duration_s=3, units_per_metre=52, start_parameter='Effect start', layers=[layer])
+        art['effects'] = {'P.FX': dict(row, source='P.FX'), 'P.Raw': dict(row, source='P.Other')}
+        drawn = asset_packs._drawn('generator', {}, art, ROOT)
+        self.assertEqual(drawn['destroyed_effects'], [row])
+        self.assertNotIn('P.FX', apc.lua_value(drawn))
+        layer['mesh'] = '/Game/Topaz/Unrelated.Unrelated'
+        self.assertNotIn('destroyed_effects', asset_packs._drawn('generator', {}, art, ROOT))
+
+    def test_blast_runs_once_per_observed_destruction_then_stops_on_repair(self):
+        drawn = self.drawn()
+        drawn['destroyed_effects'] = [{'duration_s': 2}]
+        self.simulate(drawn, """
+            [4]=function() assert(blasts==0);owner.hp=100 end,
+            [5]=function() assert(blasts==0);owner.hp=0 end,
+            [7]=function() assert(blasts==1 and stops==0);owner.hp=100 end,
+            [8]=function() assert(stops==1);owner.hp=0 end,
+            [10]=function() assert(blasts==2 and #spawned==1 and visual.mesh.path==root..'/Down.Down') end
+        """, """
+            owner.hp=0
+            function mesh:K2_GetComponentLocation() return {X=4,Y=5,Z=6} end
+            setmetatable(spawned,{__newindex=function(t,k,v)
+             v.bReplicates=false
+             function v:GetAddress() return self end
+             function v:GetFullName() return 'fx' end
+             function v:GetWorld() return world end
+             rawset(t,k,v)
+            end})
+            blasts=0;stops=0
+            local find,load=StaticFindObject,loadfile
+            function StaticFindObject(path)
+             if path:find('GameplayStatics') then return {GetTimeSeconds=function() return 10 end} end
+             return find(path)
+            end
+            function loadfile(path)
+             if not path:find('vehicle_anim.lua') then return load(path) end
+             return function() return function(env)
+              assert(env.effectsOnly and env.world==world)
+              return {play=function(row,a,p,q,scale,now)
+               assert(row.duration_s==2 and a==spawned[1] and p.X==4 and q.W==1 and scale>0 and now==10)
+               blasts=blasts+1;return {}
+              end,stop=function() stops=stops+1 end,tick=function()end}
+             end end
+            end
+        """)
+
     def test_powered_loop_resumes_on_repair(self):
         drawn = self.drawn()
         drawn['loop'] = dict(asset=ROOT + '/Anim_Run.Anim_Run', rate=1, full_when=['alive'],
@@ -182,6 +286,18 @@ class ModelStatesTest(unittest.TestCase):
     foreign_mesh = """
         foreign={GetAddress=function() return 930 end,GetFullName=function() return 'SkeletalMesh Other' end}
     """
+
+    def test_foreign_visual_before_or_during_pose_stays_untouched(self):
+        for change in ("function mesh:GetOwner() return nil end", "mesh.SkeletalMesh=foreign",
+                       "function mesh:GetWorld() return {GetAddress=function() return 123 end} end",
+                       "mesh.address=mesh.address+1", "function mesh:GetFullName() return 'replacement' end",
+                       "local read=mesh.GetRefPoseTransform;function mesh:GetRefPoseTransform(i) "
+                       "function mesh:GetOwner() return nil end;return read(self,i) end"):
+            with self.subTest(change=change):
+                logs = self.simulate(self.drawn(), """
+                    [6]=function() assert(not visual.visible and not visual.destroyed and changes==0) end
+                """, self.foreign_mesh+change)
+                self.assertTrue(any('ASSET_PACK_MODEL_POSE|' in line and '|ok=0' in line for line in logs))
 
     def test_replacement_during_health_or_asset_read(self):
         for replace in ("""

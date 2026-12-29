@@ -50,6 +50,9 @@ class SharedRulesTest(unittest.TestCase):
     def test_the_fixture_gives_the_same_rows(self):
         # FIX(asset-pack-neutral-team) guard: today's TA-BASE builds the rows it built before #1112.
         rows = apc.runtime_rows([('TA-BASE', VERSION, SHA, apc.load_pack(DATA))], UNITS)
+        # #641 preserves the named panel boxes. Verify them separately and keep the pre-change digest.
+        self.assertEqual([box.pop('bone', None) for box in rows['roles']['generator']['shapes']],
+                         [None, 'Top', 'back', 'Front', 'Left', 'Left', 'Right', 'Right'])
         self.assertEqual(hashlib.sha256(apc.lua_value(rows).encode()).hexdigest(), FIXTURE_ROWS_BEFORE)
 
     def test_team_rules_per_role(self):

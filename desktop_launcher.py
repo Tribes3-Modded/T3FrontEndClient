@@ -38,7 +38,7 @@ from community_transport import (
 from match_start_line import start_line
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
+from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_unused, supported_gameplay
 from boundary_controls import KEPT_ANOTHER, MISSING_SWITCHES, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
@@ -68,11 +68,15 @@ MODE_LIMITS = {
 LIMIT_KEYS = {CAPTURE_THE_FLAG: 'matchLimits', TEAM_DEATHMATCH: 'tdmLimits', TA_ARENA: 'arenaLimits'}
 
 
+# Local files may include every setting from several hosts. The 16 KiB limit is for one exported preset.
+MAX_LOBBY_FILE_BYTES = 512 * 1024
+
+
 def read_lobby_preferences(path):
     try:
         with path.open('rb') as stream:
-            raw = stream.read(MAX_RULE_PRESET_BYTES + 1)
-        value = json.loads(raw) if len(raw) <= MAX_RULE_PRESET_BYTES else None
+            raw = stream.read(MAX_LOBBY_FILE_BYTES + 1)
+        value = json.loads(raw) if len(raw) <= MAX_LOBBY_FILE_BYTES else None
     except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
@@ -85,8 +89,9 @@ def set_aside_damaged(path):
 
     Returns the line for the player, or None when nothing is wrong."""
     try:
-        raw = path.read_bytes()
-        value = json.loads(raw) if len(raw) <= MAX_RULE_PRESET_BYTES else None
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_LOBBY_FILE_BYTES + 1)
+        value = json.loads(raw) if len(raw) <= MAX_LOBBY_FILE_BYTES else None
     except OSError:
         return None  # No file yet, or Windows holds it for a moment.
     except (ValueError, RecursionError):
@@ -3076,12 +3081,8 @@ class Desktop:
 
     def create(self):
         def created(room):
-            if 'locked' in options and room.get('locked') is options['locked']:
-                access = read_lobby_preferences(self.lobby_access_path)
-                if access.get('locked', False) is not room['locked']:
-                    access['locked'] = room['locked']
-                    self.write_lobby_preferences(self.lobby_access_path, access)
-                    log_choice('chosen', 'locked', room['locked'])
+            if 'locked' in options or self.lock_lobby.get():
+                self.remember_lobby_access('locked', options.get('locked', True), room, creating=True)
             self.render(room)
             self.show_panel('lobbies')
             # FIX(lobby-choices-kept) #826: a host may give new lobbies its own defaults, so nothing here may depend on
@@ -3739,48 +3740,78 @@ class Desktop:
         except OSError:
             self.show_rule_set_status('The lobby changed, but its settings could not be saved on this PC.')
 
+    # FIX(lobby-choices-kept) #826: a server can leave an access option unchanged.
+    # Depends on: render using the confirmed room and lock_lobby belonging to the next lobby.
+    def remember_lobby_access(self, key, requested, room, *, creating=False):
+        saved = read_lobby_preferences(self.lobby_access_path)
+        if not creating or saved.get(key, False) is not requested:
+            saved[key] = requested
+            self.write_lobby_preferences(self.lobby_access_path, saved)
+            log_choice('chosen', key, requested)
+        if key == 'locked':
+            self.lock_lobby.set(requested)
+        actual = room.get(key)
+        if actual is requested:
+            self.forget_told({key})
+            return
+        label = 'Lock lobby after start' if key == 'locked' else choice_label(key)
+        now, reason = ((choice_text(key, actual), KEPT_ANOTHER) if type(actual) is bool
+                       else ('Not used here', 'This server does not have this setting.'))
+        seen = (key, json.dumps(requested), now, reason)
+        if not creating or seen not in self.choices_told:
+            self.forget_told({key})
+            self.choices_told.append(seen)
+            self.keep_told()
+            self.show_choices_notice([(label, choice_text(key, requested), now, reason)])
+
     def remember_lobby_edit(self, room, operation, data, before=None):
         access_key = ('allowSpectators' if operation == 'spectators'
                       else 'locked' if 'locked' in data else None)
         if access_key is not None:
-            if type(room.get(access_key)) is bool:
-                saved = read_lobby_preferences(self.lobby_access_path)
-                saved[access_key] = room[access_key]
-                self.write_lobby_preferences(self.lobby_access_path, saved)
-                log_choice('chosen', access_key, room[access_key])
-                if access_key == 'locked':
-                    self.lock_lobby.set(room[access_key])
+            requested = data.get('allow' if operation == 'spectators' else 'locked')
+            if type(requested) is bool:
+                self.remember_lobby_access(access_key, requested, room)
             return
 
-        snapshot = lobby_rule_snapshot(room, self.caps)
+        # FIX(lobby-choices-kept) #826: save the player's edit, even when this server kept a different value.
+        # Depends on: the controls sending validated values and render still showing the confirmed reply.
+        snapshot = lobby_rule_snapshot(before or room, self.caps)
         edited = data.get('preset', data)
         changed_rules = edited.get('rules', {}) if 'preset' in data else data
         confirmed_rules = snapshot.get('rules', {})
-        applied = {key: snapshot[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version', 'gameplay'}}
-        applied.update({key: room[key] for key in ('stationVehicles', 'blueSide') if key in edited and key in room})
-        rules = {key: confirmed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
+        applied = {key: edited[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version', 'gameplay'}}
+        applied.update({key: edited[key] for key in ('stationVehicles', 'blueSide') if key in edited and key in (before or room)})
+        rules = {key: changed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
         # FIX(lobby-choices-kept) #826: choosing a literal equal to the default may leave the reply unchanged.
         # Depends on: the dialog omitting untouched defaults and the host stripping default values from its reply.
         gameplay = {}
         if 'gameplay' in edited:
             sent = edited['gameplay'] or {}
-            rows, choices = lobby_gameplay(room, self.caps)
+            rows = gameplay_rows(self.caps)
             then = lobby_gameplay(before, self.caps)[1] if before else {}
             for row in rows:
                 key, default = row['key'], row['default']
-                value = choices.get(key, default)
-                explicit_default = same_choice(sent.get(key), default) and same_choice(value, default)
+                value = sent.get(key, default)
+                explicit_default = same_choice(sent.get(key), default)
                 if explicit_default or ('preset' in data and key in sent) or not same_choice(value, then.get(key, default)):
                     gameplay[key] = value
         if not (applied or rules or gameplay):
             return
-        for name, value in {**applied, **rules, **{'gameplay.' + key: value for key, value in gameplay.items()}}.items():
+        edits = {**applied, **rules, **{'gameplay.' + key: value for key, value in gameplay.items()}}
+        self.forget_told(edits)
+        rows, values, entries = gameplay_rows(self.caps), lobby_values(room, self.caps), []
+        for name, value in edits.items():
             log_choice('chosen', name, value)
-        self.forget_told({*applied, *rules, *('gameplay.' + key for key in gameplay)})
+            if name in values and not same_choice(values[name], value):
+                now = choice_text(name, values[name], rows)
+                self.choices_told.append((name, json.dumps(value, sort_keys=True), now, KEPT_ANOTHER))
+                entries.append((choice_label(name, rows), choice_text(name, value, rows), now, KEPT_ANOTHER))
+        if entries:
+            self.keep_told()
         saved = read_lobby_preferences(self.lobby_rules_path)
-        for group, values in (('rules', rules), ('gameplay', gameplay)):
-            if values:
-                saved[group] = {**(saved[group] if isinstance(saved.get(group), dict) else {}), **values}
+        for group, changes in (('rules', rules), ('gameplay', gameplay)):
+            if changes:
+                saved[group] = {**(saved[group] if isinstance(saved.get(group), dict) else {}), **changes}
         if 'matchLimits' in applied:
             key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
             limits = applied.pop('matchLimits')
@@ -3788,9 +3819,37 @@ class Desktop:
                 saved[key] = limits
         saved.update(applied, version=1)
         self.write_lobby_preferences(self.lobby_rules_path, saved)
+        self.show_choices_notice(entries + self.inactive_gameplay(room, self.chosen_for(room), values))
+
+    # FIX(lobby-choices-kept) #826: some visible settings are echoed even while their effects are disabled.
+    # Depends on: waiting for the final confirmed room, including switches restored after the gameplay request.
+    def inactive_gameplay(self, room, chosen, values):
+        rows, overrides = lobby_gameplay(room, self.caps)
+        entries, active = [], set()
+        for row in rows:
+            name = 'gameplay.' + row['key']
+            if not row.get('applies') or name not in chosen or name not in values or not same_choice(chosen[name], values[name]):
+                continue
+            if not supported_gameplay({row['key']: chosen[name]}, [row])[0]:
+                continue
+            reason = gameplay_unused(row, room, overrides, rows)
+            if not reason:
+                active.add(name)
+                continue
+            reason = reason[0].upper() + reason[1:].rstrip('.') + '.'
+            seen = (name, json.dumps(chosen[name], sort_keys=True), '', reason)
+            if seen not in self.choices_told:
+                self.choices_told.append(seen)
+                entries.append((row['label'], choice_text(name, chosen[name], rows), 'Not used here', reason))
+        self.forget_told(active)
+        if entries:
+            self.keep_told()
+        return entries
 
     def keep_told(self):
-        self.write_lobby_preferences(self.told_choices_path, {'version': 1, 'told': self.choices_told[-50:]})
+        # Cover the full catalog plus ordinary lobby controls while bounding history across hosts.
+        self.choices_told = self.choices_told[-1100:]
+        self.write_lobby_preferences(self.told_choices_path, {'version': 1, 'told': self.choices_told})
 
     def forget_told(self, names, *, replies=False):
         """Something about these settings changed, so the next reason is news. ``replies``: only the server's answers."""
@@ -3827,6 +3886,7 @@ class Desktop:
         rows, current, chosen = gameplay_rows(caps), lobby_values(room, caps), self.chosen_for(room)
         # FIX(lobby-choices-kept) #826: a retained choice can work again without a request after rejoining.
         # Depends on: checking visible values before the shared lobby filter limits what we may send.
+        saved = chosen
         conditional = MISSING_SWITCHES.keys() | {'gameplay.' + row['key'] for row in rows if row.get('offered')}
         matching = {name for name in conditional & chosen.keys() & current.keys()
                     if same_choice(chosen[name], current[name])}
@@ -3846,7 +3906,8 @@ class Desktop:
             chosen = {name: value for name, value in chosen.items() if not name.startswith('gameplay.')}
         todo, unused = plan_choices(chosen, current, rows, room=room, flags=room_has_flags(room),
                                     rules=caps.get('matchRulesEnabled') is True)
-        self.forget_told(matching - unused.keys())
+        applied = {'gameplay.' + row['key'] for row in rows if row.get('applies')}
+        self.forget_told(matching - unused.keys() - applied)
 
         def told(name, value, now, reason):
             return choice_label(name, rows), choice_text(name, value, rows), now, reason
@@ -3863,7 +3924,7 @@ class Desktop:
             self.keep_told()
         if not todo:
             self.choices_due = None
-            self.show_choices_notice(unavailable)
+            self.show_choices_notice(unavailable + self.inactive_gameplay(room, saved, current))
             return
 
         def work():
@@ -3880,7 +3941,7 @@ class Desktop:
             for name, value in todo.items():
                 if name in values and same_choice(values[name], value):
                     log_choice('restored', name, value)
-                    self.forget_told({name}, replies=name not in conditional)
+                    self.forget_told({name}, replies=name in applied or name not in conditional)
                     continue
                 reason = refused.get(name, KEPT_ANOTHER)
                 lost = lost or reason == NOT_CONFIRMED
@@ -3900,7 +3961,7 @@ class Desktop:
             if answers:  # Only now does the player see them.
                 self.choices_told += answers
                 self.keep_told()
-            self.show_choices_notice(unavailable + entries)
+            self.show_choices_notice(unavailable + entries + self.inactive_gameplay(confirmed, saved, values))
 
         if self.run_async(work, done):
             self.choices_due = None
@@ -5658,6 +5719,9 @@ class Desktop:
         describe()
         tk.Label(window, textvariable=hint, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
+        tk.Label(window, text='F5/F6/F7 choose a vehicle. Left Shift boosts. W/S drives forward or back. Look up or down to aim the Grav Cycle. '
+                             'F8, Home and Backspace only exit if selected above.',
+                 bg=BG, fg=MUTED, font=('Segoe UI', 10), justify='left', wraplength=420, anchor='w').pack(fill='x')
         return picker, hint
 
     def show_projectile_settings(self, parent):

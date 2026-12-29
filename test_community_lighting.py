@@ -9,6 +9,7 @@ from lupa.lua54 import LuaRuntime
 SOURCE = (Path(__file__).with_name('lua') / 'client.lua').read_text(encoding='utf-8')
 PROFILE = SOURCE[SOURCE.index('local configure_community_lighting='):SOURCE.index('local starterWeaponLoadout')]
 FIXTURE = r"""
+local mapDefinitions=maps or {}
 local f={reads=0,writes=0,reports={},actors={}}
 local world={}
 local function valid(value) return type(value)=='table' end
@@ -51,8 +52,11 @@ class CommunityLightingTest(unittest.TestCase):
     def setUp(self):
         self.start_candidate()
 
-    def start_candidate(self):
+    def start_candidate(self, level="Arena_MinotaurT2_2026_P", config="{sky=6,targetSky=3}"):
         self.lua = LuaRuntime()
+        self.lua.globals().maps = self.lua.table_from([self.lua.table_from(dict(
+            name='Fixture', world=f'/Game/Maps/Community/MinotaurT2/{level}.{level}:',
+            ambient_fill=self.lua.eval(config)))])
         self.fx, self.tick = self.lua.execute(FIXTURE + PROFILE + 'return f,configure_community_lighting')
 
     def load_minotaur(self, intensity=6):
@@ -66,7 +70,22 @@ class CommunityLightingTest(unittest.TestCase):
         self.assertEqual((self.fx.fog.FogDensity, self.fx.fog.StartDistance, self.fx.fog.FogMaxOpacity),
                          (0.45, 1575, 1))
         self.assertEqual((self.fx.reads, self.fx.writes), (1, 1))
-        self.assertIn('APPLIED|map=MinotaurT22026', self.fx.reports[1])
+        self.assertIn('APPLIED|map=Fixture', self.fx.reports[1])
+
+    def test_profile_follows_verified_data_instead_of_level_name(self):
+        self.start_candidate("Other")
+        self.tick(self.load_minotaur())
+        self.assertEqual(self.fx.reads, 0)
+        self.tick(self.fx.load("MinotaurT2", "Other", 6))
+        self.assertEqual((self.fx.sky.Intensity, self.fx.writes), (3, 1))
+
+    def test_malformed_profile_cannot_call_native_setters(self):
+        for config in ("{sky=6,targetSky=0/0}", "{sky=6,targetSky=3,fog={StartDistance={3,-1}}}",
+                       "{sky=6,targetSky=3,fog={{setter='SetOther'}}}", "false"):
+            with self.subTest(config=config):
+                self.start_candidate(config=config)
+                self.tick(self.load_minotaur())
+                self.assertEqual((self.fx.reads, self.fx.writes), (0, 0))
 
     def test_unlisted_level_does_not_look_up_actors(self):
         self.tick(self.fx.load('KatabaticT2', 'Arena_KatabaticT2_2026_P', 6))
@@ -101,21 +120,13 @@ class FogProfileTest(unittest.TestCase):
     """Exercise the optional lighting fields without restoring a retired map (#746)."""
 
     def setUp(self):
-        marker = 'local profiles={'
-        self.assertEqual(PROFILE.count(marker), 1)
-        fixture = """
-        ['/Game/Maps/Community/Fixture/Arena_Fixture_P.Arena_Fixture_P:']={
-            map='Fixture', sky=6, targetSky=3,
-            fog={
-                {field='FogDensity', setter='SetFogDensity', authored=0.45, target=0.2},
-                {field='StartDistance', setter='SetStartDistance', authored=1575, target=3000},
-                {field='FogMaxOpacity', setter='SetFogMaxOpacity', authored=1, target=0.7},
-            },
-        },
-        """
-        profile = PROFILE.replace(marker, marker + fixture, 1)
         self.lua = LuaRuntime()
-        self.fx, self.tick = self.lua.execute(FIXTURE + profile + 'return f,configure_community_lighting')
+        self.lua.globals().maps = self.lua.eval("""
+        {{name="Fixture",world="/Game/Maps/Community/Fixture/Arena_Fixture_P.Arena_Fixture_P:",
+          ambient_fill={sky=6, targetSky=3, fog={
+            FogDensity={0.45,0.2}, StartDistance={1575,3000}, FogMaxOpacity={1,0.7}}}}}
+        """)
+        self.fx, self.tick = self.lua.execute(FIXTURE + PROFILE + 'return f,configure_community_lighting')
         self.state = self.fx.load('Fixture', 'Arena_Fixture_P', 6)
 
     def test_waits_for_own_world_and_applies_once(self):

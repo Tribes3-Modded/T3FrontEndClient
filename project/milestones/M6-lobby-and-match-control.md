@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #351 Keep lobby and match visible through one game capture
 - [ ] #981 In-game public map vote has no visible entry point or key binding
 
 - [ ] #888 First-time ranked invitations from Discord
@@ -320,3 +321,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-29: Refs #740 on dev/t24085. Once Steam claims a queued offer the worker releases it if cancelled before launching. Simulated handoff checks passed. Steam check pending.
 - 2026-12-29: Refs #826 on dev/t24085. Name unavailable enabled Outposts, Flag indicators and Vehicle stations once until the setting works again. Preserve the saved choice and leave disabled switches quiet.
 - 2026-12-29: Refs #826 and #981 in #995. Include the shared missing-switch definitions in the signed launcher. Match its canonical import in the builder. The bundled source compiles and vote tests use hidden windows.
+- 2026-12-29: #826 on dev/t24085. Keep requested choices across host overrides and catalog changes. Explain visible settings that stop applying after the final lobby reply and remember notices for the whole list. Exercise restart, map, mode and server changes with a generated catalog and an optional real host reply. Player verification pending.
+- 2026-12-29: Refs #351. Add a shared read-only phase and player count to the retail and optional UE 5.8 lobby views. Interactive panel integration and OBS capture remain open.

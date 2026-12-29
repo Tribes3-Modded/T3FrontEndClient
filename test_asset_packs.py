@@ -123,6 +123,19 @@ class MatchRowsTest(unittest.TestCase):
         self.assertEqual(apc.lua_value(result['gameplay']), apc.lua_value(host))
         self.assertEqual(result['models'], {})
 
+    def test_source_metadata_does_not_opt_an_older_map_into_pack_collision(self):
+        for tag, game in apc.SOURCE_GAMES.items():
+            ident = tag + '-BASE'
+            with self.subTest(game=game):
+                legacy = 'return {\n asset_source="' + game + '",\n source_units_per_metre=52.0833,\n}'
+                selected, _ = apc.requested(legacy)
+                self.assertEqual(apc.resolve(apc.DEFAULT_STYLE, selected, game), ())
+                with self.assertRaisesRegex(AssetPackRefused, 'different asset packs'):
+                    self.rows(legacy)
+                opted = legacy.replace('return {', 'return {\n asset_packs={"' + ident + '"},')
+                selected, _ = apc.requested(opted)
+                self.assertEqual(apc.resolve(apc.DEFAULT_STYLE, selected, game), (ident,))
+
     def test_the_map_must_name_the_announced_packs(self):
         with self.assertRaisesRegex(AssetPackRefused, 'different asset packs'):
             self.rows(OBJECTIVES.replace('"TA-BASE"', '"TA-BASE","TA-VEH"'))
@@ -680,7 +693,14 @@ local function generator(team,x,y,z)
   if self.overlay then list[3]={get=function() return self.overlay end} end
   return list
  end
- function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
+ function self:GetWorld() return world end
+ function self:AddComponentByClass(class)
+  local made=component(class,0)
+  made.GetOwner=function() return self end
+  made.GetWorld=function() return world end
+  self.added[#self.added+1]=made
+  return made
+ end
  -- OVERLAY: the retail generator's own TopOverlayComponent (the game's icon and bars, #780), 120 cm above the actor.
  if OVERLAY then
   local o=component('overlay',0)

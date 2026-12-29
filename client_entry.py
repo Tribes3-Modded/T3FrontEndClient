@@ -385,12 +385,46 @@ TA_VEHICLE_SOUNDS = {
 }
 
 
+# FIX(vehicle-weapon-cues) #674
+# Depends on: the source cue identities in backend docs/TA_VEHICLE_WEAPONS.md and TA-ENV's wave inventory.
+# Do not turn a sustained gunner loop into one new voice per bullet.
+TA_SHOT_CUES = {
+    'vehicle.grav_cycle.fire': 'AUD_VEH_GravBike.Fire.A_CUE_GravBike_3P_Fire',
+    'vehicle.grav_cycle.impact': 'AUD_VEH_GravBike.Impact_Explosion.A_CUE_VEH_GravBike_ImpactExplosion',
+    'vehicle.scout_flier.fire': 'AUD_VEH_Shrike.Fire.A_CUE_VEH_Shrike_3P_Fire_1',
+    'vehicle.scout_flier.impact': 'AUD_VEH_Shrike.Impact_Explosion.A_CUE_VEH_Shrike_ImpactExplosion',
+    'vehicle.assault_tank.fire': 'AUD_VEH_Beowulf.Fire.A_CUE_VEH_Beowulf_Fire',
+    'vehicle.assault_tank.impact': 'AUD_VEH_Beowulf.Projectile_Explosion.A_CUE_VEH_Beowulf_ProjectileExplosion',
+    'vehicle.assault_tank.gunner.impact': 'AUD_PC_BulletImpact.Terrain.A_CUE_PC_BulletImpact_Dirt',
+}
+
+
+def _ta_shot_bindings(bindings, document, listed):
+    assets = {pack_asset_path(path) for _, path in listed if path.startswith('/Game/Community/SoundPacks/TA/ENV/')}
+    for event, name in TA_SHOT_CUES.items():
+        if event in document.get('bindings', {}):
+            continue
+        rows = [r for r in document.get('events', ()) if isinstance(r, dict) and r.get('id') == name]
+        if len(rows) != 1:
+            continue
+        graph = rows[0].get('graph')
+        sound = pack_event_sound(graph)
+        if not sound:
+            continue
+        nodes = graph['children'] if graph.get('kind') == 'random' else [graph]
+        if any(not isinstance(node, dict) or node.get('kind') != 'wave' for node in nodes):
+            continue
+        if all(choice['asset'] in assets for choice in sound.get('choices', [sound])):
+            bindings[event] = {'event': name}
+
+
 def apply_ta_vehicle_sounds(bindings, document):
     waves = document.get('waves')
     if not isinstance(waves, list):
         return
     listed = {(w.get('object_path'), w.get('asset')) for w in waves
               if isinstance(w, dict) and isinstance(w.get('object_path'), str) and isinstance(w.get('asset'), str)}
+    _ta_shot_bindings(bindings, document, listed)
     for event, suffix in TA_VEHICLE_SOUNDS.items():
         asset = '/Game/Community/SoundPacks/TA/ENV/' + suffix
         source = suffix.replace('/SW_', '/').replace('/', '.')
@@ -867,7 +901,7 @@ def vehicle_key_argument(value):
     return value
 
 
-def render_vehicle_key(template, args):
+def render_vehicle_key(template, args, profile=None):
     """Write the player's vehicle key into the match script's 'local vehicleKey=nil' line.
 
     A spectator or headless run, a script without the line, or an unavailable preference keeps nil: the vehicle
@@ -884,6 +918,16 @@ def render_vehicle_key(template, args):
             key = load_vehicle_key()
         except (ImportError, OSError, ValueError):
             return template
+    if profile is not None and 'local vehicleBindings=nil' in template:
+        # FIX(vehicle-key-setting) #859
+        # Depends on: the active match profile, also under Proton. Never consult a different user.
+        try:
+            from player_profile import vehicle_binding_hints
+            hints = vehicle_binding_hints(key, profile)
+        except (ImportError, OSError, ValueError):
+            pass  # A new profile uses just the game's own default mappings.
+        else:
+            template = template.replace('local vehicleBindings=nil', 'local vehicleBindings=' + pack_lua(hints), 1)
     return template.replace(marker, 'local vehicleKey=' + json.dumps(key, ensure_ascii=True), 1)
 
 
@@ -1045,6 +1089,10 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     files = {row['path']: row for row in package['files']}
     downloaded = map_objective_rows(objectives, definitions) if objectives is not None else {}
     adapters = []
+    # FIX(map-cooked-visuals) #738: migrate the exact pre-descriptor objectives from the archived host
+    # inventories of 30 Nov and 5 Dec 2026. A new export, even with the same map name, gets no override.
+    # Depends on: the byte check below and the descriptor's explicit ambient_fill taking precedence.
+    legacy_ambient = []
     selected_objectives = None
     for definition in selected_maps:
         name = f'lua/{definition.id}/objectives.lua'
@@ -1075,6 +1123,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
             with source.open('xb') as output:
                 output.write(raw)
         adapters.append((definition.id, source))
+        if row['sha256'] == '121386c153dc0985f52d5b1420d808880ae5f030a2de834df4c5fee372def64e':
+            legacy_ambient.append(definition.id)
 
     # FIX(map-sounds-public-join) #904: a public join plays its own map's staged sounds.json like a private match. Rows
     # go on that map only; a map the match rotates to keeps today's sounds until each catalog map's file is fetched.
@@ -1090,6 +1140,9 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
              if map_id not in authored]
     calls.extend(f'load_weather({json.dumps(map_id)}, {json.dumps(source.as_posix(), ensure_ascii=False)})'
                  for map_id, source in adapters)
+    for map_id in legacy_ambient:
+        calls.append(f'do local row=maps[{json.dumps(map_id)}]; if row.ambient_fill==nil then '
+                     'row.ambient_fill={sky=6,targetSky=3} end end')
     if asset_packs is not None:
         calls[:0] = _asset_pack_calls(selected, public, selected_objectives, asset_packs, workspace,
                                       asset_pack_models)
@@ -1627,7 +1680,7 @@ local function apply_weather(id,path)
   assert(type(authored)=='table' and authored.name==id and authored.package==row.package
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
- elseif adapter.format==1 and (adapter.music~=nil or adapter.music_cues~=nil or adapter.sound_set~=nil or adapter.weather~=nil
+ elseif adapter.format==1 and (adapter.ambient_fill~=nil or adapter.music~=nil or adapter.music_cues~=nil or adapter.sound_set~=nil or adapter.weather~=nil
      or adapter.weather_drawn~=nil or adapter.weather_camera~=nil or adapter.lightning~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.velocity_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (export and (adapter.layout.turrets_per_team~=nil or adapter.layout.powered_interiors~=nil))))) then
@@ -1638,7 +1691,7 @@ local function apply_weather(id,path)
  else return end
  if draft then
   for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','music_cues','lift_zones','launchers','velocity_zones',
-                   'force_field_source','force_fields','force_field_types','weather','weather_drawn','weather_camera','lightning','emergency_lighting',
+                   'force_field_source','force_fields','force_field_types','weather','weather_drawn','weather_camera','lightning','emergency_lighting','ambient_fill',
                    'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
@@ -1655,6 +1708,7 @@ local function apply_weather(id,path)
  if export and type(layout)=='table' then
   apply_turret_count(row,layout)
  end
+ row.ambient_fill=authored.ambient_fill
  if authored.weather~=nil then
   assert(authored.weather==false or type(authored.weather)=='table','weather_catalog_config_required')
   row.weather=authored.weather or nil
@@ -2161,7 +2215,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             except (OSError, ValueError):
                 path_literal = 'nil'  # An unavailable preference must never prevent joining.
             template = template.replace('local minimapCenterFile=nil', 'local minimapCenterFile=' + path_literal, 1)
-        template = render_vehicle_key(template, args)
+        template = render_vehicle_key(template, args, profile)
         server_label = getattr(args, 'match_server_label', None)
         if (not args.headless and isinstance(server_label, str) and server_label.strip()
                 and len(server_label) <= 160 and server_label.isprintable()):

@@ -234,7 +234,9 @@ local function zone_actions(state,items,a,b,team,radius,half,accel,arrivals)
  local fired={}
  local entry
  local swept=a~=nil and explained(a.p,b.p,a.v,b.v,b.t-a.t,accel,radius)
- local corrected=a~=nil and not swept
+ -- With no previous sample the host may already have applied the zone. Record
+ -- the initial overlap locally and predict only an observed entry.
+ local corrected=not swept
  for _,item in ipairs(items) do
   local row=state[item.id]
   if not row then row={};state[item.id]=row end

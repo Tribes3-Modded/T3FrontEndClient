@@ -106,3 +106,12 @@ Use the current community armor catalog for the class and suit keys. Run `prepar
 Place `Phoenix-Cooked-Armor.json` beside the menu PAKs under `Menu/TribesRecovered/Content/Paks`. Version 2 defines shared `parts` (mesh, normal, and curvature object paths), shared `dyes` (material instance paths), and `suits` grouped by class and community suit key. Each fixed named suit references its body parts, jetpack, and dye. Game default entries reference the existing stock mesh and material. The menu assembles the body, binds each part's surface textures and the selected dye, and attaches the jetpack to the backpack bone. Custom choices use the player's own combination.
 
 Run `check_cooked_armor.py` with `--catalog`, `--index`, `--unrealpak`, and one `--pak` per menu PAK. Use `--report` to save the results outside Git. The check exits with an error if a fixed entry or an indexed package is missing. Use a native Home preview to verify the three displayed suits, idle animation, and material assignments.
+
+### A second read-only lobby view (#351)
+
+For a simultaneous UE 5.8 preview, pass `-PhoenixLobbyView="<private retail panel directory>"`
+using the folder containing the running Starter`s panel-page.txt. Only lobby-view-v1.txt
+is needed. Never point two controllers at the same page request. Both views show
+the room phase and player count. A stale caption disappears after seven seconds.
+The interactive desktop panels remain separate. Capturing the entire join, match
+and return with a single OBS game source still needs an end-to-end check.

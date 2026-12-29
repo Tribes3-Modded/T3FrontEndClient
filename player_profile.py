@@ -802,9 +802,21 @@ def vehicle_key_clash(key, profile=None, *, proton_storage=None):
             root = _vehicle_input_root(proton_storage)
         else:
             root = user_profile_root() if profile is None else Path(profile)
-        _, rows = _ini(_read(_child(root, f'profile/{CONFIG_DIRECTORY}/Input.ini'), INI_LIMIT))
+        return _vehicle_mappings(key, _child(root, 'profile'))[0]
     except (OSError, ValueError):
         return []
+
+
+def vehicle_binding_hints(key, profile):
+    """Overlay the selected key's local remaps on the game's reflected input settings."""
+    actions, changed = _vehicle_mappings(key, profile)
+    # Pass no binding list, values or arbitrary profile strings into the match script.
+    names = sorted(name for name in changed if re.fullmatch(r'[a-z0-9_ .-]{1,80}', name))
+    return {'shared': bool(actions), 'remapped': {name: True for name in names[:512]}}
+
+
+def _vehicle_mappings(key, profile):
+    _, rows = _ini(_read(_child(profile, f'{CONFIG_DIRECTORY}/Input.ini'), INI_LIMIT))
     # FIX(vehicle-key-setting) #859
     # Depends on: Unreal's per-array clear and remove directives. A removal names the whole
     # record, including modifiers, so it cannot remove another shortcut with the same key.
@@ -841,7 +853,7 @@ def vehicle_key_clash(key, profile=None, *, proton_storage=None):
                 continue
             if bound.casefold() == str(key).casefold():
                 actions.setdefault(action.casefold(), action)
-    return list(actions.values())
+    return list(actions.values()), changed
 
 
 def load_projectile_settings():

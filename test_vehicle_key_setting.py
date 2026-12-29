@@ -151,6 +151,29 @@ class VehicleKeyJoin(unittest.TestCase):
             self.assertEqual(client_entry.render_vehicle_key(self.template, join_args()), self.template)
         self.assertEqual(client_entry.render_vehicle_key('-- no line', join_args()), '-- no line')
 
+    def test_guard_only_local_remaps_and_a_conflict_bit_reach_the_vehicle(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / player_profile.CONFIG_DIRECTORY / 'Input.ini'
+            path.parent.mkdir(parents=True)
+            raw = ('[/Script/Valhalla.ValPlayerInput]\n'
+                   '+CustomActionKeyMappings=(Ski,LeftShift)\n'
+                   '+CustomActionKeyMappings=(Grenade,J)\n'
+                   '+CustomActionKeyMappings=(Cancelled,G)\n'
+                   '-CustomActionKeyMappings=(Cancelled,G)\n'
+                   '+CustomActionKeyMappings=(Bad";error("42"),X)\n').encode('utf-16')
+            path.write_bytes(raw)
+            for key, shared in [('G', False), ('J', True)]:
+                rendered = client_entry.render_vehicle_key(self.template, join_args(vehicle_key=key), Path(directory))
+                start = rendered.index('     local clientRules=nil\n')
+                end = rendered.index('\n', rendered.index("      vehicle_key=vehicleKey or 'G',", start))
+                block = rendered[start:end] + '\n     }\n     return vehicleEnv.vehicle_bindings'
+                bindings = LuaRuntime().execute(block)
+                self.assertEqual(bindings.shared, shared)
+                self.assertEqual(dict(bindings.remapped), {'ski': True, 'grenade': True})
+                self.assertNotIn('LeftShift', block)
+                self.assertNotIn('error("42")', block)
+                self.assertEqual(path.read_bytes(), raw)
+
     def test_the_linux_flag_takes_only_a_listed_key(self):
         self.assertEqual(client_entry.vehicle_key_argument('H'), 'H')
         for bad in ('W', 'F6', 'g', ''):
@@ -223,6 +246,8 @@ class VehicleKeySettingsOption(unittest.TestCase):
                             if isinstance(widget, tk.Label) and str(widget.cget('textvariable'))
                             and 'next match' in panel.getvar(str(widget.cget('textvariable')))]
 
+                controls = [widget.cget('text') for widget in panel.winfo_children() if isinstance(widget, tk.Label)]
+                self.assertTrue(any('Left Shift' in text and 'W/S' in text and 'F5' in text for text in controls))
                 self.assertEqual(picker.get(), 'G')
                 self.assertEqual(hint(), ['Applies from the next match. Check game defaults in Controls too.'])
                 picker.set('H')

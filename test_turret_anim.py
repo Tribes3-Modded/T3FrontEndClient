@@ -94,6 +94,21 @@ class TurretAimTest(unittest.TestCase):
         self.assertIsNone(item.kicks[1])
 
 
+    def test_part_control_never_targets_a_body_bone(self):
+        self.lua.globals().anim = self.module
+        for field in ('look_at', 'recoil'):
+            with self.subTest(field=field):
+                self.lua.globals().spec[field][1].part = 'barrel'
+                self.lua.execute("""
+                    events={}
+                    local owner={GetAddress=function() return 42 end}
+                    local source={SetVisibility=function()end}
+                    anim.bind('a',source,owner,spec,'base_turret')
+                    assert(not anim.active())
+                    assert(events[1]:find('mounted_control=barrel',1,true),events[1])
+                """)
+                self.lua.globals().spec[field][1].part = None
+
     def test_sentry_uses_placement_role_and_moves_the_pose(self):
         self.run_sentry_pose()
 
@@ -353,7 +368,7 @@ class TurretCollisionClientTest(unittest.TestCase):
     """The client builds TA's base turret collision as the host does (T3BackEndServer#872)."""
 
     def test_the_base_turret_builds_its_cylinder_and_the_client_accepts_it(self):
-        # FIX(asset-pack-turret-cylinder) guard: base_turret is built with its cylinder; sentry_turret stays retail.
+        # FIX(asset-pack-turret-cylinder) guard: base_turret is built with its cylinder; a cylinder on sentry_turret stays retail.
         import asset_packs
         rows = turret_rows()
         self.assertEqual([s['kind'] for s in rows['roles']['base_turret']['shapes']], ['box', 'cylinder'])

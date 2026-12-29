@@ -58,7 +58,7 @@ def bundled_boundary_launcher(raw, root):
               b'summary as boundary_summary, with_mode')
     # FIX(gameplay-field) T3BackEndServer#992
     # Depends on: desktop_launcher.py importing these lines exactly as written here.
-    gameplay = (b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, '
+    gameplay = (b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_unused, '
                 b'supported_gameplay')
     # FIX(lobby-choices-kept) #826
     # Depends on: desktop_launcher.py importing this line exactly as written here.

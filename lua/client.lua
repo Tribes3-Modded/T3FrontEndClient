@@ -145,16 +145,29 @@ local asset_pack_runtime=function(env)
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local turrets,turretClock,turretHooked,turretTimer
+ local sentries={}
  local objectives,objectiveClock,objectiveState
  local bars
  local changing,stationHealth={},{}
  local stationShapes={}  -- vehicle_station pack actor id -> its plain actor's collision components
  local stations,viewer={},nil
+ local fx
+ local function local_effect_actor()
+  local actor=fx.actor
+  return valid(actor) and actor.bReplicates==false and actor:GetAddress()==fx.address
+         and actor:GetFullName()==fx.name and valid(actor:GetWorld()) and tostring(actor:GetWorld():GetAddress())==world
+ end
  local function reset()
+  if fx then
+   pcall(fx.player.close)
+   pcall(function() if local_effect_actor() then fx.actor:K2_DestroyActor() end end)
+   fx=nil
+  end
   viewer=nil
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
   turretTimer=nil;turretClock=nil
+  sentries={}
   if turrets then turrets.stop() end
   if objectives then objectives.stop() end
   if bars then bars.stop() end
@@ -592,6 +605,7 @@ local asset_pack_runtime=function(env)
  -- FIX(asset-pack-model-states) #776: state changes affect only the checked visual, never collision.
  -- Depends on: asset_packs._model_states, the matched layout team, and the station radar's replicated health.
  local function visual_mesh(item)
+  if item.scenery then return item.component:GetSkeletalMeshAsset() end
   if item.base.kind=='static' then return item.component.StaticMesh end
   return item.component.SkeletalMesh
  end
@@ -602,14 +616,14 @@ local asset_pack_runtime=function(env)
   local c=item.component
   return valid(c) and c:GetAddress()==item.address and c:GetFullName()==item.name
  end
- local function current_mesh(item)
+ local function current_mesh(item,address,name)
   local mesh=visual_mesh(item)
-  return valid(mesh) and mesh:GetAddress()==item.meshAddress and mesh:GetFullName()==item.meshName
+  return valid(mesh) and mesh:GetAddress()==(address or item.meshAddress) and mesh:GetFullName()==(name or item.meshName)
  end
- local function watch_state(item)
+ local function capture_visual(item)
   local look=team_look(item.model,item.team)
   local base=look and look.mesh and look or item.model
-  if not base.states then return end
+  if not base.states and not base.destroyed_effects then return end
   item.base=base
   -- Keep values, not a second wrapper that can resolve to a replacement at the same address.
   local ok=pcall(function()
@@ -619,9 +633,22 @@ local asset_pack_runtime=function(env)
    item.meshAddress=visual_mesh(item):GetAddress()
    assert(item.address and item.name and item.meshAddress and current_mesh(item))
   end)
-  if not ok then return end
+  item.captured=ok
+ end
+ local function watch_state(item)
+  if not item.base then capture_visual(item) end
+  if not item.captured then return end
+  local base=item.base
   item.shown=base.mesh
-  item.retail,item.gameplay=nil,nil
+  if base.destroyed_effects and item.gameplay and item.placement then
+   local role=item.gameplay.roles[item.role]
+   local frame=role and module().source_transform(item.placement)
+   if frame then
+    item.fxScale=role.source_scale*frame.scale*item.gameplay.cm_per_unit
+    item.fxRotation=frame.rotation
+   end
+  end
+  item.retail,item.gameplay,item.placement=nil,nil,nil
   changing[#changing+1]=item
  end
  local function state_of(item)
@@ -644,13 +671,14 @@ local asset_pack_runtime=function(env)
   if powered==nil and (item.team==1 or item.team==2) then powered=team_powered(item.team) end
   return powered==false and 'unpowered' or 'powered'
  end
- local function current_visual(item)
+ local function current_visual(item,address,name)
   local c=item.component
   if not valid(c) or not valid(item.owner) then return false end
   local actor=c:GetOwner()
-  local w=item.owner:GetWorld()
+  local w,drawWorld=item.owner:GetWorld(),c:GetWorld()
   return valid(actor) and actor:GetAddress()==item.owner:GetAddress() and valid(w) and tostring(w:GetAddress())==world
-         and visual_identity(item) and current_mesh(item)
+         and valid(drawWorld) and tostring(drawWorld:GetAddress())==world
+         and visual_identity(item) and current_mesh(item,address,name)
  end
  local function switch_mesh(item,want)
   local c=item.component
@@ -659,75 +687,119 @@ local asset_pack_runtime=function(env)
   local name,address=mesh_name(item,want),mesh:GetAddress()
   assert(address and mesh:GetFullName()==name,'state_mesh_type')
   assert(current_visual(item),'stale_owner')
-  -- A poseable turret draws a copy and its mounted parts. Hide them only after a successful change.
-  if item.base.kind=='static' then
-   assert(c:SetStaticMesh(mesh)~=false,'static_mesh')
-   assert(visual_identity(item) and valid(c.StaticMesh) and c.StaticMesh:GetAddress()==address
-          and c.StaticMesh:GetFullName()==name,'static_mesh_readback')
-  else
-   local previous=c.SkeletalMesh
-   assert(valid(previous) or not item.shown,'missing_current_mesh')
-   local function assigned()
-    local seen=c.SkeletalMesh
-    return visual_identity(item) and valid(seen) and seen:GetAddress()==address and seen:GetFullName()==name
-   end
-   local function install(nextMesh,restoring)
-    assert((restoring and assigned()) or (not restoring and current_visual(item)),'stale_component')
+  -- Native setters can fail after writing. Roll back only the exact mesh we installed,
+  -- and remember it across a transient rollback failure until a safe retry can run.
+  local skeletal=item.base.kind~='static'
+  local previous=visual_mesh(item)
+  local function install(nextMesh,fromAddress,fromName,toAddress,toName)
+   assert(current_visual(item,fromAddress,fromName),'stale_component')
+   assert(valid(nextMesh) and nextMesh:GetAddress()==toAddress and nextMesh:GetFullName()==toName,'stale_asset')
+   if skeletal then
     pcall(function() c.bForceRefpose=true end)
-    assert((restoring and assigned()) or (not restoring and current_visual(item)),'stale_component')
+    assert(current_visual(item,fromAddress,fromName),'stale_component')
     c:SetSkinnedAssetAndUpdate(nextMesh,true)
-    assert((restoring and current_visual(item)) or (not restoring and assigned()),'mesh_readback')
+   else
+    assert(current_visual(item,fromAddress,fromName),'stale_component')
+    assert(c:SetStaticMesh(nextMesh)~=false,'static_mesh')
+   end
+   assert(current_visual(item,toAddress,toName),'mesh_readback')
+   if skeletal then
     local cm,turn=pose_error(c)
     assert(cm<=POSE_CM and turn<=POSE_TURN,'state_pose')
    end
-   local function resume()
-    if item.model.loop then
-     objective_loop().bind(item.id,c,item.model.loop,objective_holds(item.owner))
+  end
+  local function reveal(path,expectedAddress,expectedName)
+   assert(current_visual(item,expectedAddress,expectedName),'state_mesh_changed')
+   if not skeletal then return end
+   if path==item.base.mesh and item.model.loop then
+    objective_loop().bind(item.id,c,item.model.loop,objective_holds(item.owner))
+   end
+   assert(current_visual(item,expectedAddress,expectedName),'stale_owner')
+   local handled=item.model.turret and turrets and turrets.set_alternate
+                 and turrets.set_alternate(item.owner,c,path~=item.base.mesh)
+   if not handled and current_visual(item,expectedAddress,expectedName) then c:SetVisibility(true,false) end
+  end
+  local ok,why=pcall(function()
+   if skeletal then
+    assert(current_visual(item),'stale_visual')
+    c:SetVisibility(false,false)
+   end
+   install(mesh,item.meshAddress,item.meshName,address,name)
+   reveal(want,address,name)
+  end)
+  if not ok then
+   if not current_visual(item) then
+    if not current_visual(item,address,name) then error(why,0) end
+    if not item.shown or not pcall(install,previous,address,name,item.meshAddress,item.meshName) then
+     if current_visual(item,address,name) then item.meshAddress,item.meshName=address,name end
+     item.shown=nil
+     error('state_restore_pending',0)
     end
    end
-   local function reveal(path)
-    if path==item.base.mesh then resume() end
-    local handled=item.model.turret and turrets and turrets.set_alternate
-                  and turrets.set_alternate(item.owner,c,path~=item.base.mesh)
-    if not handled then c:SetVisibility(true,false) end
-   end
-   assert(current_visual(item),'stale_visual')
-   c:SetVisibility(false,false)
-   local ok,why=pcall(function()
-    install(mesh)
-    assert(assigned(),'state_mesh_changed')
-    reveal(want)
-   end)
-   if not ok then
-    -- A setter may fail before or after changing the mesh. Never lose a still-valid original.
-    if not item.shown then error(why,0) end
-    if not current_visual(item) then
-     -- A failed native call can also have replaced the component. Undo only our own write.
-     if not assigned() then error(why,0) end
-     local restored=pcall(install,previous,true)
-     if not restored then
-      item.shown=nil
-      error('state_restore_pending',0)
-     end
-    end
-    reveal(item.shown)
-    error(why,0)
-   end
+   if item.shown then reveal(item.shown,item.meshAddress,item.meshName) end
+   error(why,0)
   end
   item.meshAddress,item.meshName=address,name
   item.shown=want
  end
+ -- Destruction is an edge, not a persistent loop. Late joins show the destroyed
+ -- mesh without replaying a blast. Effect components belong to a local actor.
+ local function stop_blast(item)
+  if fx and item.blast then
+   for _,record in ipairs(item.blast) do pcall(fx.player.stop,record) end
+  end
+  item.blast=nil
+ end
+ local function effect_time()
+  return StaticFindObject('/Script/Engine.Default__GameplayStatics'):GetTimeSeconds(objectiveState)
+ end
+ local function state_blast(item,state)
+  if not item.fxScale then return end
+  if item.role=='vehicle_station' and not valid(stationHealth[item.id]) then
+   item.lastState=nil
+   return
+  end
+  local previous=item.lastState
+  item.lastState=state
+  if previous==state then return end
+  stop_blast(item)
+  if not previous or state~='destroyed' then return end
+  local at=item.component:K2_GetComponentLocation()
+  local pos={X=at.X,Y=at.Y,Z=at.Z}
+  local now=effect_time()
+  if not fx then
+   local player=assert(loadfile(directory()..'vehicle_anim.lua'))()({
+    effectsOnly=true,valid=valid,world=objectiveState:GetWorld(),load=env.load_asset,report=report})
+   assert(player and player.play,'effect_player')
+   local actor=env.spawn_actor(objectiveState,{Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}})
+   assert(valid(actor),'effect_actor')
+   fx={actor=actor,player=player,address=actor:GetAddress(),name=actor:GetFullName()}
+  end
+  item.blast={}
+  for _,row in ipairs(item.base.destroyed_effects) do
+   if not local_effect_actor() or not current_visual(item) then return end
+   local record=fx.player.play(row,fx.actor,pos,item.fxRotation,item.fxScale,now)
+   if record then item.blast[#item.blast+1]=record end
+  end
+ end
  local function update_states()
+  if fx then pcall(function() fx.player.tick(effect_time()) end) end
   for index=#changing,1,-1 do
    local item=changing[index]
    local ok,why=pcall(function()
     if not current_visual(item) then
+     stop_blast(item)
      table.remove(changing,index)
      return
     end
     local state=state_of(item)
-    if not current_visual(item) then table.remove(changing,index);return end
-    local want=item.shown and item.base.states[state] or item.base.mesh
+    if not current_visual(item) then stop_blast(item);table.remove(changing,index);return end
+    local played=pcall(state_blast,item,state)
+    if not played and not item.effectWarned then
+     item.effectWarned=true
+     report('ASSET_PACK_EFFECT_SKIPPED|id='..tostring(item.id))
+    end
+    local want=item.shown and item.base.states and item.base.states[state] or item.base.mesh
     if want==item.shown then item.retry=nil;return end
     if item.retry==want and os.clock()<item.retryAt then return end
     item.retry,item.retryAt=want,os.clock()+2
@@ -865,14 +937,20 @@ local asset_pack_runtime=function(env)
    report('ASSET_PACK_INVENTORY_VISIT_UNAVAILABLE')
   end
  end
+ local function still_posing(item)
+  if not valid(item.component) or not valid(item.owner) then return false end
+  if not item.base then return true end
+  local ok,current=pcall(current_visual,item)
+  return item.captured and ok and current
+ end
  local function check_pose()
   for index=#posing,1,-1 do
    local item=posing[index]
    item.ticks=item.ticks+1
-   local alive=valid(item.component) and valid(item.owner)
+   local alive=still_posing(item)
    local ok,cm,turn,bones=false,nil,nil,nil
    if alive and item.ticks>=2 then ok,cm,turn,bones=pcall(pose_error,item.component) end
-   local good=ok and cm<=POSE_CM and turn<=POSE_TURN
+   local good=ok and cm<=POSE_CM and turn<=POSE_TURN and still_posing(item)
    if not alive or good or item.ticks>=POSE_TICKS or (item.ticks>=2 and not ok) then
     table.remove(posing,index)
     local detail=ok and ('|bones='..bones..'|worst_cm='..string.format('%.3f',cm)..'|worst_turn='..string.format('%.6f',turn))
@@ -882,7 +960,7 @@ local asset_pack_runtime=function(env)
      parts,overlays=model_parts(item.retail,item.role)
      if not parts then detail='|reason=objective_part_class' end
     end
-    if parts then
+    if parts and still_posing(item) then
      for _,part in ipairs(parts) do part:SetVisibility(false,false) end
      keep_overlays(overlays,item.component,item.role)
      item.component:SetVisibility(true,false)
@@ -910,7 +988,7 @@ local asset_pack_runtime=function(env)
      watch_state(item)
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
     else
-     if valid(item.component) then item.component:K2_DestroyComponent(item.owner) end
+     if still_posing(item) then item.component:K2_DestroyComponent(item.owner) end
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=0'..(alive and detail or '|reason=gone'))
      report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(item.model.pack)..'|role='..item.role..'|reason=model_pose')
     end
@@ -953,8 +1031,11 @@ local asset_pack_runtime=function(env)
      end
     end
     posing[#posing].team=team
+    posing[#posing].placement=placement
+    capture_visual(posing[#posing])
    else
-    watch_state({component=drawn,owner=owner,id=id,role=roleName,team=team,model=model})
+    watch_state({component=drawn,owner=owner,id=id,role=roleName,team=team,model=model,
+                 placement=placement,gameplay=row.asset_pack_gameplay})
     if model.turret then
      report('ASSET_PACK_TURRET_STATIC|id='..tostring(id)..'|role='..roleName..'|reason=static_mesh')
     end
@@ -1200,9 +1281,13 @@ local asset_pack_runtime=function(env)
                        shapes=module()},actor,packActor)
       -- The plain actor owns collision and pad effects even if the decorative mesh fails.
       if mesh then
-       await_pose(mesh,actor,{},packActor.id,packActor.role,
-                  row.asset_pack_gameplay.roles[packActor.role],row.asset_pack_gameplay)
+       -- The fleet draws its own station. Only bind state art for its exact installed mesh.
+       local model=row.asset_pack_models and row.asset_pack_models[packActor.role]
+       await_pose(mesh,actor,{},packActor.id,packActor.role,model or {},row.asset_pack_gameplay)
        posing[#posing].scenery=true
+       posing[#posing].team=packActor.team
+       posing[#posing].placement=packActor.source_transform
+       capture_visual(posing[#posing])
       end
       if packActor.role=='vehicle_pad' then vehiclePads[packActor.id]=actor end
      end
@@ -1213,7 +1298,8 @@ local asset_pack_runtime=function(env)
      -- Depends on: the host's apply_asset_pack_collision placing the same plain actors without gameplay.vehicles
      -- (asset-pack-plain-actors), and asset_pack_shapes.pack_actors never reading gameplay.vehicles.
      if not row.asset_pack_gameplay.vehicles or not vehicleScenery then
-      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team,nil,packActor.variant)
+      local drawn=show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team,nil,packActor.variant)
+      if packActor.role=='vehicle_station' then sceneryMeshes[packActor.id]=drawn end
      end
      ::next_actor::
     end
@@ -1253,6 +1339,7 @@ local asset_pack_runtime=function(env)
      -- FIX(vehicle-key-setting) T3FrontEndClient#859: the player's key for getting in and out; client_entry writes the
      -- Starter's choice here. Depends on: this local staying in scope of vehicleEnv below.
      local vehicleKey=nil
+     local vehicleBindings=nil
      -- FIX(vehicle-deleted-replica) T3BackEndServer#1107 [MUST STAY ACTIVE]: UE4SS calls a deleted actor valid until
      -- the engine frees it; the engine's own IsValid tells a hull the host has removed from one still here. Looked up
      -- the first time it is asked; if the engine has none, that is reported once and only UE4SS's word is left.
@@ -1278,6 +1365,7 @@ local asset_pack_runtime=function(env)
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       restartPilot=restartPilot,vehicle_rules=(clientRules or {}).vehicle,
       -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
+      vehicle_bindings=vehicleBindings,
       vehicle_key=vehicleKey or 'G',
       -- vehicle-station-stop (T3BackEndServer#991): a station stops a player only while its team has power, as on the host.
       powered=team_powered,
@@ -1348,6 +1436,14 @@ local asset_pack_runtime=function(env)
    -- BP_Topaz_BaseTurret at its layout entry's anchor on that entry's team; LAYOUT_ROLES turret=base_turret.
    -- A map with packs but no role rows (vehicles only) has no turret pass: test_startup_audio late join (#652 CI).
    local packRoles=row.asset_pack_gameplay.roles
+   -- FIX(deployed-sentry-pack) #661
+   -- Depends on: the shared scan invoking the model callback only after successful collision setup.
+   if type(packRoles)=='table' and packRoles.sentry_turret then
+    module().deployed_sentries({valid=valid,report=report,load_class=env.load_class},
+      row.asset_pack_gameplay,current,sentries,function(actor,id,placement,team)
+       show_model(row,actor,id,'sentry_turret',placement,true,team)
+      end)
+   end
    if type(packRoles)=='table' and packRoles.base_turret then
     for _,turret in ipairs(FindAllOf('BP_Topaz_BaseTurret_C') or {}) do
      if valid(turret) and valid(turret:GetWorld()) and turret:GetWorld():GetAddress()==current:GetAddress()
@@ -1401,8 +1497,10 @@ local asset_pack_runtime=function(env)
        built[tostring(radar:GetAddress())]=true
        hide_station_radar(radar,station)
        stationHealth[station.id]=radar
+       -- FIX(station-model-lift) #876: share the overlay height and the live station mesh lookup.
+       -- Depends on: sceneryMeshes receiving the drawn model after the pose check or on plain station placement.
        objective_bars().bind(station.id,'vehicle_station',radar,stationShapes[station.id] or {},
-                             module().source_transform(station.source_transform),row.asset_pack_gameplay.cm_per_unit)
+                             module().source_transform(station.source_transform),row.asset_pack_gameplay.cm_per_unit,sceneryMeshes,OVERLAY_LIFT_CM)
       end
      end
     end
@@ -8544,26 +8642,34 @@ local inheritanceSetting=(function()
   end
   return values
  end
- return function(pc,record)
-  if failed or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
+ -- FIX(inheritance-read-recovery) #551
+ -- Depends on: identity() and saved() are read-only. Never retry an uncertain RPC.
+ local function identity(pc)
   local pawn=pc.Pawn
   if not valid(pawn) then return end
+  local ps=pc.PlayerState
+  return pawn:GetAddress(),valid(ps) and ps.r_TeamId or nil
+ end
+ local function deferred(reason)
+  if not readDeferred then report('PROJECTILE_INHERITANCE_SETTING_DEFERRED|'..reason) end
+  readDeferred=true
+ end
+ return function(pc,record)
+  if failed or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
+  -- A possession gap can hide a team switch or a new pawn at a recycled address.
+  local known,address,team=pcall(identity,pc)
+  if not known or not address then
+   sentValues=nil
+   if not known then deferred('identity_read') end
+   return
+  end
   local ok,why=pcall(function()
    check()
-   -- FIX(inheritance-read-recovery) #551
-   -- Depends on: saved() only reads settings. Never retry an uncertain RPC.
-   -- Observe the change even when the settings read fails. If the original team returns
-   -- before the next good read, it still needs the saved set once.
-   local ps=pc.PlayerState
-   local team=valid(ps) and ps.r_TeamId or nil
-   local address=pawn:GetAddress()
+   -- Invalidate before reading saved settings, even if the original team returns
+   -- before the next good read.
    if sentPawn~=address or sentRecord~=record or sentTeam~=team then sentValues=nil end
    local readOk,values=pcall(saved)
-   if not readOk then
-    if not readDeferred then report('PROJECTILE_INHERITANCE_SETTING_DEFERRED|settings_read') end
-    readDeferred=true
-    return
-   end
+   if not readOk then deferred('settings_read');return end
    if not values then return end
    readDeferred=false
    local changed={}
@@ -9242,12 +9348,38 @@ local keep_view_settings=(function()
     end
 end)()
 local configure_community_lighting=(function()
-    -- Preserve the tuned properties when a newer cook supplies its own values.
-    local profiles={
-        ['/Game/Maps/Community/MinotaurT2/Arena_MinotaurT2_2026_P.Arena_MinotaurT2_2026_P:']={
-            map='MinotaurT22026', sky=6, targetSky=3,
-        },
-    }
+    -- FIX(map-cooked-visuals) #738: only an explicit descriptor can tune a world's ambient light.
+    -- Depends on: client_entry writing verified map descriptors. Never take native method names from map data.
+    local profiles={}
+    local function intensity(n)
+        return type(n)=='number' and n>=0 and n<=100
+    end
+    local function profile(row)
+        local data=row.ambient_fill
+        if type(data)~='table' or not intensity(data.sky) or not intensity(data.targetSky) then return end
+        local result={map=row.name,sky=data.sky,targetSky=data.targetSky}
+        if data.fog~=nil then
+            if type(data.fog)~='table' then return end
+            result.fog={}
+            for _,field in ipairs({'FogDensity','StartDistance','FogMaxOpacity'}) do
+                local pair=data.fog[field]
+                if pair~=nil then
+                    local limit=field=='StartDistance' and 1000000 or 1
+                    if type(pair)~='table' then return end
+                    for i=1,2 do
+                        local n=pair[i]
+                        if type(n)~='number' or not (n>=0 and n<=limit) then return end
+                    end
+                    table.insert(result.fog,{field=field,setter='Set'..field,authored=pair[1],target=pair[2]})
+                end
+            end
+            if #result.fog==0 then return end
+        end
+        return result
+    end
+    for _,row in pairs(mapDefinitions) do
+        if row.ambient_fill then profiles[row.world]=profile(row) end
+    end
     local attemptedWorld
     local function near(value,expected)
         return type(value)=='number' and math.abs(value-expected)<0.0001
@@ -10001,6 +10133,113 @@ local function configure_enemy_ping(pc,pawn,world)
     if component.EnemyCheckRadius==150 then component.EnemyCheckRadius=260 end
 end
 
+-- FIX(player-camera-roll) #45: rotate the rendered scene only, never the gameplay viewpoint.
+-- Depends on: a verified optional Phoenix material, an empty lens blend list and the local living pawn.
+local playerRoll=(function()
+ local rollContent=false
+ if not rollContent or SPECTATOR_ROLE~='player' then return end
+ local current,disabled,keys
+ local function finish(r)
+  if current~=r then return end
+  current=nil
+  local mid=held_object(r.mid)
+  if not mid then return end
+  pcall(function() mid:SetScalarParameterValue(r.parameter,0) end)
+  -- Never discard another effect, even if it joined our initially empty list.
+  pcall(function()
+   local lens=held_object(r.eye)
+   if not lens then return end
+   local items=lens.PostProcessSettings.WeightedBlendables.Array
+   if items:GetArrayNum()==1 and same_object(items[1].Object,mid) then items:Empty() end
+  end)
+ end
+ local function owned(r)
+  local pc,pawn,ps,world=held_object(r.pc),held_object(r.pawn),held_object(r.ps),held_object(r.world)
+  if not pc or not pawn or not ps or not world or not pc:IsLocalPlayerController() or pc:HasAuthority()
+   or not same_object(pc:GetWorld(),world) or not same_object(pawn:GetWorld(),world)
+   or not pawn:IsAlive() or valid(pawn:GetAttachParentActor()) then return end
+  local third=pc:IsThirdPerson()
+  if type(third)~='boolean' then return end
+  local eye=pawn.FirstPersonCameraComponent
+  if third then eye=pawn.ThirdPersonCameraComponent end
+  if not valid(eye) or not same_object(eye:GetOwner(),pawn) or eye.PostProcessBlendWeight~=1
+   or not same_object(pc:GetViewTarget(),pawn) or not same_object(pc.PlayerState,ps)
+   or not same_object(pawn.PlayerState,ps) or not same_object(pawn.Controller,pc)
+   or not same_object(pc.Pawn,pawn) or pawn.bInitialized~=true or ps.r_bDead~=false
+   or current~=r or stopped or not joined then return end
+  if not r.eye or same_object(eye,held_object(r.eye)) then return eye end
+ end
+ local function update(r)
+  local pc=held_object(r.pc)
+  if stopped or not joined or not pc or not same_object(pc.Pawn,held_object(r.pawn)) then return end
+  local chord=pc.bShowMouseCursor==false and pc:IsInputKeyDown(keys.LeftControl)
+    and pc:IsInputKeyDown(keys.LeftShift)
+  local dir=0
+  if chord then
+   if pc:IsInputKeyDown(keys.Down) then return end
+   dir=(pc:IsInputKeyDown(keys.Right) and 1 or 0)-(pc:IsInputKeyDown(keys.Left) and 1 or 0)
+  end
+  if dir==0 and not r.mid then return true end
+  local eye=owned(r)
+  if not eye then return end
+  if not r.mid then
+   if eye.PostProcessSettings.WeightedBlendables.Array:GetArrayNum()~=0 then return end
+   local path='/Game/Community/PhoenixMenu/M_PhoenixRoll.M_PhoenixRoll'
+   local parent=load_community_asset(path)
+   assert(valid(parent) and parent:GetFullName()=='Material '..path,'roll_material_unavailable')
+   local library=StaticFindObject('/Script/Engine.Default__KismetMaterialLibrary')
+   local mid=library:CreateDynamicMaterialInstance(eye,parent,FName('None'),0)
+   r.eye,r.mid,r.parameter=assert(keep_object(eye)),assert(keep_object(mid)),FName('PhoenixRollDegrees')
+   r.clock=assert(keep_object(StaticFindObject('/Script/Engine.Default__GameplayStatics')))
+   if not owned(r) then return end
+   local list=eye.PostProcessSettings.WeightedBlendables
+   if list.Array:GetArrayNum()~=0 then return end
+   list.Array={{Weight=1.0,Object=mid}}
+  end
+  local now=held_object(r.clock):GetTimeSeconds(held_object(r.world))
+  local dt=math.max(0,math.min(.1,now-(r.time or now)))
+  r.time=now
+  local mid=held_object(r.mid)
+  if not mid or not owned(r) then return end
+  local items=eye.PostProcessSettings.WeightedBlendables.Array
+  if items:GetArrayNum()~=1 or not same_object(items[1].Object,mid) then return end
+  if dir~=0 and dt>0 then
+   r.degrees=(r.degrees+dir*90*dt+180)%360-180
+   mid:SetScalarParameterValue(r.parameter,r.degrees)
+   assert(math.abs(mid:K2_GetScalarParameterValue(r.parameter)-r.degrees)<.001,'roll_parameter_unavailable')
+  end
+  return true
+ end
+ local function poll(r)
+  if current~=r then return end
+  local ok,again=pcall(function()
+   if not update(r) then return end
+   local delay=r.mid and 16 or 75
+   assert(type(ExecuteInGameThreadWithDelay(delay,function() poll(r) end))=='number')
+   return true
+  end)
+  if not ok or not again then finish(r) end
+  if not ok then disabled=true;report('PLAYER_ROLL_UNAVAILABLE|'..tostring(again):sub(1,120)) end
+ end
+ return function(pc,world)
+  if disabled then return end
+  if current then
+   if pc and same_object(pc,held_object(current.pc)) and same_object(world,held_object(current.world))
+    and same_object(pc.Pawn,held_object(current.pawn)) and same_object(pc.PlayerState,held_object(current.ps)) then return end
+   finish(current)
+  end
+  if not pc then return end
+  keys=keys or {}
+  for _,name in ipairs({'LeftControl','LeftShift','Left','Right','Down'}) do
+   keys[name]=keys[name] or {KeyName=FName(name)}
+  end
+  current={pc=keep_object(pc),world=keep_object(world),pawn=keep_object(pc.Pawn),ps=keep_object(pc.PlayerState),degrees=0}
+  poll(current)
+ end
+end)()
+
+if playerRoll then PhoenixStopPlayerRoll=function() playerRoll(nil) end end
+
 -- Restore the ski pose on the owning player's third-person mesh (Starter r45).
 local thirdPersonSki=(function()
     local animationClass='AnimBlueprintGeneratedClass /Game/Animations/ABP_CharPlayer.ABP_CharPlayer_C'
@@ -10084,6 +10323,7 @@ end)()
 
 local function client_tick(sys)
     local function suspend_match_services(keepFleet)
+        if playerRoll then pcall(playerRoll) end
         if not keepFleet then assetPacks.reset() end
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
@@ -10100,6 +10340,7 @@ local function client_tick(sys)
         end
     end
     if not joined then
+        if playerRoll then pcall(playerRoll) end
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
         lightning_client.observe(nil,nil)
@@ -10142,6 +10383,7 @@ local function client_tick(sys)
     -- A short PlayerState gap disarms both seats in vehicle_client. Keep
     -- the verified peer meshes while the same local controller is present.
     if not valid(pc.PlayerState) then return suspend_match_services(vehicleMap) end
+    if playerRoll then pcall(playerRoll,pawnReady and pc or nil,world) end
     if pawnReady then
         observe_lift_zones(pc,gs)
         observe_launchers(pc,gs)

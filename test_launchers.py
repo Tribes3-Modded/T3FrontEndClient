@@ -275,6 +275,32 @@ assert(#fires==1,#fires)
 assert(p.CharacterMovement.Velocity.X==3000,p.CharacterMovement.Velocity.X)
 ''')
 
+    def test_a_late_observer_cannot_brake_the_same_entry_twice(self):
+        self.run_observer('''
+local p=pawn(43,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+-- Prediction ran before the local observer was interrupted.
+p.at,p.CharacterMovement.Velocity={-120,0,300},{X=3000,Y=0,Z=0}
+observe_launchers(pc,gsZ)
+poll()
+p.at={-30,0,300}
+poll()
+assert(#fires==1 and p.CharacterMovement.Velocity.X==1500)
+observe_launchers(nil,nil)
+observe_launchers(pc,gsZ)
+p.at={15,0,300}
+poll()
+p.at={60,0,300}
+poll()
+assert(#fires==1 and p.CharacterMovement.Velocity.X==1500,'already braked')
+-- Corrected outside. A real, newly observed crossing still fires.
+p.at,p.CharacterMovement.Velocity={-120,0,300},{X=3000,Y=0,Z=0}
+poll()
+p.at={-30,0,300}
+poll()
+assert(#fires==2 and p.CharacterMovement.Velocity.X==1500)
+''')
+
     # Guard (ta-velocity-zones): without the jet limit the local pawn is still launched through a gate as before,
     # and a zones-only map's zones are off, reported once.
     def test_without_the_jet_limit_launchers_work_and_zones_are_off(self):

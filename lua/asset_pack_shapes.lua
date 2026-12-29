@@ -652,6 +652,69 @@ local function apply(ue,actor,shapes)
  return made,nil
 end
 
+-- FIX(deployed-sentry-pack) #880: a live player-deployed turret has no base-layout slot. Build its
+-- collision once on each side. Never hide the original model when collision preparation fails (#903).
+-- Depends on: the same sentry row on both sides, character root ownership, apply's retail fallback and
+-- the turret's replicated yaw being *aim*, not a stable spawn angle. Use the same unturned rest frame
+-- for late observers, then drive the checked model from live aim just like the pre-placed turret.
+local SENTRY='BlueprintGeneratedClass /Game/AI/BotPawns/BP_Turret_Deployable.BP_Turret_Deployable_C'
+local function deployed_sentries(ue,rows,world,state,show)
+ local role=rows and rows.roles and rows.roles.sentry_turret
+ if not role or not ue.valid(world) then return end
+ local now=os.clock()
+ if state.next and now<state.next and now>=state.next-.25 then return end
+ state.next=now+.25
+ local seen=state.seen or {}
+ state.seen=seen
+ for key,actor in pairs(seen) do
+  if not ue.valid(actor) then seen[key]=nil end
+ end
+ local function team_of(actor)
+  local team=actor:GetTeamId()
+  if team~=1 and team~=2 and ue.valid(actor.PlayerState) then team=actor.PlayerState.r_TeamId end
+  if team==1 or team==2 then return team end
+ end
+ local function current(actor,root,team)
+  return ue.valid(actor) and (not team or (actor:GetHealth()>0 and team_of(actor)==team))
+     and same_object(actor:GetWorld(),world) and actor:GetClass():GetFullName()==SENTRY
+     and ue.valid(root) and same_object(actor:K2_GetRootComponent(),root) and same_object(root:GetOwner(),actor)
+     and (not ue.host or actor:HasAuthority())
+ end
+ local function build(actor)
+  if not ue.valid(actor) then return end
+  local key=tostring(actor:GetAddress())..'|'..actor:GetFullName()
+  if seen[key] then return end
+  local root=actor:K2_GetRootComponent()
+  if not current(actor,root) or actor:GetHealth()<=0 then return end
+  local team=team_of(actor)
+  if not team then return end
+  local at=actor:K2_GetActorLocation()
+  local placement={position_cm={at.X,at.Y,at.Z},rotation_xyzw={0,0,0,1}}
+  local id='sentry_'..tostring(actor:GetAddress())
+  local shapes,why=world_shapes(role,placement,rows.cm_per_unit)
+  if not current(actor,root,team) or key~=tostring(actor:GetAddress())..'|'..actor:GetFullName() then return end
+  seen[key]=actor
+  local components
+  if shapes then components,why=apply(ue,actor,shapes) end
+  if not components then
+   ue.report('ASSET_PACK_COLLISION_FALLBACK|id='..id..'|kind=sentry_turret|reason='..tostring(why))
+   return
+  end
+  ue.report('ASSET_PACK_PLACEMENT|id='..id..'|kind=sentry_turret|shapes='..#components)
+  if show and current(actor,root,team) then show(actor,id,placement,team) end
+ end
+ local ok,list=pcall(FindAllOf,'BP_Turret_Deployable_C')
+ if ok then
+  for _,actor in ipairs(list or {}) do
+   local built,why=pcall(build,actor)
+   if not built and not state.warned then
+    state.warned=true
+    ue.report('ASSET_PACK_SENTRY_SKIPPED|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
+   end
+  end
+ end
+end
+
 -- FIX(asset-pack-plain-actors) #865
 -- Depends on: the generator's measured collision (BP_Objective_Generator_C, second Blueshift match, Dec 19): ActorMesh
 -- QueryAndPhysics, object 0, the movement copy; BoxCollision QueryOnly, object 16, the weapon copy the host's hit
@@ -875,7 +938,7 @@ local function placement_parts(rows,entries,actors)
  return kept,skipped
 end
 
-return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
+return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placement_shapes,deployed_sentries=deployed_sentries,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         host_pose=host_pose,POSE_SPLIT_CM=POSE_SPLIT_CM,SOURCE_MATCH_CM=SOURCE_MATCH_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,

@@ -86,3 +86,9 @@ Armor, drag a suit left or right to rotate it independently.
 The local armor catalog provides the body, four armor segments, jetpack, dye,
 and texture references for each suit. Keep the catalog, map, cooked output,
 per-install paths, and player state outside Git.
+
+## Optional on-foot roll prototype (#45)
+
+Run the step 2 commandlet twice in a disposable authoring copy with an extra -PlayerRoll argument, once to create the material and once with -VerifyOnly to check the saved graph. The normal widget cook skips shaders. For this experiment cook /Game/Community/PhoenixMenu/M_PhoenixRoll with shaders enabled, shader sharing off and the target D3D11 format. Include both cooked files in the verified menu inventory only for qualification.
+
+The image starts level. Left Ctrl + left Shift with Left or Right rolls the scene at 90 degrees per second. Down with both modifiers restores level. The HUD stays level. Check both camera modes, center aim, weapon appearance, off-axis markers, death, respawn and return to the menu. Rotation exposes black corners. Hold distribution pending checks for projected markers and the native lens blend list.

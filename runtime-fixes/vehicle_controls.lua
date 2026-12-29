@@ -125,7 +125,9 @@ local function controls(pc,motion,scale,exit)
           Z=f.Z*drive-(v.Z-along*f.Z)*grip+3738*c.climb}
  end
  local armed=false
- local previous={}
+ -- FIX(vehicle-key) #859: a held movement key must not prevent getting out.
+ -- Depends on: a fresh release of the chosen key while focused, independent of the drive gate.
+ local exitArmed=false
  local lift,bank=0,0
  local taps=false
  pcall(function() taps=pc.WasInputKeyJustPressed~=nil end)
@@ -144,8 +146,8 @@ local function controls(pc,motion,scale,exit)
   if not enabled then armed=false elseif neutral then armed=true end
   local function held(k) return armed and down[k]==true end
   local function axis(a,b) return (held(a) and 1 or 0)-(held(b) and 1 or 0) end
-  local toggle=held('vehicleKey') and not previous.vehicleKey
-  previous=down
+  local toggle=enabled and exitArmed and down.vehicleKey
+  exitArmed=enabled and not down.vehicleKey
   if toggle then
    armed=false;lift,bank=0,0;nose,target,steer=0,0,0
    return {action='toggle'}
