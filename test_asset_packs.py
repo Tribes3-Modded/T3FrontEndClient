@@ -148,16 +148,15 @@ class MatchRowsTest(unittest.TestCase):
 
     def test_a_role_the_client_cannot_build_refuses_the_join(self):
         document = json.loads(DATA)
-        # repair_station: a role whose rows the contract builds but no released client builds (the sensor and the
-        # inventory station became ones it does, #877, #905).
-        document['roles']['repair_station'] = document['roles']['generator']
+        # A flag is never a pack collision actor. Supply a shape to exercise the unsupported role check.
+        document['roles']['flag'] = document['roles']['generator']
         data = json.dumps(document).encode()
         sha = hashlib.sha256(data).hexdigest()
         path = asset_packs.cache_file(self.root, sha)
         path.write_bytes(data)
         announcement = {'style': 'source_game_default',
                         'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
-        with self.assertRaisesRegex(AssetPackRefused, 'repair_station'):
+        with self.assertRaisesRegex(AssetPackRefused, 'flag'):
             self.rows(announcement=announcement)
 
 
@@ -212,13 +211,39 @@ class ClientRolesTest(unittest.TestCase):
 
     def test_guard_inventory_station_is_a_plain_role_the_lua_places(self):
         # Guard for asset-pack-inventory-station-client: the accepted role is one asset_pack_shapes.lua builds, and the
-        # repair station stays refused until a release reads it.
+        # repair station uses the same placement path.
         lua = (ROOT / 'lua/asset_pack_shapes.lua').read_text(encoding='utf-8')
         plain = set(re.findall(r'(\w+)=', re.search(r'local PLAIN_ROLES=\{([^}]*)\}', lua).group(1)))
         self.assertIn('inventory_station', plain)
         self.assertIn('inventory_station', asset_packs.CLIENT_ROLES)
-        self.assertNotIn('repair_station', asset_packs.CLIENT_ROLES)
+        self.assertIn('repair_station', plain)
+        self.assertIn('repair_station', asset_packs.CLIENT_ROLES)
         self.assertNotIn('repair_tool', asset_packs.CLIENT_ROLES)
+
+    def test_repair_station_admission_and_held_tool(self):
+        document = json.loads(DATA)
+        root = document['asset_root']
+        repair = dict(document['roles']['generator'], model=dict(mesh=root + '/Repair/Station', mesh_kind='static'))
+        document['roles'].update(repair_station=repair, repair_tool={'model': repair['model']})
+        data = json.dumps(document).encode()
+        sha = hashlib.sha256(data).hexdigest()
+        asset_packs.cache_file(self.root, sha).write_bytes(data)
+        announcement = dict(style=apc.DEFAULT_STYLE,
+                            packs=[dict(id='TA-BASE', version=VERSION, sha256=sha, bytes=len(data))])
+        host = apc.runtime_rows([('TA-BASE', VERSION, sha, document)], UNITS)
+        for version in (VERSION, '2026.01.01.001', None):
+            with self.subTest(version=version):
+                result = asset_packs.match_rows(announcement, OBJECTIVES, self.root, emit=lambda line: None,
+                                               staged={'TA-BASE': version})
+                self.assertEqual(result['gameplay'], host)
+                self.assertIn('repair_station', host['roles'])
+                self.assertNotIn('repair_tool', host['roles'])
+                self.assertNotIn('repair_tool', result['models'])
+                self.assertNotIn('vehicles', host)
+                if version == VERSION:
+                    self.assertEqual(result['models']['repair_station']['mesh'], root + '/Repair/Station.Station')
+                else:
+                    self.assertNotIn('repair_station', result['models'])
 
     def test_every_role_the_client_lua_places_is_accepted(self):
         self.assertTrue(apc.NO_RETAIL_ROLES <= asset_packs.CLIENT_ROLES)
@@ -578,7 +603,7 @@ local function component(kind,enabled)
  function self:SetMobility(m) self.mobility=m end
  function self:K2_SetWorldTransform(t) self.transform=t end
  function self:SetBoxExtent(e) self.extent=e end
- function self:SetStaticMesh(m) self.mesh=m end
+ function self:SetStaticMesh(m) self.mesh=m;self.StaticMesh=m end
  function self:SetMaterial(slot,m) self.materials=self.materials or {};self.materials[slot]=m end
  function self:SetSkeletalMeshAsset(m) self.mesh=m;self.SkeletalMesh=m end
  -- As retail TRIBES 3: SetSkinnedAssetAndUpdate and the reflected bForceRefpose flag, but no SetForceRefPose
@@ -641,8 +666,10 @@ function stand(team,x)
 end
 local function generator(team,x,y,z)
  local retail=component('mesh',3)
+ function retail:GetClass() return {GetFName=function() return {ToString=function() return 'StaticMeshComponent' end} end} end
  -- The retail weapon hit box: query only, object 16, ignores the Pawn.
  local hitbox=component('hitbox',1);hitbox.base_object=16;hitbox.base='00002000022222120002201200222222'
+ function hitbox:GetClass() return {GetFName=function() return {ToString=function() return 'BoxComponent' end} end} end
  local self={retail=retail,hitbox=hitbox,added={},r_TeamId=team}
  function self:GetAddress() return 100+x end
  function self:GetClass() return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C' end} end
@@ -658,7 +685,6 @@ local function generator(team,x,y,z)
  if OVERLAY then
   local o=component('overlay',0)
   o.at={X=x+7,Y=y-3,Z=z+120}  -- off the model's X and Y: the lift keeps them
-  function hitbox:GetClass() return {GetFName=function() return {ToString=function() return 'BoxComponent' end} end} end
   function o:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
   function o:K2_GetComponentLocation() return self.at end
   function o:K2_SetWorldLocation(at) self.at=at end
@@ -729,7 +755,10 @@ spawned={{}}
 local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descriptors,shapes_path=shapes_file,
  load_asset=function(path) if path:find('FlagStand',1,true) then STAND_LOADS=(STAND_LOADS or 0)+1 end
   if path:find('Missing',1,true) then return nil end
-  return {{path=path,GetAddress=function() return path end}} end,load_class=function(path) return path end,
+  if ON_ASSET_LOAD then ON_ASSET_LOAD(path) end
+  local kind=path:find('/SM_') and 'StaticMesh ' or path:find('/Anim_') and 'AnimSequence ' or 'SkeletalMesh '
+  return {{path=path,GetAddress=function() return path end,GetFullName=function() return kind..path end}}
+ end,load_class=function(path) return path end,
  spawn_actor=function(context,transform)
   local made={{added={{}},transform=transform}}
   function made:AddComponentByClass(class) local c=component(class,0);self.added[#self.added+1]=c;return c end
@@ -1120,6 +1149,45 @@ return log,generators
         self.assertEqual(generator.overlay.at.Z, model.Z + 400 + 50)
         self.assertEqual((generator.overlay.at.X, generator.overlay.at.Y), (1007, 1997))  # X and Y as they were
         self.assertIn('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=1', list(log.values()))
+
+    def check_overlay_class(self, failure):
+        for kind in ('static', 'skeletal'):
+            with self.subTest(kind=kind):
+                models = ('{generator={mesh="/Game/Community/AssetPacks/TA/BASE/G.G",kind="' + kind +
+                          '",pack="TA-BASE",version="v"}}')
+                generators = '''{(function()
+                    local g=generator(1,1000,2000,250)
+                    local part=g.overlay
+                    local original=part.GetClass
+                    function part:GetClass()
+                        self.reads=(self.reads or 0)+1
+                        ''' + failure + '''
+                    end
+                    function part:SetVisibility(v) self.changed=true;self.visible=v end
+                    return g
+                end)()}'''
+                log, actors = self.run_lua(self.rows(), self.LAYOUT, models=models, generators=generators,
+                                           overlay=True, ticks=10)
+                actor, lines = actors[1], list(log.values())
+                self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+                self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=g1|kind=generator|') for line in lines), 1)
+                self.assertTrue(actor.overlay.visible, lines)
+                self.assertFalse(actor.overlay.changed)
+                yield actor, lines
+
+    def test_transient_class_read_keeps_the_objective_overlay_visible(self):
+        for actor, lines in self.check_overlay_class("if self.reads==1 then error('busy') end return original(self)"):
+            self.assertFalse(actor.retail.visible or actor.hitbox.visible)
+            self.assertEqual(actor.overlay.at.Z, actor.added[18].transform.Translation.Z + 450)
+            self.assertIn('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=1', lines)
+
+    def test_unknown_overlay_class_keeps_the_retail_look(self):
+        for actor, lines in self.check_overlay_class('return nil'):
+            self.assertTrue(actor.retail.visible and actor.hitbox.visible)
+            self.assertEqual(actor.overlay.at.Z, 370)
+            self.assertTrue(actor.added[18].destroyed)
+            self.assertTrue(any('ASSET_PACK_MODEL_RETAIL|' in line for line in lines), lines)
+            self.assertFalse(any('kept=1' in line for line in lines), lines)
 
     def test_the_game_overlay_stays_and_sits_above_a_skeletal_model(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'

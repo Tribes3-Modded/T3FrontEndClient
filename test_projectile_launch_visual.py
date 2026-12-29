@@ -286,6 +286,38 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
             assert(seen[2][1] == 2 and seen[2][2] == 'pc3')
         """, installer)
 
+    def test_own_trail_listed_before_attachment_joins_the_disc_on_the_next_lookup(self):
+        for state in ('attached', 'renamed', 'foreign', 'colliding', 'nested'):
+            with self.subTest(state=state):
+                lua, S = lua_world()
+                s = S.new(lua.table_from(dict(own=True, shooter=vec(lua, 0, 0, 0),
+                                              shooterVel=vec(lua, 0, 3500, 0), ping=.1,
+                                              aimRot=lua.table_from(dict(Pitch=0, Yaw=0, Roll=0)))))
+                p = S.shot(s, vec(lua, 0, 0, 60), vec(lua, LAUNCH, 0, 0),
+                           lua.table_from(dict(authority=True, launch=LAUNCH)))
+                p.trail.parent = None
+                S.frame(s, p, 1/60)
+                self.assertEqual(p.trail.writes, 0)
+                p.trail.parent = p.RootComponent
+                if state == 'renamed':
+                    p.trail.fullName = 'Object /Fixture.NewTrail'
+                elif state == 'foreign':
+                    p.trail.owner = s.pawn
+                elif state == 'colliding':
+                    p.trail.collision = 1
+                elif state == 'nested':
+                    p.trail.parent = p.mesh
+                S.frame(s, p, 1/60)
+                self.assertGreater(S.visual(p).Y, 90)
+                if state == 'attached':
+                    self.assertAlmostEqual(S.trail(p).Y, S.visual(p).Y)
+                else:
+                    self.assertEqual(p.trail.writes, 0)
+                S.frame(s, p, .3)
+                self.assertEqual(p.lookups, 3)
+                self.assertEqual(p.trail.RelativeLocation.Y, 0)
+                self.assertEqual((p.RootComponent.writes, p.sphere.writes), (0, 0))
+
     def test_own_shot_leaves_the_gun_in_every_direction_speed_and_ping(self):
         for direction in DIRECTIONS:
             for speed in SPEEDS:

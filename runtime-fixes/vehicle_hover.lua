@@ -324,7 +324,7 @@ local function support(p,floor,pawn,x,y,z,yaw,time,face)
  local nx,ny,nz=0,0,0
  for i,r in ipairs(p.rails) do
   local f,b=r[1],r[2]
-  local sum,count,prev=0,0,nil
+  local sum,count,prev,lateral=0,0,nil,0
   for _,side in ipairs({-b,b}) do
    local h,_,n
    if face then h,_,n=floor(pawn,x+c*f-s*side,y+s*f+c*side,z+160,z-900,face)
@@ -333,13 +333,19 @@ local function support(p,floor,pawn,x,y,z,yaw,time,face)
    -- a hull beside a cliff or a base wall flies on. Depends on: floor() handing each hit's normal.
    if h and n and n.Z<STAND_PROBE and h<z-p.reach then h=nil end
    if h then
-    if n then nx,ny,nz=nx+n.X,ny+n.Y,nz+n.Z end
+    if n then
+     nx,ny,nz=nx+n.X,ny+n.Y,nz+n.Z
+     if n.Z>0 then lateral=side*(n.X*s-n.Y*c)/n.Z end
+    end
     sum,count=sum+h,count+1
     hits[#hits+1]={f,side,h-r[3]}
     if prev then slopes[#slopes+1]=(h-prev)/(2*b) end
     prev=h
    end
   end
+  -- A single hit on a tapered hull is off centre. Remove its lateral height
+  -- using its own normal before comparing the front and rear of the hull.
+  if count==1 then sum=sum-lateral end
   if count>0 then heights[#heights+1]={f,sum/count} end
  end
  if #heights==0 then return end
@@ -350,7 +356,12 @@ local function support(p,floor,pawn,x,y,z,yaw,time,face)
  local uphill=first~=last and clamp((last[2]-first[2])/(last[1]-first[1]),.60)
              or (nz>0 and clamp(-(nx*c+ny*s)/nz,.60) or 0)
  local right=0
- if #slopes>0 then for _,v in ipairs(slopes) do right=right+v/#slopes end end
+ if #slopes>0 then
+  for _,v in ipairs(slopes) do right=right+v/#slopes end
+ elseif nz>0 then
+  -- No full pair left. Project the same normals onto the sideways axis.
+  right=(nx*s-ny*c)/nz
+ end
  right=clamp(right,.55)
  local top=-math.huge
  for _,hit in ipairs(hits) do top=math.max(top,hit[3]-uphill*hit[1]-right*hit[2]) end

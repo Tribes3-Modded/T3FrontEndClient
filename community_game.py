@@ -378,8 +378,12 @@ class CommunityGame:
                     if prepared is None:
                         with self.lock:self.status = 'stopped'
                         return self.status
-                    if target_loader() != target:
+                    # A retry can confirm a rate after the host's first snapshot write failed.
+                    verified = target_loader()
+                    if ({key: value for key, value in verified.items() if key != 'networkBudget'}
+                            != {key: value for key, value in target.items() if key != 'networkBudget'}):
                         raise CommunityError('The public round changed while preparing its map. Please join again.')
+                    target = verified
                 if startup_contract is None and catalog.get(target['map']) != target['contentHash']:
                     raise CommunityError('Your map files do not match this match. Update the community client.')
             elif pug_target is not None:
@@ -394,8 +398,8 @@ class CommunityGame:
                 # proxy for the current admission grant, which a long map preparation can outlive; join through
                 # the fresh one (Quagmire and Arx on GameServer01, Dec 3).
                 verified = target_loader()
-                if ({key: value for key, value in verified.items() if key != 'endpoint'}
-                        != {key: value for key, value in target.items() if key != 'endpoint'}):
+                if ({key: value for key, value in verified.items() if key not in ('endpoint', 'networkBudget')}
+                        != {key: value for key, value in target.items() if key not in ('endpoint', 'networkBudget')}):
                     raise CommunityError('The match changed while verifying your map. Please try again.')
                 target = verified
             endpoint = target['endpoint']
@@ -441,6 +445,11 @@ class CommunityGame:
                 argv.append('--show-flag-indicators')
                 if self.flag_marker_percent is not None:
                     argv += ['--flag-marker-percent', str(self.flag_marker_percent)]
+            # FIX(direct-network-budget) #802
+            # Depends on: an accepted Direct target. A running retail menu already owns the game process.
+            if (watch_id is None and self.retail_session is None and type(target.get('networkBudget')) is int
+                    and target['networkBudget'] in (500000, 750000)):
+                argv += ['--match-network-rate', str(target['networkBudget'])]
             if self.vehicle_key is not None and watch_id is None:
                 argv += ['--vehicle-key', self.vehicle_key]
             if weather_off:

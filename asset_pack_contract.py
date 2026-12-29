@@ -522,7 +522,7 @@ def _shape(shape, role=None, cylinder=False):
 TURN_SEAT = re.compile(r'driver|gunner:[1-9]')
 
 
-def seat_turns(gameplay):
+def _role_seat_turns(gameplay):
     """[{seat, low, high, yaw_rate, pitch_rate}] from gameplay.turns, one per seat with a usable yaw and pitch row."""
     listed = gameplay.get('turns') if isinstance(gameplay, dict) else None
     if not isinstance(listed, list):
@@ -656,6 +656,109 @@ def role_parts(gameplay):
     return parts
 
 
+# FIX(asset-pack-mounted-seat-turns) T3FrontEndClient#785, T3BackEndServer#1070.
+# Keep the bone targets separate from the compact seat limits read by vehicle_hover.
+# Depends on: validated parent links, sibling pitch agreement and the existing seat limit format.
+_LUA_WORDS = frozenset(('and break do else elseif end false for function goto if in local nil '
+                        'not or repeat return then true until while').split())
+
+
+def _mount_tree(rows):
+    """Parent-first bones as written by the exporter. Require one connected root."""
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 128:
+        return {}
+    parents = {}
+    for bone in rows:
+        if not isinstance(bone, dict):
+            return {}
+        name, parent = bone.get('name'), bone.get('parent')
+        if not (isinstance(name, str) and PART_NAME.fullmatch(name)) or name in parents:
+            return {}
+        if not vector(bone.get('location')) or not vector(bone.get('rotation'), limit=360):
+            return {}
+        if parents and not (isinstance(parent, str) and parent in parents):
+            return {}
+        if not parents and parent is not None:
+            return {}
+        parents[name] = parent
+    return parents
+
+
+def _fixed_mount(gameplay):
+    """Return the mounted targets and their single seat limit together, or neither."""
+    listed = gameplay.get('parts')
+    if not isinstance(listed, list) or not 1 <= len(listed) <= MAX_ROLE_PARTS:
+        return {}
+    parts, targets = role_parts(gameplay), role_turns(gameplay)
+    if len(parts) != len(listed) or len(targets) not in (2, 3):
+        return {}
+    if any('rest' not in t or 'part' not in t for t in gameplay['turns']):
+        return {}
+    trees = {'role': _mount_tree(gameplay.get('skeleton'))}
+    for raw in listed:
+        ident = raw['id']
+        part = parts[ident]
+        if ident in _LUA_WORDS or not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*', ident):
+            return {}
+        if part['swap_group'] is not None or part['turn_speed']:
+            return {}
+        if part['parent_socket'] not in trees.get(part['parent'], {}):
+            return {}
+        own = _mount_tree(raw.get('skeleton'))
+        if not own or (part['child_socket'] is not None and part['child_socket'] not in own):
+            return {}
+        trees[ident] = own
+
+    yaw = [t for t in targets if t['axis'] == 'yaw']
+    pitch = sorted((t for t in targets if t['axis'] == 'pitch'), key=lambda t: t['id'])
+    if len(yaw) != 1 or not pitch:
+        return {}
+    mount, seat = yaw[0]['part'], yaw[0]['seat']
+    if mount not in parts or seat is None or not re.fullmatch(r'driver|gunner:[1-8]', seat):
+        return {}
+    bones = trees[mount]
+    if len({t['bone'] for t in targets}) != len(targets):
+        return {}
+    if any(t['part'] != mount or t['seat'] != seat or t['bone'] not in bones or t['rest'] != 0
+           for t in targets):
+        return {}
+    first = pitch[0]
+    parent = bones[first['bone']]
+    for other in pitch[1:]:
+        same = all(other[k] == first[k] for k in ('axis_vector', 'min', 'max', 'speed'))
+        if bones[other['bone']] != parent or not same:
+            return {}
+    while parent is not None and parent != yaw[0]['bone']:
+        parent = bones[parent]
+    if parent is None:
+        return {}
+    # Reuse the same full-yaw, through-zero pitch and constant-speed limits as role turns.
+    compact = _role_seat_turns({'turns': [dict(t, part='role') for t in (yaw[0], first)]})
+    return {'turns': compact, 'mounted_turns': yaw + pitch, 'parts': parts} if compact else {}
+
+
+def _vehicle_aim(gameplay):
+    listed = gameplay.get('turns') if isinstance(gameplay, dict) else None
+    if not isinstance(listed, list):
+        return {}
+    mounted = [t for t in listed if isinstance(t, dict) and t.get('part', 'role') != 'role']
+    if mounted and len(mounted) == len(listed):
+        try:
+            return _fixed_mount(gameplay)
+        except (OverflowError, TypeError):
+            # Numeric overflow or non-scalar speed kind in optional, untrusted mount data.
+            return {}
+    # Do not combine a role turn with a mounted target or choose between competing drives.
+    conflicted = {t['seat'] for t in mounted if isinstance(t.get('seat'), str)}
+    compact = [t for t in _role_seat_turns(gameplay) if t['seat'] not in conflicted]
+    return {'turns': compact} if compact else {}
+
+
+def seat_turns(gameplay):
+    """One compact row per supported seat. Detailed targets stay on the vehicle row."""
+    return _vehicle_aim(gameplay).get('turns', [])
+
+
 def role_gameplay(role, entry):
     """(runtime row, None) for a role whose gameplay data host and client can build, else (None, reason)."""
     if role not in ROLES:
@@ -692,9 +795,13 @@ def role_gameplay(role, entry):
     if isinstance(blocks, dict) and blocks.get('players') is False:
         row['players'] = False
     if role in VEHICLE_SEATS:
-        turns = seat_turns(entry['gameplay'])
-        if turns:
-            row['turns'] = turns
+        gameplay = entry['gameplay']
+        if gameplay.get('parts'):
+            row.update(_vehicle_aim(gameplay))
+        else:
+            turns = seat_turns(gameplay)
+            if turns:
+                row['turns'] = turns
     elif role in BUILT_TURRET_ROLES:
         # asset-pack-starting-parts: a base turret's own turns, as gameplay.turns writes them.
         turns = role_turns(entry['gameplay'])

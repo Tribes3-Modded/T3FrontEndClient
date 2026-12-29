@@ -169,6 +169,7 @@ class QueueHandoffTest(unittest.TestCase):
         details = json.loads(request.read_bytes())
         self.assertEqual((details['role'], details['name'], details['team']), ('public', 'Pilot', 'auto'))
         self.assertNotIn('cancel', details)
+        self.assertIs(details['queued_offer'], True)
         self.cancel.set()
         self.game.stop()
         self.game.stop()

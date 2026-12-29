@@ -2,6 +2,619 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "public-queue-pickup",
+      "issues": [
+        740
+      ],
+      "summary": "Keep Leave queue available until the automatic join finishes and release a cancelled offer once.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py",
+        "community_game.py",
+        "desktop_launcher.py",
+        "ubuntu_starter.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "The queued worker and game share a cancellation event. DirectGame releases stopped attempts."
+      ],
+      "guards": [
+        "test_ubuntu_starter.UbuntuJoinWorkerTest.test_cancelled_offer_after_steam_claim_releases_before_launch",
+        "test_ubuntu_starter.UbuntuJoinWorkerTest.test_cancelled_offer_after_setup_reaches_game_as_stopped",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_dispatch_precedes_automatic_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_dispatch_precedes_automatic_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_creation_cancels_at_dispatch",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_accepted_action_behind_poll_cancels_immediately",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_dispatch_also_cancels_a_waiting_place",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_rejected_lobby_dispatch_preserves_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_background_read_preserves_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_steam_offer_cancelled_before_pickup",
+        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_cancel_during_steam_request_preparation",
+        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_steam_offer_keeps_event_out_of_request_and_stops_only_its_own_session",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_delayed_offer_still_starts_if_waiting",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_after_offer_cancels_worker",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_room_after_offer_cancels_worker",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_after_offer_cancels_worker",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_start_cancels_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_other_match_cancels_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_replaced_game_is_not_used_for_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_before_next_tick_cancels_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_cancel_queue_during_final_map_wait_skips_public_join",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_during_idle_lookup_skips_public_join",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_during_public_join_skips_target",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_competing_session_before_panel_refresh_is_preserved",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_late_direct_seat_while_first_leave_is_pending_is_released"
+      ],
+      "in_game": "Pending a full public round with real players on GameServer01, including host #982 case 7."
+    },
+    {
+      "id": "ta-camera-weather-off",
+      "issues": [
+        786
+      ],
+      "summary": "Weather Off hides camera layers and their doorway emitters, including those cooked visible on a timer.",
+      "code": [
+        "lua/weather.lua"
+      ],
+      "depends_on": [
+        "Map Tool #559 keeps doorway emitters visible for older clients. The Starter hides only named, local, noncolliding actors in the selected world."
+      ],
+      "guards": [
+        "test_camera_weather.CameraWeatherTest.test_weather_off_hides_cooked_doorways_without_taking_over_their_timers",
+        "test_camera_weather.CameraWeatherTest.test_weather_off_skips_unsafe_or_foreign_camera_effects"
+      ],
+      "in_game": "Pending a rebuilt TA map with doorway snow. Check Weather Off inside and outside the zone for more than one cooked interval."
+    },
+    {
+      "id": "force-field-ta-late-replication",
+      "issues": [
+        753
+      ],
+      "summary": "Keep matching an unresolved TA field on late join without replaying the retail animation. Retire a missing field before reusing its identity.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The normal field poll reads live actors and clears missing actors and old worlds."
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_late_ta_field_data_recovers_once_without_repeating_the_retail_animation",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_late_ta_field_disappearance_clears_the_pending_match"
+      ],
+      "in_game": "Pending a late join at a powered TA field with the rebuilt style pack on both teams."
+    },
+    {
+      "id": "force-field-ta-box-match",
+      "issues": [
+        753
+      ],
+      "summary": "Match a TA force field's live box to one gate in its own frame, so a rolled or pitched field gets the correct viewer parameter even when its actor origin is far away.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Host powered_shields.create keeps the bottom fixed when weakening a field. The TA style row matches the host gate's team, centre, half size and rotation."
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_tilted_fields_follow_the_viewer_at_spawn_and_on_the_next_team",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_fields_ignore_another_gate_at_the_actor_root_or_on_the_floor_above",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_fields_leave_unmatched_or_ambiguous_actors_retail"
+      ],
+      "in_game": "Pending both teams and a late join at a tilted TA field with the rebuilt style pack."
+    },
+    {
+      "id": "asset-pack-model-states",
+      "issues": [
+        776
+      ],
+      "summary": "Draw installed state meshes on checked pack components, with destruction taking priority over power loss.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "A version-matched model supplies paths under its own pack root.",
+        "Component and mesh identities still match the last checked binding before every state change.",
+        "Replicated objective health, generator power, the matched station radar and placement team determine the look.",
+        "The turret player hides its poseable copy while the original component shows a state mesh."
+      ],
+      "guards": [
+        "test_pack_model_states.ModelStatesTest.test_checked_paths_only",
+        "test_pack_model_states.ModelStatesTest.test_team_meshes_keep_their_own_states",
+        "test_pack_model_states.ModelStatesTest.test_generator_priority_and_repair",
+        "test_pack_model_states.ModelStatesTest.test_power_component_downed_and_restored",
+        "test_pack_model_states.ModelStatesTest.test_station_team_and_radar",
+        "test_pack_model_states.ModelStatesTest.test_missing_state_mesh_uses_powered_mesh",
+        "test_pack_model_states.ModelStatesTest.test_bad_mesh_never_replaces_checked_look",
+        "test_pack_model_states.ModelStatesTest.test_powered_loop_resumes_on_repair",
+        "test_pack_model_states.ModelStatesTest.test_static_state_and_repair",
+        "test_pack_model_states.ModelStatesTest.test_replaced_component_or_mesh_cannot_inherit_state",
+        "test_pack_model_states.ModelStatesTest.test_replacement_during_health_or_asset_read",
+        "test_pack_model_states.ModelStatesTest.test_replacement_after_successful_switch_is_not_repaired",
+        "test_pack_model_states.ModelStatesTest.test_static_replacement_is_left_alone"
+      ],
+      "in_game": "Pending power loss, destruction and repair on both pack sets. Source effect names alone do not identify cooked effects."
+    },
+    {
+      "id": "station-health-only",
+      "issues": [
+        876
+      ],
+      "summary": "The station shows a single health bar without a name or shield, both on foot and while riding.",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The hidden station radar supplies current and maximum health. The layout omits the name and the draw pass hides unused widgets."
+      ],
+      "guards": [
+        "test_objective_bars.LayoutTest.test_the_vehicle_station_draws_health_only",
+        "test_objective_bars.GameOverlayRolesTest.test_station_shows_only_radar_health_on_foot",
+        "test_objective_bars.GameOverlayRolesTest.test_station_shows_only_radar_health_while_riding"
+      ],
+      "in_game": "Pending comparison with a retail generator bar. Size, colour and placement remain unchanged."
+    },
+    {
+      "id": "map-room-acoustics",
+      "issues": [
+        901
+      ],
+      "summary": "Apply each room's volume and low-pass fades to placed voices and cue tracks across its boundary. Name missing presets and zones without planes at load.",
+      "code": [
+        "client_entry.py",
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "map_sounds.check_zone validates all eight interior settings. The same sorted plane test locates the camera and fixed emitters.",
+        "The factory samples zones before updating placed sounds. Each component is checked by full name. Missing filter methods leave volume working."
+      ],
+      "guards": [
+        "test_map_sound_zones.ZoneRowsTests.test_guard_interior_survives_missing_preset_and_names_each_omission",
+        "test_map_sound_zones.InteriorTests.test_guard_two_way_room_and_filter_fades",
+        "test_map_sound_zones.InteriorTests.test_guard_priority_and_cue_tracks_keep_distance_gain",
+        "test_map_sound_zones.InteriorTests.test_guard_filters_reset_at_match_end_and_on_reentry",
+        "test_map_sound_zones.InteriorTests.test_guard_filter_failure_keeps_gain_and_never_calls_a_reused_voice"
+      ],
+      "in_game": "Pending a match with placed sounds on both sides of a room boundary, overlapping zones and level travel."
+    },
+    {
+      "id": "vehicle-exit-retry",
+      "issues": [
+        862
+      ],
+      "summary": "Repeat an unanswered exit up to three times on fresh confirmations of the same seat. A new press or a change of ride supersedes it.",
+      "code": [
+        "vehicle_actions.py",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "Direct vehicle_sender reports uncertainty as None. The seat heartbeat and VEHICLE_EXIT_ENDED belong to one local ride."
+      ],
+      "guards": [
+        "test_vehicle_exit_862.ExitRetryTests.test_fresh_confirmation_only_and_answer_stops_retries",
+        "test_vehicle_exit_862.ExitRetryTests.test_same_read_supersession",
+        "test_vehicle_exit_862.ExitRetryTests.test_answered_or_closed_session",
+        "test_vehicle_exit_862.ExitRetryTests.test_ride_end_cancels_even_if_id_returns",
+        "test_vehicle_exit_862.ExitRetryTests.test_stale_or_partial_confirmation_and_deferred_renewal_never_retry",
+        "test_vehicle_exit_862.ExitRetryTests.test_reconnect_during_confirmation_cancels_retry",
+        "test_vehicle_exit_862.ExitRetryTests.test_fresh_heartbeat_survives_renewal_latency_and_unrelated_events",
+        "test_vehicle_exit_862.ExitRetryTests.test_reboard_during_confirmation_cancels_retry",
+        "test_vehicle_exit_862.NoticeHudTests.test_host_end_and_wreck_retire_only_the_matching_press",
+        "test_vehicle_exit_862.NoticeHudTests.test_close_cancels_a_pressed_exit"
+      ],
+      "in_game": "Pending a Direct ride with delayed replies and a remount."
+    },
+    {
+      "id": "vehicle-exit-notice",
+      "issues": [
+        862
+      ],
+      "summary": "Log VEHICLE_EXIT_UNANSWERED once after the final attempt and prompt the seated player to press their chosen key again.",
+      "code": [
+        "vehicle_actions.py",
+        "lua/client.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle-exit-retry, the current run events path and the configured vehicle key."
+      ],
+      "guards": [
+        "test_vehicle_exit_862.ExitRetryTests.test_notice_clears_on_each_boundary",
+        "test_vehicle_exit_862.ExitRetryTests.test_retained_stage_and_stop",
+        "test_vehicle_exit_862.NoticeHudTests.test_windows_notice_and_ride_end"
+      ],
+      "in_game": "Pending a Direct match with driver and passenger HUD checks."
+    },
+    {
+      "id": "asset-pack-repair-station-client",
+      "issues": [
+        816,
+        "T3BackEndServer#1112"
+      ],
+      "summary": "Admit repair station collision and use the matching staged model. Keep the repair tool out of placement.",
+      "code": [
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "The shared shape builder accepts repair stations for teams 1, 2 and 255. Store publication remains version gated."
+      ],
+      "guards": [
+        "test_asset_packs.ClientRolesTest.test_repair_station_admission_and_held_tool",
+        "test_asset_packs.ClientRolesTest.test_guard_inventory_station_is_a_plain_role_the_lua_places",
+        "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join",
+        "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role"
+      ],
+      "in_game": "Pending a compatible host, Starter and reviewed pack on the test server."
+    },
+    {
+      "id": "vehicle-exit-view-late-settle",
+      "issues": [
+        749,
+        813,
+        "T3BackEndServer#1377"
+      ],
+      "summary": "Restore the same infantry view when shutdown beats the first tick on foot, even without a chase camera. At shutdown wait for the acknowledged infantry target if the camera, pawn or seat disappeared during a wreck. Wait up to nine seconds for the body, then watch once in first person for 15 seconds. A late switch needs three stable ticks and a fresh check of the clock, input, view and body after reading the camera. Skip it when the eye distance rounds to zero cm and mesh visibility matches the known on-foot value. On a stalled or paused shutdown callback, respect a manual switch and cancel on loss of control without counting a sample. End the timer after 120 consecutive stalls, except that an owned third-person hold can wait up to 563 paused callbacks to resume settling. At the bound undo only a still-owned switch.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle-exit-view-after-stop running finish() on the same live player and infantry pawn.",
+        "vehicle-exit-view-settle checking attachment, movement and collision. The view target, AcknowledgedPawn, PawnPrivate and look input still belong to that player at the switch.",
+        "vehicle-exit-view-own-body providing the visibility recorded on foot and the camera distance. Keep the first cycle from vehicle-exit-view-no-flash even when both readings look right.",
+        "vehicle-exit-view-any-ride tracking the same registered seat within one second. A death, spectator visit, different player state or team change invalidates it. The shutdown timer requires a readable world clock.",
+        "vehicle-exit-view-after-stop observing both the pending restore and its camera check during stalls. An outstanding return from third person ends when first person is seen."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_restores_when_vehicles_stop_before_the_first_infantry_tick",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_waits_for_the_infantry_target_during_shutdown",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_abandons_a_pending_target_on_loss_of_control",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_holds_third_person_past_the_old_settle_wait",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_cycles_once_the_body_settles_after_the_hold",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_requires_consecutive_ticks_during_the_long_hold",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_cancels_late_recovery_on_a_changed_body_or_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_restarts_the_late_count_if_the_body_reattaches",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_checks_the_late_deadline_on_the_switch_tick",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_skips_the_late_switch_after_natural_recovery",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_needs_both_readings_to_skip_a_late_switch",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_rechecks_control_on_every_switch_to_third",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_cancels_a_late_retry_on_manual_third_during_reattachment",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_stops_without_a_chase_camera_in_any_order",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_drops_a_stale_or_interrupted_seat_before_stop",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_dates_a_new_restore_from_close",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_rechecks_ownership_after_late_camera_reads",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_restarts_the_count_if_the_camera_read_reattaches",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_never_starts_a_late_switch_in_a_paused_frame",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_bounds_shutdown_callbacks_when_time_stalls",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_keeps_an_owned_hold_through_a_bounded_pause",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_ends_a_long_pause_without_reclaiming_another_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_allows_a_brief_clock_stall_during_shutdown",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_respects_leaving_a_hold_on_a_stalled_callback",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_cancels_a_pending_switch_if_control_is_lost_during_a_stall",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_observes_a_stall_before_and_during_the_first_wait",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_does_not_retry_after_a_stalled_check_or_late_switch_loses_control",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_never_reclaims_a_stalled_hold_after_another_view_took_over",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_back_a_stalled_death_hold_unless_first_person_was_already_seen",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_resumes_after_a_short_stall_without_counting_samples"
+      ],
+      "in_game": "Pending T3BackEndServer#1377. Compare exits with and without chase, passenger exits, a surviving driver after a wreck, late reattachment, pause and manual third person. Record the build, view, body, gun and VEHICLE_EXIT_VIEW line. A timeout can precede recovery."
+    },
+    {
+      "id": "tagged-water-layout",
+      "issues": [
+        738
+      ],
+      "summary": "Use complete splash and water tags from this world regardless of the level name.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "An authored liquids list takes priority. Otherwise the current world must supply all 12 splash slots and 77 water surfaces for the tagged layout."
+      ],
+      "guards": [
+        "test_damnation_water.DamnationWaterContactTests.test_complete_tagged_water_layout_survives_a_level_rename",
+        "test_damnation_water.DamnationWaterContactTests.test_repeated_tags_cannot_replace_a_missing_water_actor"
+      ],
+      "in_game": "Pending a renamed tagged map and a map with authored liquids."
+    },
+    {
+      "id": "portable-map-runtime-owner",
+      "issues": [
+        746
+      ],
+      "summary": "Catalog replacements drop inherited Lua at join and in each packaged manifest.",
+      "code": [
+        "map_sync.py",
+        "build_clan_wars_client.py",
+        "build_linux_client.py",
+        "build_linux_direct_client.py"
+      ],
+      "depends_on": [
+        "The package's map_definitions identify explicit portable maps. Session inventories carry their own verified runtime list."
+      ],
+      "guards": [
+        "test_map_sync.RetiredCatalogTest.test_v2_replacement_of_a_retired_bundle_drops_inherited_lua",
+        "test_map_sync.RetiredCatalogTest.test_existing_explicit_package_keeps_its_own_runtime",
+        "test_map_sync.RetiredCatalogTest.test_session_uses_the_explicit_server_runtime",
+        "test_map_sync.RetiredCatalogTest.test_all_builders_keep_the_verified_catalog_after_a_portable_replacement"
+      ],
+      "in_game": "Pending a join using an older package and a replacement from the host."
+    },
+    {
+      "id": "turret-state-poses",
+      "issues": [
+        640
+      ],
+      "summary": "Blend verified single-frame turret states underneath live aim and recoil.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "Explicit powered, unpowered and destroyed triggers with validated first poses. Replicated power and downed flags."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_trigger_mapping_is_explicit_and_confined_to_the_mesh",
+        "test_turret_states.TurretStateTests.test_power_destruction_and_interrupted_repairs_keep_live_aim",
+        "test_turret_states.TurretStateTests.test_bad_animation_is_discarded_without_disabling_aim",
+        "test_turret_states.TurretStateTests.test_stop_releases_incomplete_sample"
+      ],
+      "in_game": "Pending a matching pack and a native match."
+    },
+    {
+      "id": "turret-turn-rest",
+      "issues": [
+        661
+      ],
+      "summary": "Write the resting turn and its descendants when the last motion ends.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "The poseable component keeps every previous bone transform until another write."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_turning_back_to_rest_writes_the_whole_chain_once"
+      ],
+      "in_game": "Pending a matching pack and a native match."
+    },
+    {
+      "id": "turret-alternate-look",
+      "issues": [
+        661
+      ],
+      "summary": "Keep a turret pose and mounted parts hidden while the source shows its state mesh.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "The state mesh caller must clear its override after restoring the source."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_pending_and_active_alternates_hide_the_pose_and_barrel"
+      ],
+      "in_game": "Pending a matching pack and a native match."
+    },
+    {
+      "id": "turret-fire-rebind",
+      "issues": [
+        648
+      ],
+      "summary": "Retiring a turret cannot remove its replacement from fire cue dispatch.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "Each bound owner replaces the previous slot at its address."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_recycled_owner_does_not_lose_or_redirect_fire"
+      ],
+      "in_game": "Pending a matching pack and a native match."
+    },
+    {
+      "id": "spectator-camera-roll",
+      "issues": [
+        45
+      ],
+      "summary": "Optional roll moves only the viewer's two spectator lenses. Each new rig starts with no offset.",
+      "code": [
+        "lua/spectator_client.lua",
+        "runtime-fixes/spectator_client.lua"
+      ],
+      "depends_on": [
+        "spectator-chase-rig",
+        "Only the admitted observer samples the chord in the existing follow callback. Retirement restores the original cameras."
+      ],
+      "guards": [
+        "test_spectator_camera.SpectatorCameraTests.test_roll_chord_only_changes_chase_lens_rotation",
+        "test_spectator_camera.SpectatorCameraTests.test_roll_follows_live_eye_aim_and_resets_without_changing_native_roll",
+        "test_spectator_camera.SpectatorCameraTests.test_roll_rate_is_independent_of_frames_and_bounded_after_a_stall",
+        "test_spectator_camera.SpectatorCameraTests.test_roll_expires_with_target_match_and_spectator_admission",
+        "test_spectator_camera.SpectatorCameraTests.test_roll_input_failure_returns_to_level_and_keeps_following",
+        "test_spectator_camera.SpectatorCameraTests.test_retiring_rolled_lenses_restores_original_cameras_and_stops_input"
+      ],
+      "in_game": "Pending spectator check in both views, including reset, respawn and leaving the match."
+    },
+    {
+      "id": "ubuntu-public-round",
+      "issues": [
+        981
+      ],
+      "summary": "Use the public round admitted by the Proton worker for roster access and voting.",
+      "code": [
+        "ubuntu_join_worker.py",
+        "ubuntu_starter.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "A playing status carries the worker target. The worker remains responsible for travel."
+      ],
+      "guards": [
+        "test_ubuntu_public_round.UbuntuPublicRoundTests.test_worker_replaces_playing_round_without_trusting_poll",
+        "test_ubuntu_public_round.UbuntuPublicRoundTests.test_old_malformed_or_nonplaying_status_clears_admission",
+        "test_ubuntu_public_round.UbuntuPublicRoundTests.test_live_roster_uses_worker_admission_and_leaves_travel_to_worker"
+      ],
+      "in_game": "Pending Ubuntu public vote and next-round handoff on Walled In."
+    },
+    {
+      "id": "public-mode-vote",
+      "issues": [
+        981,
+        "T3BackEndServer#649"
+      ],
+      "summary": "Open the public roster from the pause menu and vote on the next round.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py",
+        "phoenix_menu_panels.py",
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "Only the seated current public player may use a host-issued vote. Escape stays with the game."
+      ],
+      "guards": [
+        "test_public_mode_vote.ModeVoteTests.test_proposal_and_answers_use_the_live_route_only",
+        "test_public_mode_vote.ModeVoteTests.test_old_host_offers_and_stale_rounds_never_send",
+        "test_public_mode_vote.ModeVoteTests.test_panel_only_while_seated_and_in_foreground",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_cancel_skips_roster_and_hint_until_the_next_join",
+        "test_public_mode_vote.ModeVoteTests.test_only_local_pause_requests_the_roster",
+        "test_public_mode_vote.ModeVoteTests.test_in_match_hint_is_timed_and_belongs_to_one_local_round"
+      ],
+      "in_game": "Pending: Walled In, bots and one human, then a second human. Verify the next map and mode after a normal finish."
+    },
+    {
+      "id": "vehicle-exit-lost-row",
+      "issues": [
+        860
+      ],
+      "summary": "Log no_seat once when the driver requests an exit and the station can no longer identify the ride.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "The shared station checks the fleet row again after driver.tick returns."
+      ],
+      "guards": [
+        "test_vehicle_restart_ride.RestartRideTests.test_lost_row_logs_one_closed_exit_code"
+      ],
+      "in_game": "Pending an exit while the model disappears on the Starter."
+    },
+    {
+      "id": "vehicle-driver-restart",
+      "issues": [
+        860
+      ],
+      "summary": "Resume only a confirmed, still acknowledged driver after a clean error stop. Leave that seat once if the model cannot be drawn.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "Only the same match restarts a fully closed runtime. The new fleet checks autonomous possession before drawing a local vehicle."
+      ],
+      "guards": [
+        "test_vehicle_restart_ride.RestartRideTests.test_restarts_same_driver_without_a_replica",
+        "test_vehicle_restart_ride.RestartRideTests.test_restart_reacquires_the_same_infantry_gun",
+        "test_vehicle_restart_ride.RestartRideTests.test_refused_local_model_leaves_once",
+        "test_vehicle_restart_ride.RestartRideTests.test_second_clean_stop_during_first_scan_keeps_the_original_ride",
+        "test_vehicle_restart_ride.RestartRideTests.test_restart_exit_after_movement_mode_refusal",
+        "test_vehicle_restart_ride.RestartRideTests.test_failed_draw_after_possession_changes_never_sends_exit"
+      ],
+      "in_game": "Pending a same-match restart while driving without a replicated model. Check the visible ride and renewed confirmation or an immediate exit."
+    },
+    {
+      "id": "direct-network-budget",
+      "issues": [
+        802
+      ],
+      "summary": "Ask a supporting Direct host for a lower connection budget only when the player opts in.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py",
+        "player_profile.py",
+        "desktop_launcher.py",
+        "community_game.py",
+        "client_entry.py",
+        "ubuntu_starter.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "The Direct admission response confirms the rate for this session. Existing retail processes use the host limit."
+      ],
+      "guards": [
+        "test_network_budget.NetworkBudgetTests.test_explicit_per_join_only",
+        "test_network_budget.NetworkBudgetTests.test_host_confirmation",
+        "test_community_game.CommunityGameTest.test_network_retry_private_consumes_latest_grant_rate",
+        "test_community_game.CommunityGameTest.test_network_retry_public_remap_consumes_latest_grant_rate",
+        "test_community_game.CommunityGameTest.test_network_retry_public_remap_drops_unconfirmed_rate",
+        "test_community_game.CommunityGameTest.test_network_retry_private_does_not_ignore_grant_change",
+        "test_community_game.CommunityGameTest.test_network_retry_public_keeps_endpoint_identity",
+        "test_community_game.CommunityGameTest.test_network_retry_public_keeps_round_identity",
+        "test_ubuntu_starter.UbuntuJoinWorkerTest.test_worker_uses_the_gui_network_budget_after_reset"
+      ],
+      "in_game": "Pending mixed Direct Arena join, movement, round change, reconnect and reset on a slow line."
+    },
+    {
+      "id": "asset-pack-mounted-seat-turns",
+      "issues": [
+        785,
+        "T3BackEndServer#1070"
+      ],
+      "summary": "Keep each fixed mount target and derive one seat limit for matching sibling pitch bones.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The shared seat reader checks the mount chain and keeps the compact seat fields. Fleet eligibility stays pinned."
+      ],
+      "guards": [
+        "test_mounted_turns.MountedTurns.test_no_fleet_and_all_source_targets",
+        "test_mounted_turns.MountedTurns.test_role_control",
+        "test_mounted_turns.MountedTurns.test_one_mounted_pitch",
+        "test_mounted_turns.MountedTurns.test_parallel_pitch_bones_describe_one_seat",
+        "test_mounted_turns.MountedTurns.test_mount_chain_survives",
+        "test_mounted_turns.MountedTurns.test_undeclared_mount_is_not_a_seat",
+        "test_mounted_turns.MountedTurns.test_disagreeing_pitch_rates_are_ambiguous",
+        "test_mounted_turns.MountGuards.test_all_orders_keep_both_original_drives",
+        "test_mounted_turns.MountGuards.test_generic_names_and_seat",
+        "test_mounted_turns.MountGuards.test_separate_constant_axis_rates",
+        "test_mounted_turns.MountGuards.test_pitch_disagreement_and_invalid_speeds",
+        "test_mounted_turns.MountGuards.test_approach_or_nonzero_rest_even_if_both_agree",
+        "test_mounted_turns.MountGuards.test_seat_outside_validator",
+        "test_mounted_turns.MountGuards.test_multiple_or_limited_yaw",
+        "test_mounted_turns.MountGuards.test_mixed_parts_even_with_same_bone",
+        "test_mounted_turns.MountGuards.test_role_conflict_and_unrelated_role_seat",
+        "test_mounted_turns.MountGuards.test_broken_chain_and_unsupported_choice",
+        "test_mounted_turns.MountGuards.test_duplicate_bone_cycle_or_wrong_ancestry",
+        "test_mounted_turns.MountGuards.test_no_guessed_rest_or_extra_pitch",
+        "test_mounted_turns.MountGuards.test_bound_part_count_skeleton_and_mount_socket",
+        "test_mounted_turns.MountGuards.test_legacy_minimal_role_turns"
+      ],
+      "in_game": "Pending a compatible pack and paired host and Starter. No change to fleet admission."
+    },
+    {
+      "id": "inventory-visit-playback",
+      "issues": [
+        642,
+        "T3BackEndServer#1103"
+      ],
+      "summary": "Play the inventory station use_enter clip once on the matching shown mesh after an accepted host visit.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua",
+        "runtime-fixes/mission_boundary_warning.lua"
+      ],
+      "depends_on": [
+        "The chosen skeletal mesh supplies one immediate use_enter. A trigger carrying delay stays inactive. The local ClientMessage hook receives T3InventoryVisitV1 from station_touch.lua with the same map and placement IDs."
+      ],
+      "in_game": "Pending a paired TA match with both teams and a neutral station. Observe an accepted use and a refused re-entry.",
+      "guards": [
+        "test_inventory_visit.InventoryAnimationTests.test_delayed_inventory_entry_never_plays_immediately",
+        "test_inventory_visit.InventoryAnimationTests.test_clip_belongs_to_the_selected_mesh",
+        "test_inventory_visit.InventoryAnimationTests.test_plays_once_for_the_matching_station",
+        "test_inventory_visit.InventoryAnimationTests.test_no_fallback_to_the_wrong_clip_or_a_failed_pose",
+        "test_inventory_visit.InventoryAnimationTests.test_wrong_or_stale_notice_and_recycled_component_do_nothing",
+        "test_inventory_visit.InventoryAnimationTests.test_visual_notice_reaches_the_local_controller_only"
+      ]
+    },
+    {
       "id": "scoreboard-label-readback",
       "issues": [
         986,
@@ -131,7 +744,7 @@
         982,
         "T3BackEndServer#1374"
       ],
-      "summary": "Identify a parked body by its exact parent and a unique published seat offset even if the fleet model is missing. Use only its own previously observed non-colliding visual mesh to recover large drift.",
+      "summary": "Identify a parked body by its exact parent and a unique published seat offset even if the fleet model is missing. Correct only its own non-colliding visual mesh using its on-foot sample or, on first sight, that character's saved Mesh offset.",
       "code": [
         "runtime-fixes/vehicle_station.lua"
       ],
@@ -144,6 +757,13 @@
         "test_vehicle_rider_look.RiderLookTests.test_guard_hidden_rider_without_a_model_needs_an_exact_seat",
         "test_vehicle_rider_look.RiderLookTests.test_guard_only_the_same_visible_riders_own_displaced_mesh_is_repaired",
         "test_vehicle_rider_look.RiderLookTests.test_guard_seat_replication_can_take_several_scans",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_late_observer_uses_this_characters_saved_mesh_offset",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_late_mesh_offset_requires_a_live_verified_seat_and_mesh",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_bound_role_can_disambiguate_the_same_seat_offset",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_bound_seat_evidence_must_survive_the_offset_read",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_final_mesh_offset_read_cannot_redirect_a_write",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_station_close_during_visibility_read_cannot_hide_any_part",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_last_mesh_owner_read_cannot_move_a_departed_rider",
         "test_vehicle_rider_look.RiderLookTests.test_guard_dropped_bound_hull_does_not_hide_a_rider_again",
         "test_vehicle_rider_look.RiderLookTests.test_unverified_seats_or_visual_parts_stay_untouched",
         "test_vehicle_rider_look.RiderLookTests.test_guard_bound_rider_stays_shown_across_incomplete_scans",
@@ -323,6 +943,7 @@
         "saved() must remain read-only"
       ],
       "guards": [
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_return_to_team_during_unreadable_settings_resends_once",
         "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_team_sync_recovers_after_interrupted_read",
         "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_failed_send_is_not_retried"
       ],
@@ -936,14 +1557,14 @@
       "issues": [
         853
       ],
-      "summary": "Another player's throw eases only the flag art from where it was drawn on the carrier onto the flag over the release ease (0.12-0.6 s by distance), so it leaves from the carrier instead of jumping ahead. The offset sits in the flag root's local space and shrinks to zero, so the art rides the moving flag at any carrier speed; no lead. The root and collision stay at the server's position (one seed, as before). Past the speed-and-delay limits nothing is eased. Pickup, reattachment, a return home and the match end stop the ease at once.",
+      "summary": "Another player's throw eases only the flag art from where it was drawn on the carrier onto the flag over the release ease (0.12-0.6 s by distance), so it leaves from the carrier instead of jumping ahead. The offset sits in the flag root's local space and shrinks to zero, so the art rides the moving flag at any carrier speed; no lead. The root stays at the server position. Skip a duplicate seed when native movement has placed it. Extra travel must match the first flight velocity within the 40 m and 1 s limits. Pickup, reattachment, a return home and the match end stop the ease at once.",
       "code": [
         "runtime-fixes/flag_release_handoff.lua",
         "lua/client.lua"
       ],
       "depends_on": [
-        "flag-release-handoff: the same limits, seed and ease.",
-        "The detach leaves the flag where the carrier held it until the first movement update.",
+        "flag-release-handoff supplies the seed, ease and upper bounds.",
+        "Capture the attached position before detach and use the first movement packet's velocity for delayed flights.",
         "retail-match-frame-callbacks (#833): frame callbacks belong to one match."
       ],
       "guards": [
@@ -951,6 +1572,9 @@
         "test_flag_release_handoff.FlagReleaseWatchTests.test_high_ping_watcher_still_eases_and_a_far_flag_snaps",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_return_pickup_and_reattach_end_the_ease_at_once",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_root_and_collision_stay_at_the_server_position",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_delayed_watched_flight_uses_the_flags_own_velocity",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_watcher_uses_last_attached_pose_when_native_movement_arrives_first",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_watch_extension_rejects_stops_returns_stale_packets_and_local_throws",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_guards_fail_without_the_watcher_ease"
       ],
       "in_game": "pending: watch another player throw standing and at speed on a test build; the flag leaves the carrier with no jump"
@@ -1804,6 +2428,7 @@
       ],
       "summary": "A converted TA map's velocity zones (T3BackEndServer#1009: one-way launchers and brake zones) act on the local pawn as the host does, on the game clock, and a host correction after a predicted fling never fires a zone or launcher again.",
       "code": [
+        "runtime-fixes/launchers.lua",
         "lua/client.lua",
         "client_entry.py"
       ],
@@ -1813,6 +2438,8 @@
         "The jet's acceleration limit read from the game (open on T3BackEndServer#1009)."
       ],
       "guards": [
+        "test_launchers.LauncherRuntimeTest.test_the_local_brake_uses_velocity_at_contact",
+        "test_launchers.LauncherRuntimeTest.test_incomplete_zone_velocity_does_not_stop_local_launchers",
         "test_launchers.LauncherCatalogTest.test_velocity_zones_reach_the_map_row",
         "test_launchers.LauncherRuntimeTest.test_the_local_pawn_is_braked_once_by_a_zone",
         "test_launchers.LauncherRuntimeTest.test_without_the_jet_limit_launchers_work_and_zones_are_off",
@@ -1867,14 +2494,28 @@
         258,
         748
       ],
-      "summary": "Hide our infantry's first-person weapon visuals during a confirmed chase view and restore them on exit. Until #748 it hid only the two Heavy Spinfusor 1P energy assets owned by the infantry actor, and a disc effect stayed lower right through a whole ride (test-v2026.12.22.001). It now hides every visible component attached under our own infantry's GetGunMesh1P, whatever the weapon, asset, class or spawning actor, and restores exactly those that are still under the same gun. One VEHICLE_GUN_EFFECTS_HIDDEN|<count> line per ride.",
+      "summary": "Hide our infantry's first-person weapon visuals during a confirmed chase view and restore them on exit. Until #748 it hid only the two Heavy Spinfusor 1P energy assets owned by the infantry actor, and a disc effect stayed lower right through a whole ride (test-v2026.12.22.001). It now hides every visible component attached under our own infantry's GetGunMesh1P, whatever the weapon, asset, class or spawning actor, and restores exactly those that are still under the same gun. One VEHICLE_GUN_EFFECTS_HIDDEN|<count> line per ride. Check each component separately and recheck ownership after the visibility read. Retry a failed restore once on the next tick outside chase view or immediately on shutdown.",
       "depends_on": [
         "Host viewer admission and current world, vehicle identity and local camera ownership.",
         "Every first-person weapon visual attaching under ValCharacter.GetGunMesh1P, walked with SceneComponent.GetNumChildrenComponents and GetChildComponent."
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_chase_hides_every_visual_under_our_first_person_gun_and_restores_it",
-        "test_vehicle_client.VehicleClientTests.test_chase_effects_stay_with_the_gun_they_were_taken_from"
+        "test_vehicle_client.VehicleClientTests.test_chase_effects_stay_with_the_gun_they_were_taken_from",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_unreadable_sibling",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_revalidate_after_read",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_one_retry_only_for_failed_child",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_gun_temporarily_missing",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_retry_cannot_follow_another_owner",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_retry_is_bounded",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_shutdown_has_no_next_tick",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_partial_hide",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_immediate_remount",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_replacement_body",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_remount_with_another_transient_read",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_gun_read_can_transfer_attachment",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_shutdown_during_gun_scan_does_not_hide_after_cleanup",
+          "test_vehicle_chase_disc_748.ChaseGunTest.test_gun_read_can_transfer_body_on_an_ordinary_ride"
       ],
       "code": [
         "runtime-fixes/vehicle_client.lua"
@@ -1890,7 +2531,7 @@
       "code": [
         "runtime-fixes/vehicle_hud.lua"
       ],
-      "in_game": "pending (#747): in the Shrike and the Grav Cycle the yellow mark holds still while firing; the Beowulf mark still follows its turret.",
+      "in_game": "pending (#747): check for one steady reticle during sustained fire on Shrike and Grav Cycle. Check the Beowulf gunner mark follows its turret.",
       "depends_on": [
         "vehicle_mounts ray() returning each barrel's bore and its 1-based barrel number, barrel = shot % barrels + 1."
       ],
@@ -1940,6 +2581,9 @@
         "vehicle_mounts ray() returning a barrel's start and its 1-based number (barrel = shot % barrels + 1), seat 1 the Beowulf gunner, and row.hull.body following the vehicle as shown."
       ],
       "guards": [
+        "test_vehicle_shot.ShotFromGunTests.test_cancelled_flight_stops_even_when_the_host_skips_its_end",
+        "test_vehicle_shot.ShotFromGunTests.test_cancel_without_a_launch_is_not_a_legacy_hit",
+        "test_vehicle_shot.ShotFromGunTests.test_repeated_end_cannot_redirect_an_accepted_impact",
         "test_vehicle_shot.ShotFromGunTests.test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping",
         "test_vehicle_shot.ShotFromGunTests.test_guard_long_flights_and_out_of_order_ends_are_drawn",
         "test_vehicle_shot.ShotFromGunTests.test_guard_old_and_new_records_together",
@@ -3378,9 +4022,11 @@
         "runtime-fixes/objective_bars.lua"
       ],
       "depends_on": [
+        "The station radar is hidden as a whole. An unreadable component may be its overlay and stays hidden too.",
         "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-game-overlay-roles leaving vehicle_station out of the roles the game draws its own bar for."
       ],
       "guards": [
+        "test_station_radar_client.StationRadarPassTest.test_station_radar_does_not_keep_a_second_bar_after_a_failed_class_read",
         "test_station_radar_client.StationRadarPassTest.test_a_station_radar_is_hidden_and_never_a_radar",
         "test_objective_bars.GameOverlayRolesTest.test_the_vehicle_station_still_draws_ours"
       ],
@@ -3396,9 +4042,12 @@
         "lua/client.lua"
       ],
       "depends_on": [
+        "The Starter identifies the overlay before hiding any retail part. An unreadable visible class keeps the retail model.",
         "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor."
       ],
       "guards": [
+        "test_asset_packs.ClientLuaTest.test_transient_class_read_keeps_the_objective_overlay_visible",
+        "test_asset_packs.ClientLuaTest.test_unknown_overlay_class_keeps_the_retail_look",
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_static_model",
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_skeletal_model",
         "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_stays_at_its_retail_spot",
@@ -3530,48 +4179,6 @@
         "experimental/direct-hosting/test_public_queue.QueuePanelTest.test_a_full_round_offers_the_queue_only_on_hosts_that_advertise_it"
       ],
       "in_game": "pending: public lobby queue (#982)"
-    },
-    {
-      "id": "public-queue-pickup",
-      "issues": [
-        740
-      ],
-      "summary": "Keep Leave queue available until the automatic join finishes and release a cancelled offer once.",
-      "code": [
-        "experimental/direct-hosting/src/direct_client.py",
-        "community_game.py",
-        "desktop_launcher.py",
-        "ubuntu_starter.py"
-      ],
-      "depends_on": [
-        "The queued worker and game share a cancellation event. DirectGame releases stopped attempts."
-      ],
-      "guards": [
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_dispatch_precedes_automatic_pickup",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_dispatch_precedes_automatic_pickup",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_creation_cancels_at_dispatch",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_accepted_action_behind_poll_cancels_immediately",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_dispatch_also_cancels_a_waiting_place",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_rejected_lobby_dispatch_preserves_pickup",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_background_read_preserves_pickup",
-        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_steam_offer_cancelled_before_pickup",
-        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_cancel_during_steam_request_preparation",
-        "experimental/direct-hosting/test_public_queue.QueueHandoffTest.test_steam_offer_keeps_event_out_of_request_and_stops_only_its_own_session",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_delayed_offer_still_starts_if_waiting",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_after_offer_cancels_worker",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_room_after_offer_cancels_worker",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_after_offer_cancels_worker",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_start_cancels_delayed_offer",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_other_match_cancels_delayed_offer",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_replaced_game_is_not_used_for_delayed_offer",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_before_next_tick_cancels_delayed_offer",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_cancel_queue_during_final_map_wait_skips_public_join",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_during_idle_lookup_skips_public_join",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_during_public_join_skips_target",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_competing_session_before_panel_refresh_is_preserved",
-        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_late_direct_seat_while_first_leave_is_pending_is_released"
-      ],
-      "in_game": "Pending a full public round with real players on GameServer01, including host #982 case 7."
     },
     {
       "id": "public-queue-ghost-place",
@@ -4724,24 +5331,6 @@
       "in_game": "Not played: needs a TA map rebuilt with camera weather (Katabatic)."
     },
     {
-      "id": "ta-camera-weather-off",
-      "issues": [
-        786
-      ],
-      "summary": "Weather Off hides camera layers and their doorway emitters, including those cooked visible on a timer.",
-      "code": [
-        "lua/weather.lua"
-      ],
-      "depends_on": [
-        "Map Tool #559 keeps doorway emitters visible for older clients. The Starter hides only named, local, noncolliding actors in the selected world."
-      ],
-      "guards": [
-        "test_camera_weather.CameraWeatherTest.test_weather_off_hides_cooked_doorways_without_taking_over_their_timers",
-        "test_camera_weather.CameraWeatherTest.test_weather_off_skips_unsafe_or_foreign_camera_effects"
-      ],
-      "in_game": "Pending a rebuilt TA map with doorway snow. Check Weather Off inside and outside the zone for more than one cooked interval."
-    },
-    {
       "id": "ta-camera-weather-recovers",
       "issues": [
         786
@@ -4815,7 +5404,7 @@
         1107
       ],
       "must_stay_active": true,
-      "summary": "A ride that ends as the vehicles stop (an error, the match, leaving) still gets its exit view: the restore already armed runs on its own timer to the end, with the same checks and time limits as vehicle-exit-view. Before, stopping dropped it and left the camera in the body.",
+      "summary": "When vehicles stop, finish an armed exit restore on its own timer. If shutdown beats the first view tick after possession changes, arm the restore for that same live infantry body. An unrelated view takes precedence.",
       "code": [
         "runtime-fixes/vehicle_view.lua"
       ],
@@ -4855,7 +5444,7 @@
       "issues": [
         1107
       ],
-      "summary": "After a ride ends the exit view goes to real third person and stays there until the body has settled (ours, alive, detached from the hull, walking or falling, collision on) for 3 ticks in a row, and only then switches back to first person, never twice in one tick. It then checks every 0.25 s for 3 s; a check that sees the body visible to its owner or the camera over 40 cm from the eyes starts the cycle again, up to 4 times. It never acts while the game is in third person on its own, nor after the pawn has changed, died or lost the screen to another view; when that happens while we hold third person, the player's next live body gets first person back (within 30 s). A body that never settles goes back to first person after 3 s. Each probe is read on its own, and one VEHICLE_EXIT_VIEW line gives the outcome, cycles, settle ticks, values and probe errors. The Starter also logs VEHICLE_RIDE_END (pawn changed or ride ended) and VEHICLE_WRECK.",
+      "summary": "After a ride ends the exit view goes to real third person and stays there until the body has settled (ours, alive, detached from the hull, walking or falling, collision on) for 3 ticks in a row, and only then switches back to first person, never twice in one tick. It then checks every 0.25 s for 3 s; a check that sees the body visible to its owner or the camera over 40 cm from the eyes starts the cycle again, up to 4 times. It never acts while the game is in third person on its own, nor after the pawn has changed, died or lost the screen to another view; when that happens while we hold third person, the player's next live body gets first person back (within 30 s). The initial first-person wait lasts up to 3 s. The third-person hold lasts up to 9 s. On timeout first person returns and a single late recovery window lasts up to 15 s. Each probe is read on its own, and one VEHICLE_EXIT_VIEW line gives the outcome, cycles, settle ticks, values and probe errors. The Starter also logs VEHICLE_RIDE_END (pawn changed or ride ended) and VEHICLE_WRECK.",
       "code": [
         "runtime-fixes/vehicle_view.lua",
         "runtime-fixes/vehicle_client.lua"
@@ -4864,7 +5453,7 @@
       "depends_on": [
         "possessed() rejecting dead and spectating players; the restore armed by vehicle-exit-view and vehicle-exit-view-after-stop.",
         "Pawn.CharacterMovement.MovementMode (1 walking, 3 falling), RootComponent:GetAttachParent() and GetActorEnableCollision() describing the infantry body.",
-        "TopPlayerController.IsThirdPerson/ToggleThirdPerson; PlayerCameraManager.GetCameraLocation, Pawn.GetPawnViewLocation and Mesh.bOwnerNoSee for the checks."
+        "TopPlayerController.IsThirdPerson/ToggleThirdPerson; PlayerCameraManager.GetCameraLocation, the body location plus BaseEyeHeight and Mesh.bOwnerNoSee for the checks."
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_holds_third_person_until_the_body_settles",
@@ -5296,11 +5885,13 @@
         "lua/client.lua"
       ],
       "depends_on": [
+        "The last readable local pawn and PlayerState names distinguish a new possession at a recycled address.",
         "The viewer pawn, PlayerState and team agreeing before invalidation.",
         "A settled roster and the saved widget identity, owner, world and visibility surviving both native calls.",
         "Clearing the prior snapshot before ResetPlayers so a failed rebuild can retry even after a roster rollback."
       ],
       "guards": [
+        "test_restored_hud.FlagHudTest.test_local_minimap_recognises_a_new_possession_at_the_same_address",
         "test_restored_hud.FlagHudTest.test_local_minimap_rebinds_after_a_ride_hidden_by_unsettled_teams",
         "test_restored_hud.FlagHudTest.test_delayed_minimap_refresh_skips_stale_widgets_between_scans",
         "test_restored_hud.FlagHudTest.test_minimap_revalidates_after_each_native_call",
@@ -5441,6 +6032,8 @@
         "test_lobby_choices.LobbyTests.test_guard_an_explicit_default_survives_an_unchanged_reply",
         "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again",
         "test_lobby_choices.LobbyTests.test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked",
+        "test_lobby_choices.LogicTests.test_missing_switches_only_warn_for_enabled_choices",
+        "test_lobby_choices.LobbyTests.test_guard_enabled_switches_are_named_once_until_they_work_again",
         "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved",
         "test_desktop_launcher.DesktopTest.test_fullscreen_remembers_applies_and_resets_mutators_after_restart"
       ],
@@ -5468,24 +6061,35 @@
     {
       "id": "vehicle-station-stop",
       "issues": [
+        751,
         991
       ],
-      "summary": "Stepping onto a free, powered station of your team stops you there, as TA's PawnEnteredStation: speed to zero, movement held for the lobby's time (TA 1 s), the view and the menu free; only on entering. It runs in the player's own game, as force-field slowing does, so the host never has to correct someone standing on the station (T3BackEndServer#1105). The order's line and its answer go with the player off the station.",
+      "summary": "Stepping onto a free, powered station of your team stops you there, as TA's PawnEnteredStation: speed to zero, movement held for the lobby's time (TA 1 s), the view and the menu free; only on entering. It runs in the player's own game, as force-field slowing does, so the host never has to correct someone standing on the station (T3BackEndServer#1105). Picking releases the station hold. A pending order follows the player and prevents a second stop when crossing the trigger.",
       "code": [
         "runtime-fixes/vehicle_client.lua"
       ],
       "depends_on": [
         "env.touching in the shared vehicle_runtime.lua (T3BackEndServer vehicle-station-touch).",
         "station_stop_speed and station_hold_ms from env.vehicle_rules (clientRules.vehicle), TA's when missing.",
-        "release() handing movement back on time, a new body, a time reset, the runtime's close and a failing stop."
+        "release() handing movement back on time, a pick, leaving the trigger, lost power, a new body, a time reset, the runtime's close and a failing stop."
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_stepping_onto_a_station_stops_and_holds_then_frees",
         "test_vehicle_client.VehicleClientTests.test_guard_the_station_stop_follows_the_lobby",
         "test_vehicle_client.VehicleClientTests.test_guard_a_station_in_use_or_unpowered_does_not_stop",
-        "test_vehicle_client.VehicleClientTests.test_guard_the_hold_always_ends"
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hold_always_ends",
+        "test_vehicle_client.VehicleClientTests.test_guard_picking_a_vehicle_releases_only_the_station_hold",
+        "test_vehicle_client.VehicleClientTests.test_guard_pending_order_does_not_catch_a_returning_player",
+        "test_vehicle_client.VehicleClientTests.test_guard_station_order_wait_is_bounded_and_does_not_renew_on_reentry",
+        "test_vehicle_client.VehicleClientTests.test_guard_late_station_progress_keeps_the_original_order_and_receipt",
+        "test_vehicle_client.VehicleClientTests.test_guard_duplicate_progress_cannot_renew_the_station_receipt",
+        "test_vehicle_client.VehicleClientTests.test_guard_confirmed_order_survives_a_brief_pawn_gap",
+        "test_vehicle_client.VehicleClientTests.test_guard_station_gap_cannot_keep_a_stale_order",
+        "test_vehicle_client.VehicleClientTests.test_guard_station_order_survives_brief_missing_owner_fields",
+        "test_vehicle_client.VehicleClientTests.test_guard_station_owner_gap_rejects_foreign_or_late_returns",
+        "test_vehicle_client.VehicleClientTests.test_guard_station_hold_ends_when_the_station_is_lost"
       ],
-      "in_game": "pending: on GS01, step onto a vehicle station: you stop for about 1 s, the menu opens, pick, walk off the station, and you should be seated in the vehicle when it is ready."
+      "in_game": "pending: on GS01, step onto a vehicle station: you stop for about 1 s, the menu opens, pick, walk off and cross the station again without stopping. Confirm boarding when the vehicle is ready."
     },
     {
       "id": "lobby-choices-named-once",
@@ -5725,6 +6329,7 @@
     {
       "id": "vehicle-one-pair-slope",
       "issues": [
+        774,
         1037
       ],
       "summary": "A hover with only one pair of its ground rays on the ground (the others on a face steeper than the probe takes) takes the slope along its heading from the surface's own normal there, held to the same .60 as two pairs.",
@@ -5736,6 +6341,7 @@
         "vehicle_driver.lua tilting the hull to ground.slope; the file is shared with the host and must stay the same in both repositories (shared-contracts.json)."
       ],
       "guards": [
+        "test_vehicle_hover.VehicleHoverTests.test_partial_support_keeps_the_slope_in_the_hulls_axes",
         "test_vehicle_hover.VehicleHoverTests.test_guard_one_pair_on_a_steep_face_follows_the_face"
       ],
       "in_game": "pending: with the host's change (T3BackEndServer#1037), drive the Grav Cycle up a rounded face past 50 degrees with Original physics; it follows the face and goes on."
@@ -5743,6 +6349,7 @@
     {
       "id": "projectile-launch-visual",
       "issues": [
+        549,
         740,
         1174,
         957
@@ -5760,6 +6367,7 @@
         "The mesh and trail being non-colliding direct children of the projectile root, and native code not rewriting their relative offsets after ours each frame (nativeMoved in the DONE line)."
       ],
       "guards": [
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_own_trail_listed_before_attachment_joins_the_disc_on_the_next_lookup",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_own_shot_leaves_the_gun_in_every_direction_speed_and_ping",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_other_players_shot_leaves_the_shooter_they_see",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_blend_ends_before_the_first_surface",
@@ -6008,10 +6616,16 @@
         "lua/phoenix_retail_menu.lua"
       ],
       "depends_on": [
-        "retailMatch changes before the next match's world loads",
+        "Accepted cancellation stops callbacks before travel home. Each match owns its key handlers and remaining hooks.",
         "client.lua calls ExecuteInGameThreadAfterFrames and RegisterBeginPlayPostHook by global name in the match env"
       ],
       "guards": [
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_cancel_stops_callbacks_before_home_travel_and_rejoin_starts_fresh",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_cancel_skips_roster_and_hint_until_the_next_join",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_cancel_inside_begin_play_stops_the_rest_of_the_handlers",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_process_key_binding_releases_the_old_match_between_joins",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_finish_only_unregisters_hooks_still_owned_after_service_retirement",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_failed_service_retirement_still_gets_cleanup",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_join_runs_only_the_current_match_callbacks",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_runs_the_flag_handoff_and_lead_frames",
@@ -6044,7 +6658,8 @@
       "id": "vehicle-sight",
       "summary": "The Grav Cycle gun aims each barrel at the point the gun's range ahead of the chase camera the Starter shows (TA's TrVehicle.GetWeaponAim), so its shots go to the screen's centre, where the game's own crosshair is. The camera's place and tilt are one table for both (vehicle_runtime.lua boomFor), and sight() in the shared vehicle_mounts.lua works out the camera from the hull and the driver's look the same way on both. The lobby's 'under' aims at the first thing the screen's centre shows past the hull instead. Before, the host aimed along the look from the hull's centre without the camera's 14 degree tilt, so the shots flew above the crosshair. The Starter draws no mark of its own for such a seat.",
       "issues": [
-        863
+        863,
+        747
       ],
       "code": [
         "runtime-fixes/vehicle_client.lua",
@@ -6057,7 +6672,8 @@
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
-        "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark"
+        "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark",
+        "test_vehicle_shot.ShotVisualTests.test_sighted_crew_never_get_a_second_guide_during_alternating_fire"
       ],
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
     },
@@ -6269,6 +6885,9 @@
         "The Linux join worker passing the Starter's key to the game script as --vehicle-key."
       ],
       "guards": [
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_effective_bindings_keep_other_keys_and_ignore_clears_and_removals",
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_proton_uses_only_one_community_player",
+        "test_vehicle_key_setting.VehicleKeySettingsOption.test_the_option_saves_on_select_and_says_when_it_applies_and_what_else_uses_the_key",
         "test_vehicle_key_setting.VehicleKeyProfile.test_guard_the_list_offers_g_by_default_and_no_drive_or_vehicle_choice_key",
         "test_vehicle_key_setting.VehicleKeyProfile.test_guard_a_saved_key_survives_and_a_missing_or_bad_file_gives_g",
         "test_vehicle_key_setting.VehicleKeyJoin.test_guard_the_saved_key_reaches_the_vehicle_runtime_at_join",
@@ -6904,7 +7523,7 @@
     },
     {
       "id": "vehicle-camera-screen-shape",
-      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. A failed write or read-back is reported once a match (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
+      "summary": "A ride's chase camera keeps the screen's own shape, as the view on foot does. UE 5.3 sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), so a ride drew a 16:9 picture with bars at the sides of a wider screen and the picture size changed at each boarding and exit. Check again on activation and retry a reset constraint once. A persistent refusal is reported once a match (VEHICLE_VIEW_SHAPE|kept_16_9) and keeps the ride view.",
       "issues": [
         891,
         896
@@ -6920,6 +7539,7 @@
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_a_ride_keeps_the_screens_own_shape",
+        "test_vehicle_client.VehicleClientTests.test_guard_ride_shape_survives_target_activation",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_screen_shape_guard_fails_without_its_fix",
         "test_vehicle_client.VehicleClientTests.test_guard_a_camera_that_refuses_the_shape_keeps_the_ride_view",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_refused_shape_guard_fails_with_a_fatal_shape",
@@ -7091,25 +7711,6 @@
         "test_force_field_styles.ForceFieldStyleCatalogTest.test_the_map_field_types_reach_the_client"
       ],
       "in_game": "pending: Bella Omega on GameServer01 after the TA style pack build and the map rebuild (T3BackEndServer#881 plan)"
-    },
-    {
-      "id": "force-field-ta-box-match",
-      "issues": [
-        753
-      ],
-      "summary": "Match a TA force field's live box to one gate in its own frame, so a rolled or pitched field gets the correct viewer parameter even when its actor origin is far away.",
-      "code": [
-        "lua/client.lua"
-      ],
-      "depends_on": [
-        "Host powered_shields.create keeps the bottom fixed when weakening a field. The TA style row matches the host gate's team, centre, half size and rotation."
-      ],
-      "guards": [
-        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_tilted_fields_follow_the_viewer_at_spawn_and_on_the_next_team",
-        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_fields_ignore_another_gate_at_the_actor_root_or_on_the_floor_above",
-        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_fields_leave_unmatched_or_ambiguous_actors_retail"
-      ],
-      "in_game": "Pending both teams and a late join at a tilted TA field with the rebuilt style pack."
     },
     {
       "id": "force-field-viewer-parameter",
@@ -7502,7 +8103,7 @@
       "issues": [
         905
       ],
-      "summary": "The Starter accepts the inventory_station role and skips the next TA-BASE's InventoryStation/ and Effects/ folders in the station cook. That pack gives every match that names it an inventory_station row, so without this every TA-BASE map would refuse the join. TA-BASE 2026.12.21.002 loads and mounts unchanged; the repair station and repair tool stay refused until a release reads them.",
+      "summary": "The Starter accepts the inventory_station role and skips the next TA-BASE's InventoryStation/ and Effects/ folders in the station cook. That pack gives every match that names it an inventory_station row, so without this every TA-BASE map would refuse the join. TA-BASE 2026.12.21.002 loads and mounts unchanged. Repair stations now use the plain actor path and the repair tool remains a held item.",
       "code": [
         "asset_packs.py",
         "vehicle_assets.py"

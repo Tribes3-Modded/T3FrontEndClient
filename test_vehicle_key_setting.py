@@ -85,6 +85,50 @@ class VehicleKeyProfile(unittest.TestCase):
         (config / 'Input.ini').unlink()
         self.assertEqual(vehicle_key_clash('G'), [])
 
+    def test_guard_effective_bindings_keep_other_keys_and_ignore_clears_and_removals(self):
+        path = self.root / 'profile/Saved/Config/Windows/Input.ini'
+        path.parent.mkdir(parents=True)
+        raw = (
+            '[/Script/Engine.InputSettings]\n'
+            '+ActionMappings=(ActionName="Old",Key=G)\n'
+            '!ActionMappings=ClearArray\n'
+            '+ActionMappings=(ActionName="ThrowFlag",Key=G)\n'
+            '+ActionMappings=(ActionName="Grenade",Key=H)\n'
+            '+ActionMappings=(ActionName="Cancelled",Key=G)\n'
+            '-ActionMappings=(ActionName="Cancelled",Key=G)\n'
+            '+ActionMappings=(ActionName="Modified",Key=G,bShift=True)\n'
+            '-ActionMappings=(ActionName="Modified",Key=G,bShift=False)\n'
+            '+AxisMappings=(AxisName="Move",Key=G,Scale=1.0)\n'
+            '[/Script/Valhalla.ValPlayerInput]\n'
+            '+CustomActionKeyMappings=(OldCustom,G)\n'
+            '!CustomActionKeyMappings=ClearArray\n'
+            '+CustomActionKeyMappings=(throwflag,J)\n'
+            '.CustomActionKeyMappings=(throwflag,K)\n'
+            '+CustomActionKeyMappings=(Deleted,G)\n'
+            '-CustomActionKeyMappings=(Deleted,G)\n'
+            '[Other]\n+ActionMappings=(ActionName="Other",Key=G)\n').encode('utf-16')
+        path.write_bytes(raw)
+        self.assertEqual(vehicle_key_clash('G'), ['Modified', 'Move'])
+        self.assertEqual(vehicle_key_clash('h'), ['Grenade'])
+        self.assertEqual(vehicle_key_clash('J'), ['throwflag'])
+        self.assertEqual(vehicle_key_clash('K'), ['throwflag'])
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_guard_proton_uses_only_one_community_player(self):
+        users = self.root / 'compatdata/pfx/drive_c/users'
+        community = 'AppData/Local/Tribes3CommunityStarter/player-settings/profile/Saved/Config/Windows/Input.ini'
+        for path, action in ((users / 'steamuser' / community, 'ThrowFlag'),
+                             (users / 'steamuser/AppData/Local/Topaz/Saved/Config/Windows/Input.ini', 'Retail'),
+                             (self.root / 'profile/Saved/Config/Windows/Input.ini', 'Launcher')):
+            path.parent.mkdir(parents=True)
+            path.write_text(f'[/Script/Valhalla.ValPlayerInput]\n+CustomActionKeyMappings=({action},G)\n')
+        self.assertEqual(vehicle_key_clash('G', proton_storage=self.root), ['ThrowFlag'])
+        self.assertEqual(vehicle_key_clash('G'), ['Launcher'])
+        other = users / 'other' / community
+        other.parent.mkdir(parents=True)
+        other.write_text('[/Script/Valhalla.ValPlayerInput]\n+CustomActionKeyMappings=(Private,G)\n')
+        self.assertEqual(vehicle_key_clash('G', proton_storage=self.root), [])
+
 
 class VehicleKeyJoin(unittest.TestCase):
     def setUp(self):
@@ -180,7 +224,7 @@ class VehicleKeySettingsOption(unittest.TestCase):
                             and 'next match' in panel.getvar(str(widget.cget('textvariable')))]
 
                 self.assertEqual(picker.get(), 'G')
-                self.assertEqual(hint(), ['Applies from the next match.'])
+                self.assertEqual(hint(), ['Applies from the next match. Check game defaults in Controls too.'])
                 picker.set('H')
                 picker.event_generate('<<ComboboxSelected>>')
                 root.update()

@@ -95,6 +95,11 @@ def session_manifest_assets(root):
 
 
 def overlay(package, remote):
+    return overlay_with_runtime(package, remote)[:4]
+
+
+def overlay_with_runtime(package, remote):
+    """Include the verified per-map runtime for builders that write a new package manifest."""
     if not isinstance(remote, dict) or type(remote.get('format')) is not int:
         raise ValueError('Unsupported map download inventory.')
     version = remote['format']
@@ -121,8 +126,10 @@ def overlay(package, remote):
         custom = remote['map_definitions']
         effective.update(community_maps=remote['community_maps'], map_definitions=custom)
         selected = declared_definitions(effective)
-        # A legacy ID with an explicit portable definition must not inherit the old bundle's Lua.
-        effective['map_runtime'] = {name: [] if name in custom and name in BY_ID
+        # FIX(portable-map-runtime-owner) #746: a portable replacement cannot inherit an old built-in's Lua.
+        # Depends on: explicit package definitions own their runtime. A session supplies its own list below.
+        portable = package.get('map_definitions', {})
+        effective['map_runtime'] = {name: [] if name in custom and name not in portable
                                     else package['map_runtime'].get(name, []) for name in selected}
         if version == SESSION_VERSION:
             runtime = remote['runtime']
@@ -147,7 +154,7 @@ def overlay(package, remote):
     for row in optional_rows(next(iter(catalog)), {key: remote[key] for key in ('minimap', 'sounds') if key in fields}):
         rows[row['path']] = row
         sources[row['path']] = None
-    return rows, sources, catalog, custom
+    return rows, sources, catalog, custom, effective['map_runtime']
 
 
 # FIX(map-sounds-delivery) #657 sounds.json is optional like the minimap picture: a failed download keeps the map.

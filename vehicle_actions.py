@@ -36,6 +36,11 @@ def _pause(seconds):
 RENEW_SECONDS = 5
 RETRY_SECONDS = 1
 
+# FIX(vehicle-exit-retry) #862: only a fresh heartbeat for the same ride can repeat an unanswered exit.
+# Depends on: the Direct sender returning None on uncertainty, False on session loss and True on acceptance.
+EXIT_RETRIES = 3
+EXIT_NOTICE = 'vehicle-exit-notice.txt'
+
 
 def valid_id(value):
     return isinstance(value, str) and re.fullmatch('[0-9a-f]{32}', value) is not None
@@ -135,6 +140,7 @@ class VehicleActions:
         self.owed = None
         self.fire_outcomes = set()
         self.partial_deadline = 0
+        self._cancel_exit()
         # A retained stage can have a previous game's events, including a partial line.
         if not self._read().endswith(b'\n') and self.offset:
             self.partial = b'!'
@@ -335,6 +341,9 @@ class VehicleActions:
             self.partial = records.pop()
             self.partial_deadline = deadline if records else first_deadline
         pending = []
+        # The reader sees the entire batch before any requests are sent. Only its last surviving press
+        # may arm a retry. A heartbeat from this same read cannot retry that press.
+        press = heartbeat = None
         shot = stop = None
         for index, line in enumerate(records):
             marker = line.removesuffix(b'\r')
@@ -345,7 +354,13 @@ class VehicleActions:
                 shot, stop, self.bound = None, None, 0
                 self.bound_sent = self.owed = None
                 pending.clear()
+                press = None
+                self._cancel_exit()
+            elif marker == b'VEHICLE_EXIT_ENDED':
+                press = None
+                self._cancel_exit()
             elif marker in (b'POST_MATCH_SCOREBOARD_VISIBLE', b'POST_MATCH_RETURN_READY'):
+                self._cancel_exit()
                 self.bound = self.confirmed = 0
                 self.bound_sent = self.owed = None
                 return False
@@ -358,6 +373,13 @@ class VehicleActions:
                     self.bound = instance
                     shot = stop = None
                     self.bound_sent = self.owed = None
+                if press is not None and press != instance:
+                    press = None
+                if self.exit_instance is not None:
+                    if self.exit_instance != instance:
+                        self._cancel_exit()
+                    elif self.exit_tries:
+                        heartbeat = deadline if index else first_deadline
                 pending.append(('bound', self.bound))
             elif self.ready and (state := _FIRE_STATE.fullmatch(line)):
                 # Only retain the allowlisted state. It never binds a seat or sends input.
@@ -382,11 +404,14 @@ class VehicleActions:
                         self.ride += 1
                         shot, stop, self.bound = None, None, 0
                         self.bound_sent = self.owed = None
+                        self._cancel_exit()
+                        press = instance if action == 'exit' else None
                         pending.append((action, instance))
         pending = self._space(pending)
         # Serialize seat changes. Keep the original trigger deadline even
         # when a new binding has to wait for a prior renewal.
-        same_seat = bool(pending) and all(item == ('bound', self.confirmed) for item in pending)
+        retry = heartbeat is not None and self.exit_tries > 0
+        same_seat = not retry and bool(pending) and all(item == ('bound', self.confirmed) for item in pending)
         if not self._finish_renewal(wait=bool(pending) and not same_seat):
             return False
         # FIX(vehicle-fire-renewal) backend #926
@@ -416,6 +441,10 @@ class VehicleActions:
                 return True
             except (OSError, RuntimeError):
                 self.renewal = None  # Fall back to the ordered seat path.
+        # Judge the heartbeat before waiting for the renewal response. Keep the exit last so
+        # the host's newest-action slot contains the exit, not a renewal that overwrote it.
+        retry = retry and not self.partial and time.monotonic() <= heartbeat
+        unanswered = None
         for action, instance in pending:
             if not active():
                 return False
@@ -425,6 +454,12 @@ class VehicleActions:
             self.confirmed = instance if action == 'bound' and accepted is True else 0
             if accepted is False:
                 return False
+            if action == 'exit':
+                unanswered = instance if accepted is None else None
+        if press is not None and press == unanswered:
+            self.exit_instance, self.exit_tries = press, EXIT_RETRIES
+        elif retry and not self._repeat_exit(active):
+            return False
         if shot and not renewing:
             self._dispatch(active, shot, expires)
         if stop and not renewing:
@@ -452,6 +487,57 @@ class VehicleActions:
                 self.releasing = False
             self._outcome('worker_unavailable')
 
+    def _cancel_exit(self):
+        self.exit_instance, self.exit_tries = None, 0
+        try:
+            (self.run / EXIT_NOTICE).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _repeat_exit(self, active):
+        # Peek at complete events appended while the confirmation was in flight. The next
+        # poll still owns them. A new press, reboard or lost ride supersedes this retry.
+        offset = self.offset
+        try:
+            extra = self._read()
+        finally:
+            self.offset = offset
+        if extra and not extra.endswith(b'\n'):
+            return True
+        for line in extra.split(b'\n'):
+            if line.removesuffix(b'\r') in (b'RECONNECTING_TO_FIXED_SERVER', b'JOIN_REQUESTED', b'RUNTIME_LOADED|client',
+                                           b'POST_MATCH_SCOREBOARD_VISIBLE', b'POST_MATCH_RETURN_READY', b'VEHICLE_EXIT_ENDED'):
+                return True
+            if (bound := _BOUND.fullmatch(line)) and int(bound[1]) != self.exit_instance:
+                return True
+            if (event := _EVENT.fullmatch(line)) and event[1] not in (b'fire', b'stop'):
+                return True
+        if not active():
+            return False
+        accepted = self.send('exit', self.exit_instance)
+        if accepted is not None:
+            self._cancel_exit()
+            return accepted is not False
+        self.exit_tries -= 1
+        if not self.exit_tries:
+            logging.getLogger(__name__).warning('VEHICLE_EXIT_UNANSWERED')
+            # FIX(vehicle-exit-notice) #862: replace a complete LF record in this run only.
+            # Depends on: vehicle_client.lua reading the notice only while seated after a press.
+            import tempfile
+            tmp = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=self.run, delete=False) as f:
+                    tmp = f.name
+                    f.write(f'unanswered {self.exit_instance}\n'.encode('ascii'))
+                os.replace(tmp, self.run / EXIT_NOTICE)
+            except OSError:
+                if tmp:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+        return True
+
     def watch(self, stop, active):
         try:
             while not stop.wait(.1):
@@ -461,6 +547,7 @@ class VehicleActions:
             # Never follow another run or print the event contents or admission.
             self._outcome('relay_stopped')
         finally:
+            self._cancel_exit()
             # FIX(vehicle-event-reader) #258
             # Depends on: the fire worker checking its ride again after the foreground check.
             self.ride += 1

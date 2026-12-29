@@ -1,0 +1,92 @@
+"""#981. Exercise both sides of the Ubuntu bridge without Steam or a running game."""
+import importlib.util
+import json
+from pathlib import Path
+import queue
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import ubuntu_join_worker as worker
+
+
+class UbuntuPublicRoundTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(__file__).resolve().parent
+        paths = list(sys.path)
+        self.addCleanup(lambda: sys.path.__setitem__(slice(None), paths))
+        # Import the actual handoff without requiring Linux file locks on Windows.
+        spec = importlib.util.spec_from_file_location('isolated_ubuntu', root / 'ubuntu_starter.py')
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, linux_launcher=Mock(), ubuntu_startup=Mock()):
+            spec.loader.exec_module(module)
+        self.handoff = module.GameHandoff(Mock(), self.path)
+        self.handoff.directory = self.path
+        self.handoff.role = 'public'
+        self.server = 'a' * 32
+
+    def test_worker_replaces_playing_round_without_trusting_poll(self):
+        (self.path / 'claimed.json').write_text(json.dumps(dict(role='public', name='Pilot', connection={},
+                                                               code='test', token='test', player='test')))
+        game = SimpleNamespace(thread=None, start_public=Mock(), stop=Mock(), public_round=None)
+        poll = Mock(return_value={'id': self.server, 'phase': 'playing', 'round': 9})
+        lobby = SimpleNamespace(public_state=poll, capabilities=lambda: {}, close=Mock())
+        direct = SimpleNamespace(DirectClient=Mock(return_value=lobby), DirectGame=Mock(return_value=game))
+        game.continue_public = Mock()
+        observed = []
+        stages = iter((1, 2, None))
+
+        def snapshot():
+            number = next(stages, None)
+            game.public_round = (self.server, number) if number else None
+            return {'status': 'playing' if number else 'finished'}
+
+        def record(*args, **kwargs):
+            status(*args, **kwargs)
+            self.handoff.snapshot()
+            observed.append(self.handoff.public_round)
+
+        status = worker.status
+        game.snapshot = snapshot
+        # An older poll and a foreign server's newer round do not establish local admission.
+        poll.return_value.update(id='b' * 32)
+        with (patch.dict(sys.modules, direct_client=direct, map_sync=SimpleNamespace(MapSync=Mock())),
+              patch.object(worker, 'status', record)):
+            self.assertEqual(worker.serve(self.path, self.path, self.path, self.path, None), 0)
+        self.assertEqual(observed, [(self.server, 1), (self.server, 2), None])
+        game.continue_public.assert_not_called()
+
+    def test_old_malformed_or_nonplaying_status_clears_admission(self):
+        game = self.handoff
+        for role, phase, value in [('public', 'playing', key) for key in
+                                   (None, ['wrong', 1], [self.server, True], [self.server, 0],
+                                    [self.server, 1, 2], [None, 2])] + [
+                ('spectator', 'playing', [self.server, 1]), ('player', 'playing', [self.server, 1]),
+                ('public', 'stopped', [self.server, 1]), ('public', 'starting', [self.server, 1])]:
+            game.public_round = (self.server, 1)
+            game.role = role
+            worker.status(self.path, phase, public_round=value)
+            game.snapshot()
+            self.assertIsNone(game.public_round)
+
+    def test_live_roster_uses_worker_admission_and_leaves_travel_to_worker(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent / 'experimental/direct-hosting/src'))
+        from direct_client import PublicCTFPanel
+        game = self.handoff
+        worker.status(self.path, 'playing', public_round=(self.server, 4))
+        game.snapshot()
+        p = PublicCTFPanel.__new__(PublicCTFPanel)
+        p.desktop = SimpleNamespace(game=game, game_status='playing', room=None, lobby_start=None, watch_id=None,
+                                    current_panel='public', closing=False, schedule_ui=Mock())
+        p.state = dict(id=self.server, round=4, phase='playing', team='red')
+        self.assertTrue(p.live_roster())
+        p.state['round'] = 5
+        self.assertFalse(p.live_roster())
+        p.results, p.pending, p.between, p.queued = queue.Queue(), set(), None, None
+        p.cancel_pickup, p.poll_at, p.leave, p.submit = None, float('inf'), Mock(), Mock()
+        p.render_teams = p.refresh_ballot = Mock()
+        p.tick()
+        p.submit.assert_not_called()

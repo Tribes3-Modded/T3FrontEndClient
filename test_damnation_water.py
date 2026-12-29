@@ -255,6 +255,74 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(not joined:find('LIQUID_ERROR',1,true) and not joined:find('LIQUID_AUDIO_ERROR',1,true))
         ''', sound_set, binding)
 
+    def run_tagged_layout(self, level, case=None):
+        # #738. Both versions of a portable map have identical tags and no authored liquids.
+        # A complete legacy layout works under either name. Explicit liquid data takes precedence.
+        from community_maps import custom_definitions
+
+        definition = custom_definitions({'Coast': {
+            'label': 'Coast', 'asset_group': 'Coast', 'level': level}})['Coast']
+        world = f'{definition.package}.{definition.level}:'
+        return self.lua.execute("""
+            local prefix,case=...
+            local factory=assert(loadfile(liquid_runtime))()
+            local function valid(o) return type(o)=='table' end
+            local world={GetAddress=function() return 1 end,
+                         GetFullName=function() return 'World '..prefix end}
+            local function get_world() return world end
+            local gs={GetWorld=get_world,GetFullName=function() return 'GameState '..prefix..'State' end}
+            local actors,ready,loops={},'',0
+            for i=1,89 do
+                local label=i<=77 and ('DamnationSkiWater%02d'):format(i) or 'DamnationSplash'
+                local value={ToString=function() return label end}
+                local tags={ForEach=function(_,f) f(1,{get=function() return value end}) end}
+                actors[i]={Tags=tags,GetWorld=get_world,
+                    GetFullName=function() return 'StaticMeshActor '..prefix..'Tile_'..i end,
+                    K2_GetActorLocation=function() return {X=i*220000,Y=0,Z=0} end,
+                    StaticMeshComponent={GetMaterial=function() return nil end}}
+            end
+            if case=='short' then table.remove(actors) end
+            if case=='duplicate splash' or case=='duplicate surface' then
+                local last=case=='duplicate splash' and 89 or 77
+                table.remove(actors,last)
+                local tags=actors[last-1].Tags
+                local once=tags.ForEach
+                function tags:ForEach(f) once(self,f);once(self,f) end
+            end
+            if case=='other world' then
+                actors[1].GetWorld=function() return {GetAddress=function() return 2 end} end
+            end
+            local scans=0
+            function FindAllOf(kind)
+                if kind~='StaticMeshActor' then return {} end
+                scans=scans+1
+                return actors
+            end
+            function StaticFindObject() return {GetTimeSeconds=function() return 0 end} end
+            function FName(value) return value end
+            function ExecuteInGameThreadWithDelay() loops=loops+1 end
+            local function report(line)
+                assert(not line:find('ERROR',1,true),line)
+                if line:find('_READY',1,true) then ready=line end
+            end
+            local descriptor={name='Coast',world=prefix}
+            if case=='empty' then descriptor.liquids={} end
+            factory({valid=valid,report=report,descriptors={Coast=descriptor}})(gs,nil)
+            return ready,loops,scans
+        """, world, case)
+    def test_complete_tagged_water_layout_survives_a_level_rename(self):
+        for level in ('Arena_Damnation_2026_P', 'Arena_Coast_P'):
+            with self.subTest(level=level):
+                self.assertEqual(self.run_tagged_layout(level), ('LIQUID_READY|map=Coast|surfaces=77|splash_pool=12', 1, 1))
+                for case in ('short', 'other world', 'empty'):
+                    with self.subTest(case=case):
+                        self.assertEqual(self.run_tagged_layout(level, case), ('', 0, 1))
+
+    def test_repeated_tags_cannot_replace_a_missing_water_actor(self):
+        for case in ('duplicate splash', 'duplicate surface'):
+            with self.subTest(case=case):
+                self.assertEqual(self.run_tagged_layout('Arena_Coast_P', case), ('', 0, 1))
+
     def test_community_water_uses_stock_sound_and_effect_without_a_descriptor(self):
         self.check_detected_water_splashes(None, None)
 

@@ -319,6 +319,134 @@ class SpectatorCameraTests(unittest.TestCase):
         follow_once();assert(camera.rotation.Pitch==-14 and math.abs(arm.TargetArmLength-256.72)<.001)
         ''')
 
+    ROLL_INPUT = '''
+        held={}
+        function pc:IsInputKeyDown(key)return held[key.KeyName]==true end
+        function chord()
+         held={LeftControl=true,LeftShift=true,Right=true}
+        end
+    '''
+
+    def test_roll_chord_only_changes_chase_lens_rotation(self):
+        self.check(self.ROLL_INPUT + '''
+        active.aim={Pitch=-25,Yaw=85,Roll=7}
+        follow_once()
+        local rig=service.owned().rig
+        local camera=rig.camera
+        local before=camera.location
+        for _,input in ipairs({{Right=true},{LeftControl=true,Right=true},{LeftShift=true,Right=true}})do
+         held=input;follow_once()
+         assert(camera.rotation.Roll==0)
+        end
+        chord();pc.bShowMouseCursor=true;follow_once()
+        assert(camera.rotation.Roll==0)
+        pc.bShowMouseCursor=false;follow_once(.05)
+        assert(math.abs(camera.rotation.Roll-4.5)<.0001)
+        held.Left=true;follow_once()
+        assert(math.abs(camera.rotation.Roll-4.5)<.0001)
+        held.Right=false;follow_once(.1)
+        assert(math.abs(camera.rotation.Roll+4.5)<.0001)
+        assert(camera.rotation.Pitch==-14 and camera.rotation.Yaw==85)
+        assert(camera.location.X==before.X and camera.location.Y==before.Y and camera.location.Z==before.Z)
+        assert(rig.arm.TargetArmLength==732.4 and not pc.Pawn and pc.camera_refreshes==2)
+        assert(active.aim.Pitch==-25 and active.aim.Yaw==85 and active.aim.Roll==7)
+        held.Down=true;follow_once()
+        assert(camera.rotation.Roll==0)
+        ''')
+
+    def test_roll_follows_live_eye_aim_and_resets_without_changing_native_roll(self):
+        self.check(self.ROLL_INPUT + '''
+        active.aim={Pitch=32,Yaw=-125,Roll=7}
+        follow_once();keys.F7()
+        local lens=active.FirstPersonCameraComponent
+        chord();follow_once(.1);held={};follow_once()
+        assert(math.abs(lens.rotation.Roll-16)<.0001 and lens~=active.eye)
+        active.aim={Pitch=-18,Yaw=85,Roll=-3};follow_once()
+        assert(lens.rotation.Pitch==-18 and lens.rotation.Yaw==85 and math.abs(lens.rotation.Roll-6)<.0001)
+        assert(active.aim.Roll==-3 and not active.eye.rotation and lens.FieldOfView==104)
+        keys.F8();assert(math.abs(active.ThirdPersonCameraComponent.rotation.Roll-9)<.0001)
+        keys.F7();chord();held.Down=true;follow_once()
+        assert(lens.rotation.Roll==-3)
+        ''')
+
+    def test_roll_rate_is_independent_of_frames_and_bounded_after_a_stall(self):
+        for rate in (30, 60, 120):
+            with self.subTest(rate=rate):
+                self.load_camera()
+                self.lua.globals().rate = rate
+                self.check(self.ROLL_INPUT + '''
+                enable_frames();follow_once();chord()
+                local lens=active.ThirdPersonCameraComponent
+                for i=1,rate*5 do follow_once(1/rate)end
+                assert(math.abs(lens.rotation.Roll-90)<.0001)
+                follow_once(0);assert(math.abs(lens.rotation.Roll-90)<.0001)
+                follow_once(5);assert(math.abs(lens.rotation.Roll-99)<.0001)
+                ''')
+
+    def test_roll_expires_with_target_match_and_spectator_admission(self):
+        self.check(self.ROLL_INPUT + '''
+        local second=make_target('second')
+        roster(participant(active,1),participant(second,2))
+        follow_once();chord();follow_once()
+        local prior=active.ThirdPersonCameraComponent
+        assert(prior.rotation.Roll>0)
+        keys.left();follow_once()
+        local lens=second.ThirdPersonCameraComponent
+        assert(lens.rotation.Roll==0)
+        follow_once();assert(lens.rotation.Roll>0)
+        gameState=object('replacement');service.tick(pc,ps,gameState)
+        follow_once();assert(lens.rotation.Roll==0)
+        follow_once();assert(lens.rotation.Roll>0)
+        pc.Pawn=active;local before=lens.rotation
+        function pc:IsInputKeyDown()error('must not sample a player')end
+        follow_once();assert(lens.rotation==before)
+        pc.Pawn=nil;follow_once()
+        assert(lens.rotation.Roll==0 and not service.owned().stopped)
+        ''')
+
+    def test_roll_input_failure_returns_to_level_and_keeps_following(self):
+        self.check(self.ROLL_INPUT + '''
+        follow_once();chord();follow_once()
+        local lens=active.ThirdPersonCameraComponent
+        assert(lens.rotation.Roll>0)
+        function pc:IsInputKeyDown()error('unavailable input')end
+        follow_once();follow_once()
+        assert(lens.rotation.Roll==0 and not service.owned().stopped)
+        keys.F7();follow_once()
+        assert(active.FirstPersonCameraComponent.rotation.Roll==active.aim.Roll)
+        ''')
+
+    def test_retiring_rolled_lenses_restores_original_cameras_and_stops_input(self):
+        for name in ('root', 'camera', 'first', 'arm'):
+            self.lua.globals()[name+'Param'] = SimpleNamespace(
+                get=self.lua.eval('function() return '+name+' end'))
+        self.check(self.ROLL_INPUT + '''
+        local old=object('native_chase')
+        function old:GetOwner()return active end
+        active.ThirdPersonCameraComponent=old
+        follow_once();chord();follow_once();keys.F7()
+        local rig=service.owned().rig
+        root,camera,first,arm=active.RootComponent,rig.camera,rig.first,rig.arm
+        assert(first.rotation.Roll>0 and camera.rotation.Roll>0)
+        for _,part in ipairs({root,camera,first,arm})do
+         function part:IsValid()return self.alive end
+         function part:K2_DestroyComponent()assert(pc.view~=active and self~=root);self.alive=false end
+        end
+        function active:K2_GetComponentsByClass()
+         local result={rootParam}
+         if camera.alive then table.insert(result,cameraParam)end
+         if first.alive then table.insert(result,firstParam)end
+         if arm.alive then table.insert(result,armParam)end
+         return result
+        end
+        assert(service.retire())
+        function pc:IsInputKeyDown()error('retired')end
+        follow_once()
+        assert(not camera.alive and not first.alive and pc.view==pc.spectator)
+        assert(active.ThirdPersonCameraComponent==old and old.active and not old.rotation)
+        assert(active.FirstPersonCameraComponent==active.eye and active.eye.active and not active.eye.rotation)
+        ''')
+
     def test_frame_chase_uses_elapsed_time_and_immediate_wall_retraction(self):
         for rate in (30, 60, 120):
             with self.subTest(rate=rate):

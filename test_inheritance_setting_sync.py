@@ -131,6 +131,31 @@ assert(#reports==1 and reports[1]=='PROJECTILE_INHERITANCE_SETTING_DEFERRED|sett
 return true
 ''')
 
+    def test_return_to_team_during_unreadable_settings_resends_once(self):
+        for fault in ("settings.dead=true", "defaults.dead=true",
+                      "settings.SavedSettingsConfig.ForEach=function() error('interrupt') end"):
+            with self.subTest(fault=fault):
+                self.run_lua("""
+config={{'SpinfusorForwardInheritance','0.0'},{'ThumperForwardInheritance','0.5'}}
+local read=settings.SavedSettingsConfig.ForEach
+inheritanceSetting(pc)
+""" + fault + """
+inheritanceSetting(pc)
+settings.dead=false;defaults.dead=false;settings.SavedSettingsConfig.ForEach=read
+inheritanceSetting(pc)
+assert(#calls==2,'same team read must not cause a resend')
+""" + fault + """
+pc.PlayerState.r_TeamId=2
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(#calls==2,'unreadable settings must not be sent')
+pc.PlayerState.r_TeamId=1
+settings.dead=false;defaults.dead=false;settings.SavedSettingsConfig.ForEach=read
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(#calls==4 and calls[3][1]==1 and calls[3][2]==0 and calls[4][1]==4 and calls[4][2]==0.5,
+       'return to the original team still needs the saved set')
+return true
+""")
+
     def test_failed_send_is_not_retried(self):
         self.run_lua(r'''
 config={{'SpinfusorForwardInheritance','0.0'}}

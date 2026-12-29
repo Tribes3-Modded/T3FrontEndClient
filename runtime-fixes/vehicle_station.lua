@@ -297,20 +297,40 @@ return function(env)
    seats=result
    return seats
   end
-  local function resolve(socket,p)
+  local function resolve(socket,p,role)
    if not p or gap2(p,{0,0,0})<=1 then return end
    local found
    for _,row in ipairs(seatRows()[socket] or {}) do
-    if gap2(p,row.place.location)<=1 then
+    if (not role or row.role==role) and gap2(p,row.place.location)<=1 then
      if found then return end
      found=row
     end
    end
    return found
   end
-  -- Only correct a displaced render mesh for which this same body supplied its own
-  -- on-foot offset. Never reposition a replicated actor, capsule or collision part.
-  local function meshHome(body,root,key,parked,nextHomes)
+  -- A late observer may first see this rider aboard. ACharacter keeps the smoothing
+  -- target for its own Mesh. Never use it for a separate third-person component.
+  local offsetChecked
+  local function savedOffset(body,mesh)
+   if not same(body.Mesh,mesh) then return end
+   if offsetChecked==nil then
+    offsetChecked=pcall(env.signature,'/Script/Engine.Character:GetBaseTranslationOffset',{{'ReturnValue','StructProperty',0}})
+   end
+   if not offsetChecked then return end
+   local v=body:GetBaseTranslationOffset()
+   if v and v.X^2+v.Y^2+v.Z^2<=250^2 then return {v.X,v.Y,v.Z} end
+  end
+  local function stillSeated(body,root,hull,row,role)
+   if not valid(body) or not valid(root) or not valid(hull) or not env.matchLive() then return false end
+   local parent=hull.RootComponent
+   return same(root,body.RootComponent) and same(root,body.CapsuleComponent) and same(root:GetOwner(),body)
+      and same(hull:GetWorld(),world) and same(parent,hull.CapsuleComponent) and same(parent:GetOwner(),hull)
+      and same(body:GetAttachParentActor(),hull) and same(root:GetAttachParent(),parent)
+      and resolve(root:GetAttachSocketName():ToString():lower(),offset(root),role)==row
+      and body.bReplicates==true and hull.bReplicates==true and not body:HasAuthority() and not hull:HasAuthority()
+      and not valid(body.Controller) and not valid(body.PlayerState)
+  end
+  local function meshHome(body,root,key,parked,nextHomes,hull,role,known)
    local mesh=body:GetMesh3P()
    if not (ownedMesh(mesh,body) and same(mesh:GetAttachParent(),root) and mesh:GetCollisionEnabled()==0) then return end
    local meshName=mesh:GetFullName()
@@ -324,16 +344,37 @@ return function(env)
     return
    end
    local old=homes[key]
-   if not (old and same(old.body,body) and old.name==body:GetFullName()
-       and same(old.root,root) and same(old.mesh,mesh) and old.meshName==meshName) then return end
-   old.gaps=0
-   nextHomes[key]=old
-   -- Leave small animation and network smoothing offsets alone.
-   if gap2(p,old.p)>100^2 and same(body:GetMesh3P(),mesh) and same(mesh:GetAttachParent(),root)
-      and mesh:GetCollisionEnabled()==0 and ownedMesh(mesh,body) then
-    local v=old.p
-    mesh:K2_SetRelativeLocation({X=v[1],Y=v[2],Z=v[3]},false,{},true)
+   local name=body:GetFullName()
+   if type(name)~='string' or name=='' then return end
+   local v
+   if old then
+    if not (same(old.body,body) and old.name==name and same(old.root,root)
+        and same(old.mesh,mesh) and old.meshName==meshName) then return end
+    old.gaps=0
+    nextHomes[key]=old
+    v=old.p
+   else
+    v=savedOffset(body,mesh)
    end
+   -- Leave small animation and network smoothing offsets alone. A getter can run
+   -- after a detach, a possession change or a replacement of the render component.
+   if not v or gap2(p,v)<=100^2 or not valid(body) or not valid(mesh) then return end
+   -- RelativeLocation can itself trigger an attachment or ownership change.
+   local now=offset(mesh)
+   if not now or gap2(now,p)~=0 or not valid(body) or not valid(mesh) then return end
+   if not (same(body:GetMesh3P(),mesh) and (old or same(body.Mesh,mesh))
+      and body:GetAddress()==key and body:GetFullName()==name and mesh:GetFullName()==meshName
+      and mesh:GetCollisionEnabled()==0 and ownedMesh(mesh,body)) then return end
+   -- An owner read may detach the capsule or return control to the rider.
+   -- Check the attachment after that read and keep direct state checks last.
+   if known and not same(known.pawn,hull) then return end
+   if not (valid(mesh) and same(mesh:GetAttachParent(),root)
+      and stillSeated(body,root,hull,parked,role)) then return end
+   if not valid(mesh) or not valid(body) or not valid(hull) or not valid(root)
+      or valid(body.Controller) or valid(body.PlayerState) then return end
+   if known and (known.role~=role or active[known.id]~=known) then return end
+   if closed then return end
+   mesh:K2_SetRelativeLocation({X=v[1],Y=v[2],Z=v[3]},false,{},true)
   end
   local function riderScan(want)
    local nextHomes={}
@@ -372,12 +413,13 @@ return function(env)
     local known=bound[hull:GetAddress()]
     if known then remember(body,root,hull)
     elseif listed[key] and same(listed[key].hull,hull) then return end
-    local row=resolve(root:GetAttachSocketName():ToString():lower(),offset(root))
+    if known and not same(known.pawn,hull) then return end
+    local role=known and known.role
+    local row=resolve(root:GetAttachSocketName():ToString():lower(),offset(root),role)
     if not row then return end
-    if known and known.role~=row.role then return end
     if row.place.visible==false then
      if not known then want[key]=body end
-    else meshHome(body,root,key,true,nextHomes) end
+    else meshHome(body,root,key,row,nextHomes,hull,role,known) end
    end
    for _,body in ipairs(FindAllOf('ValCharacter') or {}) do pcall(inspect,body) end
    homes=nextHomes
@@ -395,6 +437,7 @@ return function(env)
      if not (valid(l.body) and want[key]==l.body) then restore(key) end
     end
     for key,body in pairs(want) do
+     if closed then return end
      local l=looks[key] or {body=body,name=body:GetFullName(),had={}}
      looks[key]=l
      local done=pcall(function()
@@ -405,6 +448,8 @@ return function(env)
         local stable=type(name)=='string' and name~='' and name==c:GetFullName()
            and type(l.name)=='string' and l.name~='' and l.name==body:GetFullName() and same(l.body,body)
         local verified,getter=currentPart(c,body)
+        -- A nested scan or shutdown can already have restored this rider.
+        if closed or looks[key]~=l then return end
         if stable and verified and (not old or (same(old.mesh,c) and old.name==name and old.getter==getter)) then
          l.had[a]={mesh=c,name=name,getter=getter}
          c:SetVisibility(false,false)
@@ -656,6 +701,9 @@ return function(env)
    if action=='exit' then
     local row=lookup(pawn)
     if row then return action,pawn,row.id end
+    -- FIX(vehicle-exit-lost-row) T3FrontEndClient#860: say why this press sent no exit.
+    -- Depends on: driver.tick returning the pawn before the station checks its fleet row again.
+    env.report('VEHICLE_EXIT_NOT_SENT|no_seat')
    end
    return nil,nil,nil,boost
   end

@@ -715,6 +715,27 @@ VEHICLE_KEYS = tuple(key for key in (
     'MiddleMouseButton', 'ThumbMouseButton', 'ThumbMouseButton2') if key not in VEHICLE_DRIVE_KEYS)
 
 
+# FIX(direct-network-budget) #802
+# Depends on: only explicit choices in the local profile reaching the authenticated Direct grant.
+NETWORK_BUDGETS = {0: 'Automatic (host default)', 750000: '750 KB/s', 500000: '500 KB/s'}
+
+
+def load_network_budget():
+    try:
+        rate = json.loads(_read(_child(user_profile_root(), 'connection-rate.json'), 64))
+    except (OSError, ValueError, ProfileError):
+        return 0
+    return rate if type(rate) is int and rate in NETWORK_BUDGETS else 0
+
+
+def save_network_budget(rate):
+    if type(rate) is not int or rate not in NETWORK_BUDGETS:
+        raise ProfileError('Choose a connection speed from the list.')
+    root = user_profile_root()
+    root.mkdir(parents=True, exist_ok=True)
+    _atomic(_child(root, 'connection-rate.json'), str(rate).encode('ascii'))
+
+
 def vehicle_key_path():
     return _child(user_profile_root(), VEHICLE_KEY_FILE)
 
@@ -747,7 +768,7 @@ def _mapping_action_and_key(value):
     named = dict(part.split('=', 1) for part in parts if '=' in part)
     if named:
         named = {name.strip().lower(): text.strip().strip('"') for name, text in named.items()}
-        action = named.get('actionname') or named.get('action') or named.get('name')
+        action = named.get('actionname') or named.get('axisname') or named.get('action') or named.get('name')
         key = named.get('key')
     elif len(parts) >= 2:
         action, key = parts[0].strip('"'), parts[1].strip('"')
@@ -756,29 +777,71 @@ def _mapping_action_and_key(value):
     return (action, key) if action and key else None
 
 
-def vehicle_key_clash(key, profile=None):
-    """The game actions the player's Input.ini binds to ``key``, or [] (also on any read error).
+# FIX(vehicle-key-setting) #859
+# Depends on: the Windows game profile, or the one community profile in the Proton handoff prefix.
+def _vehicle_input_root(proton_storage):
+    users = _child(proton_storage, 'compatdata/pfx/drive_c/users')
+    profiles = []
+    for user in users.iterdir():
+        if user.is_symlink() or user.is_junction() or not user.is_dir():
+            continue
+        root = _child(user, 'AppData/Local/Tribes3CommunityStarter/player-settings')
+        if root.is_dir():
+            profiles.append(root)
+            if len(profiles) > 1:
+                break
+    if len(profiles) != 1:
+        raise ProfileError('Choose one community profile.')
+    return profiles[0]
 
-    Only bindings the player changed are visible: the game keeps its own defaults out of Input.ini, so a key the game
-    uses by default is not found here."""
+
+def vehicle_key_clash(key, profile=None, *, proton_storage=None):
+    """Read saved input arrays without changing any bindings. Packaged defaults may be absent."""
     try:
-        root = user_profile_root() if profile is None else Path(profile)
+        if proton_storage is not None:
+            root = _vehicle_input_root(proton_storage)
+        else:
+            root = user_profile_root() if profile is None else Path(profile)
         _, rows = _ini(_read(_child(root, f'profile/{CONFIG_DIRECTORY}/Input.ini'), INI_LIMIT))
     except (OSError, ValueError):
         return []
-    actions = []
+    # FIX(vehicle-key-setting) #859
+    # Depends on: Unreal's per-array clear and remove directives. A removal names the whole
+    # record, including modifiers, so it cannot remove another shortcut with the same key.
+    custom = 'customactionkeymappings'
+    mappings = {custom: {}, 'actionmappings': {}, 'axismappings': {}}
     for line, section, name in rows:
-        if name is None:
+        if not name:
             continue
-        bare = name.lstrip('+.')
-        if name.startswith(('-', '!')) or bare.lower() not in ('customactionkeymappings', 'actionmappings'):
+        kind = name[1:] if name[0] in '+.-!' else name
+        kind = kind.lower()
+        if kind not in mappings:
             continue
-        if bare.lower() == 'customactionkeymappings' and (section or '').lower() != RETAIL_INPUT_SECTION.lower():
+        owner = RETAIL_INPUT_SECTION if kind == custom else '/Script/Engine.InputSettings'
+        if (section or '').lower() != owner.lower():
             continue
-        found = _mapping_action_and_key(line.split('=', 1)[1])
-        if found and found[1].lower() == str(key).lower() and found[0] not in actions:
-            actions.append(found[0])
-    return actions
+        values = mappings[kind]
+        value = line.split('=', 1)[1].strip()
+        if name.startswith('!'):
+            values.clear()
+        elif name.startswith('-'):
+            values.pop(value, None)
+        else:
+            binding = _mapping_action_and_key(value)
+            if binding:
+                values[value] = binding
+
+    # Keep every alternate key for an action. A custom action replaces the engine
+    # entries for that name only, leaving unrelated actions and axes visible.
+    changed = {action.casefold() for action, _ in mappings[custom].values()}
+    actions = {}
+    for kind, values in mappings.items():
+        for action, bound in values.values():
+            if kind == 'actionmappings' and action.casefold() in changed:
+                continue
+            if bound.casefold() == str(key).casefold():
+                actions.setdefault(action.casefold(), action)
+    return list(actions.values())
 
 
 def load_projectile_settings():

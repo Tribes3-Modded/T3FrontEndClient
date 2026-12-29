@@ -724,6 +724,46 @@ owner=pc;update()
 assert(map.calls==2 and second.calls==1,'cached a map lost during the second call')
 ''')
 
+    def test_local_minimap_recognises_a_new_possession_at_the_same_address(self):
+        for replaced in ('pawn', 'state'):
+            with self.subTest(replaced=replaced):
+                self.run_player_maps(r'''
+local target=''' + repr(replaced) + r'''
+local function identify(o,address,name)
+    function o:GetAddress() return address end
+    function o:GetFullName() return name end
+end
+identify(body,41,'Body 1')
+identify(viewer,42,'State 1')
+update()
+-- Same native body with a fresh wrapper and one unavailable name does not mean a new ride.
+body=setmetatable({}, {__index=body})
+possess(body)
+update()
+function body:GetFullName() error('busy') end
+update()
+identify(body,41,'Body 1')
+update()
+assert(map.calls==1 and second.calls==1)
+remote.team=2
+if target=='pawn' then
+    body.invalid=true
+    identify(hull,41,'Hull 2')
+    possess(hull)
+else
+    viewer.invalid=true
+    viewer=object('new viewer',world)
+    pc.PlayerState,players[1],viewer.r_TeamId=viewer,viewer,1
+    identify(viewer,42,'State 2')
+    possess(body)
+end
+update()
+assert(map.calls==1 and second.calls==1)
+remote.team=1;update();update()
+assert(map.calls==2 and second.calls==2,'reused address hid a new possession')
+assert(map.resets==2 and second.resets==2 and not next(scoreBarErrors))
+''')
+
     def test_replacement_minimap_cannot_inherit_a_recycled_address(self):
         self.run_player_maps(r'''
 function map:GetAddress() return 42 end

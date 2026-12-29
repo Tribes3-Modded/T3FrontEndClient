@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-28
+- Updated: 2026-12-29
 - Target: not set
 - Repos: client, backend
 
@@ -17,6 +17,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] Each issue below is verified in game where it affects gameplay, and closed.
 
 ## Issues
+
+- [ ] #802 Starter setting: network rate for slow connections
 
 - [ ] #228 Starter makes a new game copy for every release and channel switch (regression of #6)
 - [ ] #236 Starter leaves old game slots behind; it must clean up slots it no longer uses
@@ -145,3 +147,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-28: Refs #840 on dev/t24085 after #989 (60ce23ac). Settings and shortcuts name the reason a switch must wait. The Linux same-channel check from #788 remains in place. Windows passed 228 focused tests and six hidden desktop dialog checks. Thirty Linux-only tests were skipped. Packaged Windows and Linux checks remain pending.
 - 2026-12-28: Detached review on test 079f87c0. A damaged Linux base no longer hides a verified repair with the same tag. Windows ran 13 offline release tests with links allowed and again with copies forced. Both new guards failed on the original code. Packaged Linux checks remain pending.
 - 2026-12-28: Refs #991 on dev/t24085 after #990 (079f87c0). The launcher checks the original Linux files when a repair has the same release tag. All 13 release tests passed on Windows. Simulated restarts and fresh starts chose the repair, and a failed repair kept Beta selected. Packaged Linux verification is pending.
+- 2026-12-29: Refs #802. Keep automatic network rates by default. An optional lower request applies only when the host permits it. Paired with backend #1411. Live slow-line check pending. Branch dev/t24085.

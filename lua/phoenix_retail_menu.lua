@@ -926,7 +926,7 @@ local function install_match_runtime(match)
     local function owned(callback)
         if not callback then return nil end
         return function(...)
-            if retailMatch == match then return callback(...) end
+            if retailMatch == match and not match.returning then return callback(...) end
         end
     end
     env.RegisterHook = function(path, before, after)
@@ -936,14 +936,28 @@ local function install_match_runtime(match)
         hooks[#hooks+1] = {path, pre, post}
         return pre, post
     end
+    -- A service can retire its own hook before the match ends. Keep it for cleanup only if removal failed.
+    env.UnregisterHook = function(path, pre, post)
+        for i, hook in ipairs(hooks) do
+            if hook[1] == path and hook[2] == pre and hook[3] == post then
+                local result = UnregisterHook(path, pre, post)
+                if result ~= false then table.remove(hooks, i) end
+                return result
+            end
+        end
+    end
+    -- A process-wide key binding must not keep the last match and its world alive between joins.
+    match.keys = {}
     env.RegisterKeyBind = function(key, callback)
         if not keyHandlers[key] then
             RegisterKeyBind(key, function(...)
-                local handler = keyHandlers[key]
+                local current = retailMatch
+                local handler = current and current.keys and current.keys[key]
                 if handler then return handler(...) end
             end)
+            keyHandlers[key] = true
         end
-        keyHandlers[key] = owned(callback)
+        match.keys[key] = owned(callback)
     end
     env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback)) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
@@ -952,8 +966,8 @@ local function install_match_runtime(match)
     -- FIX(retail-match-frame-callbacks) #833: per-frame chains and begin-play handlers belong to one match, like
     -- its timers and hooks. Ungated, a finished match's frame chains kept running and its begin-play handler kept
     -- receiving the next match's actors, both holding the finished match's world, controller and widgets.
-    -- Depends on: retailMatch changing (finish_retail_match, then a new match table) before the next match's
-    -- world loads; client.lua and the files it loads calling these by their global names, which resolve in env.
+    -- Depends on: check_retail_match marking the match as returning before opening home, and clearing
+    -- retailMatch on arrival. The match runtime and its modules resolve the callback APIs through env.
     if ExecuteInGameThreadAfterFrames then
         env.ExecuteInGameThreadAfterFrames = function(frames, callback)
             return ExecuteInGameThreadAfterFrames(frames, owned(callback))
@@ -968,7 +982,7 @@ local function install_match_runtime(match)
             RegisterBeginPlayPostHook(function(...)
                 local current = retailMatch
                 for _, handler in ipairs(current and current.beginPlay or {}) do
-                    if retailMatch ~= current then return end
+                    if retailMatch ~= current or current.returning then return end
                     -- One failing handler must not skip the others in the hook every later match shares.
                     local ok, why = pcall(handler, ...)
                     if not ok and not current.beginPlayFailed then
@@ -994,10 +1008,103 @@ local function finish_retail_match(state)
     report("RETAIL_MATCH_" .. state)
 end
 
+-- FIX(public-mode-vote) #981
+-- Depends on: retail Escape handling and the Starter checking the active seat before showing the roster.
+-- Do not take a key from gameplay or change the page to which the player returns.
+local function pause_roster(pc)
+    if not pc.bShowMouseCursor then return false end
+    local class = "WidgetBlueprintGeneratedClass /Game/UI/RallyHereUpdates/Shared/Scenes/UI_Scene_Menu_RH_v2.UI_Scene_Menu_RH_v2_C"
+    for _, widget in ipairs(FindAllOf("UI_Scene_Menu_RH_v2_C") or {}) do
+        if valid(widget) and widget:GetClass():GetFullName() == class
+            and widget:IsVisible() and widget:IsTopViewRoute() then
+            local owner, world = widget:GetOwningPlayer(), widget:GetWorld()
+            if valid(owner) and valid(world) and owner:GetAddress() == pc:GetAddress()
+                and world:GetAddress() == pc:GetWorld():GetAddress() then return true end
+        end
+    end
+    return false
+end
+
+local function update_pause_page(pc, match)
+    if not STARTER_PANELS then return end
+    local ok, open = pcall(pause_roster, pc)
+    local page = ok and open and "roster" or "match"
+    if page ~= (match.pausePage or "match") then
+        match.pausePage, pendingPage = page, page
+        publish_panel_page()
+    end
+end
+
+-- The fixed, non-interactive label never takes keyboard or mouse focus. No player or host text is rendered.
+local function clear_mode_hint(match)
+    local label = match.hintLabel
+    match.hintLabel = nil
+    if valid(label) then label:RemoveFromParent() end
+end
+
+local function mode_hint(pc, match)
+    local now = os.time()
+    if match.hintAt == now then return end
+    match.hintAt = now
+    local id, kind, expires = (read("mode-hint.txt") or ""):match("^([a-f0-9]+)|([a-z]+)|(%d+)\n$")
+    local text = ({ready="Esc  ·  Public roster and voting", open="Vote open  ·  Press Esc to vote",
+                   passed="Vote passed  ·  Change applies next round"})[kind]
+    if not text or id ~= match.id or tonumber(expires) <= now or tonumber(expires) > now + 30 then
+        clear_mode_hint(match)
+        return
+    end
+    local world = pc:GetWorld()
+    local canvas = StaticFindObject("/Script/UMG.CanvasPanel")
+    local labelClass = StaticFindObject("/Script/UMG.TextBlock")
+    if valid(world) and valid(canvas) and valid(labelClass) then
+        for _, overlay in ipairs(FindAllOf("UI_Game_Overlays_C") or {}) do
+            if valid(overlay) and overlay:GetFullName():find("/Engine/Transient.", 1, true)
+                and valid(overlay:GetWorld()) and overlay:GetWorld():GetAddress() == world:GetAddress()
+                and valid(overlay:GetOwningPlayer()) and overlay:GetOwningPlayer():GetAddress() == pc:GetAddress() then
+                local child = valid(overlay.Flags) and overlay.Flags or overlay.Players
+                for _ = 1, 12 do
+                    if not valid(child) then break end
+                    child = child:GetParent()
+                    if valid(child) and child:IsA(canvas) then
+                        local label = match.hintLabel
+                        if not valid(label) or not valid(label:GetParent())
+                            or label:GetParent():GetAddress() ~= child:GetAddress() then
+                            clear_mode_hint(match)
+                            label = StaticConstructObject(labelClass, overlay)
+                            if not valid(label) then return end
+                            match.hintLabel = label
+                            label:SetVisibility(4)
+                            label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=1})
+                            label:SetShadowOffset({X=2,Y=2})
+                            local slot = child:AddChildToCanvas(label)
+                            local point = {X=.5,Y=.80}
+                            slot:SetAnchors({Minimum=point, Maximum=point})
+                            slot:SetAlignment({X=.5,Y=.5})
+                            slot:SetAutoSize(true)
+                            slot:SetPosition({X=0,Y=0})
+                        end
+                        label:SetText(FText(text))
+                        return
+                    end
+                end
+            end
+        end
+    end
+    clear_mode_hint(match)
+end
+
 local function check_retail_match(pc, standalone)
     if retailMatch then
         if standalone and (retailMatch.connected or retailMatch.returning) then
             finish_retail_match("RETURNED")
+        elseif retailMatch.returning then
+            return
+        elseif read("match-cancel.txt") == retailMatch.id .. "\n" then
+            -- #833, #981: stop match work before travel, including the pause and hint polls below.
+            retailMatch.returning = true
+            if retailMatch.pausePage == "roster" then pendingPage = "match" end
+            open_menu(pc)
+            return
         elseif not standalone and not retailMatch.connected then
             retailMatch.connected = true
             write_match_state(retailMatch, "PLAYING")
@@ -1007,9 +1114,9 @@ local function check_retail_match(pc, standalone)
         end
     end
     if retailMatch then
-        if not retailMatch.returning and read("match-cancel.txt") == retailMatch.id .. "\n" then
-            retailMatch.returning = true
-            open_menu(pc)
+        if retailMatch.connected and not standalone then
+            update_pause_page(pc, retailMatch)
+            pcall(mode_hint, pc, retailMatch)
         end
         return
     end

@@ -59,7 +59,7 @@ return function(env)
  -- Returns {bone name: {rotation, translation}} in component space (source units).
  local function solve(item,d,dt)
   local pose={}
-  for name,ref in pairs(item.ref) do pose[name]={q=ref.q,p=ref.p} end
+  for name,ref in pairs(item.base or item.ref) do pose[name]={q=ref.q,p=ref.p} end
   local function turn_subtree(bone,turn,pivot)
    for _,name in ipairs(item.below[bone]) do
     local b=pose[name]
@@ -122,7 +122,13 @@ return function(env)
  local function drop(item,reason)
   if item.dead then return end
   item.dead=true
-  byOwner[item.key]=nil
+  -- FIX(turret-fire-rebind) #648: retirement must not clear a newer binding at this address.
+  -- Depends on: the fire hook looking up the latest live owner in byOwner.
+  if byOwner[item.key]==item then byOwner[item.key]=nil end
+  if item.sampler then
+   pcall(function() if valid(item.sampler) then item.sampler:K2_DestroyComponent(item.owner) end end)
+   item.sampler=nil
+  end
   pcall(function() if valid(item.source) then item.source:SetVisibility(true,false) end end)
   pcall(function() if valid(item.pose) then item.pose:SetVisibility(false,false);item.pose:K2_DestroyComponent(item.owner) end end)
   for _,c in ipairs(item.parts or {}) do pcall(function() if valid(c) then c:K2_DestroyComponent(item.owner) end end) end
@@ -162,6 +168,7 @@ return function(env)
    local t=source:GetSocketTransform(FName(name),RTS_COMPONENT)
    item.ref[name]={q=t.Rotation,p={t.Translation.X,t.Translation.Y,t.Translation.Z}}
   end
+  if item.spec.poses then item.names,item.parent=names,parent end
   local function under(bone)
    local list,seen={bone},{[bone]=true}
    local grew=true
@@ -247,7 +254,13 @@ return function(env)
    sign=sign>0 and 1 or -1
    if turn.axis=='yaw' then facing=state.angle end
    local turned=math.rad(state.angle-turn.rest)*sign
-   if turned~=0 then
+   -- FIX(turret-turn-rest) #661: a poseable mesh retains the previous transform.
+   -- Depends on: apply writing settled bones once even when the result equals the reference.
+   if turned==0 and state.moved then
+    for _,name in ipairs(item.below[turn.bone]) do pose[name].settled=true end
+   end
+   state.moved=turned~=0
+   if state.moved then
     local q=axis_quat(k,turned)
     for _,name in ipairs(item.below[turn.bone]) do
      local c=pose[name]
@@ -379,6 +392,127 @@ return function(env)
    end
   end
  end
+ -- FIX(turret-alternate-look) #661
+ -- Depends on: the state mesh player restoring the checked source before clearing the override.
+ -- Only switch the exact source we bound. A pending pose must not reveal itself over an alternate.
+ local function show_pose(item,show)
+  item.pose:SetVisibility(show,false)
+  for _,c in ipairs(item.parts or {}) do if valid(c) then c:SetVisibility(show,false) end end
+ end
+ local function set_alternate(owner,source,enabled)
+  local item=valid(owner) and byOwner[tostring(owner:GetAddress())]
+  if not item or item.dead or not same(item.owner,owner) or not same(item.source,source)
+     or not valid(item.pose) then return false end
+  item.alternate=enabled==true
+  if not item.shown then return false end
+  show_pose(item,not item.alternate)
+  item.source:SetVisibility(item.alternate,false)
+  return true
+ end
+ -- FIX(turret-state-poses) #640
+ -- Depends on: an explicit clip for each replicated power/downed state, and the checked mesh
+ -- having that skeleton. Read actual rotations from the clip, never synthesize them from positions.
+ local function release_sampler(item)
+  local c=item.sampler
+  item.sampler=nil
+  if c then pcall(function() if valid(c) then c:K2_DestroyComponent(item.owner) end end) end
+ end
+ local function start_sample(item,clip)
+  local c=item.sampler
+  if not c then
+   local class=StaticFindObject('/Script/Engine.SkeletalMeshComponent')
+   assert(valid(class) and class:GetFullName()=='Class /Script/Engine.SkeletalMeshComponent','state_class')
+   c=item.owner:AddComponentByClass(class,true,{Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},
+                                    Scale3D={X=1,Y=1,Z=1}},false)
+   item.sampler=c
+   assert(valid(c) and same(c:GetOwner(),item.owner),'state_owner')
+   c:SetVisibility(false,false)
+   c:SetCollisionEnabled(0)
+   c.VisibilityBasedAnimTickOption=0
+   c:SetSkinnedAssetAndUpdate(item.pose:GetSkeletalMeshAsset(),true)
+   c:SetAnimationMode(1,true)
+  end
+  local sequence=env.load_asset(clip.asset)
+  assert(valid(sequence) and sequence:GetFullName()=='AnimSequence '..clip.asset,'state_clip')
+  c:SetAnimation(sequence)
+  c:SetPlayRate(0)
+  c:SetPosition(0,false)
+  c:Play(false)
+  item.pending,item.wait=clip,0
+ end
+ local function sample(item,clip)
+  local c=item.sampler
+  assert(valid(c) and same(c:GetOwner(),item.owner),'state_gone')
+  local bones=item.spec.poses.bones
+  assert(#bones==#item.names,'state_bones')
+  local pose={}
+  for i,name in ipairs(bones) do
+   assert(item.ref[name],'state_bone')
+   local t=c:GetSocketTransform(FName(name),RTS_COMPONENT)
+   local v,w=t.Translation,clip.points[i]
+   local error2=(v.X-w[1])^2+(v.Y-w[2])^2+(v.Z-w[3])^2
+   assert(error2<math.huge,'state_position')
+   if error2>POSE_UNITS^2 then return end
+   -- Blend in parent space so a turning joint cannot shorten its children.
+   local localBone=c:GetSocketTransform(FName(name),3)
+   local q,p=localBone.Rotation,localBone.Translation
+   assert(math.abs(q.X^2+q.Y^2+q.Z^2+q.W^2-1)<.001 and p.X^2+p.Y^2+p.Z^2<math.huge,'state_transform')
+   pose[name]={q={X=q.X,Y=q.Y,Z=q.Z,W=q.W},p={p.X,p.Y,p.Z}}
+  end
+  return pose
+ end
+ local function blend(a,b,t)
+  local q,r=a.q,b.q
+  local u=1-t
+  local v=q.X*r.X+q.Y*r.Y+q.Z*r.Z+q.W*r.W<0 and -t or t
+  local x,y,z,w=u*q.X+v*r.X,u*q.Y+v*r.Y,u*q.Z+v*r.Z,u*q.W+v*r.W
+  local length=math.sqrt(x*x+y*y+z*z+w*w)
+  return {q={X=x/length,Y=y/length,Z=z/length,W=w/length},
+          p={a.p[1]*u+b.p[1]*t,a.p[2]*u+b.p[2]*t,a.p[3]*u+b.p[3]*t}}
+ end
+ local function state_pose(item,dt)
+  local spec=item.spec.poses
+  -- A single temporary sampler is released after checking the three single-frame clips.
+  if not item.samples then item.samples={} end
+  for _,name in ipairs({'powered','unpowered','destroyed'}) do
+   if not item.samples[name] then
+    local clip=spec.clips[name]
+    if not item.pending then start_sample(item,clip);return end
+    item.wait=item.wait+1
+    if item.wait<2 then return end
+    local p=sample(item,clip)
+    if not p then assert(item.wait<POSE_TICKS,'state_pose');return end
+    item.samples[name],item.pending=p,nil
+   end
+  end
+  release_sampler(item)
+  local comp=item.owner.PoweredComp
+  if not valid(comp) or not same(comp:GetOwner(),item.owner) then return end
+  local down,power=comp.r_bOwnerDowned,comp.r_bGeneratorPowered
+  if type(down)~='boolean' or type(power)~='boolean' then return end
+  local state=down and 'destroyed' or power and 'powered' or 'unpowered'
+  if state~=item.state then
+   item.previous,item.state,item.elapsed=item.current,state,0
+  elseif not item.previous then return end
+  local duration=spec.clips[state].blend
+  item.elapsed=item.elapsed+dt
+  local t=(item.previous and duration>0) and math.min(1,item.elapsed/duration) or 1
+  local current,base={},{}
+  for _,name in ipairs(item.names) do
+   local b=item.samples[state][name]
+   if t<1 then b=blend(item.previous[name],b,t) end
+   current[name]=b
+   local parent=item.parent[name]
+   if parent=='None' then base[name]=b
+   else
+    local up=assert(base[parent],'state_parent')
+    local r=rotate(up.q,b.p)
+    base[name]={q=mul(up.q,b.q),p={up.p[1]+r[1],up.p[2]+r[2],up.p[3]+r[3]}}
+   end
+  end
+  item.current,item.base=current,base
+  if t>=1 then item.previous=nil end
+ end
  local function tick(dt)
   for index=#items,1,-1 do
    local item=items[index]
@@ -399,10 +533,19 @@ return function(env)
        end
       end
       item.shown=true
-      item.source:SetVisibility(false,false)
-      item.pose:SetVisibility(true,false)
-      for _,c in ipairs(item.parts or {}) do if valid(c) then c:SetVisibility(true,false) end end
+      if not item.alternate then
+       item.source:SetVisibility(false,false)
+       show_pose(item,true)
+      end
       report(item,'ASSET_PACK_TURRET_AIM')
+     end
+     if item.spec.poses and not item.statesFailed then
+      local read,reason=pcall(state_pose,item,dt)
+      if not read then
+       release_sampler(item)
+       item.statesFailed=true
+       report(item,'ASSET_PACK_TURRET_STATE_SKIPPED','|reason='..tostring(reason):gsub('[\r\n|]',' '):sub(1,120))
+      end
      end
      local rotation=item.owner:K2_GetActorRotation()
      local d=aim_direction(item.frame,rotation.Yaw,item.owner.RemoteViewPitch)
@@ -415,7 +558,7 @@ return function(env)
  -- GameplayCue.Shoot.Fire on a bound turret's ability system component: start every recoil row.
  local function fired(owner)
   local item=valid(owner) and byOwner[tostring(owner:GetAddress())]
-  if not item or item.dead then return end
+  if not item or item.dead or not same(item.owner,owner) or item.alternate then return end
   if item.turns then
    local ok,why=pcall(fire_part,item,env.clock and env.clock() or os.clock())
    if not ok then report(item,'ASSET_PACK_TURRET_FIRE_SKIPPED','|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
@@ -437,7 +580,7 @@ return function(env)
  end
  -- FIX(turret-pose-clock) #640
  -- Depends on: bind adding checked models and stop clearing all bindings on travel.
- return {bind=bind,bind_turns=bind_turns,tick=tick,fired=fired,stop=stop,active=function() return #items>0 end,
+ return {bind=bind,bind_turns=bind_turns,set_alternate=set_alternate,tick=tick,fired=fired,stop=stop,active=function() return #items>0 end,
          aim_direction=aim_direction,turn_toward=turn_toward,solve=solve,solve_turns=solve_turns,step_turn=step_turn,
          chosen_parts=chosen_parts,fire_part=fire_part}
 end

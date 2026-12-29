@@ -19,6 +19,7 @@ PAGE_BOUNDS = {
     'maps': (.235, .055, .975, .945),
     'about': (.235, .055, .920, .925),
     'public': (.235, .055, .975, .945),
+    'roster': (.55, .07, .975, .90),
     'ranked': (.235, .145, .975, .945),
     'stats': (.235, .055, .975, .945),
     'armor': (.235, .570, .975, .955),
@@ -1144,6 +1145,12 @@ class PanelWindow:
 
         def update_page():
             page = requested_page(self.request)
+            # FIX(public-mode-vote) #981
+            # Depends on: the retail pause menu being the top route. Recheck the seat on every UI tick.
+            if page == 'roster':
+                public = getattr(desktop, 'public_panel', None)
+                if self.retail_session is None or public is None or not public.live_roster():
+                    page = 'match'
             if page in (None, 'match'):
                 if self.retail_session is not None:
                     # A missing request while Lua replaces the file is not a menu return.
@@ -1182,7 +1189,7 @@ class PanelWindow:
                                 self.take_keys(desktop.code_entry)  # Linux: the player asked to type a code
                     else:
                         desktop.set_play_entry_mode(None)
-                        navigate(desktop, page)
+                        navigate(desktop, 'public' if page == 'roster' else page)
                 self.position(desktop, self.parent, page)
                 self.page = page
 

@@ -152,6 +152,38 @@ class ShotVisualTests(unittest.TestCase):
         service.stop();assert(not mark.parent and not label.parent)
         """)
 
+    def test_sighted_crew_never_get_a_second_guide_during_alternating_fire(self):
+        # Use the unmodified mount tables. The midpoint tests below remove the Shrike sight.
+        from test_vehicle_client import VehicleClientTests, WEAPON_FIXTURE
+        for role, seat, marked in (('scout_flier', 0, False), ('grav_cycle', 0, False),
+                                   ('assault_tank', 1, True)):
+            with self.subTest(role=role):
+                fixture = VehicleClientTests()
+                run = fixture.start("local original=modules.shot\n" + WEAPON_FIXTURE + """
+                modules.shot=original
+                local factory=modules.hud
+                modules.hud=function(e)
+                 local hud,remove,guide=factory(e)
+                 return hud,remove,function(row,pass,ray,seq,...)
+                  seen=seq
+                  marked=row~=nil
+                  return guide(row,pass,ray,seq,...)
+                 end
+                end
+                """)
+                run(f"mount(42,'{role}',{str(bool(seat)).lower()});tick()")
+                self.addCleanup(fixture.assert_healthy, fixture.lua)
+                run(f"local seat,expected={seat},{str(marked).lower()}\n" + """
+                for n=1,6 do
+                 local b=seat==1 and 1 or (n-1)%2+1
+                 service.shot(pc,table.concat({'L',42,n,seat,b,0,0,100,0,9000,0,1000,40},'|'))
+                 tick({},.05)
+                 assert(seen==n,'shot not accepted')
+                 assert(marked==expected,'unexpected guide while firing')
+                end
+                service.stop()
+                """)
+
     def test_guide_mark_holds_still_when_the_shot_number_changes(self):
         # FIX(vehicle-steady-guide) #747: a weapon with two barrels shows one mark at the midpoint of their bores, the
         # same before and after every shot (bore_source()'s sightless Shrike). The one-barrel Beowulf seats keep their
@@ -590,6 +622,46 @@ class ShotFromGunTests(unittest.TestCase):
         end
         """, audio=None)
 
+    def test_cancelled_flight_stops_even_when_the_host_skips_its_end(self):
+        # The fourth notification in a host update can be X. The end then has no slot.
+        self.scene("""
+        local s,v,e={X=100,Y=2000,Z=0},{X=12000,Y=0,Z=0},{X=6100,Y=2000,Z=0}
+        service.shot(pc,L(7,1,0,1,s,v,10000,0))
+        service.shot(pc,L(7,2,0,2,s,v,10000,0))
+        tick({},.1)
+        assert(not lamps[2].dead and not lamps[4].dead)
+        service.shot(pc,'X|7|1')
+        tick({},.05)
+        assert(lamps[2].dead and not lamps[4].dead,'cancelled shot still in flight')
+        service.shot(pc,E(7,1,s,e))
+        service.shot(pc,E(7,2,s,e))
+        tick({},.6)
+        assert(lampAt(e)==1 and #lamps==5)
+        """)
+
+    def test_cancel_without_a_launch_is_not_a_legacy_hit(self):
+        self.scene("""
+        local s,e={X=100,Y=2000,Z=0},{X=6100,Y=2000,Z=0}
+        service.shot(pc,'X|7|1')
+        service.shot(pc,E(7,1,s,e))
+        tick({},.4)
+        assert(#lamps==0,'cancel replayed as a new shot')
+        service.shot(pc,E(7,2,s,e))
+        tick({},.4)
+        assert(lampAt(e)==1 and #lamps==3)
+        """)
+
+    def test_repeated_end_cannot_redirect_an_accepted_impact(self):
+        self.scene("""
+        local s,v,e={X=100,Y=2000,Z=0},{X=12000,Y=0,Z=0},{X=6100,Y=2000,Z=0}
+        local far={X=100000,Y=2000,Z=0}
+        service.shot(pc,L(7,1,0,1,s,v,1000,0))
+        service.shot(pc,E(7,1,s,e))
+        service.shot(pc,E(7,1,s,far))
+        tick({},.6)
+        assert(lampAt(e)==1 and lampAt(far)==0,'repeat changed the impact')
+        """)
+
     def test_guard_long_flights_and_out_of_order_ends_are_drawn(self):
         """Ends in any order, a repeated end once, an expired shot and one taken out for room without an impact."""
         self.scene("""
@@ -723,7 +795,7 @@ class ShotFromGunTests(unittest.TestCase):
             ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
              '   shot.reach=speed*shot.life+3\n', '   shot.reach=REACH\n'),
             ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
-             '   if s then s.out=true end\n', ''),
+             '   if s then forget(s)\n', '   if s then return\n'),
             # The old rule back: an end record older than the newest one seen for its vehicle is dropped.
             ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
              '  local s=shots[key]\n',

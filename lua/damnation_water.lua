@@ -28,35 +28,48 @@ local function contact(previous, current, surface, dt, exit_audio)
     return x, y, math.abs(change) / dt, direction, visual
 end
 
-local function discover(world, valid)
+-- FIX(tagged-water-layout) #738: identify the legacy splash pool by its complete set of tags.
+-- Depends on: 12 splash actors and 77 surfaces in this world. An authored liquids list takes priority.
+local function discover_tagged(world, valid, actors)
+    if #actors < 12 then return end
     local surfaces, slots = {}, {}
-    local function visit(class, callback)
-        for _, actor in ipairs(FindAllOf(class) or {}) do
+    local function visit(items, callback)
+        for _, actor in ipairs(items) do
             if valid(actor) and actor:GetWorld():GetAddress() == world:GetAddress() then
-                actor.Tags:ForEach(function(_, tag) callback(actor, tag:get():ToString()) end)
+                local tags = actor.Tags
+                if tags then
+                    -- A second matching tag on one actor cannot supply a missing slot or surface.
+                    local counted = false
+                    tags:ForEach(function(_, tag)
+                        if not counted then counted = callback(actor, tag:get():ToString()) end
+                    end)
+                end
             end
         end
     end
-    visit('StaticMeshActor', function(actor, tag)
+    visit(actors, function(actor, tag)
         if tag == 'DamnationSplash' then
             slots[#slots + 1] = {actor=actor}
+            return true
         elseif tag:match('^DamnationSkiWater%d%d$') then
             local p = actor:K2_GetActorLocation()
             -- Each original lake lies within its 2150.4 m terrain tile.
             surfaces[#surfaces + 1] = {ski=actor.StaticMeshComponent, z=p.Z,
                 xmin=p.X-107520, xmax=p.X+107520, ymin=p.Y-107520, ymax=p.Y+107520}
+            return true
         end
     end)
-    if #slots == 0 then return end -- An older map overlay is installed.
-    visit('WaterBodyCustom', function(actor, tag)
+    if #slots ~= 12 then return end
+    visit(FindAllOf('WaterBodyCustom') or {}, function(actor, tag)
         local width, length = tag:match('^DamnationBasin:(%d+):(%d+)$')
         if width then
             local p = actor:K2_GetActorLocation()
             surfaces[#surfaces + 1] = {z=p.Z, xmin=p.X, xmax=p.X+tonumber(width),
                 ymin=p.Y-tonumber(length), ymax=p.Y}
+            return true
         end
     end)
-    if #surfaces ~= 77 or #slots ~= 12 then return end
+    if #surfaces ~= 77 then return end
     return surfaces, slots
 end
 
@@ -75,11 +88,11 @@ local function object_path(object, valid)
     if valid(object) then return object:GetFullName():match('%S+$') end
 end
 
-local function discover_water(world, valid)
+local function discover_water(world, valid, actors)
     local system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
     if not valid(system) then return end
     local surfaces={}
-    for _,actor in ipairs(FindAllOf('StaticMeshActor') or {}) do
+    for _,actor in ipairs(actors) do
         if valid(actor) and actor:GetWorld():GetAddress()==world:GetAddress() then
             local mesh=actor.StaticMeshComponent
             if valid(mesh) then
@@ -478,6 +491,80 @@ local function lower_priority(component)
     end)
 end
 
+-- FIX(map-room-acoustics) #901: only placed voices cross room boundaries. The emitter's room contributes
+-- interior settings, the listener's exterior settings. Multiply gains and use the lower cutoff (UE 5.3
+-- ActiveSound.cpp:1311-1356). Start a new fade from the current value, including on a quick reversal.
+-- Depends on: map_zone_player returning the same priority winner for the camera and each fixed emitter.
+-- UE 5.3 AudioVolume.cpp:31-46 converts legacy normalized filters. 1 is the original
+-- neutral default. AudioMixerCore/AudioDefines.h defines MAX_FILTER_FREQUENCY as 20000 Hz.
+local function cutoff(v)
+    if v==1 then return 20000 end
+    if v>1 then return math.max(20,v) end
+    return math.max(20,40000*math.sin(math.pi*v/8))
+end
+local function room_value(a,b,start,seconds,t)
+    if seconds<=0 then return b end
+    return a+(b-a)*math.min(1,math.max(0,(t-start)/seconds))
+end
+local function room_ramp(side,zone,prefix,at,now,sampled)
+    local settings=zone and zone.interior or nil
+    if not settings and not side then return nil,1,20000 end
+    if not side or side.settings~=settings then
+        local times=settings or side.settings
+        local volume=settings and settings[prefix..'_volume'] or 1
+        local hz=settings and cutoff(settings[prefix..'_lpf']) or 20000
+        local from,previous=volume,hz
+        if side then
+            from=room_value(side.from,side.volume,side.at,side.duration,at)
+            previous=room_value(side.previous,side.hz,side.at,side.filter_time,at)
+        elseif sampled then
+            from,previous=1,20000
+        end
+        side={settings=settings,from=from,previous=previous,volume=volume,hz=hz,at=at,
+              duration=times[prefix..'_time_s'],filter_time=times[prefix..'_lpf_time_s']}
+    end
+    return side,room_value(side.from,side.volume,side.at,side.duration,now),
+        room_value(side.previous,side.hz,side.at,side.filter_time,now)
+end
+local function room_mix(voice,rooms,row,now)
+    if rooms[row]==nil then return 1 end
+    local source,listener=rooms[row],rooms.listener
+    if source==listener then source,listener=false,false end
+    local inside,inside_hz,outside,outside_hz
+    voice.interior,inside,inside_hz=room_ramp(voice.interior,source,'interior',rooms.changed,now,voice.room_sampled)
+    voice.exterior,outside,outside_hz=room_ramp(voice.exterior,listener,'exterior',rooms.changed,now,voice.room_sampled)
+    voice.room_sampled=true
+    local hz=math.min(inside_hz,outside_hz)
+    return inside*outside,hz<20000 and hz or nil
+end
+
+-- A missing optional filter leaves volume, playback and all other rows intact. Verify both functions
+-- before the first write (UE 5.3 Components/AudioComponent.h:683,689). Never filter a pack asset.
+local function room_filter(env,name_once,held)
+    local supported
+    return function(state,kept,hz)
+        if state.cutoff==hz or supported==false then return end
+        if supported==nil then
+            supported=pcall(function()
+                env.signature('/Script/Engine.AudioComponent:SetLowPassFilterEnabled',
+                    {{'InLowPassFilterEnabled','BoolProperty',0}})
+                env.signature('/Script/Engine.AudioComponent:SetLowPassFilterFrequency',
+                    {{'InLowPassFilterFrequency','FloatProperty',0}})
+            end)
+        end
+        local ok=supported and pcall(function()
+            if hz then
+                held(kept):SetLowPassFilterFrequency(hz)
+                if not state.cutoff then held(kept):SetLowPassFilterEnabled(true) end
+            else
+                held(kept):SetLowPassFilterEnabled(false)
+            end
+            state.cutoff=hz
+        end)
+        if not ok then name_once('filter','MAP_ZONES_FILTER_UNAVAILABLE') end
+    end
+end
+
 local function pack_ambience(env,load)
     local valid,report=env.valid,env.report
     local keep,held=held_objects(valid)
@@ -604,7 +691,7 @@ end
 -- still waits out its length, a held loop is spawned again on a later update while in range.
 -- Depends on: client_entry giving descriptor.map_sound_plans only for packs with node_defaults; plan waves marked
 -- 'hold' exactly when their asset loops (sound-pack-loop-semantics in the Map Tool).
-local function cue_graph(load,keep,held,name_once)
+local function cue_graph(load,keep,held,name_once,filter)
     local function pick(lo,hi) return lo+(hi-lo)*math.random() end
     local function clamp_pitch(p) return math.max(0.4,math.min(2.0,p)) end
     -- UE3 SoundNodeAttenuation: full inside RadiusMin, silent from RadiusMax, the cue's distance model between.
@@ -711,6 +798,7 @@ local function cue_graph(load,keep,held,name_once)
         -- FIX(pack-wave-gain-once) #943: no wave volume or pitch here; the SoundWave asset carries its own.
         -- Depends on: sound-pack-wave-gain (the pack's waves imported at their own Volume and Pitch).
         local volume=voice.volume*voice.plan.v*tr.ctx.v
+        g=g*voice.room_gain
         local pitch=clamp_pitch(voice.pitch*voice.plan.p*tr.ctx.p)
         local ok,component
         if row.everywhere or (tr.ctx.att and not tr.ctx.att.spatial) then
@@ -726,7 +814,8 @@ local function cue_graph(load,keep,held,name_once)
         end
         -- As map-sound-priority: a cue row's wave asks for its voice below the game's own sounds, as wave rows do.
         if not lower_priority(component) then name_once('priority','MAP_SOUNDS_PRIORITY_NOT_SET') end
-        tr.comp,tr.volume=kept,volume
+        tr.comp,tr.volume,tr.cutoff=kept,volume,nil
+        filter(tr,kept,voice.hz)
         voice.live=voice.live+1
     end
     local finish
@@ -775,7 +864,8 @@ local function cue_graph(load,keep,held,name_once)
         return voice
     end
     -- One update of a cue voice: due tracks advance; live components follow the listener's distance.
-    local function update(gameplay,gs,row,voice,now,listener)
+    local function update(gameplay,gs,row,voice,now,listener,gain,hz)
+        voice.room_gain,voice.hz=gain,hz
         if voice.live>0 or voice.holding then
             voice.holding=false
             for _,tr in ipairs(voice.tracks) do
@@ -784,7 +874,10 @@ local function cue_graph(load,keep,held,name_once)
                     if tr.comp and not (c and c:IsPlaying()) then stop_track(voice,tr);c=nil end
                     if c then
                         local g,audible=level(row,tr,listener)
-                        if audible then c:SetVolumeMultiplier(g*tr.volume) else stop_track(voice,tr) end
+                        if audible then
+                            c:SetVolumeMultiplier(g*tr.volume*voice.room_gain)
+                            filter(tr,tr.comp,voice.hz)
+                        else stop_track(voice,tr) end
                     elseif tr.hold then
                         spawn(gameplay,gs,row,voice,tr,listener)  -- a held loop comes back in range
                     end
@@ -847,7 +940,8 @@ local function map_sound_player(env,load)
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
     end
-    local cue_start,cue_update,cue_stop,cue_reset=cue_graph(load,keep,held,function(...) return name_once(...) end)
+    local filter=room_filter(env,name_once,held)
+    local cue_start,cue_update,cue_stop,cue_reset=cue_graph(load,keep,held,name_once,filter)
     local ended_signed
     local function stop(voice)
         local c=held(voice.component)
@@ -922,7 +1016,7 @@ local function map_sound_player(env,load)
         name_once('sound:'..row.id,'MAP_SOUNDS_NO_ASSET|id='..row.id)
         return false
     end
-    return function(gs,pc,descriptor)
+    return function(gs,pc,descriptor,rooms)
         local rows=descriptor and descriptor.map_sounds
         if not rows or #rows==0 or not valid(pc) then clear();return end
         local game_world,client_world=gs:GetWorld(),pc:GetWorld()
@@ -956,6 +1050,9 @@ local function map_sound_player(env,load)
           if due[(index-1)%SLICES+1] then
             local voice=voices[index] or {due=0}
             voices[index]=voice
+            local multiplier,hz=1,nil
+            if rooms then multiplier,hz=room_mix(voice,rooms,row,now)
+            elseif voice.room_sampled then voice.interior,voice.exterior,voice.room_sampled=nil,nil,nil end
             local plan=plans and row.event and plans[row.event]
             if plan then
                 if ended then
@@ -964,10 +1061,11 @@ local function map_sound_player(env,load)
                     voice.cue=cue_start(row,plan,now,pick)
                     voice.cue.world=current
                 end
-                if not ended then cue_update(gameplay,gs,row,voice.cue,now,listener) end
+                if not ended then cue_update(gameplay,gs,row,voice.cue,now,listener,multiplier,hz) end
                 goto next_row
             end
             local level,audible=gain(row,listener)
+            level=level*multiplier
             if audible and voice.component and row.mode=='continuous' and now<(voice.check or 0) then
                 -- As map-sound-update-slices: a loop between checks costs a call only when its level moved.
                 if not row.everywhere and moved(voice.sent,level*voice.volume) then
@@ -978,6 +1076,7 @@ local function map_sound_player(env,load)
                         voice.component,voice.check,voice.playing=nil,nil,nil
                     end
                 end
+                if voice.component then filter(voice,voice.component,hz) end
                 goto next_row
             end
             local component=held(voice.component)
@@ -997,6 +1096,7 @@ local function map_sound_player(env,load)
                 if not row.everywhere and moved(voice.sent,level*voice.volume) then
                     component:SetVolumeMultiplier(level*voice.volume);voice.sent=level*voice.volume
                 end
+                filter(voice,voice.component,hz)
             elseif not voice.done and now>=voice.due then
                 if voice.component and row.mode=='repeat' and not voice.waiting then
                     voice.waiting,voice.due=true,now+pick(row.gap)
@@ -1004,6 +1104,8 @@ local function map_sound_player(env,load)
                     voice.waiting=nil
                     if spawn(gameplay,gs,row,descriptor,voice,level) then
                         voice.playing=true
+                        voice.cutoff=nil
+                        filter(voice,voice.component,hz)
                         voice.sent=not row.everywhere and level*voice.volume or nil
                         if row.mode=='once' or row.mode=='event'
                             or row.mode=='repeat' and row.count>=0 and voice.plays>=row.count then voice.done=true end
@@ -1049,6 +1151,7 @@ local function map_zone_player(env,load)
     local CHECK_EVERY,PLANE_BUDGET,MAX_FADING,RETRY=0.25,20000,4,1
     local world,current,next_check,last,named,checked=nil,nil,0,nil,{},false
     local voices,fading={},{}
+    local rooms
     local gameplay
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
@@ -1093,6 +1196,7 @@ local function map_zone_player(env,load)
         reverb_off(drop)
         world,current,next_check,last,named=nil,nil,0,nil,{}
         voices,fading={},{}
+        rooms=nil
     end
     -- true or false, and the plane tests left; nil when the budget runs out (the caller keeps its last answer).
     local function inside(zone,p,budget)
@@ -1113,16 +1217,48 @@ local function map_zone_player(env,load)
         end
         return false,budget
     end
-    local function winner(zones,p)
-        local budget=PLANE_BUDGET
+    local function winner(zones,p,budget)
+        local source=budget~=nil
+        budget=budget or PLANE_BUDGET
         for index,zone in ipairs(zones) do
             local hit
+            if source then
+                budget=budget-1-#zone.pieces
+                if budget<=0 then return nil,0 end
+            end
             hit,budget=inside(zone,p,budget)
             if hit==nil then
+                if source then return nil,0 end
                 name_once('budget','MAP_ZONES_BUDGET|zones='..#zones)
                 return current
             end
-            if hit then return index end
+            if hit then return index,budget end
+        end
+        return nil,budget
+    end
+    -- Placed emitters are stationary. Classify them once, with a separate bounded allowance so that
+    -- even a dense map cannot take the camera's plane budget. A deferred row keeps its original sound.
+    local function classify(zones,rows,now)
+        if rooms==nil then
+            rooms=false
+            for _,zone in ipairs(zones) do
+                if zone.interior then rooms={next=1};break end
+            end
+        end
+        if not rooms then return end
+        local listener=current and zones[current] or false
+        if rooms.listener~=listener then rooms.listener,rooms.changed=listener,now end
+        local budget=PLANE_BUDGET
+        while rows[rooms.next] and budget>0 do
+            local row=rows[rooms.next]
+            if not row.everywhere then
+                local index,left=winner(zones,{X=row.x,Y=row.y,Z=row.z},budget)
+                if left<=0 and budget<PLANE_BUDGET then break end
+                if left>0 then rooms[row]=index and zones[index] or false
+                else name_once('source_budget','MAP_ZONES_SOURCE_BUDGET|id='..row.id) end
+                budget=left
+            end
+            rooms.next=rooms.next+1
         end
     end
     local function pick(range)
@@ -1172,7 +1308,11 @@ local function map_zone_player(env,load)
     end
     return function(gs,pc,descriptor)
         local zones=descriptor and descriptor.map_zones
-        if not zones or #zones==0 or not valid(pc) then clear();return end
+        if not zones or #zones==0 then
+            if world then clear() end
+            return
+        end
+        if not valid(pc) then clear();return end
         local game_world,client_world=gs:GetWorld(),pc:GetWorld()
         if not valid(game_world) or not valid(client_world)
             or game_world:GetAddress()~=client_world:GetAddress() then clear();return end
@@ -1208,6 +1348,7 @@ local function map_zone_player(env,load)
                     name_once('reverb','MAP_ZONES_REVERB_ERROR|'..tostring(why):sub(1,200))
                 end
             end
+            if descriptor.map_sounds then classify(zones,descriptor.map_sounds,now) end
             local zone=current and zones[current]
             if zone and zone.sound then
                 local voice=voices[current] or {level=0,due=0,fade=zone.sound.fade or 0}
@@ -1237,6 +1378,7 @@ local function map_zone_player(env,load)
                 if not spawn(gs,zones[index],voice,descriptor) then voice.due=now+RETRY end
             end
         end
+        return rooms
     end, clear
 end
 
@@ -1547,20 +1689,20 @@ local function factory(env)
                 break
             end
         end
-        local sounds_ok,sounds_why=pcall(map_sounds,game_state,pc,descriptor)
+        local zones_ok,rooms=pcall(map_zones,game_state,pc,descriptor)
+        if not zones_ok then
+            clear_map_zones()
+            if not map_zones_error_reported then
+                map_zones_error_reported=true
+                report('MAP_ZONES_ERROR|'..tostring(rooms):sub(1,250))
+            end
+        end
+        local sounds_ok,sounds_why=pcall(map_sounds,game_state,pc,descriptor,zones_ok and rooms)
         if not sounds_ok then
             clear_map_sounds()
             if not map_sounds_error_reported then
                 map_sounds_error_reported=true
                 report('MAP_SOUNDS_ERROR|'..tostring(sounds_why):sub(1,250))
-            end
-        end
-        local zones_ok,zones_why=pcall(map_zones,game_state,pc,descriptor)
-        if not zones_ok then
-            clear_map_zones()
-            if not map_zones_error_reported then
-                map_zones_error_reported=true
-                report('MAP_ZONES_ERROR|'..tostring(zones_why):sub(1,250))
             end
         end
         local ambient_ok,why=pcall(ambience,game_state,pc,descriptor)
@@ -1593,11 +1735,15 @@ local function factory(env)
             next_discovery=nil
             if discovery_deadline and now>discovery_deadline then return end
 
-            local surfaces,slots
-            if descriptor and descriptor.liquids~=nil then surfaces,slots=discover_authored(descriptor,world,valid,report)
-            elseif name:find('/Arena_Damnation_2026_P.',1,true) then surfaces,slots=discover(world,valid) end
+            local surfaces,slots,actors
+            if descriptor and descriptor.liquids~=nil then
+                surfaces,slots=discover_authored(descriptor,world,valid,report)
+            else
+                actors=FindAllOf('StaticMeshActor') or {}
+                surfaces,slots=discover_tagged(world,valid,actors)
+            end
             local stock=not surfaces
-            if stock then surfaces,slots=discover_water(world,valid) end
+            if stock then surfaces,slots=discover_water(world,valid,actors or FindAllOf('StaticMeshActor') or {}) end
             if not surfaces then
                 -- Water actors can stream in after the player state becomes available.
                 discovery_deadline=discovery_deadline or now+DISCOVERY_WINDOW_SECONDS

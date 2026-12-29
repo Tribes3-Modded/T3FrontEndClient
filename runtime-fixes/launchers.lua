@@ -230,8 +230,9 @@ end
 -- One fires when the pawn enters it or passes through it since the last sample, for its team, once the pawn's
 -- retrigger delay has passed, and (a zone) when its gate passes on the velocity at entry. Staying inside never
 -- fires again. Nothing a step the velocity doesn't explain jumps across ever fires.
-local function zone_step(state,items,a,b,team,radius,half,accel,arrivals)
+local function zone_actions(state,items,a,b,team,radius,half,accel,arrivals)
  local fired={}
+ local entry
  local swept=a~=nil and explained(a.p,b.p,a.v,b.v,b.t-a.t,accel,radius)
  local corrected=a~=nil and not swept
  for _,item in ipairs(items) do
@@ -250,13 +251,21 @@ local function zone_step(state,items,a,b,team,radius,half,accel,arrivals)
     v={a.v[1]+(b.v[1]-a.v[1])*at,a.v[2]+(b.v[2]-a.v[2])*at,a.v[3]+(b.v[3]-a.v[3])*at}
    end
    if passes(item.gate,v) then
+    -- The first action starts with the same touch velocity the gate saw.
+    -- Later scales act on the preceding result, including any launcher set.
+    if #fired==0 then entry=v end
     fired[#fired+1]=item
     row.fired=b.t
    end
   end
   row.inside=inside
  end
- return fired
+ return fired,entry
+end
+
+-- Keep the public step's single list result. Only the service needs the entry velocity.
+local function zone_step(...)
+ return (zone_actions(...))
 end
 
 -- The velocity after the fired items run in turn on velocity v (TA runs them in order: a set replaces, a scale
@@ -337,9 +346,15 @@ return setmetatable(api,{__call=function(_,env)
   local v=movement.Velocity
   local sample={p=here,v={v.X,v.Y,v.Z},t=clock(row.pawn)}
   local accel=math.abs(movement:GetGravityZ())+movement.MaxAcceleration+jet
-  local entered=zone_step(row.zone_state,row.zones,row.zone_last,sample,team,row.radius,row.half,accel,side=='host')
+  -- A missing component can otherwise escape this protected read and fail in apply(),
+  -- stopping the poll for ordinary launchers as well.
+  for i=1,3 do
+   local value=sample.v[i]
+   assert(type(value)=='number' and value>-math.huge and value<math.huge,'invalid_zone_velocity')
+  end
+  local entered,entry=zone_actions(row.zone_state,row.zones,row.zone_last,sample,team,row.radius,row.half,accel,side=='host')
   row.zone_last=sample
-  return entered,sample.v
+  return entered,entry or sample.v
  end
  local function tick_row(key,row)
   local pawn=row.pawn
@@ -353,7 +368,7 @@ return setmetatable(api,{__call=function(_,env)
   local fired=step(row.state,row.launchers,row.last,here,team,now,row.radius,row.half)
   row.last=here
   -- Launchers only set the velocity and never read it (#1020): only the zone step reads it, and a zone scale starts
-  -- from that same reading. If the read fails, the zones turn off and a launcher that fired this tick still launches.
+  -- at the velocity interpolated from the two readings at contact. A failed read stops only zones.
   local start={0,0,0}
   if #row.zones>0 and zones_on then
    local ok,entered,v=pcall(zone_part,row,movement,here,team)

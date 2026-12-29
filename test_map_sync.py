@@ -32,6 +32,125 @@ def row(name, data):
     return {'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
 
 
+class RetiredCatalogTest(unittest.TestCase):
+    """Use the shipped identity tables without adding a bundled map to BY_ID (#746)."""
+
+    def replacement(self, name, *, explicit=False, stripped=False, version=2):
+        definition = {name: {'label': 'Portable', 'asset_group': 'Portable', 'level': 'Arena_Portable_P'}}
+        stem = 'content/Maps/Community/Portable/Arena_Portable_P'
+        files = [row(stem + '.umap', b'map'), row(stem + '.uexp', b'export'),
+                 row('content/Community/Portable/Rock.uasset', b'asset')]
+        base = row('base-game-manifest.json', b'game')
+        lua = 'lua/community_maps.lua'
+        runtime = [lua] if explicit else []
+        host = dict(community_maps=[name], map_definitions=definition, map_runtime={name: runtime},
+                    files=[base, row(lua, b'runtime'), *files])
+        remote = dict(format=version, maps=map_catalog(host), shared_content={}, files=files,
+                      community_maps=[name], map_definitions=definition)
+        if version == map_sync.SESSION_VERSION:
+            remote['runtime'] = runtime
+        bundled = dict(community_maps=['Drydock'], map_runtime={'Drydock': [lua]},
+                       files=[base, row(lua, b'runtime')])
+        if not stripped:
+            bundled['community_maps'].append(name)
+            bundled['map_runtime'][name] = [lua]
+        if explicit:
+            bundled['map_definitions'] = definition
+            bundled['files'].extend(files)
+        self.assertEqual(overlay(bundled, remote)[2], remote['maps'])
+        return bundled, remote
+
+    def test_all_builders_keep_the_verified_catalog_after_a_portable_replacement(self):
+        import tarfile
+        import build_clan_wars_client as wrapper
+        import build_linux_client as linux
+        import build_linux_direct_client as direct
+
+        name = 'Stonehenge2026'
+        bundled, remote = self.replacement(name)
+        old = 'content/Maps/Community/Stonehenge/Arena_Stonehenge_2026_P'
+        files = {'base-game-manifest.json': b'game', 'lua/community_maps.lua': b'runtime',
+                 old + '.umap': b'old', old + '.uexp': b'export', 'content/Community/Stonehenge/Prop.uasset': b'rock'}
+        bundled.update(release_id='Windows-20261108-r12', capabilities=['join-only'], source_commits={},
+                       direct_host_contract=True, starter_update_revision=1, starter_update_files=[])
+
+        def manifest(members):
+            return dict(bundled, files=[row(path, data) for path, data in members.items()])
+
+        def check(raw):
+            final = json.loads(raw)
+            self.assertEqual(final['map_runtime'], {name: []})
+            self.assertEqual(map_catalog(final), remote['maps'])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / 'catalog.json'
+            catalog.write_bytes(encode(remote))
+            index = dict(revision=1, files={})
+            (root / direct.INDEX).write_bytes(b'fixture')
+            for data in (b'map', b'export', b'asset'):
+                (root / (sha256_bytes(data) + '.asset')).write_bytes(data)
+            # Exercise the real archive writers and their final fingerprint checks with local fixtures.
+            for builder in (linux, direct, wrapper):
+                with self.subTest(builder=builder.__name__):
+                    members = dict(files)
+                    if builder is linux:
+                        members.update(dict.fromkeys(linux.WINDOWS_ONLY, b'Windows'))
+                        members['RELEASE-INFO.json'] = encode({'verified_map_catalog': map_catalog(manifest(files))})
+                        members['SOURCE-INFO.json'] = encode({'source_members': {}})
+                    members[linux.MANIFEST] = encode(manifest(members))
+                    if builder is direct:
+                        members[direct.INVITATION] = b'{}'
+                        members[direct.RELEASE] = encode(dict(role='player', group_enrollment=1))
+                    if builder is wrapper:
+                        source = root / 'base.tar.gz'
+                        with tarfile.open(source, 'w:gz') as archive:
+                            for path, data in members.items():
+                                info = tarfile.TarInfo('base/' + path)
+                                info.size = len(data)
+                                archive.addfile(info, BytesIO(data))
+                        proof = root / 'base.json'
+                        proof.write_bytes(encode(dict(archive=source.name, verified_members=len(members),
+                                                      bytes=source.stat().st_size, sha256=linux.file_sha(source))))
+                        out = root / 'wrapped.zip'
+                        with (patch.object(wrapper, 'decode_index', return_value=index),
+                              patch.object(wrapper, 'verify_live_revision')):
+                            wrapper.build(source, proof, out, feed=root, catalog=catalog, assets=root)
+                        with ZipFile(out) as archive:
+                            check(archive.read(wrapper.CLIENT + linux.MANIFEST))
+                        continue
+                    source = root / 'base.zip'
+                    with ZipFile(source, 'w') as archive:
+                        for path, data in members.items():
+                            archive.writestr(linux.WINDOWS_ROOT + path, data)
+                    out = root / (builder.__name__ + '.tar.gz')
+                    with patch.object(builder, 'git', return_value=''):
+                        if builder is linux:
+                            linux.build(source, linux.file_sha(source), out, root / 'proof.json', catalog, root)
+                        else:
+                            with patch.object(direct, 'decode_index', return_value=index):
+                                direct.build(source, linux.file_sha(source), catalog, root, root, out)
+                    with tarfile.open(out, 'r:gz') as archive:
+                        check(archive.extractfile(builder.__name__ + '/' + linux.MANIFEST).read())
+
+    def test_v2_replacement_of_a_retired_bundle_drops_inherited_lua(self):
+        # The older package shape is also used by test_build_client_release.base_zip.
+        from community_maps import retired_identities
+
+        for name in retired_identities():
+            with self.subTest(name=name):
+                self.replacement(name)
+
+    def test_retail_only_package_has_no_old_runtime_to_inherit(self):
+        self.replacement('Stonehenge2026', stripped=True)
+
+    def test_session_uses_the_explicit_server_runtime(self):
+        self.replacement('Stonehenge2026', version=map_sync.SESSION_VERSION)
+
+    def test_existing_explicit_package_keeps_its_own_runtime(self):
+        self.replacement('PortableMap', explicit=True)
+
+
 class MapSyncTest(unittest.TestCase):
     def setUp(self):
         # Bundled (non-native) maps the Starter knows by ID. Every shipped built-in is now native (#978).

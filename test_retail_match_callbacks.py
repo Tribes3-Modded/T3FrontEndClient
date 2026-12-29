@@ -161,7 +161,7 @@ def shot_runtime():
 
 def bridge(exchange):
     keys = MENU[MENU.index('local keyHandlers = {}'):MENU.index('\n\n', MENU.index('local keyHandlers = {}'))]
-    runtime = MENU[MENU.index('local function install_match_runtime'):MENU.index('local function check_retail_match')]
+    runtime = MENU[MENU.index('local function install_match_runtime'):MENU.index('local function tick()', MENU.index('local function check_retail_match'))]
     return (f'local EXCHANGE = {exchange!r}\n'
             'local retailMatch, networkWorld, departure\n'
             'local function report(line) reports[#reports+1] = line end\n'
@@ -173,6 +173,7 @@ function join(id)
     retailMatch.connected = true
 end
 function leave() finish_retail_match("RETURNED") end
+function poll(standalone, pc) check_retail_match(pc or {}, standalone) end
 ''')
 
 
@@ -207,6 +208,130 @@ class RetailMatchCallbackTests(unittest.TestCase):
         self.assertEqual(dict(g.ticks), {first: 1, second: 1})
         # The begin-play hook can't be removed: the game process gets exactly one.
         self.assertEqual(len(g.nativeBeginPlay), 1)
+
+    def test_cancel_stops_callbacks_before_home_travel_and_rejoin_starts_fresh(self):
+        lua = self.lua_with_matches(SIMPLE + r'''
+            local function bump() hits[MATCH_ID] = (hits[MATCH_ID] or 0) + 1 end
+            RegisterKeyBind("esc", bump)
+            RegisterHook("fixture", bump, bump)
+            ExecuteInGameThread(bump)
+        ''')
+        lua.execute(r'''
+            function valid(obj) return obj ~= nil end
+            hits, keys, jobs, opened = {}, {}, {}, 0
+            function RegisterKeyBind(k, f) assert(not keys[k]); keys[k] = f end
+            function ExecuteInGameThread(f) jobs[#jobs+1] = f end
+            function dispatch()
+                keys.esc(); nativeHooks.fixture.pre(); nativeHooks.fixture.post()
+                for _, fn in ipairs(jobs) do fn() end
+                jobs = {}
+                run_frames(1); run_timers()
+            end
+            function read(name) if name == "match-cancel.txt" then return cancel end end
+            function open_menu()
+                opened = opened + 1
+                begin_play({id="home"})
+                dispatch()
+            end
+        ''')
+        first, second = self.FIRST, self.SECOND
+        lua.execute(f'''
+            join("{first}")
+            run_frames(25); begin_play({{id="playing"}})
+            cancel = "{second}\\n"; poll(false)  -- another match cannot cancel this one
+            keys.esc()
+            cancel = "{first}\\n"; poll(false)
+            dispatch(); begin_play({{id="loading"}}); poll(false)
+            poll(true)
+            join("{second}"); poll(false); dispatch(); begin_play({{id="playing"}})
+        ''')
+        g = lua.globals()
+        self.assertEqual(g.opened, 1)
+        self.assertEqual(dict(g.hits), {first: 1, second: 4})
+        self.assertEqual(dict(g.frames), {first: 25, second: 1})
+        self.assertEqual(dict(g.ticks), {second: 1})
+        self.assertEqual(list(g.seen.values()), [f'{id}:playing:{id}' for id in (first, second)])
+
+    def test_cancel_skips_roster_and_hint_until_the_next_join(self):
+        lua = self.lua_with_matches('')
+        lua.execute(r'''
+            STARTER_PANELS, pc = true, {bShowMouseCursor=true}
+            now, scans, hints, opened = 0, 0, 0, 0
+            os.time = function() return now end
+            function valid(obj) return obj ~= nil end
+            function FindAllOf() scans = scans + 1; return {} end
+            function read(name)
+                if name == "match-cancel.txt" then return cancel end
+                if name == "mode-hint.txt" then hints = hints + 1 end
+            end
+            function open_menu() opened = opened + 1 end
+            function step() now = now + 1; poll(false, pc) end
+        ''')
+        first, second = self.FIRST, self.SECOND
+        g = lua.globals()
+        lua.execute(f'join("{first}"); step()')
+        self.assertEqual((g.scans, g.hints), (1, 1))
+        g.cancel = first + '\n'
+        lua.execute('step(); step(); step()')
+        self.assertEqual((g.opened, g.scans, g.hints), (1, 1, 1))
+        lua.execute(f'poll(true); join("{second}"); step()')
+        self.assertEqual((g.opened, g.scans, g.hints), (1, 2, 2))
+
+    def test_cancel_inside_begin_play_stops_the_rest_of_the_handlers(self):
+        lua = self.lua_with_matches(r'''
+            RegisterBeginPlayPostHook(function()
+                cancel_match(MATCH_ID)
+            end)
+            RegisterBeginPlayPostHook(function() seen[1] = 'stale' end)
+        ''')
+        lua.execute(r'''
+            function read(name) if name == "match-cancel.txt" then return cancel end end
+            function cancel_match(id) cancel = id .. "\n"; poll(false) end
+            function open_menu() end
+        ''')
+        lua.execute(f'join("{self.FIRST}"); begin_play({{}})')
+        self.assertEqual(len(lua.globals().seen), 0)
+
+    def test_process_key_binding_releases_the_old_match_between_joins(self):
+        lua = self.lua_with_matches(r'''
+            local world = {}
+            watched[MATCH_ID] = world
+            RegisterKeyBind("esc", function() return world end)
+        ''')
+        lua.execute(r'''
+            watched = setmetatable({}, {__mode="v"})
+            function RegisterKeyBind(_, fn) assert(not press); press = fn end
+        ''')
+        lua.execute(f'''
+            join("{self.FIRST}"); assert(press() == watched["{self.FIRST}"])
+            leave(); assert(press() == nil); collectgarbage("collect")
+            join("{self.SECOND}"); assert(press() == watched["{self.SECOND}"])
+        ''')
+        self.assertIsNone(lua.globals().watched[self.FIRST])
+
+    def test_finish_only_unregisters_hooks_still_owned_after_service_retirement(self):
+        lua = self.lua_with_matches(r'''
+            local pre, post = RegisterHook("fixture", function() end)
+            UnregisterHook("fixture", pre, post)
+            RegisterHook("fixture", function() end)
+        ''')
+        lua.execute(f'join("{self.FIRST}"); leave(); join("{self.SECOND}"); leave()')
+        self.assertEqual(lua.globals().unregistered, 4)
+
+    def test_failed_service_retirement_still_gets_cleanup(self):
+        lua = self.lua_with_matches(r'''
+            local pre, post = RegisterHook("fixture", function() end)
+            assert(not pcall(UnregisterHook, "fixture", pre, post))
+        ''')
+        lua.execute(r'''
+            local unregister = UnregisterHook
+            function UnregisterHook(...)
+                UnregisterHook = unregister
+                error("transient")
+            end
+        ''')
+        lua.execute(f'join("{self.FIRST}"); leave()')
+        self.assertEqual(lua.globals().unregistered, 1)
 
     def test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once(self):
         lua = self.lua_with_matches(SIMPLE)

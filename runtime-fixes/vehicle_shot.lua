@@ -247,8 +247,8 @@ return function(env,view)
  end
  -- The shot's end: an instant ray flies now; a flying shot lands where the host ended it.
  local function ending(shot,e,now)
-  shot.e=e
   if shot.ended then return end
+  shot.e=e
   shot.ended=true
   if len(sub(e,shot.s))>shot.reach then forget(shot);return end
   if shot.life<=0 then
@@ -264,7 +264,7 @@ return function(env,view)
   end
   -- Ended in the open at its life: no impact. Taken out for room: none either.
   local expired=len(sub(e,add(shot.s,shot.v,shot.life)))<=2+shot.life
-  shot.hit=not expired and not shot.out
+  shot.hit=not expired
   local speed=len(shot.v)
   local k=speed>0 and len(sub(e,shot.s))/speed or 0
   local left=k-shot.a0
@@ -281,7 +281,10 @@ return function(env,view)
   if not s and view.deferShot(v[1],v[2],kind,text) then return end
   if kind=='launch' then return launch(v,now,sound,muzzle) end
   if kind=='out' then
-   if s then s.out=true end
+   -- X is final. The host's per-update limit can drop the preceding launch or the following end.
+   -- Remember the key even without a launch so the end cannot become an old-format shot.
+   if s then forget(s)
+   elseif view.shotSource(v[1]) then done[key]=now+KEEP end
    return
   end
   local e={X=v[6],Y=v[7],Z=v[8]}

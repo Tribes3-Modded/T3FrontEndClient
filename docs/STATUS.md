@@ -520,6 +520,18 @@ F7 selects first person, F8 selects chase, and middle click
 switches between them. Explicit perspective keys also refresh a cached camera
 when the controller already reports the requested mode. The selected perspective
 persists across target changes and respawns.
+
+**Optional spectator camera roll (#45)** starts off. While watching in either
+view, hold **Left Ctrl + Left Shift** and **Left** or **Right** to roll at
+90 degrees per second. Release to keep the angle. **Left Ctrl + Left Shift +
+Down** removes the offset, including in first person where the original
+eye roll remains. Changing targets, respawning or starting another match
+clears it. The controls need the game clock and keyboard input. They pause
+while the mouse cursor is shown. No settings are saved.
+
+Only the spectator's local lenses rotate. The HUD and minimap stay upright.
+Player and death cameras, aim, movement, gravity and hitboxes are unchanged.
+A rendered spectator check is pending.
 The spectator follows native mesh and material replacements and refreshes
 cosmetic overrides that arrive on the original material after the view opens.
 The observer HUD also suppresses the default “Text Block” beside “SKI TOGGLE”

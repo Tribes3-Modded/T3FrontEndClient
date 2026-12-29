@@ -62,11 +62,14 @@ return function(env)
  local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  -- FIX(vehicle-driver-view) #258
  -- Depends on: The Starter role being known before replicated player flags, plus live possession and team checks.
- local function admitted()
+ local function localPlayer()
   return env.player and same(pc:GetWorld(),world) and pc:IsLocalPlayerController() and not pc:HasAuthority()
      and valid(pc.PlayerState) and same(pc.PlayerState:GetWorld(),world)
      and pc.PlayerState.r_bDead==false and not pc.PlayerState.bIsSpectator
-     and not pc.PlayerState.bOnlySpectator and valid(pc.Pawn) and same(pc.Pawn.Controller,pc)
+     and not pc.PlayerState.bOnlySpectator
+ end
+ local function admitted()
+  return localPlayer() and valid(pc.Pawn) and same(pc.Pawn.Controller,pc)
      and same(pc.Pawn.PlayerState,pc.PlayerState) and same(pc.Pawn:GetWorld(),world) and not pc.Pawn:HasAuthority()
  end
  -- FIX(vehicle-own-mouse) T3BackEndServer#1157: what the game's own look does with the mouse on foot, so that a vehicle's
@@ -161,21 +164,27 @@ return function(env)
   end)
   return busy
  end
- local function stop(now,p,site)
+ -- #751: a player waiting for a vehicle can cross the trigger freely. Still track the edge so
+ -- a denial or timeout while inside does not count as another entry.
+ local function stop(now,p,site,ordering)
   local entered=site and site~=touched
   touched=site
-  if not entered or held or (env.powered and not env.powered(site.team)) or taken(site) then return end
+  if held and (site~=held.site or (env.powered and not env.powered(site.team))) then release() end
+  if not entered or ordering or held or (env.powered and not env.powered(site.team)) or taken(site) then return end
   local m=p.CharacterMovement
   local v=m.Velocity
   if STOP_SPEED>0 and v.X*v.X+v.Y*v.Y+v.Z*v.Z>STOP_SPEED*STOP_SPEED then return end
   m:StopMovementImmediately()
   if HOLD>0 then
    pc:SetIgnoreMoveInput(true)
-   held={pawn=p,untilTime=now+HOLD}
+   held={pawn=p,site=site,untilTime=now+HOLD}
   end
   env.report('VEHICLE_STATION_STOP|'..tostring(site.id)..'|hold_ms='..math.floor(HOLD*1000+.5))
  end
  local order,showingPicker,request
+ -- #751: the host can wait 30 s to spawn and another 30 s to seat (gameplay_settings.py).
+ -- Only the first progress notice for each stage changes the deadline. Without one, retry in 4 s.
+ local MAX_STAGE,RECEIPT=30,18
  -- FIX(vehicle-ride-wait-view) T3BackEndServer#1231: the seat the host gave this player (its receipt), while the ride's
  -- model is not yet bound: the view waits behind the hull, never in the body (GS01 .005: "stuck in chest mode").
  -- Depends on: vehicle_view.lua asking view.awaiting() only while no row names the seat; a row ending the wait.
@@ -210,32 +219,38 @@ return function(env)
   local role,id,team=text:match('^([a-z_]+)|driver|([1-9]%d*)|([12])$')
   if role then
    -- vehicle-board-receipt: a board request takes the host's receipt for its own vehicle id only.
+   -- Deployment time is not extra time for the fleet to bind a possessed model.
+   local deadline=request and math.min(request.untilTime,lastTick+RECEIPT)
    if request and role==request.role and #id<=8 and tonumber(team)==request.team
       and (not request.id or tonumber(id)==request.id)
       and lastTick<request.untilTime and admitted() and same(request.state,pc.PlayerState)
       and pc.PlayerState.r_TeamId==request.team and not same(request.pawn,pc.Pawn)
       and not env.infantry(pc.Pawn) and env.fleet and env.fleet.pilot
-      and env.fleet.pilot(pc,pc.Pawn,tonumber(id),request.team,role,request.untilTime,request.id) then
+      and env.fleet.pilot(pc,pc.Pawn,tonumber(id),request.team,role,deadline,request.id) then
     -- vehicle-ride-wait-view: the seat the host gave, until its model binds.
     seatWait={pawn=pc.Pawn,state=pc.PlayerState,id=tonumber(id),role=role,team=request.team,
-              untilTime=request.untilTime}
+              untilTime=deadline}
     request=nil
    end
    return
   end
-  if not order or not same(order.pawn,pc.Pawn) or not admitted()
+  if not order or request~=order or lastTick>=waiting or not same(order.pawn,pc.Pawn) or not admitted()
      or not same(order.state,pc.PlayerState) or order.team~=pc.PlayerState.r_TeamId then return end
   local role,code=text:match('^([a-z_]+)|([a-z]+)$')
   if role~=order.role then return end
   if code=='deploy' and not order.ready then
-   if not order.confirmed then order.confirmed=true;sound('station',code) end
+   if order.confirmed then return end
+   order.confirmed=true
+   order.untilTime=lastTick+2*MAX_STAGE+RECEIPT
+   sound('station',code)
    hint='Deploying '..titles[role].."    •    You'll be moved into it when it's ready"
-   -- vehicle-station-stop: the line stays while the lobby's times run, wherever the player went.
-   waiting=math.max(waiting,lastTick+4)
-  elseif code=='ready' then
+   waiting=order.untilTime
+  elseif code=='ready' and not order.ready then
    order.ready=true
+   local seatBy=lastTick+MAX_STAGE+RECEIPT
+   order.untilTime=order.confirmed and math.min(order.untilTime,seatBy) or seatBy
    hint=titles[role]..' on pad    •    Boarding shortly'
-   waiting=math.max(waiting,lastTick+4)
+   waiting=order.untilTime
   elseif replies[code] then
    request=nil
    sound('station',code)
@@ -252,8 +267,6 @@ return function(env)
  local nearObserved -- vehicle-board-observed, below the poses it reads
  local function onFoot(now,p,live)
   local station=env.touching(p,pc.PlayerState.r_TeamId)
-  local ok,why=pcall(stop,now,p,station)
-  if not ok then release();env.report('VEHICLE_STATION_STOP_FAILED|'..tostring(why):sub(1,120)) end
   if order then
    if not same(order.pawn,p) or not same(order.state,pc.PlayerState)
        or order.team~=pc.PlayerState.r_TeamId or now<order.at then
@@ -264,6 +277,8 @@ return function(env)
     order.at=now
    end
   end
+  local ok,why=pcall(stop,now,p,live and station or nil,order)
+  if not ok then release();env.report('VEHICLE_STATION_STOP_FAILED|'..tostring(why):sub(1,120)) end
   local car=view.nearPassenger and view.nearPassenger(pc)
   -- FIX(vehicle-board-observed) T3BackEndServer#1231: else one known only from the host's poses.
   -- Depends on: nearObserved() below.
@@ -292,8 +307,9 @@ return function(env)
      waiting,hint=now+1,'Boarding '..titles[car.role]
     elseif selection and station and armed==station then
      order={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=selection[2],
-           station=station,focus=selection.index,at=now,untilTime=now+18}
+           station=station,focus=selection.index,at=now,untilTime=now+RECEIPT}
      request=order
+     release()
      due=0
      env.report('VEHICLE_ACTION|'..selection[2]..'|0')
      waiting,hint=now+4,'Requesting '..selection[3]
@@ -319,6 +335,7 @@ return function(env)
   return prompt,{message=boardHint or 'Vehicle station'}
  end
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
+ local confirmedPilot,restoringAt
  -- FIX(vehicle-seat-confirm) #856 [MUST STAY ACTIVE]: the seat confirmation follows only the seat: the same ride id,
  -- the same vehicle pawn, this player's own body and state. Menus, the mouse cursor and ignored input never stop it
  -- (they still stop every input and action of the player's own). A moment without the seat's row (a movement-mode
@@ -337,6 +354,23 @@ return function(env)
  -- going out in the order they are reported (vehicle_actions.py).
  local EXIT_WAIT=1
  local lastExit,heldSince
+ -- FIX(vehicle-exit-retry) #862: end the Starter's retry window even if a later ride has the same id.
+ -- Depends on: vehicle_actions.py consuming this boundary before dispatching retries.
+ local function endExit()
+  if not lastExit then return end
+  lastExit=nil
+  pcall(env.report,'VEHICLE_EXIT_ENDED')
+ end
+ -- FIX(vehicle-exit-notice) #862: check only on a HUD refresh after an exit press.
+ -- Depends on: the Starter replacing the notice beside this run's events file after the last retry.
+ local function exitNotice(id)
+  local folder=type(env.events_path)=='string' and env.events_path:match('^(.*[/\\])[^/\\]*$')
+  local file=folder and io.open(folder..'vehicle-exit-notice.txt','rb')
+  if not file then return false end
+  local said=file:read(32) or ''
+  file:close()
+  return tonumber(said:match('^unanswered (%d+)\r?\n$'))==id
+ end
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
  -- FIX(grav-cycle-gun) backend #926: the Grav Cycle's driver holds fire, as in TA: 'fire' on the press and every RENEW
@@ -365,7 +399,19 @@ return function(env)
   cancelled=true}
  local boostWords={['']={},['|on']={true},['|off']={false},['|still']={'still'},['|no']={'no'}}
  local function stationReply(controller,text)
-  if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  if type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  -- FIX(vehicle-ride-end) T3BackEndServer#1107: log the host's ride end and retire any restart receipt.
+  -- Depends on: the host sending it once per ride end, to that rider only, with a known reason.
+  local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
+  if ended then
+   if #ended<=8 and endReasons[why] then
+    if lastExit and lastExit.id==tonumber(ended) then endExit() end
+    if confirmedPilot and confirmedPilot.id==tonumber(ended) then confirmedPilot=nil end
+    if not closed then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end
+   end
+   return
+  end
+  if closed then return end
   -- FIX(vehicle-full-drive) T3BackEndServer#1037
   -- Depends on: the host's boost|<vehicle>|<tenths of energy>, twice a second to the driver only. With |on or |off
   -- it has just seen boost start or end, with |still it goes on seeing it, with |no it has too little energy for one.
@@ -376,9 +422,6 @@ return function(env)
    end
    return
   end
-  -- FIX(vehicle-ride-end) T3BackEndServer#1107: the host says why a ride ended (end|<vehicle>|<reason>). For the log
-  -- only: nothing here decides health, damage or the view from it. A Starter without this branch ignores the message.
-  -- Depends on: the host sending it once per ride end, to that rider only; the closed list of reasons below.
   -- FIX(vehicle-sight-probe) T3BackEndServer#1205: sight|<vehicle>|ask, on or off, for the ride this player drives only.
   -- Depends on: the host sending it to the driver only; vehicle_station.lua's view.sight().
   local seen,word=text:match('^sight|([1-9]%d*)|(%l+)$')
@@ -415,11 +458,6 @@ return function(env)
       and admitted() and view.turn and view.driverRow(pc)==boundRow then
     view.turn(tonumber(turnId),yaw/100)
    end
-   return
-  end
-  local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
-  if ended then
-   if #ended<=8 and endReasons[why] then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end
    return
   end
   -- FIX(vehicle-board-reason) T3BackEndServer#1231: the host says why it did not board this player (board|<id>|<word>);
@@ -583,8 +621,12 @@ return function(env)
  local poses={}
  local wrecked,recentWrecks={},{}
  local function wreck(controller,text)
+  if closed and confirmedPilot and same(controller,pc) and text==tostring(confirmedPilot.id) then
+   confirmedPilot=nil
+  end
   if localViewer(controller) and type(text)=='string' and #text<=8 and text:match('^[1-9]%d*$') then
    local id=tonumber(text)
+   if lastExit and lastExit.id==id then endExit() end
    if wrecked[id] then return end
    if #recentWrecks>=64 then wrecked[table.remove(recentWrecks,1)]=nil end
    recentWrecks[#recentWrecks+1]=id
@@ -1018,11 +1060,27 @@ return function(env)
  -- Our own first-person gun: the remembered infantry body's GetGunMesh1P, in this world,
  -- still controlled by us. Anything attached under it is a first-person weapon visual,
  -- whichever weapon or effect asset it is, and whoever spawned it.
+ -- #860: a recovered seat borrows only the same infantry identity. Read its gun afresh.
+ local resumedBody,infantryState
+ local function sameInfantry(saved)
+  local body=saved.body
+  return valid(body) and env.infantry(body) and same(body:GetWorld(),world)
+     and body:GetFullName()==saved.name and same(body.RootComponent,saved.root)
+     and (not valid(body.Controller) or same(body.Controller,pc))
+     and (not valid(body.PlayerState) or same(body.PlayerState,saved.state))
+ end
+ local function ownGunBody()
+  return valid(infantryBody) and same(infantryBody:GetWorld(),world)
+     and (not resumedBody or sameInfantry(resumedBody))
+     and (not valid(infantryBody.PlayerState) or same(infantryBody.PlayerState,infantryState))
+     and (not valid(infantryBody.Controller) or same(infantryBody.Controller,pc))
+ end
  local function ourGun()
-  if not valid(infantryBody) or not same(infantryBody:GetWorld(),world)
-     or (valid(infantryBody.Controller) and not same(infantryBody.Controller,pc)) then return end
+  if not ownGunBody() then return end
   local gun=infantryBody:GetGunMesh1P()
-  if valid(gun) and same(gun:GetWorld(),world) then return gun end
+  if not ownGunBody() then return end
+  if not valid(gun) then return nil,true end
+  if same(gun:GetWorld(),world) then return gun end
  end
  local function under(c,gun)
   for _=1,10 do
@@ -1032,17 +1090,32 @@ return function(env)
   end
   return false
  end
+ local checked,gunWarning
+ -- A bad component must not prevent its siblings from being hidden or restored.
+ local function gunCall(fn,...)
+  local ok,result=pcall(fn,...)
+  if ok then return result end
+  if not gunWarning then
+   gunWarning=true
+   pcall(env.report,'VEHICLE_GUN_EFFECTS_UNAVAILABLE|'..tostring(result):sub(1,120))
+  end
+ end
+ local function childCount(parent) return parent:GetNumChildrenComponents() end
+ local function childAt(parent,n,gun)
+  local child=parent:GetChildComponent(n)
+  if valid(child) and same(child:GetWorld(),world) and not same(child,gun) then return child end
+ end
  local function attached(gun)
   local found,queue,depth={}, {gun}, {0}
   local i=1
   while queue[i] and #found<256 do
    local parent,level=queue[i],depth[i]
    i=i+1
-   local count=parent:GetNumChildrenComponents()
+   local count=gunCall(childCount,parent)
    if type(count)=='number' and count>0 and level<8 then
     for n=0,math.min(count,64)-1 do
-     local child=parent:GetChildComponent(n)
-     if valid(child) and same(child:GetWorld(),world) and not same(child,gun) then
+     local child=gunCall(childAt,parent,n,gun)
+     if child then
       found[#found+1]=child
       queue[#queue+1],depth[#depth+1]=child,level+1
      end
@@ -1051,25 +1124,52 @@ return function(env)
   end
   return found
  end
+ -- Recheck after visibility and attachment reads. Only an unreadable gun is uncertain.
+ local function gunChild(c,gun)
+  if not valid(c) or not same(c:GetWorld(),world) or not under(c,gun) then return false end
+  local current,missing=ourGun()
+  if missing then return nil end
+  -- The gun getter can transfer the attachment while we are reading it.
+  return same(current,gun) and valid(c) and same(c:GetWorld(),world) and under(c,gun) and ownGunBody()
+ end
+ local function hideChild(c,gun)
+  if not c:IsVisible() then return end
+  local address=c:GetAddress()
+  -- A getter can stop the service. Cleanup must still be able to restore our own gun.
+  if address and gunChild(c,gun) and not closed then
+   -- A native call may throw after the write. Keep cleanup only if it hid the child.
+   local ok,why=pcall(function() c:SetVisibility(false,false) end)
+   if ok or not c:IsVisible() then hidden[address]={c=c,gun=gun,body=infantryBody} end
+   if not ok then error(why,0) end
+  end
+ end
+ local function sameChild(r,address)
+  return same(r.body,infantryBody) and valid(r.c) and r.c:GetAddress()==address
+ end
+ local function restoreChild(r,address)
+  if not sameChild(r,address) then return true end
+  if valid(pc.Pawn) and env.infantry(pc.Pawn) and not same(pc.Pawn,r.body) then return true end
+  local ours=gunChild(r.c,r.gun)
+  if ours then r.c:SetVisibility(true,false) end
+  return ours~=nil
+ end
  local function restoreGun()
   local count=0
-  for _,r in pairs(hidden) do
+  for address,r in pairs(hidden) do
    count=count+1
-   pcall(function()
-    if same(ourGun(),r.gun) and valid(r.c) and same(r.c:GetWorld(),world) and under(r.c,r.gun) then
-     r.c:SetVisibility(true,false)
-    end
-   end)
+   -- One retry on the next non-chase tick. On close there is no next tick.
+   local done=gunCall(restoreChild,r,address)
+   if not done and scanned and closed then done=gunCall(restoreChild,r,address) end
+   if done or not scanned or closed then hidden[address]=nil end
   end
   -- One line per ride: how many first-person gun visuals were hidden, for in-game checks.
   if scanned then pcall(env.report,'VEHICLE_GUN_EFFECTS_HIDDEN|'..count) end
-  hidden,scanAt,scanned={},0,false
+  scanAt,scanned=0,false
  end
- local checked,gunWarning
  local function gunEffects(row,now)
   if not row or not view.chaseActive or not view.chaseActive(pc,row) then
    if next(hidden) or scanned then restoreGun() end
-   if admitted() and env.infantry(pc.Pawn) then infantryBody=pc.Pawn end
+   if admitted() and env.infantry(pc.Pawn) then infantryBody,infantryState,resumedBody=pc.Pawn,pc.PlayerState,nil end
    return
   end
   if now<scanAt and now>=scanAt-.2 then return end
@@ -1084,13 +1184,16 @@ return function(env)
   end
   local gun=ourGun()
   if not gun then return end
-  scanned=true
-  for _,c in ipairs(attached(gun)) do
-   if c:IsVisible() then
-    hidden[c:GetAddress()]={c=c,gun=gun}
-    c:SetVisibility(false,false)
+  if not scanned then
+   -- Immediate re-entry may keep the same hidden children. Never carry a different gun over.
+   for address,r in pairs(hidden) do
+    -- Drop confirmed mismatches only. A failed read leaves cleanup for the next exit.
+    if gunCall(same,r.gun,gun)==false or gunCall(sameChild,r,address)==false
+       or gunCall(gunChild,r.c,r.gun)==false then hidden[address]=nil end
    end
   end
+  scanned=true
+  for _,c in ipairs(attached(gun)) do gunCall(hideChild,c,gun) end
  end
  -- FIX(vehicle-own-hull-sight) T3BackEndServer#1138: in this Starter only, the hull this player rides lets the
  -- Visibility channel (ECC_Visibility, 3) through, from the seat's confirmation until the ride ends in any way (exit,
@@ -1236,6 +1339,46 @@ return function(env)
   if type(v)=='boolean' then foot=v end
  end
  function view.onFoot() return foot end
+ -- FIX(vehicle-driver-restart) #860: keep the identity, never the old model, input or hull components.
+ -- Depends on: a clean runtime stop, fleet.pilot's autonomous pawn checks and the host's 15 s seat deadline.
+ local function remember(row,now)
+  local read,former=pcall(function()
+   if valid(infantryBody) and same(infantryState,boundState) then
+    if resumedBody then return sameInfantry(resumedBody) and resumedBody end
+    local saved={body=infantryBody,name=infantryBody:GetFullName(),root=infantryBody.RootComponent,state=boundState}
+    if sameInfantry(saved) then return saved end
+   end
+  end)
+  return {world=world,gs=env.gs,pc=pc,state=boundState,pawn=bound,root=bound.RootComponent,former=read and former,
+          name=bound:GetFullName(),id=row.id,team=row.team,role=row.role,at=now}
+ end
+ local function stillDriving(r,now)
+  local p=r.pawn
+  return now>=r.at and now<r.at+15 and same(r.world,world) and same(r.gs,env.gs) and env.matchLive()
+     and same(r.pc,pc) and admitted() and same(r.state,pc.PlayerState) and r.state.r_TeamId==r.team
+     and same(p,pc.Pawn) and same(p,pc.AcknowledgedPawn) and same(p,r.state.PawnPrivate)
+     and p:GetFullName()==r.name and same(p.RootComponent,r.root) and same(p.CapsuleComponent,r.root)
+     and p.bReplicates==true and p:GetLocalRole()==2 and not valid(r.root:GetAttachParent())
+     and same(r.root:GetOwner(),p) and p:GetClass():GetFullName()=='Class /Script/Engine.Character'
+     and not env.infantry(p) and not wrecked[r.id] and not view.destroyed(r)
+     and same(pc.Pawn,p) and same(pc.AcknowledgedPawn,p) and same(pc.PlayerState,r.state)
+     and same(r.state.PawnPrivate,p) and same(p.Controller,pc) and same(p.PlayerState,r.state)
+ end
+ local function restartPilot()
+  local r=confirmedPilot
+  if not closed or not r then return end
+  local ok,held=pcall(function()
+   -- A second clean stop can interrupt the first scan. Keep the original deadline.
+   if restoringAt then return stillDriving(r,restoringAt) end
+   return not exiting and not boundLost and boundRow and boundRow.id==r.id and boundRow.role==r.role
+      and boundRow.team==r.team and same(boundRow.pawn,r.pawn) and stillDriving(r,lastTick)
+  end)
+  if ok and held then return r end
+  confirmedPilot=nil
+ end
+ local function resume(r,now)
+  if stillDriving(r,now) and env.fleet.pilot(pc,r.pawn,r.id,r.team,r.role) then return r end
+ end
  local function tick(now)
   if now<lastTick then serial={};padOrders={};aims={} end
   for id,a in pairs(aims) do if wrecked[id] or now>=a.expires then aims[id]=nil end end
@@ -1252,6 +1395,13 @@ return function(env)
   if held and (now>=held.untilTime or now<lastTick or not owner or not same(pc.Pawn,held.pawn)) then release() end
   local ok=owner and not pc.bShowMouseCursor and (held~=nil or not pc:IsMoveInputIgnored()) and not pc:IsLookInputIgnored()
   pcall(footFlag,now)
+  local restarting=env.restartPilot
+  if restarting then
+   env.restartPilot=nil
+   local read,seat=pcall(resume,restarting,now)
+   restarting=read and seat
+   if restarting then confirmedPilot,restoringAt=restarting,now end
+  end
   local action,pawn,id,boost=view.tick(pc,now,ok)
   if next(poses) then observers(now) end
   if next(pending) or next(effects) then deployment(now) end
@@ -1260,6 +1410,26 @@ return function(env)
   local row=owner and view.driverRow(pc)
   local passenger=owner and not row and view.passengerRow and view.passengerRow(pc)
   row=row or passenger
+  if restarting and not row and not action then
+   -- A visible hull can still have a refused movement mode. Check drive readiness and
+   -- leave only the same, still acknowledged seat after the station has tried to restore it.
+   local read,held=pcall(function()
+    local visible=view.lookup(restarting.pawn)
+    if visible and (visible.id~=restarting.id or visible.team~=restarting.team
+       or visible.role~=restarting.role or not same(visible.pawn,restarting.pawn)) then return false end
+    return not view.driverRow(pc) and stillDriving(restarting,now)
+   end)
+   if read and held then env.report('VEHICLE_ACTION|exit|'..restarting.id) end
+  end
+  if restarting then
+   local saved=restarting.former
+   if saved and row and not passenger and row.id==restarting.id and row.role==restarting.role
+      and row.team==restarting.team and same(row.pawn,restarting.pawn)
+      and gunCall(sameInfantry,saved) and gunCall(stillDriving,restarting,now) then
+    infantryBody,infantryState,resumedBody=saved.body,saved.state,saved
+   end
+   confirmedPilot,restoringAt=nil,nil
+  end
   local seated=row and row==boundRow and same(bound,pc.Pawn) and same(boundState,pc.PlayerState)
   if seated then boundLost=nil end
   if refusal and (not seated or now<lastTick or now>=untilTime or action=='exit') then refusal=nil;due=0 end
@@ -1281,11 +1451,7 @@ return function(env)
   if ammo and (not seated or passenger or now<lastTick or now>=ammo.expires or action=='exit') then ammo=nil;due=0 end
   if not seated then exiting=false end
   if action=='exit' then exiting=true end
-  local effectsOK,why=pcall(gunEffects,row,now)
-  if not effectsOK and not gunWarning then
-   gunWarning=true
-   env.report('VEHICLE_GUN_EFFECTS_UNAVAILABLE|'..tostring(why):sub(1,120))
-  end
+  gunCall(gunEffects,row,now)
   -- vehicle-own-hull-sight: a confirmed seat in a hull that is not wrecked; anything else gives the hull's sight back.
   local riding=seated and row and not wrecked[row.id] and not view.destroyed(row) and not (reading and reading.hp<=0)
   hullSight(riding and row or nil,now)
@@ -1295,7 +1461,7 @@ return function(env)
   -- FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: an exit holds a due confirmation EXIT_WAIT s after the latest
   -- exit, at most EXIT_WAIT s past due; every press still sends its exit. A clock that went back clears the hold.
   -- Depends on: lastExit and heldSince above; nextConfirm's 5 s cadence, which an exit no longer moves.
-  if lastExit and now<lastExit.at then lastExit=nil end
+  if lastExit and (now<lastExit.at or not bound or not owner or (row and not seated)) then endExit() end
   if heldSince and (now<heldSince or not row) then heldSince=nil end
   if row and action=='exit' then
    lastExit={id=row.id,at=now}
@@ -1307,6 +1473,11 @@ return function(env)
     heldSince=nil
     -- A quick passenger attachment can race the board command's 250 ms rate limit.
     bound,boundRow,boundState,nextConfirm=pc.Pawn,row,pc.PlayerState,now+(passenger and not seated and .5 or 5)
+    confirmedPilot=nil
+    if not passenger then
+     local read,seat=pcall(remember,row,now)
+     if read then confirmedPilot=seat end
+    end
    end
   end
   -- Only play a seat cue after a local binding or an actual return to
@@ -1319,8 +1490,27 @@ return function(env)
    sound('seat','exit')
   end
   local text,picker
-  if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint,touched=nil,0,nil,nil end
+  -- #751: possession can briefly go blank while waiting for the pad. Remember only an
+  -- acknowledged order for the same living player, never input, and never renew its deadline.
   local live=env.matchLive()
+  -- A missing Controller or PlayerState on the original body uses the same gap as a
+  -- missing pawn. A different owner, body or world ends the order immediately.
+  local missing=false
+  if live and not owner and not row and order and request==order and (order.confirmed or order.ready)
+     and valid(pc) and localPlayer() and valid(order.pawn) then
+   local p=order.pawn
+   local controller,state=p.Controller,p.PlayerState
+   missing=(not valid(pc.Pawn) or same(pc.Pawn,p)) and same(p:GetWorld(),world) and not p:HasAuthority()
+      and (not valid(controller) or same(controller,pc)) and (not valid(state) or same(state,order.state))
+  end
+  if missing then order.gap=order.gap or now end
+  if order and order.gap and (request~=order or now>=order.gap+SEAT_GAP
+     or (not missing and not (owner and same(pc.Pawn,order.pawn)))) then
+   order,waiting,hint,touched=nil,0,nil,nil
+  elseif not missing then
+   if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint,touched=nil,0,nil,nil
+   elseif order then order.gap=nil end
+  end
   if not live and (order or request) then order,request,waiting,hint=nil,nil,0,nil end
   -- FIX(vehicle-own-mouse) T3BackEndServer#1157: learnt only while the player looks around on foot.
   -- Depends on: look above.
@@ -1379,6 +1569,10 @@ return function(env)
    end
   end
   if now>=due or (not picker and showingPicker) then
+   if text and seated and lastExit and lastExit.id==row.id and riding and action~='exit' then
+    local read,noticed=pcall(exitNotice,row.id)
+    if read and noticed then text=text..'\nExit not confirmed. '..getOut..' again' end
+   end
    hud(text,picker,now)
    showingPicker=picker~=nil
    due=now+(picker and .05 or .10)
@@ -1413,6 +1607,7 @@ return function(env)
  local closeFaults={}
  local function close()
   closed,order,request,pending,seatWait=true,nil,nil,{},nil
+  endExit()
   release()
   local failed={}
   local function step(name,f,...)
@@ -1441,6 +1636,6 @@ return function(env)
   local row=view.driverRow(pc) or view.passengerRow(pc)
   if row then return row.pawn end
  end
- return {tick=tick,hull=hull,health=health,shape=shape,spawned=spawned,wreck=wreck,pad=pad,board=board,stationReply=stationReply,shot=shot,
+ return {restartPilot=restartPilot,tick=tick,hull=hull,health=health,shape=shape,spawned=spawned,wreck=wreck,pad=pad,board=board,stationReply=stationReply,shot=shot,
          close=close}
 end

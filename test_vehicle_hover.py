@@ -110,6 +110,33 @@ class VehicleHoverTests(unittest.TestCase):
             assert(math.abs(tilt-math.deg(math.atan(.6)))<.05,'the hull follows the face: '..tilt)
         """)
 
+    def test_partial_support_keeps_the_slope_in_the_hulls_axes(self):
+        self.vm.execute('''
+            for _,role in ipairs({'grav_cycle','assault_tank'}) do
+             for _,yaw in ipairs({0,37,90,180}) do
+              local c,s=math.cos(math.rad(yaw)),math.sin(math.rad(yaw))
+              for _,cross in ipairs({-.7,.2}) do
+              for _,side in ipairs({-1,1}) do
+               for _,mode in ipairs({'half','corner','whole'}) do
+                local function floor(_,x,y)
+                 local f,b=x*c+y*s,y*c-x*s
+                 if b*side<0 and (mode=='half' or (mode=='corner' and f>50)) then return end
+                 local l=math.sqrt(1+.1^2+cross^2)
+                 return .1*f+cross*b,1/l,vec((-.1*c+cross*s)/l,(-.1*s-cross*c)/l,1/l)
+                end
+                local v=hover(role,floor)
+                v.update(pawn,vec(0,0,160),zero,yaw,idle,0,.025)
+                local g=v.below()
+                assert(g.hits==(mode=='half' and 3 or mode=='corner' and 5 or 6))
+                near(g.slope,.1)
+                near(g.cross,math.max(-.55,cross))
+               end
+               end
+              end
+             end
+            end
+        ''')
+
     def test_partial_ledge_support_and_aircraft_exclusion(self):
         self.vm.execute("""
             local function edge(owner,x,y,top,bottom)

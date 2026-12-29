@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-28
+- Updated: 2026-12-29
 - Target: not set
 - Repos: client, backend
 
@@ -15,6 +15,10 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] The HUD, sounds, spawn effects and moving parts are verified in game.
 
 ## Issues
+
+- [ ] #785 Read mounted parts and turns from asset packs (backend #1070)
+
+- [ ] #891 Ride camera keeps the screen's own shape on wide screens
 
 - [ ] #258 Starter vehicle client, controls and presentation
 - [ ] #638 Asset pack animation player: TA station and pad first
@@ -205,3 +209,16 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-27: Refs #896. Keep the view shape warning in the match owner when the Starter rebuilds the vehicle service. The offline Lua fixture covers two rides, a restart in the same match and the first ride in a fresh match. Native verification is pending.
 - 2026-12-28: Refs #982 and [T3BackEndServer#1374](https://github.com/Tribes3-Modded/T3BackEndServer/issues/1374) in the paired local review. Verify the rider's exact hull, socket and published seat. Remember listed attachments across incomplete scans, recheck each mesh on hide, correction and restore, and correct only large visual offsets against that rider's own on-foot sample. No actor or collision moves. Paired offline fixtures pass. Two-player verification pending.
 - 2026-12-28: #982 and T3BackEndServer#1374. On shutdown, use the remaining read retries to restore each rider part. Skip transferred or persistently unreadable parts. The new test reproduced a hidden rider after one failed read and checks both ownership and the retry limit. Offline only.
+- 2026-12-29: Refs #674 and #747. Ignore duplicate and cancelled impact records. Check normal sight profiles during alternating fire. Converted effects and native reticle checks remain open. Branch dev/t24085.
+- 2026-12-29: Refs #748. Isolate failing gun components and retry restoration only for the same attachment. The original visual report still needs a match. Branch dev/t24085.
+- 2026-12-29: Refs #749, #813 and #891. Restore a still-owned view if possession changes before shutdown, and recheck the camera shape on activation. Wreck, movement and widescreen checks pending. Branch dev/t24085.
+- 2026-12-29: Refs #751 and #774. Release movement when a station choice is sent. Preserve a confirmed order through both 30-second host delays and a brief possession gap. Match the host support normal on uneven terrain. Driving checks pending. Branch dev/t24085.
+- 2026-12-29: Refs #785. Project one seat limit from matching mounted pitch rows and retain each part target. Paired with host #1070. Fleet support remains separate. Branch dev/t24085.
+- 2026-12-29: Refs #820. Recheck the pawn and player state when minimap addresses are reused. Arrow position and heading still need a match. Branch dev/t24085.
+- 2026-12-29: Refs #859. Resolve saved key conflicts using the matching Windows or Proton profile. Game defaults and exclusive input handling remain open. Branch dev/t24085.
+- 2026-12-29: Refs #860 and #862. Recover the confirmed driver on restart or leave the same seat after drawing fails. Retry only unanswered exits for a confirmed ride and retire older presses. Live checks pending. Branch dev/t24085.
+- 2026-12-29: Refs #982. A late observer can use a verified rider mesh offset. Match the host role when offsets repeat. Paired with backend #1374. Two-player checks pending. Branch dev/t24085.
+- 2026-12-29: Refs #982 on dev/t24085. Read mesh ownership before the last seat and controller checks. Five interrupted scans failed on the previous version, then passed with matching host and Starter code.
+- 2026-12-29: Refs #747 on dev/t24085. Register the alternating-fire test at the sight decision in vehicle_client, retaining the existing separate HUD guide tests.
+- 2026-12-29: Refs #748 and #751 in #995. Keep the same confirmed order during a brief missing controller or player state. Recheck ownership after reading the gun and stop hiding effects on shutdown. Simulated ownership and shutdown tests passed. Live verification pending.
+- 2026-12-29: Refs #862 in #995. Use the hidden-window test helper in the exit retry module. The exit and window checks passed.

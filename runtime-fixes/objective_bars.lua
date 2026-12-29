@@ -35,7 +35,9 @@ return function(env)
   generator={name='Generator',width=150,marker=96,shield=false},
   base_turret={name='Base Turret',width=75,marker=130,shield=true},
   sensor={name='Radar Sensor',width=75,marker=96,shield=true},
-  vehicle_station={name='Vehicle Station',width=75,marker=48,shield=false},
+  -- FIX(station-health-only) #876: no name or shield above a station, on foot or while riding.
+  -- Depends on: the station's hidden radar supplying health and the draw pass hiding unused widgets.
+  vehicle_station={width=75,marker=48,shield=false},
  }
  -- FIX(objective-bars-game-overlay-roles) #780: DeadManWalking prefers the game's own objective bar ("we prefer the
  -- retail health bar, it's cleaner", Dec 25). A role whose retail objective carries the game's overlay (generator,
@@ -73,14 +75,15 @@ return function(env)
   if not finite(value) or not finite(max) or max<=0 then return 0 end
   return math.max(0,math.min(1,value/max))
  end
- -- The overlay's parts relative to the projected marker point, in UI units: a centred name and each bar as a
+ -- The overlay's parts relative to the projected marker point, in UI units: an optional name and each bar as a
  -- background and a fill from its left edge. nil for a role TA draws no bar for.
  function M.layout(role,friendly,health,healthMax,shield,shieldMax)
   local ta=M.ROLES[role]
   if not ta then return nil end
   local colour=friendly and M.FRIEND or M.ENEMY
   local left=-ta.width/2
-  local parts={name={text=ta.name,y=M.NAME_Y,colour=colour}}
+  local parts={}
+  if ta.name then parts.name={text=ta.name,y=M.NAME_Y,colour=colour} end
   parts.health={x=left,y=M.BAR_Y,width=ta.width,height=M.BAR_HEIGHT,fill=fraction(health,healthMax)*ta.width,
                 colour=colour}
   if ta.shield and shieldMax~=nil then
@@ -245,6 +248,7 @@ return function(env)
    widgets.shieldFill.widget:SetVisibility(2)
   end
   local name=widgets.name
+  if not parts.name then name.widget:SetVisibility(2);return end
   if name.text~=parts.name.text then name.widget:SetText(FText(parts.name.text));name.text=parts.name.text end
   name.widget:SetColorAndOpacity({SpecifiedColor=parts.name.colour,ColorUseRule=0})
   name.slot:SetPosition({X=at.X,Y=at.Y+parts.name.y})

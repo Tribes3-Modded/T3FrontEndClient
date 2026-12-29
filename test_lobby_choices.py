@@ -123,6 +123,15 @@ class LogicTests(unittest.TestCase):
         self.assertIn('This Starter', unused['old_rule'])
         self.assertIn('This server', unused['gameplay.gone'])
 
+    def test_missing_switches_only_warn_for_enabled_choices(self):
+        for name in ('flagIndicators', 'retailCapturePoint', 'stationVehicles'):
+            with self.subTest(name=name):
+                self.assertEqual(plan_choices({name: False}, {}, [], flags=False), ({}, {}))
+                self.assertEqual(plan_choices({name: True}, {name: False}, []), ({name: True}, {}))
+                self.assertIn(name, plan_choices({name: True}, {}, [], flags=False)[1])
+        self.assertEqual(plan_choices({}, {}, [], flags=False), ({}, {}))
+        self.assertIn('server', plan_choices({'retailCapturePoint': True}, {}, [], rules=False)[1].get('retailCapturePoint', ''))
+
     def test_guard_one_refusal_costs_one_setting(self):
         room, taken = {'gameplay': {'other': 1}}, {}
 
@@ -419,6 +428,30 @@ class LobbyTests(unittest.TestCase):
         self.choose(app, 'gameplay.vehicle_handling', 'simple')
         kept = json.loads(app.lobby_rules_path.read_bytes())
         self.assertEqual(kept, {**json.loads(saved), 'gameplay': {'vehicle_handling': 'simple', 'vehicle_empty_seconds': 15}})
+
+    def test_guard_enabled_switches_are_named_once_until_they_work_again(self):
+        app = self.start(HostLobby())
+        for name in ('flagIndicators', 'retailCapturePoint', 'stationVehicles'):
+            self.choose(app, name, False)
+            self.choose(app, name, True)
+        saved = app.lobby_rules_path.read_bytes()
+        expected = [
+            ('Flag indicators', 'On', 'Not used here', 'This match mode has no flags.'),
+            ('Outposts', 'On', 'Not used here', 'This map or mode has no outposts.'),
+            ('Vehicle stations', 'On', 'Not used here', 'This map or mode has no vehicle stations.')]
+        self.change_mode(app, 'tdm')
+        self.assertCountEqual(self.told(app), expected)
+        self.close_notice(app)
+        self.change_map(app, 'Katabatic')
+        self.assertEqual(self.told(app), [])
+        # Restore one switch by request and the other two directly from the host snapshot.
+        app.lobby.room['rules']['retailCapturePoint'] = False
+        self.change_mode(app, 'ctf')
+        self.assertTrue(app.room['rules']['retailCapturePoint'])
+        self.assertEqual(self.told(app), [])
+        self.change_mode(app, 'tdm')
+        self.assertCountEqual(self.told(app), expected)
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
 
     def test_a_mode_without_flags_names_the_boundary_once(self):
         app = self.start(HostLobby())

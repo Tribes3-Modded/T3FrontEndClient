@@ -106,6 +106,10 @@ class UnrealStarter(unittest.TestCase):
 
     def host_menu(self, run, command, root, env, artifact):
         self.assertEqual(command[0], str(self.root / MENU_EXECUTABLE))
+        # The standalone test PAK boots its own world. RetailMenu takes a separate path (#746).
+        self.assertEqual(command[1], '/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P'
+                                     '?game=/Script/TribesRecovered.RecoveredFrontEndGameMode')
+        self.assertIn('-PhoenixFrontEnd', command)
         self.assertEqual(root, self.root)
         self.assertEqual(env[RECONNECT_SERVER_ENV], self.server_id)
         self.assertIn('-fullscreen', command)
