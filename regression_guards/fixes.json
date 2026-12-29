@@ -1622,7 +1622,9 @@
         "test_check_registry_coverage.CoverageRuleTest.test_promotion_heads_and_the_release_label_are_exempt",
         "test_check_registry_coverage.GitDiffTest.test_code_only_fails_and_code_with_its_entry_passes",
         "test_check_registry_coverage.CoverageRuleTest.test_pull_request_details_come_from_the_api_and_a_fork_head_is_no_promotion",
-        "test_check_registry_coverage.CoverageRuleTest.test_the_workflow_reads_the_description_through_the_api_not_the_event"
+        "test_check_registry_coverage.CoverageRuleTest.test_the_workflow_reads_the_description_through_the_api_not_the_event",
+        "test_check_registry_coverage.CoverageRuleTest.test_moved_guards_neither_claim_coverage_nor_make_another_fix_stale",
+        "test_check_registry_coverage.CoverageRuleTest.test_a_recorded_module_split_can_move_the_class_and_matching_history"
       ],
       "in_game": "Not gameplay: CI only. Verified when this pull request's own check passes on GitHub."
     },

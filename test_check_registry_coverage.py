@@ -43,6 +43,67 @@ class CoverageRuleTest(unittest.TestCase):
         changed = {'fixes': [dict(OLD['fixes'][0], guards=OLD['fixes'][0]['guards'] + ['test_x.X.test_y'])]}
         self.assertTrue(coverage.evaluate(['server.py'], OLD, changed).ok)
 
+    def test_moved_guards_neither_claim_coverage_nor_make_another_fix_stale(self):
+        moved = dict(OLD['fixes'][0], guards=['sub-dir/test_split.Sample.test_guard'], issues=[1, 2])
+        result = coverage.evaluate(['host/fix.lua', 'sub-dir/test_split.py'], OLD, {'fixes': [moved, ENTRY]})
+        self.assertTrue(result.ok, result.reason)
+        self.assertEqual(result.covered, ['host/fix.lua'])
+        result = coverage.evaluate(['server.py'], OLD, {'fixes': [moved]})
+        self.assertFalse(result.ok)
+        self.assertEqual(result.unguarded, ['server.py'])
+        self.assertEqual(result.covered, [])
+        stale = dict(ENTRY, id='unrelated', code=['elsewhere.py'])
+        result = coverage.evaluate(['host/fix.lua'], OLD, {'fixes': [moved, ENTRY, stale]})
+        self.assertEqual(result.stale, ['unrelated'])
+
+        kept = 'test_sample.Sample.test_second'
+        before = dict(ENTRY, guards=[ENTRY['guards'][0], kept])
+        split = dict(before, guards=['test_split.Sample.test_guard', kept])
+        self.assertEqual(coverage.touched_entries({'fixes': [before]}, {'fixes': [split]}), [])
+
+    def test_a_recorded_module_split_can_move_the_class_and_matching_history(self):
+        first = ENTRY['guards'][0]
+        second = 'test_sample.Sample.test_second'
+        moved = 'test_split.Split.test_guard'
+        before = dict(ENTRY, guards=[first, second], changed=[{'guards': [{'test': first, 'reason': 'same'}]}])
+        after = dict(before, guards=[moved, second], changed=[{'guards': [{'test': moved, 'reason': 'same'}]}])
+        record = {'fix': ENTRY['id'], 'dropped': [first], 'by': [moved]}
+        old = {'fixes': [before]}
+        new = {'fixes': [after], 'replaced': [record]}
+        self.assertEqual(coverage.touched_entries(old, new), [])
+        self.assertEqual(before['changed'][0]['guards'][0]['test'], first)
+        self.assertEqual(coverage.touched_entries(old, {'fixes': [after]}), [after])
+        self.assertEqual(coverage.touched_entries(dict(old, replaced=[record]), new), [after])
+        self.assertEqual(coverage.touched_entries(old, dict(new, replaced=True)), [after])
+        for wrong in (dict(record, fix='another'), dict(record, by=[second]), dict(record, dropped=[second])):
+            self.assertEqual(coverage.touched_entries(old, dict(new, replaced=[wrong])), [after])
+        for edit in ({'test': second, 'reason': 'same'}, {'test': moved, 'reason': 'edited'}):
+            changed = dict(after, changed=[{'guards': [edit]}])
+            self.assertEqual(coverage.touched_entries(old, dict(new, fixes=[changed])), [changed])
+
+    def test_other_guard_or_entry_edits_still_count(self):
+        first = ENTRY['guards'][0]
+        second = 'test_sample.Sample.test_second'
+        moved = 'test_split.Sample.test_guard'
+        before = dict(ENTRY, guards=[first, second])
+        old = {'fixes': [before]}
+        for guards in ([moved], [moved, second, 'test_split.Sample.test_more'], [second, moved],
+                       [moved, moved], ['test_split.Sample.test_other', second],
+                       ['test_sample.Other.test_guard', second], ['bad.test_guard', second], [None, second]):
+            with self.subTest(guards=guards):
+                after = dict(before, guards=guards)
+                self.assertEqual(coverage.touched_entries(old, {'fixes': [after]}), [after])
+        other = 'test_other.Sample.test_guard'
+        repeated = dict(ENTRY, guards=[first, other])
+        ambiguous = dict(repeated, guards=[moved, other])
+        self.assertEqual(coverage.touched_entries({'fixes': [repeated]}, {'fixes': [ambiguous]}), [ambiguous])
+        swapped = dict(repeated, guards=[other, first])
+        self.assertEqual(coverage.touched_entries({'fixes': [repeated]}, {'fixes': [swapped]}), [swapped])
+        for edit in (dict(summary='Edited'), dict(code=['other.py']), dict(depends_on=['Edited']),
+                     dict(must_stay_active=True), dict(changed=[{'issue': 1}])):
+            after = dict(before, guards=[moved, second], **edit)
+            self.assertEqual(coverage.touched_entries(old, {'fixes': [after]}), [after])
+
     def test_the_files_field_is_read_like_code(self):
         entry = {k: v for k, v in ENTRY.items() if k != 'code'}
         self.assertTrue(coverage.evaluate(['host/fix.lua'], {}, {'fixes': [dict(entry, files=['host/fix.lua'])]}).ok)
