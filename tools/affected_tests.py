@@ -504,9 +504,16 @@ def build_import_graph(root, py_files, file_texts):
     return importers, unparseable
 
 
+# Include glob/rglob patterns, computed filenames and suffix checks. The search
+# root or filename prefix can be a variable, so overselect across Lua folders.
+LUA_FAMILY = re.compile(r"""(?:['"]|[*?}\]][^'"\s]*)\.lua\b""", re.IGNORECASE)
+
+
 def opens_file(text, path):
-    base = Path(path).name
-    return base in text or path in text
+    file = Path(path)
+    if file.name in text or path in text:
+        return True
+    return file.suffix.lower() in LUA_SUFFIXES and bool(LUA_FAMILY.search(text))
 
 
 def guard_to_module_path(root, guard):

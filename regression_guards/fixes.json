@@ -12,11 +12,12 @@
       ],
       "depends_on": [
         "The configured hidden-window guard is required whenever a test is added.",
-        "Lua test dependencies are selected through direct file references and Python imports."
+        "Lua selection includes wildcard and computed filenames in tests and their imported helpers."
       ],
       "guards": [
         "test_affected_tests.FrontendSelectionTests.test_an_added_test_picks_the_hidden_windows_guard",
-        "test_affected_tests.FrontendSelectionTests.test_client_lua_picks_direct_and_indirect_readers"
+        "test_affected_tests.FrontendSelectionTests.test_client_lua_picks_direct_and_indirect_readers",
+        "test_affected_tests.FrontendSelectionTests.test_lua_changes_include_wildcard_readers_and_their_importers"
       ],
       "in_game": "Local development tool; no game check."
     },

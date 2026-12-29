@@ -89,6 +89,30 @@ class FrontendSelectionTests(unittest.TestCase):
             self.assertIn('test_indirect.py', result.stdout)
             self.assertNotIn('test_unrelated.py', result.stdout)
 
+    def test_lua_changes_include_wildcard_readers_and_their_importers(self):
+        from tools.affected_tests import select
+        changes = ('lua/client.lua', 'runtime-fixes/vehicle_station.lua')
+        direct = ('test_trace_component_arity.py', 'test_map_sound_player.py',
+                  'test_check_source.py', 'test_vehicle_own_hull_sight.py')
+        helpers = ('tools/check_source.py', 'tools/check_native_names.py', 'tools/match_runtime_files.py')
+        indirect = ('test_vehicle_pawn_team.py', 'test_native_names.py', 'test_match_runtime_files.py')
+        files = {name: (ROOT / name).read_text(encoding='utf-8')
+                 for name in changes + direct + helpers + indirect}
+        files['test_unrelated.py'] = 'pass\n'
+        files['test_dynamic.py'] = "def script(name): return f'vehicle_{name}.lua'\n"
+        with tempfile.TemporaryDirectory() as td:
+            repo = _make_repo(td, files, config=json.loads(TOOL.with_suffix('.json').read_text(encoding='utf-8')))
+            for path in changes:
+                (repo / path).write_text(files[path] + '\ncomponent:K2_LineTraceComponent(a,b,c,d,e,f,g,h)\n',
+                                         encoding='utf-8')
+            chosen = select(repo, 'HEAD')
+            self.assertFalse(chosen['run_everything'])
+            self.assertNotIn('test_unrelated.py', chosen['reasons'])
+            for reader in direct + indirect:
+                with self.subTest(reader=reader):
+                    self.assertEqual(set(changes), chosen['sources'].get(reader))
+            self.assertIn(changes[1], chosen['sources'].get('test_dynamic.py', set()))
+
 
 class FailureSummaryTests(unittest.TestCase):
     def test_qualified_error_keeps_frames_without_paths_or_payload(self):
