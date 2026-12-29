@@ -22,6 +22,8 @@
     "/Script/Engine.AudioComponent:FadeIn": "headers+exe",
     "/Script/Engine.AudioComponent:FadeOut": "headers+exe",
     "/Script/Engine.AudioComponent:IsPlaying": "headers+exe",
+    "/Script/Engine.AudioComponent:SetLowPassFilterEnabled": "headers+exe",
+    "/Script/Engine.AudioComponent:SetLowPassFilterFrequency": "headers+exe",
     "/Script/Engine.AudioComponent:SetPaused": "headers+exe",
     "/Script/Engine.AudioComponent:SetVolumeMultiplier": "headers+exe",
     "/Script/Engine.AudioComponent:Stop": "headers+exe",

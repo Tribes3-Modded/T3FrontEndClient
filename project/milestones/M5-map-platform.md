@@ -243,3 +243,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-29: Refs #760. Scale the velocity at contact and isolate invalid launcher samples. Keep velocity zones disabled pending a measured limit. Branch dev/t24085.
 - 2026-12-29: Refs #776 and #816. Switch ordinary pack meshes on state changes. Admit supported repair stations while excluding held tools. Pack checks and native validation pending. Branch dev/t24085.
 - 2026-12-29: Refs #901. Apply room gains and filter fades to placed sounds and cue tracks. Name missing presets and hulls. Listening and level travel checks pending. Branch dev/t24085.
+- 2026-12-29: Refs #901 on dev/t24085. Confirm the two AudioComponent filter methods against the installed game and engine headers. Both names now pass the native list guard.

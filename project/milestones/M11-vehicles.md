@@ -219,3 +219,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-29: Refs #860 and #862. Recover the confirmed driver on restart or leave the same seat after drawing fails. Retry only unanswered exits for a confirmed ride and retire older presses. Live checks pending. Branch dev/t24085.
 - 2026-12-29: Refs #982. A late observer can use a verified rider mesh offset. Match the host role when offsets repeat. Paired with backend #1374. Two-player checks pending. Branch dev/t24085.
 - 2026-12-29: Refs #982 on dev/t24085. Read mesh ownership before the last seat and controller checks. Five interrupted scans failed on the previous version, then passed with matching host and Starter code.
+- 2026-12-29: Refs #747 on dev/t24085. Register the alternating-fire test at the sight decision in vehicle_client, retaining the existing separate HUD guide tests.

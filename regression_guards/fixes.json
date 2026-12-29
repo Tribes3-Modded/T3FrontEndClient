@@ -2525,7 +2525,7 @@
       "issues": [
         747
       ],
-      "summary": "The Shrike and Grav Cycle use the screen sight and suppress the separate bore guide. A seat without a screen sight uses the midpoint of its barrels. The Beowulf gunner keeps its own bore mark.",
+      "summary": "Interim until T3BackEndServer#927: the yellow guide mark followed the next barrel, so on the Shrike and Grav Cycle it jumped side to side with each shot (test-v2026.12.22.001). It now sits at the midpoint of all barrels' bores, from the mount data (ray() for shots 0, 1, ... until the barrel number wraps), with no vehicle names. One-barrel seats (the Beowulf) and the Beowulf aim are unchanged. TA converges each shot from its barrel on the camera's aim point (TrVehicle.GetWeaponAim); until #927 does the same, shots land about 0.75 m to either side of the mark.",
       "code": [
         "runtime-fixes/vehicle_hud.lua"
       ],
@@ -2534,7 +2534,6 @@
         "vehicle_mounts ray() returning each barrel's bore and its 1-based barrel number, barrel = shot % barrels + 1."
       ],
       "guards": [
-        "test_vehicle_shot.ShotVisualTests.test_sighted_crew_never_get_a_second_guide_during_alternating_fire",
         "test_vehicle_shot.ShotVisualTests.test_guide_mark_holds_still_when_the_shot_number_changes",
         "test_vehicle_shot.ShotVisualTests.test_only_local_crew_projects_steady_bore_mark_and_clears_guide_on_menu"
       ]
@@ -6655,7 +6654,8 @@
       "id": "vehicle-sight",
       "summary": "The Grav Cycle gun aims each barrel at the point the gun's range ahead of the chase camera the Starter shows (TA's TrVehicle.GetWeaponAim), so its shots go to the screen's centre, where the game's own crosshair is. The camera's place and tilt are one table for both (vehicle_runtime.lua boomFor), and sight() in the shared vehicle_mounts.lua works out the camera from the hull and the driver's look the same way on both. The lobby's 'under' aims at the first thing the screen's centre shows past the hull instead. Before, the host aimed along the look from the hull's centre without the camera's 14 degree tilt, so the shots flew above the crosshair. The Starter draws no mark of its own for such a seat.",
       "issues": [
-        863
+        863,
+        747
       ],
       "code": [
         "runtime-fixes/vehicle_client.lua",
@@ -6668,7 +6668,8 @@
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
-        "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark"
+        "test_vehicle_client.VehicleClientTests.test_guard_only_a_seat_aiming_elsewhere_gets_the_mark",
+        "test_vehicle_shot.ShotVisualTests.test_sighted_crew_never_get_a_second_guide_during_alternating_fire"
       ],
       "in_game": "pending (T3BackEndServer#1205): in the Grav Cycle only the game's crosshair shows, and the shots go to it."
     },
