@@ -113,9 +113,13 @@ def active_folder(root):
     base = base_folder(root)
     top = store(base)
     tag = _selected_tag(top)
-    if tag is None or tag == installed_tag(base):
+    if tag is None:
         return base
     target = top / RELEASES / tag
+    # FIX(linux-base-release-repair) T3FrontEndClient#991: A verified repair can share the bootstrap's release tag.
+    # Depends on: stage keeping the repair in releases/<tag> and _ready checking the inventory.
+    if tag == installed_tag(base) and (not target.is_dir() or _ready(base, tag)):
+        return base
     if _ready(target, tag):
         return target
     _, fallback = _newest_local(base, top, parse_tag(tag)[0])

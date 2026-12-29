@@ -178,6 +178,29 @@ class LinuxReleaseTests(unittest.TestCase):
             linux.switch_channel(self.base, 'stable', listing=lambda: '[]', strict=True)
         self.assertEqual(linux.active_folder(self.base), self.base)
 
+    def test_selected_repair_wins_over_damaged_base_with_same_tag(self):
+        beta = self.install(self.beta)
+        linux.select(self.base, beta)
+        member = self.base / 'client.py'
+        member.write_bytes(b'x' * member.stat().st_size)  # Release metadata still matches.
+        repaired = self.install(self.stable)
+        self.assertNotEqual(repaired, self.base)
+        self.assertEqual(linux.active_folder(self.base), beta)  # Staging alone cannot switch.
+        linux.select(beta, repaired)
+        self.assertEqual(linux.active_folder(beta), repaired)
+        self.assertEqual(linux.active_folder(self.base), repaired)
+        member.write_bytes(self.stable.encode())
+        self.assertEqual(linux.active_folder(self.base), self.base)  # Prefer an intact base.
+
+    def test_damaged_base_and_repair_fall_back_within_the_selected_channel(self):
+        previous = self.install('v2026.12.02.009')
+        self.install(self.beta)
+        (self.base / 'client.py').unlink()
+        repaired = self.install(self.stable)
+        linux.select(self.base, repaired)
+        (repaired / 'client.py').unlink()
+        self.assertEqual(linux.active_folder(self.base), previous)
+
     def test_corrupt_selected_release_falls_back_to_intact_same_channel(self):
         previous = self.install(self.beta)
         latest = self.install('test-v2026.12.02.012')
