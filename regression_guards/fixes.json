@@ -789,7 +789,7 @@
       "issues": [
         "T3BackEndServer#1377"
       ],
-      "summary": "An exit whose hold ends with the body unsettled writes its one VEHICLE_EXIT_VIEW line when the late watch is over, not at the hold's end. A view that comes right late writes late_restored|after_s=<seconds since the exit>|cycles=...; a view that never does writes the settle_timeout line as before, with |late=<how the watch ended> added (late_timeout, changed, dead, third_person, new_ride, world, error and the other stop reasons). A watch that a new ride or an error ends still writes its line. One line per exit, never per frame.",
+      "summary": "An exit whose hold ends with the body unsettled writes its one VEHICLE_EXIT_VIEW line when the late watch is over, not at the hold's end. A view that comes right late writes late_restored|after_s=<seconds since the exit>|cycles=...; a view that never does writes the settle_timeout line as before, with |late=<how the watch ended> added (late_timeout, changed, dead, third_person, new_ride, world, error and the other stop reasons). A watch that a new ride or an error ends still writes its line. The line stays within 400 characters: the held values are cut, never the late reason. One line per exit, never per frame.",
       "code": [
         "runtime-fixes/vehicle_view.lua"
       ],
@@ -800,6 +800,9 @@
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_logs_a_late_recovery_once_with_its_time",
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_logs_a_body_that_never_settles_once",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_logs_a_late_watch_a_new_ride_ends_once",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_logs_a_late_watch_an_error_ends_once",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_keeps_the_late_reason_within_the_line_cap",
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_cancels_late_recovery_on_a_changed_body_or_view",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_the_late_log_guards_fail_without_the_fix"
       ],

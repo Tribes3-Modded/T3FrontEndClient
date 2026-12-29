@@ -310,10 +310,12 @@ return function(env,world,view,probe)
     outcome='late_restored|after_s='..after..rest
    else
     local why=outcome:match('^stopped|([^|]+)') or outcome:match('^skipped|([^|]+)') or outcome:match('^([^|]+)')
-    outcome=held..'|late='..tostring(why or '?')
+    -- Within the 400 characters of any exit line: the held values give way, never the reason.
+    local tail='|late='..tostring(why or '?'):sub(1,40)
+    outcome=held:sub(1,400-#tail)..tail
    end
   end
-  env.report('VEHICLE_EXIT_VIEW|'..outcome)
+  env.report('VEHICLE_EXIT_VIEW|'..outcome:sub(1,400))
  end
  -- FIX(vehicle-exit-view-settle) #1107: after a ride ends the body is still attached, flying or without collision for a
  -- moment. A third/first switch in that moment left the camera in the chest. A cycle goes to real third person,
