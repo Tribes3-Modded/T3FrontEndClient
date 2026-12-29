@@ -367,6 +367,37 @@ class CameraWeatherTest(unittest.TestCase):
           for _,label in ipairs(names)do assert(actors[label].hidden) end
         ''')
 
+    def test_weather_off_hides_cooked_doorways_without_taking_over_their_timers(self):
+        self.lua.globals().names = self.lua.table_from(NAMES + DOORS[1:])
+        self.scene(CAMERA_THREE_DOORS, extra='maps.Kata.weather_off=true')
+        self.lua.execute('''
+          -- Map Tool #559 cooks the doorway effects visible and on their own timer for older clients.
+          for _,name in ipairs(names)do actors[name].hidden=false end
+          actors.TACameraWeather_0.hidden=true;actors.TACameraWeather_1.hidden=true
+          scan(gs,pc);scan(gs,pc)
+          for _,name in ipairs(names)do
+            local actor=actors[name]
+            assert(actor.hidden==(name~='Snow00'),name)
+            assert(#actor.moves==0 and next(actor.StaticMeshComponent.timer)==nil)
+          end
+          assert(#lines==1 and lines[1]:find('WEATHER_OFF_READY',1,true) and nextTick==nil)
+        ''')
+
+    def test_weather_off_skips_unsafe_or_foreign_camera_effects(self):
+        self.lua.globals().names = self.lua.table_from(NAMES + DOORS[1:])
+        self.scene(CAMERA_THREE_DOORS, extra='maps.Kata.weather_off=true')
+        self.lua.execute('''
+          for _,name in ipairs(names)do actors[name].hidden=false end
+          actors.TAZoneEffect_emitter_64_0.bReplicates=true
+          function actors.TAZoneEffect_emitter_82_0.StaticMeshComponent:GetCollisionEnabled()return 1 end
+          function actors.TAZoneEffect_emitter_83_0:GetWorld()return {GetAddress=function()return 2 end} end
+          scan(gs,pc)
+          for _,name in ipairs(names)do
+            assert(actors[name].hidden==(name:find('TACameraWeather_',1,true)==1),name)
+          end
+          assert(nextTick==nil)
+        ''')
+
     def test_a_map_never_shows_two_kinds_of_weather(self):
         self.scene(extra='maps.Kata.weather_drawn={kind="leaves",actors={{actor="Snow00",index=0}}}')
         self.lua.execute('''

@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-28
+- Updated: 2026-12-29
 - Target: not set
 - Repos: client, backend
 
@@ -132,3 +132,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-25: #780: if lifting the game's overlay above a pack model fails, it now stays visible at the retail spot instead of being hidden (DMW: a bar in the wrong place beats none); guards objective-overlay-kept renamed to match. Light targeted tests pass, not checked in game.
 - 2026-12-27: #853. Overlapping throws now keep separate visual offsets per flag. Simulated two throws, a rethrow, local prediction and observer exit. In-game verification is pending.
 - 2026-12-28: Refs #986 and T3BackEndServer#1382 (dev/t24085). Recheck local Tab and Results text after the native score update. Offline tests cover both team views, overlapping boards and label replacement. Native match comparison pending.
+- 2026-12-29: Refs #753 on dev/t24085. Match TA styling to one live force field by team, centre, size and full rotation, including weakened fields. Synthetic tests cover both teams, respawn and nearby fields. Check tilted fields from both sides and on late join in game.

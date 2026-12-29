@@ -257,14 +257,20 @@ class CommunityGame:
 
     def _start(self, *, watch_id=None, expected_map=None, expected_match_id=None, public_name=None,
                public_cancel=None, public_team='auto', pug_target=None, pug_map=None):
-        self._release_watch()
+        # FIX(public-queue-pickup) #740: a delayed offer leaves other sessions alone.
+        # Depends on: start_public releasing a stopped pickup and the panel cancelling under this lock.
+        if public_cancel is None:
+            self._release_watch()
         # Desktop calls this on a worker. Reserve the session briefly, then keep
         # expensive verification outside the snapshot lock used by the Tk loop.
         with self.lock:
-            if public_cancel is not None and public_cancel.is_set():
+            if public_cancel is not None and (public_cancel.is_set() or self.watch_id is not None):
                 return 'stopped'
             if self.status not in ('idle', 'stopped', 'finished', 'failed') or self.watch_id is not None:
+                if public_cancel is not None and self.role != 'public':
+                    return 'stopped'
                 raise CommunityError('A game session is already active.')
+            self.public_cancel = public_cancel
             self.role = 'spectator' if watch_id is not None else 'public' if public_name is not None else 'player'
             self.public_round = None
             self.public_connect_deadline = None
@@ -348,7 +354,15 @@ class CommunityGame:
                     self.startup_phase = 'waiting_public_seat'
                 if not public_reserved:
                     self.lobby.public_map()
+                    if self.stop_requested:
+                        with self.lock:
+                            self.status = 'stopped'
+                        return 'stopped'
                     reserve_public()
+                    if self.stop_requested:
+                        with self.lock:
+                            self.status = 'stopped'
+                        return 'stopped'
                 prepared_target = target
                 target = target_loader()
                 self.public_round = target.get('publicRound')

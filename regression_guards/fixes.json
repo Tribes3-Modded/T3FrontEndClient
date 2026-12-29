@@ -3532,6 +3532,36 @@
       "in_game": "pending: public lobby queue (#982)"
     },
     {
+      "id": "public-queue-pickup",
+      "issues": [
+        740
+      ],
+      "summary": "Keep Leave queue available until the automatic join finishes and release a cancelled offer once.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py",
+        "community_game.py"
+      ],
+      "depends_on": [
+        "The queued worker and game share a cancellation event. DirectGame releases stopped attempts."
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_delayed_offer_still_starts_if_waiting",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_after_offer_cancels_worker",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_room_after_offer_cancels_worker",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_after_offer_cancels_worker",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_lobby_start_cancels_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_other_match_cancels_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_replaced_game_is_not_used_for_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_watch_before_next_tick_cancels_delayed_offer",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_cancel_queue_during_final_map_wait_skips_public_join",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_during_idle_lookup_skips_public_join",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_leave_during_public_join_skips_target",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_competing_session_before_panel_refresh_is_preserved",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_late_direct_seat_while_first_leave_is_pending_is_released"
+      ],
+      "in_game": "Pending a full public round with real players on GameServer01, including host #982 case 7."
+    },
+    {
       "id": "public-queue-ghost-place",
       "issues": [
         982,
@@ -4682,6 +4712,24 @@
       "in_game": "Not played: needs a TA map rebuilt with camera weather (Katabatic)."
     },
     {
+      "id": "ta-camera-weather-off",
+      "issues": [
+        786
+      ],
+      "summary": "Weather Off hides camera layers and their doorway emitters, including those cooked visible on a timer.",
+      "code": [
+        "lua/weather.lua"
+      ],
+      "depends_on": [
+        "Map Tool #559 keeps doorway emitters visible for older clients. The Starter hides only named, local, noncolliding actors in the selected world."
+      ],
+      "guards": [
+        "test_camera_weather.CameraWeatherTest.test_weather_off_hides_cooked_doorways_without_taking_over_their_timers",
+        "test_camera_weather.CameraWeatherTest.test_weather_off_skips_unsafe_or_foreign_camera_effects"
+      ],
+      "in_game": "Pending a rebuilt TA map with doorway snow. Check Weather Off inside and outside the zone for more than one cooked interval."
+    },
+    {
       "id": "ta-camera-weather-recovers",
       "issues": [
         786
@@ -5301,17 +5349,22 @@
       ],
       "summary": "A match setting that belongs to certain maps shows only there; a choice for it is kept for the next such map.",
       "code": [
-        "boundary_controls.py"
+        "boundary_controls.py",
+        "desktop_launcher.py"
       ],
       "depends_on": [
-        "The host's 'offered' naming fields of the room it sends."
+        "The host's 'offered' naming fields of the room it sends.",
+        "Desktop passes confirmed room changes to the open editor and checks the current setup leader before Apply."
       ],
       "guards": [
         "test_gameplay_controls.OfferedTests.test_a_setting_shows_only_where_the_map_has_it",
         "test_gameplay_controls.OfferedTests.test_a_choice_for_another_map_is_kept_until_everything_is_reset",
-        "test_gameplay_controls.OfferedTests.test_teleports_say_why_they_are_not_used"
+        "test_gameplay_controls.OfferedTests.test_teleports_say_why_they_are_not_used",
+        "test_gameplay_controls.LauncherTests.test_open_dialog_follows_confirmed_room",
+        "test_gameplay_controls.LauncherTests.test_open_dialog_waits_for_confirmation",
+        "test_gameplay_controls.LauncherTests.test_old_dialog_loses_authority"
       ],
-      "in_game": "Not checked in a lobby yet; no host lists such a setting so far."
+      "in_game": "Pending lobby check with Gameplay settings open across Outposts, map, mode and leader changes."
     },
     {
       "id": "outposts-toggle",
@@ -5366,13 +5419,16 @@
       "depends_on": [
         "desktop_launcher.lobby_values naming every setting a room takes, and every lobby control sending its change through Desktop.call_action.",
         "The new lobby, mode and map replies each calling want_lobby_choices, and poll calling flush_lobby_choices.",
-        "The host listing each gameplay setting with its default in gameplaySettings."
+        "The host listing gameplay defaults and offered conditions, and the dialog omitting untouched defaults while sending explicit values."
       ],
       "guards": [
         "test_lobby_choices.LogicTests.test_guard_every_control_is_a_setting_that_comes_back",
         "test_lobby_choices.LogicTests.test_guard_one_refusal_costs_one_setting",
         "test_lobby_choices.LobbyTests.test_guard_every_choice_survives_restart_map_and_mode_on_a_host_with_its_own_defaults",
         "test_lobby_choices.LobbyTests.test_guard_a_host_default_reaches_only_settings_never_chosen",
+        "test_lobby_choices.LobbyTests.test_guard_an_explicit_default_survives_an_unchanged_reply",
+        "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again",
+        "test_lobby_choices.LobbyTests.test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked",
         "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved",
         "test_desktop_launcher.DesktopTest.test_fullscreen_remembers_applies_and_resets_mutators_after_restart"
       ],
@@ -7023,6 +7079,25 @@
         "test_force_field_styles.ForceFieldStyleCatalogTest.test_the_map_field_types_reach_the_client"
       ],
       "in_game": "pending: Bella Omega on GameServer01 after the TA style pack build and the map rebuild (T3BackEndServer#881 plan)"
+    },
+    {
+      "id": "force-field-ta-box-match",
+      "issues": [
+        753
+      ],
+      "summary": "Match a TA force field's live box to one gate in its own frame, so a rolled or pitched field gets the correct viewer parameter even when its actor origin is far away.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Host powered_shields.create keeps the bottom fixed when weakening a field. The TA style row matches the host gate's team, centre, half size and rotation."
+      ],
+      "guards": [
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_tilted_fields_follow_the_viewer_at_spawn_and_on_the_next_team",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_fields_ignore_another_gate_at_the_actor_root_or_on_the_floor_above",
+        "test_force_field_styles.ForceFieldStyleRuntimeTest.test_ta_fields_leave_unmatched_or_ambiguous_actors_retail"
+      ],
+      "in_game": "Pending both teams and a late join at a tilted TA field with the rebuilt style pack."
     },
     {
       "id": "force-field-viewer-parameter",

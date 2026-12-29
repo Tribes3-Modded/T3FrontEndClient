@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-28
+- Updated: 2026-12-29
 - Target: not set
 - Repos: client, backend
 
@@ -310,3 +310,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-27: Refs T3BackEndServer#1384. Route Play to the public teams and roster for an active public game or a server-confirmed public seat. Focused source tests cover claimed seats, unclaimed offers, and private or explicit navigation. Packaged player check pending.
 - 2026-12-27: Refs #975. The Alt-Tab focus fixture now reports the popup geometry that Windows applied and advances a controlled clock past the placement grace period. The old fixture reproduces the canonical CI queue assertion with that clock. The corrected fixture and eight nearby focus, DPI and owner-recovery tests passed on the isolated baseline.
 - 2026-12-28: Refs #773, dev/t24085 on test 2976c6e6. Save rule set asks the leader to reload an unavailable settings list before saving gameplay changes. Offline Tk checks cover overwrite protection, retry, cancellation and older hosts. Player check pending.
+- 2026-12-29: Refs #821 and #826 on dev/t24085. Refresh open Gameplay settings from confirmed lobby changes and reject stale submissions. Keep explicit defaults and name hidden choices once until available again, including after rejoining. Offline Tk tests passed with simulated replies. Player checks pending.
+- 2026-12-29: Refs #740 on dev/t24085. Keep Leave queue available through automatic seat pickup and release a cancelled offer once. Queue, reconnect and game tests passed including #743. Full-round and spectator checks pending.

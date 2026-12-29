@@ -168,7 +168,7 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         for name in ('MI_trteamblockerstaticmeshactor', 'SM_ForceFieldSlab'):
             self.fakes.assets[f'{self.TA_ROOT}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
         types = types or f'{{trteamblockerstaticmeshactor={{material_kind="graph",uv="unit",{self.VIEWER}}}}}'
-        self.fakes.actors[1] = self.fakes.field(-29000, 43900, False)
+        self.fakes.actors[1] = self.ta_field()
         row = (f'{{world="{WORLD}",force_field_source="TA",force_fields={{{gates or self.TA_GATE}}},'
                f'force_field_types={types}}}')
         return self.styles(self.fakes.env(self.lua.execute(f'return {{{DRAFT.id}={row}}}')))
@@ -177,6 +177,81 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         pc = self.fakes.pc
         pc.Pawn = self.fakes.object(self.lua.table(GetAddress=self.lua.eval(f'function() return "{address}" end')))
         pc.PlayerState = self.fakes.object(self.lua.table(r_TeamId=team))
+
+    def ta_field(self, team=1, pitch=0, yaw=12.6, roll=0, height=321.2, owner=False):
+        # As in the host's powered_shields.create, the actor is below the box along the field's own up axis.
+        from math import cos, radians, sin
+        p, y, r = map(radians, (pitch, yaw, roll))
+        up = (-cos(y)*sin(p)*cos(r) - sin(y)*sin(r), -sin(y)*sin(p)*cos(r) + cos(y)*sin(r), cos(p)*cos(r))
+        centre = (-29080.2, 43894.3, 17456)
+        box = tuple(a + (height - 321.2)*b for a, b in zip(centre, up))
+        root = tuple(a - 143*height/160*b for a, b in zip(box, up))
+        actor = self.fakes.field(*root[:2], owner)
+        self.lua.execute("""
+          local actor, team, pitch, yaw, roll, height, x, y, z, root_z = ...
+          actor.GetTeamId=function() return team end
+          local position=actor:K2_GetActorLocation()
+          position.Z=root_z
+          actor.K2_GetActorLocation=function() return position end
+          actor.Box.K2_GetComponentLocation=function() return {X=x,Y=y,Z=z} end
+          actor.Box.K2_GetComponentRotation=function() return {Pitch=pitch,Yaw=yaw,Roll=roll} end
+          actor.Box.GetScaledBoxExtent=function() return {X=10,Y=935.2,Z=height} end
+        """, actor, team, pitch, yaw, roll, height, *box, root[2])
+        return actor
+
+    def test_ta_tilted_fields_follow_the_viewer_at_spawn_and_on_the_next_team(self):
+        for pitch, roll, height in ((0, -39.4, 321.2), (48, 0, 321.2), (33, -39.4, 160.6)):
+            with self.subTest(pitch=pitch, roll=roll, height=height):
+                self.setUp()
+                tilted = self.TA_GATE[:-1] + f',pitch_degrees={pitch},roll_degrees={roll}}}'
+                tick = self.ta_tick(gates=tilted)
+                actor = self.ta_field(pitch=pitch, roll=roll, height=height)
+                self.fakes.actors[1] = actor
+                self.spawn('first', 2)
+                tick(self.fakes.gs, self.fakes.pc)
+                self.spawn('second', 1)
+                self.fakes.tick()
+                tick(self.fakes.gs, self.fakes.pc)
+                self.assertEqual([s for s in self.lines() if s.startswith('param bBlocker')],
+                                 ['param bBlocker 1.000', 'param bBlocker 0.000'])
+                self.assertEqual(self.lines().count('material MI_trteamblockerstaticmeshactor'), 1)
+
+    def test_ta_fields_ignore_another_gate_at_the_actor_root_or_on_the_floor_above(self):
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                self.setUp()
+                gate = self.TA_GATE[:-1] + ',roll_degrees=-39.4}'
+                actor = self.ta_field(roll=-39.4)
+                root = actor.K2_GetActorLocation()
+                other = gate.replace('T2Object77', 'nearby').replace('team=1', 'team=2')
+                rows = [other.replace('-29080.2,43894.3', f'{root.X},{root.Y}'),
+                        gate.replace('T2Object77', 'above').replace('17456.0', '18456.0'),
+                        gate.replace('T2Object77', 'upright').replace('-39.4', '0'), gate]
+                tick = self.ta_tick(gates=','.join(rows[::-1] if reverse else rows))
+                self.fakes.actors[1] = actor
+                self.spawn('first', 1)
+                tick(self.fakes.gs, self.fakes.pc)
+                self.assertIn('param bBlocker 0.000', self.lines())
+                self.assertIn('FORCE_FIELD_STYLED|style=TA|gate=T2Object77|type=trteamblockerstaticmeshactor|kind=graph',
+                              self.lines())
+
+    def test_ta_fields_leave_unmatched_or_ambiguous_actors_retail(self):
+        for case, changes in (('rotation', dict(roll=8)), ('team', dict(team=2)), ('size', dict(height=300)),
+                              ('owner', dict(owner=True)), ('above', {}), ('duplicate', {})):
+            with self.subTest(case=case):
+                self.setUp()
+                gates = self.TA_GATE
+                if case == 'above':
+                    gates = gates.replace('17456.0', '18456.0')
+                if case == 'duplicate':
+                    gates += ',' + gates.replace('T2Object77', 'other')
+                tick = self.ta_tick(gates=gates)
+                self.fakes.actors[1] = self.ta_field(**changes)
+                tick(self.fakes.gs, self.fakes.pc)
+                self.assertFalse([line for line in self.lines() if line.startswith(('load ', 'param ', 'mesh ',
+                                                                                 'FORCE_FIELD_STYLES_UNAVAILABLE'))])
+                if case != 'owner':
+                    self.assertIn('anim in', self.lines())
 
     def test_a_ta_graph_field_is_drawn_with_unit_uv_and_the_viewer_default(self):
         # FIX(force-field-graph-kind) T3BackEndServer#1246: TA's own graph on the slab; no frame sizing (unit UV).
@@ -215,7 +290,8 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         tick = self.ta_tick()
         self.spawn('pawn1', 2)
         tick(self.fakes.gs, self.fakes.pc)
-        self.fakes.actors[2] = self.fakes.field(-29050, 43890, False)  # the same gate, a new actor
+        self.fakes.actors[2] = self.ta_field()  # the same gate, a new actor
+        self.fakes.actors[2].GetAddress = self.lua.eval('function() return 2 end')
         self.fakes.tick(); tick(self.fakes.gs, self.fakes.pc)
         self.assertEqual([line for line in self.lines() if line.startswith('param bBlocker')],
                          ['param bBlocker 1.000', 'param bBlocker 1.000'])

@@ -235,8 +235,8 @@ def _setting_text(value, limit=80):
     return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable()
 
 
-def gameplay_rows(caps):
-    """The host's setting descriptions that this Starter can draw; a malformed one is left out."""
+def gameplay_rows(caps, room=None):
+    """Valid setting descriptions, limited to the ones offered here when a room is supplied."""
     # FIX(vehicle-empty-timer) T3BackEndServer#1033: the empty-vehicle time is one of these rows.
     # Depends on: the host describing vehicle_empty_seconds in gameplaySettings (its gameplay_settings.py).
     rows = (caps or {}).get('gameplaySettings')
@@ -264,7 +264,7 @@ def gameplay_rows(caps):
                 or not isinstance(rule[1], list) or not all(_setting_value(value) for value in rule[1]) for rule in offered):
             continue
         result.append(row)
-    return result
+    return _offered(result, room) if room is not None else result
 
 
 # FIX(gameplay-offered) #821: a setting that belongs to certain maps shows only there.
@@ -363,20 +363,18 @@ class GameplayDialog:
 
     def __init__(self, parent, rows, choices, apply, room=None):
         from desktop_launcher import ACCENT, BG, NOTE_COLOR, PANEL, TEXT, show_over, themed_label, themed_window
-        rows = _offered(rows, room)
-        self.rows, self.apply, self.room = rows, apply, room
-        shown = {row['key'] for row in rows}
-        self.kept = {key: value for key, value in choices.items() if key not in shown}  # for another map
+        self.catalog, self.apply = rows, apply
+        self.room, self.confirmed = room, choices
+        self.reset_all = False
         self.notes = {}  # key -> the line that says a setting does nothing in this lobby
         self.window = window = themed_window(parent, 'Gameplay settings')
         window.bind('<Escape>', lambda _event: window.destroy())
         themed_label(window, 'Gameplay settings', 18, bold=True).pack(anchor='w', pady=(0, 8))
         self.advanced = tk.BooleanVar(window, value=False)
-        if any(row.get('advanced') is True for row in rows):
-            tk.Checkbutton(window, text='Show advanced settings', variable=self.advanced, command=self.show,
-                           bg=BG, fg=TEXT, selectcolor='#20374a', activebackground=BG, activeforeground=TEXT,
-                           highlightbackground=BG, highlightcolor=ACCENT, font=('Segoe UI', 10)).pack(anchor='w', pady=(0, 6))
-        view = tk.Frame(window, bg=PANEL, padx=14, pady=12)
+        self.toggle = tk.Checkbutton(window, text='Show advanced settings', variable=self.advanced, command=self.show,
+                                     bg=BG, fg=TEXT, selectcolor='#20374a', activebackground=BG, activeforeground=TEXT,
+                                     highlightbackground=BG, highlightcolor=ACCENT, font=('Segoe UI', 10))
+        self.view = view = tk.Frame(window, bg=PANEL, padx=14, pady=12)
         view.pack(fill='both', expand=True)
         self.canvas = canvas = tk.Canvas(view, bg=PANEL, highlightthickness=0, borderwidth=0)
         self.scroll = ttk.Scrollbar(view, orient='vertical', command=canvas.yview, style='Mutators.Vertical.TScrollbar')
@@ -385,13 +383,12 @@ class GameplayDialog:
         self.body = body = tk.Frame(canvas, bg=PANEL)
         canvas.create_window(0, 0, window=body, anchor='nw')
         window.bind('<MouseWheel>', self.wheel)
-        self.detail = []  # the widgets of the advanced settings, and of sections that hold nothing else
-        self.fields, line = {}, 0
+        self.headings, self.labels, self.boxes = {}, {}, {}
+        line = 0
         for section in dict.fromkeys(row['section'] for row in rows):
             heading = themed_label(body, section, 13, bold=True, color=ACCENT)
             heading.grid(row=line, column=0, columnspan=2, sticky='w', pady=(12 if line else 0, 4))
-            if all(row.get('advanced') is True for row in rows if row['section'] == section):
-                self.detail.append(heading)
+            self.headings[section] = heading
             line += 1
             for row in (row for row in rows if row['section'] == section):
                 label = themed_label(body, row['label'])
@@ -402,9 +399,7 @@ class GameplayDialog:
                 box.set(gameplay_text(row, choices[row['key']]) if row['key'] in choices else values[0])
                 box.grid(row=line, column=1, sticky='w', pady=2)
                 box.bind('<MouseWheel>', self.wheel_over_field)
-                self.fields[row['key']] = box
-                if row.get('advanced') is True:
-                    self.detail += (label, box)
+                self.labels[row['key']], self.boxes[row['key']] = label, box
                 line += 1
                 if row.get('applies'):
                     note = themed_label(body, size=9, color=NOTE_COLOR, wraplength=460)
@@ -415,13 +410,50 @@ class GameplayDialog:
                     box.bind(event, lambda _event: self.show())
         self.error = _error_line(window, _actions(window, 'Reset to defaults', self))
         # A changed advanced setting is never hidden from the leader.
-        self.advanced.set(any(row.get('advanced') is True and row['key'] in choices for row in rows))
+        self.advanced.set(any(row.get('advanced') is True and row['key'] in choices for row in _offered(rows, room)))
         self.show()
         show_over(window, parent)
 
+    # FIX(gameplay-offered) #821
+    # Depends on: Desktop passing each confirmed room and its supported choices while the leader is editing.
+    def refresh(self, room, choices):
+        old, self.room = self.room or {}, room
+        if choices == self.confirmed and all(
+                _same(old.get(rule[0]), room.get(rule[0]))
+                for row in self.catalog for kind in ('offered', 'applies') for rule in row.get(kind, ())):
+            return
+        # Update untouched fields only. An unfinished number may not parse yet.
+        for row in self.catalog:
+            key = row['key']
+            if self.reset_all or _same(self.confirmed.get(key), choices.get(key)):
+                continue
+            before = gameplay_text(row, self.confirmed[key]) if key in self.confirmed else gameplay_default(row)
+            after = gameplay_text(row, choices[key]) if key in choices else gameplay_default(row)
+            if self.boxes[key].get() == before:
+                self.boxes[key].set(after)
+        if any(row.get('advanced') is True and row['key'] in choices and row['key'] not in self.fields
+               for row in _offered(self.catalog, room)):
+            self.advanced.set(True)
+        self.confirmed = choices
+        self.show()
+
     def show(self):
-        for widget in self.detail:
-            widget.grid() if self.advanced.get() else widget.grid_remove()
+        self.rows = _offered(self.catalog, self.room)
+        self.fields = {row['key']: self.boxes[row['key']] for row in self.rows}
+        if any(row.get('advanced') is True for row in self.rows):
+            self.toggle.pack(before=self.view, anchor='w', pady=(0, 6))
+        else:
+            self.toggle.pack_forget()
+        visible = [row for row in self.rows if self.advanced.get() or row.get('advanced') is not True]
+        keys = {row['key'] for row in visible}
+        sections = {row['section'] for row in visible}
+        for section, heading in self.headings.items():
+            heading.grid() if section in sections else heading.grid_remove()
+        for key, box in self.boxes.items():
+            for widget in (self.labels[key], box):
+                widget.grid() if key in keys else widget.grid_remove()
+            if key not in keys and key in self.notes:
+                self.notes[key].grid_remove()
         choices = self.values(strict=False)
         for row in self.rows:
             if row['key'] in self.notes:
@@ -448,9 +480,9 @@ class GameplayDialog:
         return 'break'  # Scrolling the list must not change a value.
 
     def reset(self):
-        for row in self.rows:
-            self.fields[row['key']].set(gameplay_default(row))
-        self.kept = {}
+        for row in self.catalog:
+            self.boxes[row['key']].set(gameplay_default(row))
+        self.reset_all = True
         self.show()
 
     def values(self, *, strict=True):
@@ -473,8 +505,11 @@ class GameplayDialog:
         except ValueError as error:
             self.error.set(str(error))
             return
+        kept = {} if self.reset_all else {key: value for key, value in self.confirmed.items() if key not in self.fields}
+        if self.apply({**kept, **values}) is False:
+            self.error.set('Wait for the lobby to finish updating, then try again.')
+            return
         self.window.destroy()
-        self.apply({**self.kept, **values})
 
 
 # What a player chose for their lobbies (#826). Every choice is kept until the player changes it, whatever this server, map or
@@ -573,7 +608,7 @@ def _choice_fits(name, value, rows):
     return True
 
 
-def plan_choices(chosen, current, rows, *, flags=True, rules=True):
+def plan_choices(chosen, current, rows, *, flags=True, rules=True, room=None):
     """Split the choices for a room whose settings are ``current`` into ({name: value} to send, {name: why not}).
 
     ``flags``: the mode is played with flags. ``rules``: the server takes lobby rules at all."""
@@ -587,7 +622,14 @@ def plan_choices(chosen, current, rows, *, flags=True, rules=True):
         elif name in CHOICE_DEFAULTS and _same(value, CHOICE_DEFAULTS[name]):
             continue
         elif name.startswith(GAMEPLAY):
-            unused[name] = 'This server does not have this setting.'
+            row = _choice_row(name, rows)
+            if row is None or room is None:
+                unused[name] = 'This server does not have this setting.'
+            else:
+                choices = room.get('gameplay')
+                reason = gameplay_unused(row, room, choices if isinstance(choices, dict) else {}, rows)
+                unused[name] = (reason[0].upper() + reason[1:].rstrip('.') + '.' if reason
+                                else 'This map or mode does not offer this setting.')
         elif name not in CHOICE_LABELS:
             unused[name] = 'This Starter does not have this setting.'
         elif name == 'stationVehicles' or name in ('flagIndicators', 'retailCapturePoint') and rules:
