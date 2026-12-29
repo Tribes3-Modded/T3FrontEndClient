@@ -854,20 +854,18 @@ def role_gameplay(role, entry):
 
 # The station-origin fleet requires this verified pair. An unrelated vehicle pack
 # cannot acquire another game's hull, input mapping or socket semantics.
-# TA-VEH 2026.12.26.001 (Map Tool 88534a3, built by asset_pack_build.py): 2026.12.21.001's skeletons, sockets,
-# collision and meshes unchanged; adds model.driven, model.effects and gameplay.seats for all three vehicles, and the
-# Beowulf's gameplay.turns and model.seat_aim (Map Tool #729). Its pack.json bytes hash to this sha256. Earlier
-# 2026.12.21.001 (pack.json 4bd12a0a), whose skeletal FBX first wrote each bone's bind equal to its time-0 transform
-# (Map Tool #460, fbx-bind-equals-time-0).
-TA_VEHICLE_PACK = ('2026.12.26.001', 'fd4fdf34311696630070687557cf58925727fb572ff29e5edb30bb3593c220fa')
-# TA-BASE 2026.12.26.002 (Map Tool 914a408, built by asset_pack_build.py from a clean checkout): the Map Tool's pack
-# changes since 2026.12.21.002, with repair stations and the repair tool left out until a release reads them
-# (Tribes3MapTool#705). Its pack.json bytes hash to this sha256. Published to the store without an index row; the
-# release that carries this pin lists it on the test index.
+# TA-VEH 2026.12.29.004 (Map Tool 43bdfb59, built by asset_pack_build.py): adds Decals/ for the weapon hit
+# materials named in pack.json. Its pack.json bytes hash to this sha256. Earlier 2026.12.26.001 (pack.json
+# fd4fdf34) added model.driven, model.effects and gameplay.seats; 2026.12.21.001 first wrote each bone's bind
+# equal to its time-0 transform (Map Tool #460, fbx-bind-equals-time-0).
+TA_VEHICLE_PACK = ('2026.12.29.004', '8b7257c4fa23fb42ffc6982b650904d7d90a75b34e057732275ec398380ff942')
+# TA-BASE 2026.12.29.004 (Map Tool 43bdfb59, built by asset_pack_build.py from a clean checkout). Its pack.json
+# bytes hash to this sha256. Published to the store without an index row; the release that carries this pin lists
+# it on the test index. Earlier 2026.12.26.002 (pack.json c1978433).
 # FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE.
-# Depends on: the client's vehicle_assets pinning the same pack.json; the test index listing TA-BASE 2026.12.26.002
+# Depends on: the client's vehicle_assets pinning the same pack.json; the test index listing TA-BASE 2026.12.29.004
 # in the release that ships this pin.
-TA_STATION_PACK = ('2026.12.26.002', 'c1978433a94996089e9852b9ba1765e0e683071a1709c936a1fd79748e578dee')
+TA_STATION_PACK = ('2026.12.29.004', '6ce581ca93c8f5d4c3f6ad43f0d83652e52e13f40bc5579f45ef1c206b7f958e')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 

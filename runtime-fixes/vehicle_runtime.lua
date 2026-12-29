@@ -133,7 +133,7 @@ return function(env)
  -- (Grav Cycle, Beowulf) looking up shortens the arm by (|d|-|dz|)/(|d|+|dz|). Pivots in TA units in the hull's frame:
  -- the TA-VEH pack's ViewSocket on Root, folded as the mounts are, plus CameraBaseOffset (-20,0,10), (-65,0,30),
  -- (-150,0,0). CameraLag (0.02 s) is not carried.
- -- Depends on: TA-VEH 2026.12.26.001's skeletons (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.
+ -- Depends on: TA-VEH 2026.12.29.004's skeletons (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.
  local unit=rows.cm_per_unit
  local function boom(px,py,pz,eye,arm,under)
   return {pivot={X=px*unit,Y=py*unit,Z=pz*unit},eye=eye*unit,arm=arm*unit,under=under,
