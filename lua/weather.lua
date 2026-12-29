@@ -174,7 +174,7 @@ local function configure_lighting(config,descriptor,world,valid)
  for _,light in ipairs(lights)do light:SetIntensity(intensity) end
 end
 
-local function suppress_weather(env)
+local function suppress_weather(env,camera_targets)
  local valid=env.valid
  local selected
  for _,row in pairs(env.descriptors or {})do
@@ -201,6 +201,17 @@ local function suppress_weather(env)
  local drawnRows=type(selected.weather_drawn)=='table' and selected.weather_drawn.actors
  for _,row in ipairs(type(drawnRows)=='table' and drawnRows or {})do
   if type(row)=='table' and type(row.actor)=='string' then names[prefix..row.actor]=true end
+ end
+
+ -- FIX(ta-camera-weather-off) #786: a doorway starts visible on its cooked timer even when the camera never starts.
+ -- Depends on: camera_targets checking the map's layer and emitter names, and the local cosmetic checks below.
+ if selected.weather_camera~=nil then
+  local ok,targets=pcall(camera_targets,selected)
+  if ok then
+   for name in pairs(targets)do names[name]=true end
+  else
+   env.report('WEATHER_CAMERA_ERROR|'..tostring(targets))
+  end
  end
 
  local configured
@@ -408,8 +419,7 @@ local function reach(pawn,valid)
  return 0,0
 end
 
-local function configure_camera(descriptor,world,context,pc,env,stopped)
- local valid,report=env.valid,env.report
+local function camera_targets(descriptor)
  local camera=descriptor.weather_camera
  assert(type(camera)=='table','weather_camera_invalid_descriptor')
  assert(type(camera.kind)=='string' and #camera.kind>=1 and #camera.kind<=32 and camera.kind:match('^[a-z]+$'),
@@ -421,7 +431,7 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  assert(count>=1,'weather_camera_actor_contract')
  local areas=camera_areas(camera.areas)
  local prefix='StaticMeshActor '..descriptor.world..'PersistentLevel.'
- local wanted,found,zone={},{},{}
+ local wanted,zone={},{}
  for n,row in ipairs(camera.actors)do
   assert(type(row)=='table' and type(row.actor)=='string' and row.actor:match('^[%w_]+$')
          and row.index==n-1,'weather_camera_actor_identity')
@@ -434,6 +444,14 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
    wanted[prefix..name]=name;zone[name]=true
   end
  end
+ return wanted,areas,distance,count
+end
+
+local function configure_camera(descriptor,world,context,pc,env,stopped)
+ local valid,report=env.valid,env.report
+ local camera=descriptor.weather_camera
+ local wanted,areas,distance,count=camera_targets(descriptor)
+ local found={}
  local total=0
  for _ in pairs(wanted)do total=total+1 end
  for _,actor in ipairs(FindAllOf('StaticMeshActor')or{})do
@@ -631,7 +649,7 @@ return function(env)
  local drawnStates={}
  local cameraStates={}
  local cameraFailures={}
- local clear=suppress_weather(env)
+ local clear=suppress_weather(env,camera_targets)
  return function(context,pc)
   clear(context,pc)
   if not valid(context) or not valid(pc) or not pc:IsLocalPlayerController() then return end

@@ -260,11 +260,17 @@ class GameHandoff:
                 self._cancel()
                 return {'status':'failed','error':'Steam did not hand off the game. Check Clan Wars Steam Setup.'}
 
-    def _send(self, role, **values):
+    def _send(self, role, *, cancel=None, **values):
         from community_transport import CommunityError
         from player_profile import load_flag_marker_percent, load_vehicle_key
         with self.lock:
+            # FIX(public-queue-pickup) #740: keep the event local to this Steam handoff.
+            # Depends on: the public panel checking the same event under this lock before stopping a game.
+            if cancel is not None and cancel.is_set():
+                return 'stopped'
             if self.snapshot()['status'] in ACTIVE:
+                if cancel is not None and self.role != 'public':
+                    return 'stopped'
                 raise CommunityError('A Clan Wars game is already open.')
             steam = shutil.which('steam')
             if steam is None:
@@ -293,6 +299,10 @@ class GameHandoff:
                                match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
             write_private(request/'request.json', details)
+            if cancel is not None and cancel.is_set():
+                (request/'request.json').unlink()
+                request.rmdir()
+                return 'stopped'
             try:
                 self.launch([steam, '-applaunch', APP_ID, MARKER+identifier],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -301,6 +311,7 @@ class GameHandoff:
                 (request/'request.json').unlink(missing_ok=True)
                 request.rmdir()
                 raise
+            self.public_cancel = cancel
             self.directory = request
             self.deadline = time.monotonic() + HANDOFF_WAIT
             self.role = 'player' if role == 'ranked' else role
@@ -313,8 +324,11 @@ class GameHandoff:
     def start_pug(self, room_id, game):
         return self._send('ranked', ranked_room=room_id, ranked_game=game, match=game['matchId'])
 
-    def start_public(self, name, *, team='auto'):
-        return self._send('public', name=name, team=team)
+    def start_public(self, name, *, team='auto', cancel=None):
+        result = self._send('public', name=name, team=team, cancel=cancel)
+        if result == 'stopped':
+            self.lobby.public_leave()
+        return result
 
     def start_spectating(self, watch_id):
         with self.lock:
@@ -351,6 +365,10 @@ class GameHandoff:
             return
         from ubuntu_join_worker import status
         status(self.directory, 'stopped')
+        if getattr(self, 'public_cancel', None) is not None:
+            # This request was not claimed, so there is no game worker to release the offer.
+            self.public_cancel = None
+            threading.Thread(target=self.lobby.public_leave, daemon=True).start()
 
     def stop(self):
         with self.lock:

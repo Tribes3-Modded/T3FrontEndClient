@@ -2072,6 +2072,7 @@ def queue_status_text(state, map_label=lambda map_id: None):
 
 class PublicCTFPanel:
     play_default_pending = False
+    cancel_pickup = None
 
     def __init__(self, tk, desktop, lobby):
         from tkinter import ttk
@@ -2274,14 +2275,18 @@ class PublicCTFPanel:
     # Depends on: follow_queue running before any automatic join, and the host dropping a left place's seat.
     def cancel_queue(self, message='You left the queue.'):
         """Leave the line. A pending automatic join is cancelled: the player is never put into that game."""
-        if self.queued is None:
+        if self.queued is None and self.cancel_pickup is None:
             return
         self.queued = None
         self.queue_closed_at = time.monotonic()
+        self.status.set(message)
+        if self.cancel_pickup is not None:
+            self.between = None
+            self.cancel_pickup()
+            return
         game = self.desktop.game
         if 'start' in self.pending and game is not None and getattr(game, 'role', None) == 'public':
             game.stop()
-        self.status.set(message)
         self.submit('leave', self.lobby.public_leave)
 
     # FIX(public-queue-ghost-place) #982
@@ -2324,7 +2329,9 @@ class PublicCTFPanel:
     def follow_queue(self, state, game, active, blocked):
         """While waiting (#982): keep the place, join automatically when a seat is ready, and cancel the wait when
         the player starts something else."""
-        if getattr(self, 'queued', None) is None:
+        if 'start' not in self.pending:
+            self.cancel_pickup = None
+        if getattr(self, 'queued', None) is None and self.cancel_pickup is None:
             return
         if blocked or (active and getattr(game, 'role', None) != 'public'):
             self.cancel_queue('You left the queue to join another match.')
@@ -2339,7 +2346,37 @@ class PublicCTFPanel:
             if not ui.game:
                 ui.game = ui.game_factory(self.lobby)
             self.status.set('A seat is ready. Joining now…')
-            self.submit('start', lambda: ui.game.start_public(name))
+            # FIX(public-queue-pickup) #740: release the seat on just one side of the handoff.
+            # Depends on: start_public releasing stopped attempts, and _start recording the same event.
+            game, gate, cancelled = ui.game, threading.Lock(), threading.Event()
+            picked = False
+
+            def cancel():
+                with gate:
+                    if cancelled.is_set():
+                        return
+                    cancelled.set()
+                if not picked:
+                    self.submit('leave', self.lobby.public_leave)
+                    return
+                with game.lock:
+                    if getattr(game, 'public_cancel', None) is cancelled:
+                        game.stop()
+
+            def pickup():
+                nonlocal picked
+                with gate:
+                    if cancelled.is_set():
+                        return 'stopped'
+                    picked = True
+                if (ui.closing or ui.game is not game or ui.room is not None or ui.lobby_start is not None
+                        or ui.watch_id is not None or ui.game_status not in ('idle', 'stopped', 'finished', 'failed')):
+                    self.lobby.public_leave()
+                    return 'stopped'
+                return game.start_public(name, cancel=cancelled)
+
+            self.cancel_pickup = cancel
+            self.submit('start', pickup)
             return
         if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict) and not state.get('team'):
             # The place was lost (host restart, empty server) or a seat is free: ask again. The host seats the
@@ -2356,7 +2393,7 @@ class PublicCTFPanel:
             self.status.set(text)
 
     def stop(self):
-        if getattr(self, 'queued', None) is not None:
+        if getattr(self, 'queued', None) is not None or self.cancel_pickup is not None:
             self.cancel_queue()
             return
         retained = self.between is not None or self.state.get('phase') in ('voting', 'traveling')
@@ -2595,7 +2632,7 @@ class PublicCTFPanel:
         if public and ui.game_status != 'playing':
             self.status.set(ui.status.get())
         blocked = ui.room is not None or ui.lobby_start is not None or ui.watch_id is not None
-        if not blocked or public:
+        if (not blocked or public) and self.cancel_pickup is None:
             self.follow_round(state, game, active, public)
         self.follow_queue(state, game, active, blocked)
         between = self.between is not None and not active
@@ -2609,8 +2646,9 @@ class PublicCTFPanel:
             self.status.set('Joining the public lobby… Startup can take up to three minutes.')
         self.render_teams(state, can_join)
         waiting = getattr(self, 'queued', None) is not None
-        self.leave.configure(text='Leave queue' if waiting else 'Leave game',
-                             state='normal' if public or continuing or between or waiting else 'disabled')
+        can_cancel = waiting or self.cancel_pickup is not None
+        self.leave.configure(text='Leave queue' if can_cancel else 'Leave game',
+                             state='normal' if public or continuing or between or can_cancel else 'disabled')
         self.refresh_ballot(state, (public and ui.game_status == 'playing') or between or waiting)
         now = time.monotonic()
         browsing = ui.current_panel == 'lobbies' and ui.entry_open and ui.play_entry_mode not in ('create', 'code')

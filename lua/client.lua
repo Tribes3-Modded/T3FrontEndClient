@@ -5132,13 +5132,49 @@ local force_field_styles=function(env)
  -- so the tint and the hidden slab follow the tilted field. A row without them is measured on yaw as before.
  -- Depends on: the host's powered_shields.lua posing the field as quaternion(pitch,yaw,roll) about position_cm
  -- (client-field-full-rotation); tools/validate_force_field_style.py accepting both keys.
- local function local_offset(gate,dx,dy,dz)
-  local p,y,r=math.rad(gate.pitch_degrees or 0)*.5,math.rad(gate.yaw_degrees)*.5,math.rad(gate.roll_degrees or 0)*.5
+ local function turn(pitch,yaw,roll)
+  local p,y,r=math.rad(pitch)*.5,math.rad(yaw)*.5,math.rad(roll)*.5
   local sp,cp,sy,cy,sr,cr=math.sin(p),math.cos(p),math.sin(y),math.cos(y),math.sin(r),math.cos(r)
   -- The conjugate of the field's rotation takes a world offset into the field's own axes.
-  local qx,qy,qz,qw=-(cr*sp*sy-sr*cp*cy),-(-cr*sp*cy-sr*cp*sy),-(cr*cp*sy-sr*sp*cy),cr*cp*cy+sr*sp*sy
+  return -(cr*sp*sy-sr*cp*cy),-(-cr*sp*cy-sr*cp*sy),-(cr*cp*sy-sr*sp*cy),cr*cp*cy+sr*sp*sy
+ end
+ local function local_offset(gate,dx,dy,dz)
+  local qx,qy,qz,qw=turn(gate.pitch_degrees or 0,gate.yaw_degrees,gate.roll_degrees or 0)
   local tx,ty,tz=2*(qy*dz-qz*dy),2*(qz*dx-qx*dz),2*(qx*dy-qy*dx)
   return dx+qw*tx+qy*tz-qz*ty,dy+qw*ty+qz*tx-qx*tz,dz+qw*tz+qx*ty-qy*tx
+ end
+ -- FIX(force-field-ta-box-match) #753: a tilted field's actor root can be metres from its centre in XY.
+ -- Match one TA gate by the live box. A weakened field keeps its bottom and loses half its height.
+ -- Depends on: powered_shields.create placing the box along the gate's up axis and the exported style rows
+ -- carrying the same centre, rotation and half extents. Keep legacy T2 matching separate.
+ local SAME_TURN=math.cos(math.rad(1)*.5)
+ local function ta_gate(rows,actor)
+  if valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return end
+  local box=actor.Box
+  if not valid(box) then return end
+  local centre,extent,rot=box:K2_GetComponentLocation(),box:GetScaledBoxExtent(),box:K2_GetComponentRotation()
+  local x,y,z,w=turn(rot.Pitch,rot.Yaw,rot.Roll)
+  local team,matched=actor:GetTeamId(),nil
+  for _,gate in ipairs(rows) do
+   local p=type(gate)=='table' and gate.position_cm
+   local h=p and gate.half_size_cm
+   if type(p)=='table' and type(h)=='table' and gate.team==team and (team==1 or team==2)
+      and type(gate.field_type)=='string' and gate.field_type:match('^[a-z][a-z0-9_]*$')
+      and type(p[1])=='number' and type(p[2])=='number' and type(p[3])=='number'
+      and type(h[1])=='number' and type(h[2])=='number' and type(gate.yaw_degrees)=='number'
+      and type(gate.pitch_degrees or 0)=='number' and type(gate.roll_degrees or 0)=='number'
+      and math.abs(h[1]-extent.Y)<=3 then
+    local a,b,c,d=turn(gate.pitch_degrees or 0,gate.yaw_degrees,gate.roll_degrees or 0)
+    local across,along,up=local_offset(gate,centre.X-p[1],centre.Y-p[2],centre.Z-p[3])
+    if math.abs(a*x+b*y+c*z+d*w)>=SAME_TURN and math.abs(across)<=3 and math.abs(along)<=3
+       and ((math.abs(h[2]-extent.Z)<=3 and math.abs(up)<=3)
+         or (math.abs(h[2]*.5-extent.Z)<=3 and math.abs(up+h[2]*.5)<=3)) then
+     if matched then return end
+     matched=gate
+    end
+   end
+  end
+  return matched
  end
  -- Whether a point is inside a field's own box, from its row: across its depth, along its width, within its height.
  local function contains(gate,p)
@@ -5241,7 +5277,13 @@ local force_field_styles=function(env)
      present[key]=true
      if not decided[key] then
       decided[key]=true  -- Styled or shown retail, each actor is decided once.
-      local gate=style and gate_for(row.force_fields,actor:K2_GetActorLocation())
+      local gate
+      if style=='TA' then
+       local ok,found=pcall(ta_gate,row.force_fields,actor)
+       if ok then gate=found end
+      elseif style then
+       gate=gate_for(row.force_fields,actor:K2_GetActorLocation())
+      end
       local kind,viewer
       if gate then kind,viewer=kind_of(row,style,gate) end
       if gate and kind and draw(style,actor,gate,kind,viewer) then

@@ -6,12 +6,13 @@ import copy
 import io
 import json
 from pathlib import Path
+import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, choice_text, plan_choices, saved_choices, send_choices
+from boundary_controls import GameplayDialog, KEPT_ANOTHER, NOT_CONFIRMED, choice_text, plan_choices, saved_choices, send_choices
 from community_maps import options
-from community_transport import CommunityConnectionError, CommunityError, DEFAULT_LOBBY_RULES, DEFAULT_MATCH_LIMITS
+from community_transport import CommunityClient, CommunityConnectionError, CommunityError, DEFAULT_LOBBY_RULES, DEFAULT_MATCH_LIMITS
 from desktop_launcher import LOBBY_LOCK_RULES_ENABLED, lobby_values
 import test_desktop_launcher
 from test_desktop_launcher import FakeLobby
@@ -267,6 +268,140 @@ class LobbyTests(unittest.TestCase):
         self.assertEqual(self.told(app), [])
         saved = json.loads(app.lobby_rules_path.read_bytes())
         self.assertEqual(saved['gameplay'], {'vehicle_empty_seconds': 60})  # the host's own value is no choice
+
+    def test_guard_an_explicit_default_survives_an_unchanged_reply(self):
+        untouched = dict(EMPTY, key='other_timer', label='Other timer')
+        first = self.start(HostLobby(defaults={'vehicle_handling': 'full'}, gameplaySettings=[HANDLING, EMPTY, untouched]))
+        dialog = GameplayDialog(first.root, first.caps['gameplaySettings'], first.room['gameplay'],
+                                lambda changed: first.call_action('rules', gameplay=changed), first.room)
+        self.assertEqual(dialog.fields['vehicle_empty_seconds'].get(), 'Default (60 s)')
+        dialog.fields['vehicle_empty_seconds'].set('60 s')
+        dialog.submit()
+        self.wait_for_mutator_response(first, lambda: any(call[0] == 'rules' for call in first.lobby.calls))
+        self.assertEqual(first.room['gameplay'], {'vehicle_handling': 'full'})
+        self.assertTrue(first.lobby_rules_path.exists())
+        self.assertEqual(json.loads(first.lobby_rules_path.read_bytes())['gameplay'], {'vehicle_empty_seconds': 60})
+        first.close()
+        first.close_worker.join(2)
+        again = self.start(HostLobby(defaults={'vehicle_empty_seconds': 120}))
+        self.assertEqual(lobby_values(again.room, again.caps)['gameplay.vehicle_empty_seconds'], 60)
+        self.assertNotIn('gameplay', again.room)
+        self.assertEqual(self.told(again), [])
+
+    def station_lobby(self):
+        class StationLobby(HostLobby):
+            inventory_maps = {'Drydock'}
+
+            def create(self, *args, **kwargs):
+                super().create(*args, **kwargs)
+                self.room['code'] = 'ABC234'  # A valid code for CommunityClient._remember.
+                return copy.deepcopy(self.room)
+
+            def enter_map(self, name):
+                super().enter_map(name)
+                self.room.pop('inventoryStations', None)
+                if name in self.inventory_maps:
+                    self.room['inventoryStations'] = True
+
+        row = {'key': 'inventory_station_lockout_s', 'label': 'Inventory station lockout per player',
+               'section': 'Stations', 'default': 15, 'low': 0, 'high': 120, 'unit': 's', 'choices': [[0, 'None'], [15, '15']],
+               'offered': [['inventoryStations', [True]]],
+               'applies': [['inventoryStations', [True], 'this map has no inventory stations']]}
+        return StationLobby(gameplaySettings=[row])
+
+    def test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again(self):
+        app = self.start(self.station_lobby())
+        row = app.caps['gameplaySettings'][0]
+        self.choose(app, 'gameplay.' + row['key'], 0)
+        saved = app.lobby_rules_path.read_bytes()
+        notice = [(row['label'], 'None', 'Not used here', 'This map has no inventory stations.')]
+        self.change_map(app, 'Katabatic')
+        self.assertEqual(app.room['gameplay'], {row['key']: 0})  # The host still echoes the hidden choice.
+        self.assertEqual(self.told(app), notice)
+        self.close_notice(app)
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), [])
+        self.change_map(app, 'Drydock')
+        self.assertIn(row['label'] + ': None', app.gameplay_text.get())
+        self.assertEqual(self.told(app), [])
+        self.change_map(app, 'Katabatic')
+        self.assertEqual(self.told(app), notice)
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
+        # A new room on a map without stations has no echo. Wait until its map offers the setting again.
+        other = self.station_lobby()
+        other.inventory_maps = {'Katabatic'}
+        again = self.start(other)
+        self.assertNotIn('gameplay', again.room)
+        self.assertEqual(self.told(again), [])
+        self.change_map(again, 'Katabatic')
+        self.assertEqual(again.room['gameplay'], {row['key']: 0})
+        self.change_map(again, 'Drydock')
+        self.assertEqual(self.told(again), notice)
+
+    def rejoin_shared_lobby(self, *, leader):
+        first = self.start(self.station_lobby())
+        self.choose(first, 'fallDamage', True)
+        self.choose(first, 'gameplay.inventory_station_lockout_s', 0)
+        saved = first.lobby_rules_path.read_bytes()
+        self.change_map(first, 'Katabatic')
+        notice = self.told(first)
+        self.assertEqual(len(notice), 1)
+        self.close_notice(first)
+        self.change_mode(first, 'tdm')
+        self.assertEqual(self.told(first), [])
+
+        # Recover an existing seat through the public setup join. Only the transport reply is simulated.
+        lobby = self.station_lobby()
+        lobby.room = copy.deepcopy(first.room)
+        lobby.room['players'][0]['leader'] = leader
+        lobby.room['players'].append({'id': 'two', 'name': 'Two', 'team': None, 'leader': not leader})
+        lobby.room['rules']['fallDamage'] = False  # The open room now differs from this PC.
+        if not leader:
+            lobby.room['gameplay']['inventory_station_lockout_s'] = 30
+        target = {'id': 'd' * 32, 'setup': True}
+        client = object.__new__(CommunityClient)
+        client.lock = threading.RLock()
+        client._request = Mock(return_value={'lobbyId': target['id'], 'room': copy.deepcopy(lobby.room), 'token': 't' * 32})
+        lobby.join_setup_lobby = client.join_setup_lobby
+        app = self.new_mutator_starter(lobby)
+        app.join_live_target(target, 'auto')
+        self.quiet(app)
+        client._request.assert_called_once_with('join-lobby', {'lobbyId': target['id'], 'name': 'One'}, use_lobby_token=False)
+        self.assertEqual((client.code, client.player_id), ('ABC234', 'one'))
+        self.assertFalse(app.room['locked'])
+        self.assertFalse(app.fall_damage.get())
+        self.assertEqual(self.told(app), [])
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
+        return app, notice, saved
+
+    def test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked(self):
+        app, notice, saved = self.rejoin_shared_lobby(leader=True)
+        self.change_map(app, 'Drydock')
+        self.assertEqual(lobby_values(app.room, app.caps)['gameplay.inventory_station_lockout_s'], 0)
+        self.assertEqual(self.told(app), [])
+        self.change_map(app, 'Katabatic')
+        self.assertFalse(any(call[0] == 'rules' for call in app.lobby.calls))
+        self.assertFalse(app.lobby.room['rules']['fallDamage'])
+        self.assertEqual(app.lobby.room['gameplay'], {'inventory_station_lockout_s': 0})
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
+        self.assertEqual(self.told(app), notice)
+
+    def test_rejoining_as_a_guest_leaves_the_lobby_and_saved_choices_alone(self):
+        app, _, _ = self.rejoin_shared_lobby(leader=False)
+        self.assertEqual(app.fall_toggle.cget('state'), 'disabled')
+        self.assertEqual(app.room['gameplay'], {'inventory_station_lockout_s': 30})
+        self.assertFalse(any(call[0] == 'rules' for call in app.lobby.calls))
+
+    def test_a_matching_but_invalid_choice_is_still_named_only_once(self):
+        app = self.new_mutator_starter(self.station_lobby())
+        # A value saved with decimals can equal the new whole-number default but fail validation.
+        app.write_lobby_preferences(app.lobby_rules_path, {'version': 1, 'gameplay': {'inventory_station_lockout_s': 15.0}})
+        app.create()
+        self.quiet(app)
+        self.assertEqual([entry[3] for entry in self.told(app)], ['This server does not take this value any more.'])
+        self.close_notice(app)
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), [])
 
     def test_guard_a_refused_or_missing_choice_is_named_and_stays_saved(self):
         first = self.start(HostLobby())

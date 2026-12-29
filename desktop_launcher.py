@@ -178,7 +178,9 @@ def lobby_values(room, caps):
     values = {**snapshot.pop('rules', {}), **snapshot}
     del values['version']
     choices = values.pop('gameplay', {})
-    for row in lobby_gameplay(room, caps)[0]:
+    # FIX(lobby-choices-kept) #826: the host echoes hidden settings even when they cannot affect this match.
+    # Depends on: the same offered conditions as GameplayDialog. Keep the full list for saves.
+    for row in gameplay_rows(caps, room):
         values['gameplay.' + row['key']] = choices.get(row['key'], row['default'])
     if caps.get('spectateEnabled') is True and type(room.get('allowSpectators')) is bool:
         values['allowSpectators'] = room['allowSpectators']
@@ -1818,6 +1820,7 @@ class Desktop:
         self.gameplay_button = ttk.Button(self.gameplay_row, text='Gameplay settings…', state='disabled',
                                           command=self.open_gameplay_settings, style='Mutators.TButton')
         self.gameplay_button.pack(anchor='w')
+        self.gameplay_dialog = None
         # The host names the sections, so a player sees what waits behind the button.
         self.gameplay_sections = tk.StringVar(value='')
         tk.Label(self.gameplay_row, textvariable=self.gameplay_sections, bg=PANEL, fg=TEXT, justify='left',
@@ -2425,15 +2428,24 @@ class Desktop:
         from release_installs import launch_install
         launch_install(folder, reconnect_server=reconnect_server)
 
-    def run_async(self, work, success, *, background=False):
+    def cancel_public_wait(self):
+        # FIX(public-queue-pickup) #740: cancel when a competing action is accepted, before its worker runs.
+        # Depends on: PublicCTFPanel keeping a cancellation handle until seat pickup completes.
+        panel = getattr(self, 'public_panel', None)
+        if panel is not None:
+            panel.cancel_queue('You left the queue to join another match.')
+
+    def run_async(self, work, success, *, background=False, joining=False):
         if self.closing:
             return False
-        if self.busy:
-            if self.background_busy and not background and self.queued_action is None:
-                self.queued_action = (work, success)
-                self.render(self.room)
-                return True
+        if self.busy and (not self.background_busy or background or self.queued_action is not None):
             return False
+        if joining and not background:
+            self.cancel_public_wait()
+        if self.busy:
+            self.queued_action = (work, success)
+            self.render(self.room)
+            return True
         self.busy = True
         self.background_busy = background
         if not background:
@@ -2951,6 +2963,8 @@ class Desktop:
             self.start_button.configure(state='disabled')
             self.game_button.configure(state='disabled')
             self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
+            if self.gameplay_dialog is not None:
+                self.gameplay_dialog.window.destroy()
             self.status.set('Unsupported server map catalog. Update the community client.')
             return
         previous_label = self.create_map_name.get()
@@ -3139,6 +3153,7 @@ class Desktop:
     def begin_lobby_start(self, start, work, completed):
         if self.lobby_start is not None:
             return
+        self.cancel_public_wait()
         self.lobby_start = start
         self.start_refusal = None
         self.render(self.room)
@@ -3251,7 +3266,7 @@ class Desktop:
 
     def enter_lobby(self, operation, success=None, *, dispatch=None):
         finished = success or self.render
-        submit = dispatch or self.run_async
+        submit = dispatch or (lambda work, done: self.run_async(work, done, joining=True))
         if self.steam_name_loader and not self.warrior_name and not self.steam_lookup_running:
             cached_name = self.steam_name
 
@@ -3686,14 +3701,29 @@ class Desktop:
         rows, choices = lobby_gameplay(room, self.caps)
         if not rows or not lobby_setup_leader(room) or self.gameplay_button.instate(['disabled']):
             return
-        code = room['code']
+        if self.gameplay_dialog is not None:
+            self.gameplay_dialog.window.lift()
+            return
+
+        active = True
 
         def apply(changed):
             current = self.room
-            if lobby_setup_leader(current) and current['code'] == code and lobby_gameplay(current, self.caps)[0]:
-                self.call_action('rules', gameplay=changed)
+            if (not active or not lobby_setup_leader(current)
+                    or (current['code'], current['playerId']) != (room['code'], room['playerId'])
+                    or self.busy or self.controls_busy or self.pending_map is not None or self.pending_mode_change is not None
+                    or lobby_gameplay(current, self.caps)[0] != rows):
+                return False
+            self.call_action('rules', gameplay=changed)
 
-        GameplayDialog(self.mutators_window, rows, choices, apply, room)
+        def closed(event):
+            nonlocal active
+            if event.widget is dialog.window:
+                active = False
+                self.gameplay_dialog = None
+
+        self.gameplay_dialog = dialog = GameplayDialog(self.mutators_window, rows, choices, apply, room)
+        dialog.window.bind('<Destroy>', closed, add='+')
 
     def show_rule_set_status(self, message):
         self.mutator_feedback.set(message)
@@ -3729,16 +3759,18 @@ class Desktop:
         applied = {key: snapshot[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version', 'gameplay'}}
         applied.update({key: room[key] for key in ('stationVehicles', 'blueSide') if key in edited and key in room})
         rules = {key: confirmed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
-        # Each gameplay setting is a choice of its own, also when it is picked back to the default. The dialog sends the
-        # whole list, so only what changed counts there; a loaded rule set chooses everything it holds.
+        # FIX(lobby-choices-kept) #826: choosing a literal equal to the default may leave the reply unchanged.
+        # Depends on: the dialog omitting untouched defaults and the host stripping default values from its reply.
         gameplay = {}
         if 'gameplay' in edited:
+            sent = edited['gameplay'] or {}
             rows, choices = lobby_gameplay(room, self.caps)
             then = lobby_gameplay(before, self.caps)[1] if before else {}
             for row in rows:
                 key, default = row['key'], row['default']
                 value = choices.get(key, default)
-                if 'preset' in data and key in edited['gameplay'] or not same_choice(value, then.get(key, default)):
+                explicit_default = same_choice(sent.get(key), default) and same_choice(value, default)
+                if explicit_default or ('preset' in data and key in sent) or not same_choice(value, then.get(key, default)):
                     gameplay[key] = value
         if not (applied or rules or gameplay):
             return
@@ -3793,6 +3825,11 @@ class Desktop:
             return  # poll asks again
         lobby, caps = self.lobby, self.caps
         rows, current, chosen = gameplay_rows(caps), lobby_values(room, caps), self.chosen_for(room)
+        # FIX(lobby-choices-kept) #826: a retained choice can work again without a request after rejoining.
+        # Depends on: checking visible values before the shared lobby filter limits what we may send.
+        conditional = {'gameplay.' + row['key'] for row in rows if row.get('offered')}
+        matching = {name for name in conditional & chosen.keys() & current.keys()
+                    if same_choice(chosen[name], current[name])}
         if due['previous'] is not None and room['code'] != self.choices_code and len(room['players']) > 1:
             # Another player may have set this lobby up: only put back what was in force before the change.
             then, before = self.chosen_for(due['previous']), lobby_values(due['previous'], caps)
@@ -3807,8 +3844,9 @@ class Desktop:
             if due['previous'] is None or room['code'] == self.choices_code or len(room['players']) == 1:
                 self.settings_wait = room['code']
             chosen = {name: value for name, value in chosen.items() if not name.startswith('gameplay.')}
-        todo, unused = plan_choices(chosen, current, rows, flags=room_has_flags(room),
+        todo, unused = plan_choices(chosen, current, rows, room=room, flags=room_has_flags(room),
                                     rules=caps.get('matchRulesEnabled') is True)
+        self.forget_told(matching - unused.keys())
 
         def told(name, value, now, reason):
             return choice_label(name, rows), choice_text(name, value, rows), now, reason
@@ -3842,7 +3880,7 @@ class Desktop:
             for name, value in todo.items():
                 if name in values and same_choice(values[name], value):
                     log_choice('restored', name, value)
-                    self.forget_told({name}, replies=True)
+                    self.forget_told({name}, replies=name not in conditional)
                     continue
                 reason = refused.get(name, KEPT_ANOTHER)
                 lost = lost or reason == NOT_CONFIRMED
@@ -4133,6 +4171,15 @@ class Desktop:
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
         self.render_speed_caps(room, editable)
         settings, choices = lobby_gameplay(room, self.caps)
+        # FIX(gameplay-offered) #821
+        # Depends on: render_match_rules receiving each confirmed room, including leader and setup changes.
+        dialog = self.gameplay_dialog
+        if dialog is not None:
+            if (not lobby_setup_leader(room) or settings != dialog.catalog
+                    or room['code'] != dialog.room['code'] or room['playerId'] != dialog.room['playerId']):
+                dialog.window.destroy()
+            else:
+                dialog.refresh(room, choices)
         if settings:
             self.gameplay_row.grid()
             self.gameplay_button.configure(state='normal' if editable else 'disabled')
@@ -6050,7 +6097,7 @@ class Desktop:
                 if not self.game:self.game=self.game_factory(self.lobby)
                 return self.game.start_spectating(target['watchId'])
             self.run_async(begin,lambda _:self.live_status.set('Opening spectator view…'))
-        self.run_async(lambda: self.lobby.spectate(item['id'],name), admitted)
+        self.run_async(lambda: self.lobby.spectate(item['id'],name), admitted, joining=True)
 
     def stop_watching(self):
         if self.controls_busy or self.closing or self.watch_id is None:return

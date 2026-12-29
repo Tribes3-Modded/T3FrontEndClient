@@ -123,6 +123,62 @@ class QueuePanelTest(unittest.TestCase):
         game.stop.assert_called_once()
 
 
+class QueueHandoffTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        import threading
+        from unittest.mock import MagicMock
+
+        # Load the real handoff on Windows too, without importing Linux terminal or lock modules.
+        with patch.object(sys, 'path', sys.path.copy()), patch.dict(sys.modules, {
+                'linux_launcher': MagicMock(APP_ID='123'), 'ubuntu_startup': MagicMock()}):
+            import ubuntu_starter
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(ubuntu_starter, 'join_state', return_value=state))
+        self.enterContext(patch.object(ubuntu_starter.shutil, 'which', return_value='steam'))
+        self.enterContext(patch('player_profile.load_flag_marker_percent', return_value=75))
+        self.enterContext(patch('player_profile.load_vehicle_key', return_value='G'))
+        self.cancel = threading.Event()
+        self.lobby = SimpleNamespace(lock=threading.RLock(), connection={}, code=None, token=None, player_id=None,
+                                     direct_session='a'*32, begin_game_attempt=Mock(), public_leave=Mock())
+        self.launch = Mock()
+        self.game = ubuntu_starter.GameHandoff(self.lobby, state, launch=self.launch)
+
+    def test_steam_offer_cancelled_before_pickup(self):
+        self.cancel.set()
+        self.assertEqual(self.game.start_public('Pilot', cancel=self.cancel), 'stopped')
+        self.launch.assert_not_called()
+        self.lobby.begin_game_attempt.assert_not_called()
+        self.lobby.public_leave.assert_called_once_with()
+
+    def test_cancel_during_steam_request_preparation(self):
+        self.lobby.begin_game_attempt.side_effect = self.cancel.set
+        self.assertEqual(self.game.start_public('Pilot', cancel=self.cancel), 'stopped')
+        self.launch.assert_not_called()
+        self.lobby.public_leave.assert_called_once_with()
+        self.assertIsNone(self.game.directory)
+
+    def test_steam_offer_keeps_event_out_of_request_and_stops_only_its_own_session(self):
+        import json
+        import threading
+        released = threading.Event()
+        self.lobby.public_leave.side_effect = released.set
+        self.assertEqual(self.game.start_public('Pilot', cancel=self.cancel), 'starting')
+        self.assertIs(self.game.public_cancel, self.cancel)
+        request = self.game.directory/'request.json'
+        details = json.loads(request.read_bytes())
+        self.assertEqual((details['role'], details['name'], details['team']), ('public', 'Pilot', 'auto'))
+        self.assertNotIn('cancel', details)
+        self.cancel.set()
+        self.game.stop()
+        self.game.stop()
+        self.assertTrue(released.wait(2))
+        self.assertFalse(request.exists())
+        self.lobby.public_leave.assert_called_once_with()
+        self.assertEqual(self.game.start(), 'starting')
+        self.assertIsNone(self.game.public_cancel)
+
+
 class QueueRaceTest(unittest.TestCase):
     """#987 review: answers that arrive out of order. Requests run on threads, so a queue join sent before Leave
     queue can reach the host after the leave, and a poll sent before a claim can be answered after it."""
@@ -178,6 +234,196 @@ class QueueRaceTest(unittest.TestCase):
         self.item.state = dict(FULL)
         self.item.start('auto')
         self.assertEqual(self.item.sent, ['queue'])
+
+    def check_dispatch(self, action, busy=False, background=False, *, accepted=True, waiting=False):
+        from desktop_launcher import Desktop
+        self.queue_up()
+        item = self.item
+        ui = item.desktop
+        ui.busy, ui.background_busy, ui.queued_action = busy, background, None
+        ui.steam_name_loader, ui.public_panel, ui.render = None, item, Mock()
+        ui.run_async = Desktop.run_async.__get__(ui)
+        ui.status = Mock()
+        if hasattr(Desktop, 'cancel_public_wait'):
+            ui.cancel_public_wait = Desktop.cancel_public_wait.__get__(ui)
+        ui.game = SimpleNamespace(role=None, start_public=Mock())
+        item.lobby.public_leave = Mock()
+        item.submit = Mock(wraps=item.submit)
+        place = dict(self.PLACE, state='waiting' if waiting else 'offered')
+        self.answer('queue', place, team=None if waiting else 'blue')
+        with patch('desktop_launcher.threading.Thread') as worker:
+            if action == 'watch':
+                Desktop.spectate_live_target(ui, {'id': 'other'})
+            elif action == 'create':
+                ui.lobby_start_worker = Mock()
+                Desktop.begin_lobby_start(ui, SimpleNamespace(seat=None), Mock(), Mock())
+                ui.lobby_start_worker.assert_called_once()
+            elif action == 'poll':
+                ui.run_async(Mock(), Mock(), background=True)
+            else:
+                Desktop.enter_lobby(ui, Mock())
+            if action != 'create':
+                self.assertEqual(worker.called or ui.queued_action is not None, accepted)
+        if action != 'poll' and accepted:
+            self.assertIn('leave', item.sent)
+        item.tick()
+        for call in item.submit.call_args_list:
+            if call.args[0] in ('start', 'leave'):
+                call.args[1]()
+        leave = accepted and action != 'poll'
+        self.assertEqual(item.lobby.public_leave.call_count, int(leave))
+        self.assertEqual(ui.game.start_public.call_count, int(not leave and not waiting))
+
+    def test_watch_dispatch_precedes_automatic_pickup(self):
+        self.check_dispatch('watch')
+
+    def test_lobby_dispatch_precedes_automatic_pickup(self):
+        self.check_dispatch('join')
+
+    def test_lobby_creation_cancels_at_dispatch(self):
+        self.check_dispatch('create')
+
+    def test_accepted_action_behind_poll_cancels_immediately(self):
+        self.check_dispatch('watch', busy=True, background=True)
+
+    def test_dispatch_also_cancels_a_waiting_place(self):
+        self.check_dispatch('join', waiting=True)
+
+    def test_rejected_lobby_dispatch_preserves_pickup(self):
+        self.check_dispatch('join', busy=True, accepted=False)
+
+    def test_background_read_preserves_pickup(self):
+        self.check_dispatch('poll')
+
+    def check_delayed_offer(self, action):
+        from direct_client import DirectGame
+        self.queue_up()
+        item = self.item
+        accepted = []
+        item.leave.configure = Mock()
+
+        def claim(*, public_name, public_cancel=None, **_):
+            if public_cancel is not None and public_cancel.is_set():
+                return 'stopped'
+            accepted.append(public_name)
+            return 'starting'
+
+        game = DirectGame.__new__(DirectGame)
+        game.role, game.lobby, game._start, game.stop = None, item.lobby, claim, Mock()
+        item.desktop.game = game
+        item.lobby.public_leave = Mock()
+        item.submit = Mock(wraps=item.submit)
+        self.assertEqual(self.answer('queue', dict(self.PLACE, state='offered'), team='blue'), ['start'])
+        button = item.leave.configure.call_args.kwargs
+        if action == 'leave':
+            item.stop()
+            item.stop()  # A repeated click still sends just one leave.
+        elif action == 'room':
+            item.desktop.room = {'id': 'private'}
+        elif action == 'watch':
+            item.desktop.watch_id = 'spectator'
+        elif action == 'lobby':
+            item.desktop.lobby_start = True
+        elif action == 'match':
+            item.desktop.game_status, game.role = 'playing', 'player'
+        elif action == 'replace':
+            item.desktop.game = Mock()
+        if action not in ('replace', 'watch before tick'):
+            item.tick()
+        elif action == 'watch before tick':
+            item.desktop.watch_id = 'spectator'
+        for call in item.submit.call_args_list:
+            if call.args[0] in ('start', 'leave'):
+                call.args[1]()
+        expected = (['Warrior'], 0) if action == 'stay' else ([], 1)
+        self.assertEqual((accepted, item.lobby.public_leave.call_count), expected)
+        self.assertEqual(button, dict(text='Leave queue', state='normal'))
+        game.stop.assert_not_called()
+
+    def test_delayed_offer_still_starts_if_waiting(self):
+        self.check_delayed_offer('stay')
+
+    def test_leave_after_offer_cancels_worker(self):
+        self.check_delayed_offer('leave')
+
+    def test_room_after_offer_cancels_worker(self):
+        self.check_delayed_offer('room')
+
+    def test_watch_after_offer_cancels_worker(self):
+        self.check_delayed_offer('watch')
+
+    def test_lobby_start_cancels_delayed_offer(self):
+        self.check_delayed_offer('lobby')
+
+    def test_other_match_cancels_delayed_offer(self):
+        self.check_delayed_offer('match')
+
+    def test_replaced_game_is_not_used_for_delayed_offer(self):
+        self.check_delayed_offer('replace')
+
+    def test_watch_before_next_tick_cancels_delayed_offer(self):
+        self.check_delayed_offer('watch before tick')
+
+    def test_cancel_queue_during_final_map_wait_skips_public_join(self):
+        self.check_pickup('second map', 2, 0)
+
+    def test_leave_during_idle_lookup_skips_public_join(self):
+        self.check_pickup('idle', 1, 0)
+
+    def test_leave_during_public_join_skips_target(self):
+        self.check_pickup('join', 2, 1)
+
+    def test_competing_session_before_panel_refresh_is_preserved(self):
+        self.check_pickup('spectator', 0, 0)
+
+    def check_pickup(self, action, maps, joins):
+        from threading import RLock
+        from unittest.mock import MagicMock
+        from direct_client import DirectGame
+
+        self.queue_up()
+        item = self.item
+        game = item.desktop.game = DirectGame.__new__(DirectGame)
+        game.lobby, game.lock = item.lobby, RLock()
+        game.status, game.preparation_status = 'idle', 'idle'
+        game.role = game.round_change = game.watch_id = None
+        game.package = MagicMock()
+        (game.package / 'package-manifest.json').is_file.return_value = False
+        game.catalog_loader = lambda _: {'Bunker': 'a' * 64}
+        target = {'map': 'Bunker', 'contentHash': 'a' * 64, 'phase': 'playing'}
+
+        def ready():
+            if action == 'idle':
+                item.stop()
+                return dict(target, phase='idle')
+            if action == 'second map' and item.lobby.public_map.call_count == 2:
+                item.stop()
+            return target
+
+        item.lobby.public_map = Mock(side_effect=ready)
+        item.lobby.public_leave = Mock()
+        item.lobby.public_join = Mock(side_effect=lambda name: item.stop() if action == 'join' else None)
+        item.lobby.public_target = Mock(side_effect=AssertionError('Cancelled offer requested a target'))
+        item.submit = Mock(wraps=item.submit)
+        self.assertEqual(self.answer('queue', dict(self.PLACE, state='offered'), team='blue'), ['start'])
+        if action == 'spectator':
+            game.role, game.status, game.watch_id = 'spectator', 'starting', 'watch'
+        result = item.submit.call_args_list[0].args[1]()
+        if action == 'spectator':
+            self.assertEqual((game.role, game.status, game.watch_id), ('spectator', 'starting', 'watch'))
+        self.assertEqual((result, item.lobby.public_map.call_count), ('stopped', maps))
+        self.assertEqual(item.lobby.public_join.call_count, joins)
+        item.lobby.public_target.assert_not_called()
+        item.lobby.public_leave.assert_called_once_with()
+        self.assertNotIn('leave', item.sent)
+
+    def test_late_direct_seat_while_first_leave_is_pending_is_released(self):
+        self.queue_up()
+        self.now += 1
+        self.item.stop()
+        self.assertEqual(self.answer('queue', team='red'), [])
+        self.assertEqual(self.answer('leave'), ['leave'])
+        self.assertEqual(self.answer('leave'), [])
 
     def test_a_queue_join_answered_after_the_leave_is_left_again(self):
         self.queue_up()

@@ -296,9 +296,90 @@ class LauncherTests(unittest.TestCase):
         dialog.submit()
         self.assertEqual(applied, [{'vehicle_empty_seconds': 15, 'sample_rule': 'on'}, {}])
 
+    def editing_room(self):
+        lobby = GameplayLobby(gameplaySettings=[EMPTY, TELEPORTS])
+        app = self.new_mutator_starter(lobby)
+        room = dict(lobby.create('One'), outposts='on', gameplay={'outpost_teleports': 'off'})
+        app.root.deiconify()
+        self.wait_for_mutator_response(app, lambda: not app.busy)
+        return app, room
+
+    def open_editor(self, app, room):
+        app.render(room)
+        app.root.update_idletasks()
+        app.mutators_button.invoke()
+        opened = []
+
+        def capture(*args, **kwargs):
+            opened.append(GameplayDialog(*args, **kwargs))
+            return opened[-1]
+
+        with patch('desktop_launcher.GameplayDialog', capture):
+            app.gameplay_button.invoke()
+        app.root.update_idletasks()
+        self.assertTrue(opened[0].window.winfo_viewable())
+        return opened[0]
+
+    def test_open_dialog_follows_confirmed_room(self):
+        app, room = self.editing_room()
+        dialog = self.open_editor(app, room)
+        key = 'outpost_teleports'
+        timer, pads = dialog.fields['vehicle_empty_seconds'], dialog.fields[key]
+        timer.set('1.')  # still typing
+        pads.set('On')
+        with patch.object(app, 'call_action') as send:
+            app.render(dict(room, players=[dict(room['players'][0], name='Renamed')]))
+            app.render(dict(room, outposts='off'))
+            self.assertTrue(dialog.notes[key].winfo_manager())
+            self.assertEqual(dialog.notes[key]['text'], 'Not used in this lobby: Outposts are off.')
+            without = dict(room, matchMode='tdm')
+            without.pop('outposts')
+            app.render(without)
+            self.assertNotIn(key, dialog.fields)
+            self.assertFalse(pads.winfo_manager() or dialog.notes[key].winfo_manager())
+            app.render(room)
+            self.assertFalse(dialog.notes[key].winfo_manager())
+            self.assertEqual((dialog.fields[key].get(), timer.get()), ('On', '1.'))
+            timer.set('15 s')
+            app.render(without)
+            send.assert_not_called()
+            dialog.submit()
+            send.assert_called_once_with('rules', gameplay={key: 'off', 'vehicle_empty_seconds': 15})
+
+    def test_open_dialog_waits_for_confirmation(self):
+        app, room = self.editing_room()
+        dialog = self.open_editor(app, room)
+        dialog.fields['vehicle_empty_seconds'].set('15 s')
+        with patch.object(app, 'call_action') as send:
+            for pending in ({'pending_map': (room['code'], room['map'])}, {'pending_mode_change': object()},
+                            {'busy': True}, {'busy': True, 'background_busy': True}):
+                with patch.multiple(app, **pending):
+                    dialog.submit()
+                    send.assert_not_called()
+                    self.assertTrue(dialog.window.winfo_exists())
+            app.render(dict(room, gameplay={'outpost_teleports': 'on'}))
+            self.assertEqual(dialog.fields['outpost_teleports'].get(), 'On')
+            dialog.submit()
+            send.assert_called_once_with('rules', gameplay={'vehicle_empty_seconds': 15, 'outpost_teleports': 'on'})
+
+    def test_old_dialog_loses_authority(self):
+        app, room = self.editing_room()
+        for change in ({'players': [{'id': 'one', 'name': 'One', 'team': None, 'leader': False}]},
+                       {'phase': 'starting'}, {'code': 'ZZZ234'}, {'playerId': 'two'}, {'availableMaps': []}):
+            with self.subTest(change=change):
+                dialog = self.open_editor(app, room)
+                dialog.fields['vehicle_empty_seconds'].set('15 s')
+                with patch.object(app, 'call_action') as send:
+                    app.render({**room, **change})
+                    self.assertFalse(dialog.window.winfo_exists())
+                    app.render(dict(room, gameplay={'vehicle_empty_seconds': 30}))
+                    dialog.apply({'vehicle_empty_seconds': 15})
+                    send.assert_not_called()
+
     def test_only_the_leader_changes_settings_and_only_during_setup(self):
         lobby = GameplayLobby(**CAPS)
         app = self.new_mutator_starter(lobby)
+        self.wait_for_mutator_response(app, lambda: not app.busy)  # Let the initial server list finish.
         room = lobby.create('One')
         app.render(room)
         self.assertFalse(app.gameplay_button.instate(['disabled']))
