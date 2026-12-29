@@ -41,6 +41,7 @@
     "/Script/Engine.GameplayStatics:OpenLevel": "headers+exe",
     "/Script/Engine.GameplayStatics:RebaseZeroOriginOntoLocal": "headers+exe",
     "/Script/Engine.GameplayStatics:SpawnSound2D": "headers+exe",
+    "/Script/Engine.InputSettings:RemoveActionMapping": "headers+exe",
     "/Script/Engine.KismetMaterialLibrary:CreateDynamicMaterialInstance": "headers+exe",
     "/Script/Engine.KismetRenderingLibrary:ImportFileAsTexture2D": "headers+exe",
     "/Script/Engine.KismetSystemLibrary:BoxTraceMultiForObjects": "headers+exe",
