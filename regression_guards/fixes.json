@@ -785,6 +785,27 @@
       "in_game": "Pending T3BackEndServer#1377. Compare exits with and without chase, passenger exits, a surviving driver after a wreck, late reattachment, pause and manual third person. Record the build, view, body, gun and VEHICLE_EXIT_VIEW line. A timeout can precede recovery."
     },
     {
+      "id": "vehicle-exit-view-late-log",
+      "issues": [
+        "T3BackEndServer#1377"
+      ],
+      "summary": "An exit whose hold ends with the body unsettled writes its one VEHICLE_EXIT_VIEW line when the late watch is over, not at the hold's end. A view that comes right late writes late_restored|after_s=<seconds since the exit>|cycles=...; a view that never does writes the settle_timeout line as before, with |late=<how the watch ended> added (late_timeout, changed, dead, third_person, new_ride, world, error and the other stop reasons). A watch that a new ride or an error ends still writes its line. One line per exit, never per frame.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle-exit-view-late-settle setting s.timedOut instead of reporting at the hold's end, and ending its late watch itself (restored, late_timeout or a stop reason).",
+        "clockNow being the time of the tick or shutdown callback that ends the watch, and s.at the time of the exit."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_logs_a_late_recovery_once_with_its_time",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_logs_a_body_that_never_settles_once",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_cancels_late_recovery_on_a_changed_body_or_view",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_late_log_guards_fail_without_the_fix"
+      ],
+      "in_game": "Pending T3BackEndServer#1377: after a vehicle exit on a test server, the Starter events log has one VEHICLE_EXIT_VIEW line for it. late_restored with after_s means the view came right late; settle_timeout with late= means it never did."
+    },
+    {
       "id": "tagged-water-layout",
       "issues": [
         738
