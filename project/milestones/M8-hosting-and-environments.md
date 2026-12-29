@@ -46,7 +46,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #538 Keep the previous match's client events.txt instead of deleting it at the next match
 - [ ] #782 Starter release lookup only reads the newest 50 releases; stable can drop out
 - [x] #788 Linux Starter does not check for same-channel updates
-- [ ] #840 Switching between Stable and Beta in a lobby needs a clear error message
+- [x] #840 Switching between Stable and Beta in a lobby needs a clear error message
+- [ ] #991 Linux Starter can reopen a damaged install after repairing the same release
 
 ## Progress log
 
@@ -142,3 +143,5 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-28: Refs #788 on dev/t24085. Added Check for updates to Linux Settings for native and Proton launches. Manual lookups report errors and players confirm a verified release before restarting. Startup is unchanged. On Windows, 222 focused tests passed and 30 Linux-only tests were skipped. Packaged Linux and Proton checks are pending.
 - 2026-12-28: #840 (detached 7af80993 for dev/t24085) Rechecked Settings and shortcut messages for both channels. Windows passed 81 focused tests, with 15 Linux-only skips. All seven guards failed with the original launcher. Packaged Windows and Linux dialogs still need a visual check.
 - 2026-12-28: Refs #840 on dev/t24085 after #989 (60ce23ac). Settings and shortcuts name the reason a switch must wait. The Linux same-channel check from #788 remains in place. Windows passed 228 focused tests and six hidden desktop dialog checks. Thirty Linux-only tests were skipped. Packaged Windows and Linux checks remain pending.
+- 2026-12-28: Detached review on test 079f87c0. A damaged Linux base no longer hides a verified repair with the same tag. Windows ran 13 offline release tests with links allowed and again with copies forced. Both new guards failed on the original code. Packaged Linux checks remain pending.
+- 2026-12-28: Refs #991 on dev/t24085 after #990 (079f87c0). The launcher checks the original Linux files when a repair has the same release tag. All 13 release tests passed on Windows. Simulated restarts and fresh starts chose the repair, and a failed repair kept Beta selected. Packaged Linux verification is pending.

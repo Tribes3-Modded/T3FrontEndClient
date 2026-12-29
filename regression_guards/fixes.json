@@ -4387,6 +4387,21 @@
       ]
     },
     {
+      "id": "linux-base-release-repair",
+      "issues": [991],
+      "summary": "A damaged Linux base with the selected release tag no longer hides its verified repair.",
+      "code": ["linux_release.py"],
+      "in_game": "pending packaged Linux restart after a same-tag repair",
+      "depends_on": [
+        "Stage stores a verified repair under releases/<tag> when the base inventory fails.",
+        "The launcher resolves the saved release through active_folder on restart and cold start."
+      ],
+      "guards": [
+        "test_linux_release.LinuxReleaseTests.test_selected_repair_wins_over_damaged_base_with_same_tag",
+        "test_linux_release.LinuxReleaseTests.test_damaged_base_and_repair_fall_back_within_the_selected_channel"
+      ]
+    },
+    {
       "id": "linux-same-channel-update",
       "issues": [788],
       "summary": "The Linux Starter checks for a newer release on the running channel from Settings and restarts only after the player confirms the update.",
