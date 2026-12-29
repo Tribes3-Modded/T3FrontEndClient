@@ -2,6 +2,107 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "frontend-affected-test-selection",
+      "issues": [
+        867
+      ],
+      "summary": "Run the hidden-window guard for a new test and keep direct and indirect Starter Lua readers in scope.",
+      "code": [
+        "tools/affected_tests.py"
+      ],
+      "depends_on": [
+        "The configured hidden-window guard is required whenever a test is added.",
+        "Lua test dependencies are selected through direct file references and Python imports."
+      ],
+      "guards": [
+        "test_affected_tests.FrontendSelectionTests.test_an_added_test_picks_the_hidden_windows_guard",
+        "test_affected_tests.FrontendSelectionTests.test_client_lua_picks_direct_and_indirect_readers"
+      ],
+      "in_game": "Local development tool; no game check."
+    },
+    {
+      "id": "affected-tests-gate",
+      "issues": [
+        "T3BackEndServer#1129"
+      ],
+      "must_stay_active": true,
+      "summary": "tools/affected_tests.py runs every test module that imports a touched Python module, directly or through others (private helpers, changed test helpers and module-level changes included), never a listed-only module; code changed with nothing run is red (Tribes3-Modded/Tribes3MapTool#593).",
+      "code": [
+        "tools/affected_tests.py"
+      ],
+      "depends_on": [
+        "select() adding every direct and transitive importer to reasons, and main() running every picked runnable module."
+      ],
+      "guards": [
+        "test_affected_tests.AffectedTestsGateTests.test_private_helper_reached_through_public_function_runs_and_fails",
+        "test_affected_tests.AffectedTestsGateTests.test_constant_changed_in_test_helper_runs_importing_test_and_fails",
+        "test_affected_tests.AffectedTestsGateTests.test_transitive_import_through_second_module_runs_and_fails",
+        "test_affected_tests.AffectedTestsGateTests.test_module_level_table_change_runs_importer_and_fails"
+      ],
+      "in_game": "CI tool; no in-game check"
+    },
+    {
+      "id": "affected-tests-order",
+      "issues": [
+        "T3BackEndServer#1280"
+      ],
+      "summary": "tools/affected_tests.py starts the known slow test modules first: it orders by the largest of the last known time, the time a module ran before it timed out, and the rough seconds in tools/test_times.json. A module that timed out used to get no time, sorted after every known module, started late and was cut at the 8-minute limit on every run (test_vehicle_drive_heading). The times only order; they never skip, drop or fit a module.",
+      "code": [
+        "tools/affected_tests.py"
+      ],
+      "depends_on": [
+        "runnable modules being chosen before longest_first() sorts them; the fit check reading only the last known times.",
+        "main() keeping a timed-out module's time in affected_tests_timeouts.json beside the times file, and dropping it once the module finishes."
+      ],
+      "guards": [
+        "test_affected_tests.LongestFirstOrderTests.test_guard_the_known_slow_modules_start_first",
+        "test_affected_tests.LongestFirstOrderTests.test_guard_the_times_change_only_the_order",
+        "test_affected_tests.LongestFirstOrderTests.test_guard_an_unknown_module_sorts_after_the_known_slow_ones",
+        "test_affected_tests.LongestFirstOrderTests.test_guard_a_module_that_timed_out_starts_first_next_time",
+        "test_affected_tests.LongestFirstOrderTests.test_the_slow_first_guard_fails_when_a_slow_module_starts_late"
+      ],
+      "in_game": "CI tool; no in-game check"
+    },
+    {
+      "id": "affected-tests-direct-first",
+      "issues": [
+        "T3BackEndServer#1342"
+      ],
+      "summary": "tools/affected_tests.py starts the tests that cover the change itself (changed tests, tests that name, open or import a changed file, guards of entries whose files or Depends on changed) before modules reached only through a chain of imports, must-stay-active guards and unparseable modules; each part keeps its longest-first order. On PR #1341 the slow vehicle simulations, reached through imports, filled the whole limit and the tests of the change never started. Nothing is dropped and every picked module still runs or fails the run.",
+      "code": [
+        "tools/affected_tests.py"
+      ],
+      "depends_on": [
+        "select() writing ' -> ' only in a chain of imports and the must-stay-active and could-not-parse wordings as they are; main() starting modules in the order runnable lists them."
+      ],
+      "guards": [
+        "test_affected_tests.DirectFirstOrderTests.test_guard_a_test_of_the_change_starts_before_a_slow_one_reached_through_imports",
+        "test_affected_tests.DirectFirstOrderTests.test_guard_the_order_drops_nothing_and_keeps_longest_first_within_each_part",
+        "test_affected_tests.DirectFirstOrderTests.test_the_direct_first_guard_fails_without_it"
+      ],
+      "in_game": "CI tool; no in-game check"
+    },
+    {
+      "id": "affected-tests-budget",
+      "issues": [
+        "T3BackEndServer#1280",
+        "T3BackEndServer#1342"
+      ],
+      "summary": "The local selector can give a full-suite selection its own time limit. Both modes report unfinished tests as failed.",
+      "code": [
+        "tools/affected_tests.py"
+      ],
+      "depends_on": [
+        "select() naming the run-everything reasons in sel['run_everything']; main() judging timeouts and unfit modules as before."
+      ],
+      "guards": [
+        "test_affected_tests.TimeLimitTests.test_guard_an_ordinary_change_gets_the_touched_limit",
+        "test_affected_tests.TimeLimitTests.test_guard_a_run_everything_change_gets_its_own_limit_and_runs_every_module",
+        "test_affected_tests.TimeLimitTests.test_guard_a_module_that_does_not_finish_fails_either_way"
+      ],
+      "in_game": "CI tool; no in-game check"
+    },
+    {
       "id": "vehicle-rider-attachment",
       "issues": [
         982,
