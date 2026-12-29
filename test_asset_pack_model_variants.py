@@ -78,6 +78,10 @@ class VariantClientTest(unittest.TestCase):
     def test_every_model_draws_the_placements_variant(self):
         # FIX(asset-pack-model-variants) guard: every show_model call names the placement's variant.
         calls = re.findall(r'(?<!function )show_model\(row,[^)]*\)', self.client)
+        # Deployed sentries are live actors without a map placement. All six placement calls still require a variant.
+        sentry = "show_model(row,actor,id,'sentry_turret',placement,true,team)"
+        self.assertEqual(calls.count(sentry), 1)
+        calls.remove(sentry)
         self.assertEqual(len(calls), 6)  # the flag stand's look (flag-stand-pack-model, T3BackEndServer#881) is the sixth
         for call in calls:
             self.assertRegex(call, r',(entry|packActor)\.variant\)$')

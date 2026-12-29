@@ -80,7 +80,7 @@ class CommunityLightingTest(unittest.TestCase):
         self.assertEqual((self.fx.sky.Intensity, self.fx.writes), (3, 1))
 
     def test_malformed_profile_cannot_call_native_setters(self):
-        for config in ("{sky=6,targetSky=0/0}", "{sky=6,targetSky=3,fog={StartDistance={3,-1}}}",
+        for config in ("nil", "{sky=6,targetSky=0/0}", "{sky=6,targetSky=3,fog={StartDistance={3,-1}}}",
                        "{sky=6,targetSky=3,fog={{setter='SetOther'}}}", "false"):
             with self.subTest(config=config):
                 self.start_candidate(config=config)

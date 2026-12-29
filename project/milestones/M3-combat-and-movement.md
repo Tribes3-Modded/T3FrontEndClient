@@ -60,3 +60,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-29: Refs #549 and #551. Retry a late disc attachment within the existing three lookups. Invalidate cached settings across a team change even when reads fail. Native trail and resend checks pending. Branch dev/t24085.
 - 2026-12-29: Refs #551. Retry interrupted pawn and team reads and forget cached categories across a possession gap. An uncertain send still stops sync. Offline checks only. Native default attribution remains open. Branch dev/t24085.
 - 2026-12-29: Refs #45. Draft on-foot post-process roll after tonemapping with the spectator chord. Requires both optional Phoenix material files. Shader cook, marker alignment and rendered checks remain open. Branch dev/t24085.
+- 2026-12-29: Refs #45. Load hidden-window setup before testing the launcher camera option. Offline checks only. Branch dev/t24085.

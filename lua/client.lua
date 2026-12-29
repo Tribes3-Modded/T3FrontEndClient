@@ -523,11 +523,13 @@ local asset_pack_runtime=function(env)
   local look=team_look(model,team)
   local kind=look and look.mesh and look.kind or model.kind
   if not frame or not MODEL_CLASSES[kind] then return nil,'model_kind' end
-  local mesh=env.load_asset(look and look.mesh or model.mesh)
-  if not valid(mesh) then return nil,'model_mesh' end
-  local primitive=env.load_class('/Script/Engine.PrimitiveComponent')
-  local class=env.load_class(MODEL_CLASSES[kind])
-  if not valid(primitive) or not valid(class) then return nil,'model_class' end
+  -- The registry can raise on an optional asset. Collision already succeeded and stays in force.
+  local loaded,mesh=pcall(env.load_asset,look and look.mesh or model.mesh)
+  if not loaded or not valid(mesh) then return nil,'model_mesh' end
+  local found,primitive=pcall(env.load_class,'/Script/Engine.PrimitiveComponent')
+  if not found or not valid(primitive) then return nil,'model_class' end
+  local ready,class=pcall(env.load_class,MODEL_CLASSES[kind])
+  if not ready or not valid(class) then return nil,'model_class' end
   local retail=hide_retail and owner:K2_GetComponentsByClass(primitive) or {}
   local component=owner:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
                                             Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)

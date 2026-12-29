@@ -410,6 +410,7 @@ return function(env)
     return
    end
    local old=homes[key]
+   local primary=same(body.Mesh,mesh)
    local name=body:GetFullName()
    if type(name)~='string' or name=='' then return end
    local v
@@ -430,13 +431,16 @@ return function(env)
    if not now or gap2(now,p)~=0 or not valid(body) or not valid(mesh) then return end
    if not (parkedReplica(body,hull) and same(body:GetMesh3P(),mesh) and (old or same(body.Mesh,mesh))
       and body:GetAddress()==key and body:GetFullName()==name and mesh:GetFullName()==meshName
-      and mesh:GetCollisionEnabled()==0 and ownedMesh(mesh,body)) then return end
-   -- An owner read may detach the capsule or return control to the rider.
-   -- Check the attachment after that read and keep direct state checks last.
+      and mesh:GetCollisionEnabled()==0) then return end
    if known and not same(known.pawn,hull) then return end
-   if not (valid(mesh) and same(body:GetMesh3P(),mesh) and mesh:GetFullName()==meshName
-      and same(mesh:GetAttachParent(),root)
-      and stillSeated(body,root,hull,parked,role)) then return end
+   -- The last getter may return the old mesh after a transfer. Read ownership
+   -- after confirming the seat, then verify both attachments and direct state.
+   if not (valid(mesh) and same(body:GetMesh3P(),mesh)
+      and stillSeated(body,root,hull,parked,role) and ownedMesh(mesh,body)
+      and mesh:GetFullName()==meshName and same(mesh:GetAttachParent(),root)
+      and same(root:GetAttachParent(),hull.RootComponent) and same(body.RootComponent,root)
+      and seatFor(root,hull,role)==parked) then return end
+   if (primary or not old) and not same(body.Mesh,mesh) then return end
    if not valid(mesh) or not valid(body) or not valid(hull) or not valid(root)
       or valid(body.Controller) or valid(body.PlayerState) then return end
    if known and (known.role~=role or active[known.id]~=known) then return end

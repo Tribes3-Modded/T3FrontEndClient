@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lupa.lua54 import LuaRuntime
 
@@ -642,7 +642,22 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         world = f'{KATA.package}.{KATA.level}:'
         raw = f"""return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                    ambient_fill={{sky=6,targetSky=3,fog={{FogDensity={{0.4,0.2}}}}}}}}"""
-        maps = self.catalog([self.add_adapter(raw)])
+        # Simulate the identity of an archived, verified objectives file without bundling the map.
+        archived = MapDefinition('MinotaurT22026', 'Minotaur', 'MinotaurT2', 'Arena_MinotaurT2_2026_P')
+        self.definitions[archived.id] = archived
+        legacy = self.add_adapter(DESCRIPTOR, archived)
+        legacy['sha256'] = '121386c153dc0985f52d5b1420d808880ae5f030a2de834df4c5fee372def64e'
+        original = hashlib.sha256
+        archived_digest = Mock()
+        archived_digest.hexdigest.return_value = legacy['sha256']
+
+        def digest(data=b''):
+            return archived_digest if data == DESCRIPTOR.encode() else original(data)
+
+        with patch('hashlib.sha256', side_effect=digest):
+            maps = self.catalog([self.add_adapter(raw), legacy], public=True)
+        self.assertIsNone(maps[archived.id].ambient_fill)
+        self.assertEqual(maps[archived.id].weather.density, .5)
         self.assertIsNone(maps[BLIZZARD.id].ambient_fill)
         self.assertEqual(maps[KATA.id].ambient_fill.fog.FogDensity[2], .2)
         self.assertEqual(maps[KATA.id].ambient_fill.targetSky, 3)
@@ -650,7 +665,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
     def test_cooked_snow_needs_a_complete_local_layout_and_no_authored_weather(self):
         self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
         probe = self.lua.eval("""
-        function(level,off,fault)
+        function(level,off,fault,late_index)
           local world={GetAddress=function() return 1 end}
           local prefix='/Game/Maps/Community/Fixture/'..level..'.'..level..':'
           local row={world=prefix,name='Test',weather_off=off,weather_authored=fault=='disabled'}
@@ -669,7 +684,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
             reads=reads+1
             local n=tonumber(path:match('Snowblind_Snowfall_(%d+)$'))
             assert(n and path==prefix..'PersistentLevel.Snowblind_Snowfall_'..n)
-            local bad=n==47
+            local bad=n==(late_index or 47)
             if fault=='none' or (bad and (fault=='missing' or fault=='late')) then return nil end
             if bad and fault=='duplicate' then path=path:gsub('_47$','_46') end
             return {GetWorld=function() if bad and fault=='foreign' then return {GetAddress=function()return 2 end} end;return world end,
@@ -697,9 +712,12 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
             for off in (True, False):
                 with self.subTest(level=level, off=off):
                     self.assertEqual(probe(level, off, ''), (0, 48, 48) if off else (1, 0, 48))
-                    self.assertEqual(probe(level, off, 'none'), (0, 0, 1))
                     self.assertEqual(probe(level, off, 'disabled'), (0, 0, 0))
-                    self.assertEqual(probe(level, off, 'late'), (0, 48, 96) if off else (1, 0, 96))
+                    for late_index in (0, 1, 47):
+                        reads = late_index + 1 + 48
+                        self.assertEqual(probe(level, off, 'late', late_index),
+                                         (0, 48, reads) if off else (1, 0, reads))
+                    self.assertEqual(probe(level, off, 'none'), (0, 0, 3))
                     self.assertEqual(probe(level, off, 'missing'), (0, 0, 144))
                     for fault in ('duplicate', 'foreign', 'solid', 'replicates'):
                         self.assertEqual(probe(level, off, fault), (0, 0, 48))

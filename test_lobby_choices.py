@@ -566,6 +566,33 @@ class LobbyTests(unittest.TestCase):
         kept = json.loads(app.lobby_rules_path.read_bytes())
         self.assertEqual(kept, {**json.loads(saved), 'gameplay': {'vehicle_handling': 'simple', 'vehicle_empty_seconds': 15}})
 
+    def test_guard_omitted_station_reply_explains_the_edit_immediately(self):
+        lobby = HostLobby()
+        app = self.start(lobby)
+        self.choose(app, 'stationVehicles', False)
+        action = lobby.action
+
+        def omit_switch(operation, **data):
+            reply = action(operation, **data)
+            if operation == 'rules' and 'stationVehicles' in data:
+                lobby.room.pop('stationVehicles', None)
+                reply.pop('stationVehicles', None)
+            return reply
+
+        lobby.action = omit_switch
+        app.call_action('rules', stationVehicles=True)
+        self.wait_for_mutator_response(app, lambda: 'stationVehicles' not in app.room)
+        expected = [('Vehicle stations', 'On', 'Not used here', 'This map or mode has no vehicle stations.')]
+        self.assertIs(json.loads(app.lobby_rules_path.read_bytes())['stationVehicles'], True)
+        self.assertEqual(self.told(app), expected)
+        self.close_notice(app)
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), [])
+        self.change_mode(app, 'ctf')
+        self.assertIs(app.room['stationVehicles'], True)
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), expected)
+
     def test_guard_enabled_switches_are_named_once_until_they_work_again(self):
         app = self.start(HostLobby())
         for name in ('flagIndicators', 'retailCapturePoint', 'stationVehicles'):

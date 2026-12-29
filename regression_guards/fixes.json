@@ -804,6 +804,7 @@
         "test_vehicle_rider_look.RiderLookTests.test_guard_bound_seat_evidence_must_survive_the_offset_read",
         "test_vehicle_rider_look.RiderLookTests.test_guard_final_mesh_offset_read_cannot_redirect_a_write",
         "test_vehicle_rider_look.RiderLookTests.test_guard_station_close_during_visibility_read_cannot_hide_any_part",
+        "test_vehicle_rider_look.RiderLookTests.test_guard_final_getter_cannot_transfer_a_seated_mesh",
         "test_vehicle_rider_look.RiderLookTests.test_guard_last_mesh_owner_read_cannot_move_a_departed_rider",
         "test_vehicle_rider_look.RiderLookTests.test_guard_dropped_bound_hull_does_not_hide_a_rider_again",
         "test_vehicle_rider_look.RiderLookTests.test_unverified_seats_or_visual_parts_stay_untouched",
@@ -2184,6 +2185,7 @@
         "test_asset_packs.ModelVersionTest.test_only_the_staged_version_draws",
         "test_asset_packs.ModelVersionTest.test_a_mesh_outside_the_pack_or_of_an_unknown_kind_draws_retail",
         "test_asset_packs.ClientLuaTest.test_the_model_draws_only_when_announced_and_retail_is_hidden",
+        "test_asset_packs.ClientLuaTest.test_optional_generator_load_exception_keeps_retail_and_collision",
         "test_asset_packs.ClientLuaTest.test_a_model_that_fails_keeps_the_retail_look_and_the_collision",
         "test_client_preparation.ClientPreparationTest.test_installed_asset_pack_models_are_staged_and_their_versions_recorded",
         "test_client_preparation.ClientPreparationTest.test_an_asset_pack_model_never_fails_the_stage",
@@ -6085,6 +6087,7 @@
         "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again",
         "test_lobby_choices.LobbyTests.test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked",
         "test_lobby_choices.LogicTests.test_missing_switches_only_warn_for_enabled_choices",
+        "test_lobby_choices.LobbyTests.test_guard_omitted_station_reply_explains_the_edit_immediately",
         "test_lobby_choices.LobbyTests.test_guard_enabled_switches_are_named_once_until_they_work_again",
         "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved",
         "test_desktop_launcher.DesktopTest.test_fullscreen_remembers_applies_and_resets_mutators_after_restart"
@@ -9184,6 +9187,8 @@
       "guards": [
         "test_vehicle_pack_effects.VehicleEffectsTest.test_notify_only_for_installed_layer_paths_and_finite_clip_time",
         "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_notify_material_clock_follow_and_expiry",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_resume_does_not_replay_a_past_notify",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_resume_uses_the_remaining_time_to_a_future_notify",
         "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_notify_cancel_and_partial_failure"
       ],
       "in_game": "Pending a full TA-BASE pack with converted pad layers. Verify placement, timing and removal on both teams."

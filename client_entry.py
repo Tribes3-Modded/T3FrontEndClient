@@ -1089,10 +1089,6 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     files = {row['path']: row for row in package['files']}
     downloaded = map_objective_rows(objectives, definitions) if objectives is not None else {}
     adapters = []
-    # FIX(map-cooked-visuals) #738: migrate the exact pre-descriptor objectives from the archived host
-    # inventories of 30 Nov and 5 Dec 2026. A new export, even with the same map name, gets no override.
-    # Depends on: the byte check below and the descriptor's explicit ambient_fill taking precedence.
-    legacy_ambient = []
     selected_objectives = None
     for definition in selected_maps:
         name = f'lua/{definition.id}/objectives.lua'
@@ -1123,8 +1119,6 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
             with source.open('xb') as output:
                 output.write(raw)
         adapters.append((definition.id, source))
-        if row['sha256'] == '121386c153dc0985f52d5b1420d808880ae5f030a2de834df4c5fee372def64e':
-            legacy_ambient.append(definition.id)
 
     # FIX(map-sounds-public-join) #904: a public join plays its own map's staged sounds.json like a private match. Rows
     # go on that map only; a map the match rotates to keeps today's sounds until each catalog map's file is fetched.
@@ -1140,9 +1134,6 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
              if map_id not in authored]
     calls.extend(f'load_weather({json.dumps(map_id)}, {json.dumps(source.as_posix(), ensure_ascii=False)})'
                  for map_id, source in adapters)
-    for map_id in legacy_ambient:
-        calls.append(f'do local row=maps[{json.dumps(map_id)}]; if row.ambient_fill==nil then '
-                     'row.ambient_fill={sky=6,targetSky=3} end end')
     if asset_packs is not None:
         calls[:0] = _asset_pack_calls(selected, public, selected_objectives, asset_packs, workspace,
                                       asset_pack_models)
@@ -1708,6 +1699,8 @@ local function apply_weather(id,path)
  if export and type(layout)=='table' then
   apply_turret_count(row,layout)
  end
+ -- FIX(map-cooked-visuals) #738: only a verified descriptor can request lighting changes.
+ -- Depends on: verified objectives loaded for the selected catalog map.
  row.ambient_fill=authored.ambient_fill
  if authored.weather~=nil then
   assert(authored.weather==false or type(authored.weather)=='table','weather_catalog_config_required')

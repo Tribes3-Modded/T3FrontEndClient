@@ -199,6 +199,11 @@ return function(env)
             pos=hold and math.random()*anim.length or resume and clock(was,now) or (reverse and anim.length or 0),
             loop=item.spec.loop==true and name==item.spec.rest and not reverse,
             until_=hold and now+hold.seconds or nil}
+  if anim.effects and th.rate>0 then
+   -- Preserve the original deadline across forward resumes. Subtracting two world times
+   -- can round the current frame below a cue which has already fired.
+   th.cueStart=resume and was.rate==th.rate and was.cueStart or now-th.pos/th.rate
+  end
   if hold then item.holding=true end
   item.threads[key]=th
   if quiet then return end
@@ -206,9 +211,10 @@ return function(env)
    c:SetPlayRate(th.rate)
    c:Play(th.loop==true)
    item.started,item.shown=now,key
-   return
+  else
+   show(item,key,th,now,th.pos)
   end
-  show(item,key,th,now,th.pos)
+  return th,resume
  end
  -- The clip shown has ended: show the latest-started other thread's clip at its own position. An end is handled
  -- once, and a clip shown already ended counts as handled, so the mesh never switches back and forth.
@@ -579,14 +585,17 @@ return function(env)
   return type(row.delay)=='number' and row.delay>0
  end
  local function start(item,row,event,now)
-  play(item,row.play,now,row)
+  local th,resumed=play(item,row.play,now,row)
   if item.role=='vehicle_pad' then
    item.pending=nil
-   local anim=item.anims[row.play]
-   if event=='request' and anim.effects and anim.rate>0 and not row.hold and row.direction~='reverse' then
+   if event=='request' and th.anim.effects and th.rate>0 then
+    -- A resumed clip has already crossed its current frame. A fresh start includes time zero.
     item.pending={}
-    for _,note in ipairs(anim.effects) do
-     item.pending[#item.pending+1]={at=now+note.time/anim.rate,note=note}
+    for _,note in ipairs(th.anim.effects) do
+     local at=th.cueStart+note.time/th.rate
+     if not resumed or (at>now and note.time>th.pos) then
+      item.pending[#item.pending+1]={at=at,note=note}
+     end
     end
    end
   end

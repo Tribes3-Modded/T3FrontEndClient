@@ -778,7 +778,7 @@ local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descrip
   if ON_ASSET_LOAD then ON_ASSET_LOAD(path) end
   local kind=path:find('/SM_') and 'StaticMesh ' or path:find('/Anim_') and 'AnimSequence ' or 'SkeletalMesh '
   return {{path=path,GetAddress=function() return path end,GetFullName=function() return kind..path end}}
- end,load_class=function(path) return path end,
+ end,load_class=function(path) if ON_CLASS_LOAD then ON_CLASS_LOAD(path) end;return path end,
  spawn_actor=function(context,transform)
   local made={{added={{}},transform=transform}}
   function made:AddComponentByClass(class) local c=component(class,0);self.added[#self.added+1]=c;return c end
@@ -1251,6 +1251,20 @@ return log,generators
         self.assertTrue(generators[1].overlay.visible)
         self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
         self.assertFalse([l for l in log.values() if l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY')])
+
+    def test_optional_generator_load_exception_keeps_retail_and_collision(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE"}}'
+        for hook, match in (('ON_ASSET_LOAD', 'SK_G'), ('ON_CLASS_LOAD', 'SkeletalMeshComponent')):
+            with self.subTest(hook=hook):
+                steps = ("{[1]=function() " + hook + "=function(path) "
+                         "if path:find('" + match + "',1,true) then error('community_asset_registry_required') end "
+                         "end end}")
+                logs, actors = self.run_lua(self.rows(), self.LAYOUT, models=models, steps=steps)
+                lines = list(logs.values())
+                self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+                self.assertEqual(sum(line.startswith('ASSET_PACK_MODEL_RETAIL|') for line in lines), 1, lines)
+                self.assertTrue(actors[1].retail.visible)
+                self.assertEqual(len(actors[1].added), 17)
 
     def test_a_model_that_fails_keeps_the_retail_look_and_the_collision(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_Missing.SK_Missing",kind="skeletal",pack="TA-BASE",version="v"}}'

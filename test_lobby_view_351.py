@@ -1,4 +1,5 @@
 """Shared read-only lobby caption. No game, network or recording device required."""
+import hidden_windows  # noqa: F401  Hide any Tk windows before loading the launcher.
 import unittest
 from pathlib import Path
 from types import SimpleNamespace

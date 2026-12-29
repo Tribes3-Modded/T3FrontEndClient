@@ -576,8 +576,8 @@ A verified objectives descriptor may set `ambient_fill={sky=6,targetSky=3}`
 to reduce skylight intensity only when it still matches its cooked value.
 The optional `fog` table accepts pairs of cooked and target values for
 `FogDensity`, `StartDistance` and `FogMaxOpacity`. Every supplied value must
-match before any writes. Only the archived objectives bytes recorded on
-30 November and 5 December inherit the old 6 to 3 setting without a field.
+match before any writes. Without this field the map keeps its cooked lighting.
+Re-export and republish older maps that need a lighting adjustment.
 
 Legacy snow requires all 48 local, nonreplicated, collision-free snowfall
 groups in the selected world. Authored weather takes precedence. The pinned

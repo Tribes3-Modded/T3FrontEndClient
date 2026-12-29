@@ -150,12 +150,14 @@ class ModelStatesTest(unittest.TestCase):
         """)
 
     def test_bad_mesh_never_replaces_checked_look(self):
-        for fault in ('missing', 'false readback', 'bad pose', 'setter threw', 'wrong type'):
+        for fault in ('missing', 'loader threw', 'false readback', 'bad pose', 'setter threw', 'wrong type'):
             with self.subTest(fault=fault):
                 drawn = self.drawn()
                 extra = ''
                 if fault == 'missing':
                     drawn['states']['destroyed'] = ROOT + '/Missing.Missing'
+                elif fault == 'loader threw':
+                    extra = "ON_ASSET_LOAD=function(path) if path:find('/Down') then error('registry') end end"
                 elif fault == 'wrong type':
                     drawn['states']['destroyed'] = ROOT + '/Anim_Wrong.Anim_Wrong'
                 elif fault == 'setter threw':

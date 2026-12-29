@@ -3800,9 +3800,16 @@ class Desktop:
         edits = {**applied, **rules, **{'gameplay.' + key: value for key, value in gameplay.items()}}
         self.forget_told(edits)
         rows, values, entries = gameplay_rows(self.caps), lobby_values(room, self.caps), []
+        # An accepted edit can lose its switch in the reply. Use the same reason and notice key as on restore.
+        missing = {name: value for name, value in edits.items() if name not in values}
+        _, unused = plan_choices(missing, values, rows, room=room, flags=room_has_flags(room),
+                                 rules=self.caps.get('matchRulesEnabled') is True)
         for name, value in edits.items():
             log_choice('chosen', name, value)
-            if name in values and not same_choice(values[name], value):
+            if name in unused:
+                self.choices_told.append((name, json.dumps(value, sort_keys=True), '', unused[name]))
+                entries.append((choice_label(name, rows), choice_text(name, value, rows), 'Not used here', unused[name]))
+            elif name in values and not same_choice(values[name], value):
                 now = choice_text(name, values[name], rows)
                 self.choices_told.append((name, json.dumps(value, sort_keys=True), now, KEPT_ANOTHER))
                 entries.append((choice_label(name, rows), choice_text(name, value, rows), now, KEPT_ANOTHER))

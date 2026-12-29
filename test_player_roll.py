@@ -1,4 +1,5 @@
 """The optional player view effect uses post-process pixels only."""
+import hidden_windows  # noqa: F401  Hide any Tk windows before loading the launcher.
 from pathlib import Path
 import math
 import re

@@ -13,7 +13,8 @@ local function snow_groups(prefix,world,valid)
  for index=0,47 do
   local path=prefix..'PersistentLevel.Snowblind_Snowfall_'..index
   local actor=StaticFindObject(path)
-  if not valid(actor) then return nil,index>0 end
+  -- Group zero can also load late. A world without snow costs three exact lookups at most.
+  if not valid(actor) then return nil,true end
   if actor:GetFullName()~='StaticMeshActor '..path or not safe_snow(actor,world,valid) then return end
   clouds[#clouds+1]={actor=actor,index=index,speed=180+(index*37)%201,yaw=(index%4)*90}
  end

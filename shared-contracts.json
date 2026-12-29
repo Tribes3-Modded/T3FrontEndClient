@@ -42,7 +42,7 @@
     "runtime-fixes/vehicle_runtime.lua": "aadfc096e6f3a670b3d82224b56223e81d97c0b2002f1590759fd5bc825485e5",
     "runtime-fixes/pawn_team.lua": "0bf3021f638579070168e2e8d4180213a0e93232cf89d633eb3d76c0ea5218e1",
     "runtime-fixes/vehicle_spawn.lua": "391844ae605223a5762bab2fcdd789c4ada144b930602ca08555ac2d4f4d7bfd",
-    "runtime-fixes/vehicle_station.lua": "b8dc80e89c6f3ea8b1cb530d060c97be2cccaeebe027d8001884f0a47a82cf1a",
+    "runtime-fixes/vehicle_station.lua": "c7f78331f6403ea99d1b21735a6fa27aebeb6fcb41caf387205c677c49d1373f",
     "runtime-fixes/vehicle_mounts.lua": "3b14e32358984f0a90165303345f0de2345011a77612beda755b8af75b29f99b",
     "map_sounds.py": "69b7a9396fae687653cb7b24833a145ece5282203dbdc72e425cc1f5a03bd186",
     "testdata/map_sounds/TA.fixture.json": "020e129e28e74ede4875ab3ca13f053ab86b4ee769a44df9ccd357c2125c0999",

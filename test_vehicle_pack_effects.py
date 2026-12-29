@@ -102,6 +102,32 @@ class VehicleEffectsTest(unittest.TestCase):
             service.close();assert(fx[3].dead and fx[4].dead)
         """, self.SETUP)
 
+    def test_pad_resume_does_not_replay_a_past_notify(self):
+        # FIX(vehicle-pack-notifies) guard
+        for at in (1.5, 1.6):
+            with self.subTest(at=at):
+                self.run_lua("""
+                    ready();now=.55;service.pad('pad1',1,false,now)
+                    step(resumeAt);assert(#fx==2)
+                    service.pad('pad1',2,false,now)
+                    step(1.51);assert(#fx==2,'replayed the earlier cue')
+                """, self.SETUP + f"pad.triggers[1].resume=true;resumeAt={at}")
+
+    def test_pad_resume_uses_the_remaining_time_to_a_future_notify(self):
+        # FIX(vehicle-pack-notifies) guard
+        self.run_lua("""
+            ready();service.pad('pad1',1,false,now)
+            step(.01);assert(#fx==2,'first play lost a zero-time cue')
+            step(1.59);service.pad('pad1',2,false,now)
+            step(.29);assert(#fx==2,'early cue or repeated zero-time cue')
+            step(.02);assert(#fx==4,'future cue missed its original time')
+            step(2);assert(#fx==4)
+        """, self.SETUP + """
+            pad.triggers[1].resume=true
+            note.time=0
+            pad.sequences[2].effects[2]={time=1.9,attach=false,socket='FX_Spawner',effect=row}
+        """)
+
     def test_pad_notify_cancel_and_partial_failure(self):
         self.run_lua("""
             ready();service.pad('pad1',1,false,now)

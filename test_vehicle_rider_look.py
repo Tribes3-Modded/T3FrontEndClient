@@ -515,6 +515,29 @@ class RiderLookTests(unittest.TestCase):
                     assert(closed and shown(walker) and untouched(walker))
                 ''')
 
+    def test_guard_final_getter_cannot_transfer_a_seated_mesh(self):
+        for sample in (True, False):
+            for change in ("mesh.owner=body()", "unhang(mesh)", "walker.Controller=pc",
+                           "unhang(walker.RootComponent)", "walker.Mesh=component(walker,true)", ""):
+                with self.subTest(sample=sample, change=change):
+                    run = self.rider_fixture()
+                    if sample:
+                        run("scan()")
+                    run('''
+                        aboard('Driver',60);drift()
+                        function walker:GetBaseTranslationOffset()return {X=0,Y=0,Z=-75} end
+                        local reads=0
+                        function walker:GetMesh3P()
+                         reads=reads+1
+                         if reads==3 then
+                    ''' + change + '''
+                         end
+                         return mesh
+                        end
+                        scan();assert(reads>=3)
+                    ''')
+                    run("assert(not mesh.moved)" if change else "assert(mesh.moved==1)")
+
     def test_guard_last_mesh_owner_read_cannot_move_a_departed_rider(self):
         for change in ("unhang(walker.RootComponent)", "walker.Controller=pc",
                        "walker.PlayerState=object('PS')", "mesh.parent=g.RootComponent",
