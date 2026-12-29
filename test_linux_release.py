@@ -151,6 +151,33 @@ class LinuxReleaseTests(unittest.TestCase):
         ])
         self.assertEqual(linux.newest_linux_tag('test', listing), self.beta)
 
+    def test_update_check_stays_on_the_running_channel_and_skips_windows_only_releases(self):
+        def release(tag, asset=linux.INSTALL_RECORD):
+            return {'tag_name': tag, 'draft': False, 'prerelease': parse_tag(tag)[0] == 'test',
+                    'assets': [{'name': asset, 'state': 'uploaded'}]}
+
+        stable_update = 'v2026.12.02.012'
+        releases = [release(self.stable), release(stable_update), release('test-v2026.12.02.013'),
+                    release('v2026.12.02.014', asset='starter-install.json')]
+        self.assertEqual(linux.available_update(self.base, listing=lambda: json.dumps(releases)), stable_update)
+        latest = self.install(stable_update)
+        self.assertIsNone(linux.available_update(latest, listing=lambda: json.dumps(releases)))
+        self.assertEqual(linux.active_folder(self.base), self.base)
+
+    def test_update_and_explicit_channel_switch_report_lookup_failures(self):
+        def offline():
+            raise OSError('offline')
+
+        with self.assertRaisesRegex(OSError, 'offline'):
+            linux.available_update(self.base, listing=offline)
+        with self.assertRaisesRegex(InstallError, 'No Linux Starter'):
+            linux.available_update(self.base, listing=lambda: '[]')
+        with self.assertRaisesRegex(OSError, 'offline'):
+            linux.switch_channel(self.base, 'stable', listing=offline, strict=True)
+        with self.assertRaisesRegex(InstallError, 'No Linux Starter'):
+            linux.switch_channel(self.base, 'stable', listing=lambda: '[]', strict=True)
+        self.assertEqual(linux.active_folder(self.base), self.base)
+
     def test_corrupt_selected_release_falls_back_to_intact_same_channel(self):
         previous = self.install(self.beta)
         latest = self.install('test-v2026.12.02.012')

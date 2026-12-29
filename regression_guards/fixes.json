@@ -4367,6 +4367,23 @@
       ]
     },
     {
+      "id": "linux-same-channel-update",
+      "issues": [788],
+      "summary": "The Linux Starter checks for a newer release on the running channel from Settings and restarts only after the player confirms the update.",
+      "code": ["desktop_launcher.py", "linux_release.py", "ubuntu_menu.py", "ubuntu_starter.py"],
+      "in_game": "pending: verify Settings, an up-to-date check and an accepted update in a packaged Linux Starter.",
+      "depends_on": [
+        "GitHub publishing the Linux install record for a release before it appears as an update.",
+        "The Proton menu passing the exact chosen Linux release to the native Starter for installation."
+      ],
+      "guards": [
+        "test_linux_release.LinuxReleaseTests.test_update_check_stays_on_the_running_channel_and_skips_windows_only_releases",
+        "test_linux_release.LinuxReleaseTests.test_update_and_explicit_channel_switch_report_lookup_failures",
+        "test_ubuntu_menu.StarterDesktopInsideProton.test_linux_same_channel_check_only_restarts_after_confirming_a_new_release",
+        "test_release_channel.ReleaseChannelSetting.test_only_linux_and_proton_offer_updates_and_recheck_the_lobby_after_confirmation"
+      ]
+    },
+    {
       "id": "client-rules",
       "issues": [
         992
