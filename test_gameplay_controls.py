@@ -359,6 +359,48 @@ class LauncherTests(unittest.TestCase):
             app.load_rule_preset()
         self.assertIn('could not load', app.mutator_feedback.get())
 
+    def test_save_keeps_the_existing_rule_set_until_gameplay_settings_load(self):
+        lobby = GameplayLobby(lobbyResumeEnabled=True, gameplaySettingsFailed=True)
+        room = lobby.create('One', locked=True)
+        room['gameplay'] = {'vehicle_empty_seconds': 15}
+        lobby.resume = lambda: room
+        app = self.new_mutator_starter(lobby)
+        self.wait_for_mutator_response(app, lambda: app.room is not None and not app.busy)
+        path = app.lobby_rules_path.with_name('existing.json')
+        previous = b'{"version":1,"gameplay":{"vehicle_empty_seconds":30}}'
+        path.write_bytes(previous)
+        with patch('desktop_launcher.filedialog.asksaveasfilename', return_value=str(path)) as choose:
+            app.save_rule_preset()
+        self.assertEqual(path.read_bytes(), previous)
+        choose.assert_not_called()
+        self.assertIn('Load settings again', app.mutator_feedback.get())
+
+        lobby.caps = {**{k: v for k, v in lobby.caps.items() if k != 'gameplaySettingsFailed'}, **CAPS}
+        self.assertEqual(app.gameplay_button['text'], 'Load settings again')
+        app.gameplay_button.invoke()
+        self.wait_for_mutator_response(app, lambda: 'gameplaySettings' in app.caps and not app.busy)
+        with patch('desktop_launcher.filedialog.asksaveasfilename', return_value='') as cancel:
+            app.save_rule_preset()
+        cancel.assert_called_once()
+        self.assertNotEqual(app.mutator_feedback.get(), 'Rule set saved.')
+        self.assertEqual(path.read_bytes(), previous)
+        with patch('desktop_launcher.filedialog.asksaveasfilename', return_value=str(path)):
+            app.save_rule_preset()
+        self.assertEqual(json.loads(path.read_bytes())['gameplay'], {'vehicle_empty_seconds': 15})
+
+    def test_save_without_gameplay_choices_still_works_on_older_hosts_and_failed_lists(self):
+        for caps in ({}, {'gameplaySettingsFailed': True}):
+            with self.subTest(caps=caps):
+                lobby = GameplayLobby(**caps)
+                app = self.new_mutator_starter(lobby)
+                app.render(lobby.create('One'))
+                path = app.lobby_rules_path.with_name('failed.json' if caps else 'legacy.json')
+                with patch('desktop_launcher.filedialog.asksaveasfilename', return_value=str(path)):
+                    app.save_rule_preset()
+                saved = json.loads(path.read_bytes())
+                self.assertIn('rules', saved)
+                self.assertNotIn('gameplay', saved)
+
     def test_a_choice_is_saved_restored_and_left_out_where_unknown(self):
         lobby = GameplayLobby(**CAPS)
         app = self.new_mutator_starter(lobby)

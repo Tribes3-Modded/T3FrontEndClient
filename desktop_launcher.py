@@ -3978,6 +3978,11 @@ class Desktop:
         room = self.room
         if room is None or self.rule_presets.instate(['disabled']):
             return
+        # FIX(gameplay-preset-save) #773
+        # Depends on: gameplaySettingsFailed marking an unavailable list while the room keeps its changes.
+        if self.caps.get('gameplaySettingsFailed') and isinstance(room.get('gameplay'), dict) and room['gameplay']:
+            self.show_rule_set_status('Rule set not saved. Choose "Load settings again" before saving.')
+            return
         preset = lobby_rule_snapshot(room, self.caps)
         file = filedialog.asksaveasfilename(parent=self.mutators_window, title='Save lobby rule set',
                                            defaultextension='.json', filetypes=[('Lobby rule set', '*.json')])
