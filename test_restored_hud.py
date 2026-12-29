@@ -676,6 +676,30 @@ owner=pc;update()
 assert(map.calls==2 and second.calls==1,'same roster hid an ownership change')
 ''')
 
+    def test_minimap_transfer_during_visibility_read_interrupts_the_refresh(self):
+        for read in (1, 2, 3):
+            with self.subTest(read=read):
+                self.run_player_maps(r'''
+update()
+remote.team=2;possess(hull);update()
+local owner,reads,transfer=pc,0,''' + str(read) + r'''
+function map:GetOwningPlayer() return owner end
+function map:GetVisibility()
+    reads=reads+1
+    if reads==transfer then owner=other end
+    return 0
+end
+remote.team=1;possess(body);update()
+local resets=transfer==1 and 1 or 2
+local calls=transfer==3 and 2 or 1
+assert(map.resets==resets,'reset a transferred map')
+assert(map.calls==calls,'updated teams on a transferred map')
+assert(owner==other and second.calls==2 and not next(scoreBarErrors))
+owner=pc;update();update()
+assert(map.resets==resets+1 and map.calls==calls+1,'cached a transferred map as current')
+assert(second.calls==2 and not next(scoreBarErrors))
+''')
+
     def test_minimap_revalidates_after_each_native_call(self):
         for change in ('self.invalid=true', 'self.world=elsewhere', 'function self:GetOwningPlayer() return other end',
                        'function self:GetVisibility() return 2 end', 'function self:GetFullName() return "recycled" end'):

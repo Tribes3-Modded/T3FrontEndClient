@@ -3444,15 +3444,23 @@ local ctfFlagHud=(function()
 
     -- Only the map found at the last scan can receive a delayed player refresh.
     -- A native reset can also destroy or transfer the widget before the next call.
-    local function current_map(key,binding,pc,world)
+    local function bound_map(key,binding,pc,world)
         local widget=held_object(binding.widget)
         if not widget or widget:GetAddress()~=key or not class_is(widget,mapClass)
             or not same_object(widget:GetWorld(),world) or not same_object(widget:GetOwningPlayer(),pc) then
             binding.roster=nil
             return
         end
+        return widget
+    end
+
+    local function current_map(key,binding,pc,world)
+        local widget=bound_map(key,binding,pc,world)
+        if not widget then return end
         local visibility=widget:GetVisibility()
-        if visibility~=1 and visibility~=2 then return widget end
+        -- The visibility read itself can transfer the map to another player.
+        local current=bound_map(key,binding,pc,world)
+        if visibility~=1 and visibility~=2 then return current end
     end
 
     local function refresh_players(key,binding,roster,world)

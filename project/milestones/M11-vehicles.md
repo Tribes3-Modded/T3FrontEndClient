@@ -57,7 +57,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 
 ## Progress log
 
-- 2026-12-28: #820. In simulation, the local minimap refreshed after team data settled even when the ride had already ended. A replacement map rebuilt its own bindings, and a failed reset retried after roster rollback. Native arrow position and heading still need a GS01 check.
+- 2026-12-28: #820. In simulation, the local minimap refreshed after team data settled even when the ride had already ended. A replacement map rebuilt its own bindings, and a failed reset retried after roster rollback. Ownership changes during visibility reads stopped the refresh at each of its three steps. Native arrow position and heading still need a GS01 check.
 - 2026-12-21: Backend #944 and Starter #258 on dev/t24085. Match Beowulf seat aim across shots, HUD and visible turret joints. 198 Starter vehicle tests passed locally. Native testing pending.
 
 - 2026-12-20: Local #258 and T3BackEndServer#879 candidate. Verified 124 files from the two published packs and exercised both teams and all three vehicles with simulated native objects. Native visuals and handling, the Beowulf asset correction, full combat feedback, effects and audio remain open.

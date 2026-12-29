@@ -5048,6 +5048,7 @@
         "test_restored_hud.FlagHudTest.test_local_minimap_rebinds_after_a_ride_hidden_by_unsettled_teams",
         "test_restored_hud.FlagHudTest.test_delayed_minimap_refresh_skips_stale_widgets_between_scans",
         "test_restored_hud.FlagHudTest.test_minimap_revalidates_after_each_native_call",
+        "test_restored_hud.FlagHudTest.test_minimap_transfer_during_visibility_read_interrupts_the_refresh",
         "test_restored_hud.FlagHudTest.test_replacement_minimap_cannot_inherit_a_recycled_address",
         "test_restored_hud.FlagHudTest.test_failed_minimap_refresh_retries_even_if_the_roster_rolls_back"
       ],
