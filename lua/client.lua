@@ -3162,6 +3162,7 @@ local ctfFlagHud=(function()
     local mapWidgets={}
     local observedAttachments,previousFlag={},{}
     local playerSnapshots={}
+    local mapStateKey,mapPawnKey
     local overlayWidgets,overlayBindings={},{}
     local relationSet=false  -- driver-neutral-markers: HUD_TEAM_RELATION_SET is reported once per session
     -- FIX(team-answer-lines) T3BackEndServer#1138: every wrong team answer and every player the marker correction
@@ -3373,6 +3374,7 @@ local ctfFlagHud=(function()
             controllerIdentity,worldIdentity=pc,world
             previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
             teamLines,teamLineCount={},0
+            mapStateKey,mapPawnKey=nil,nil
             hiddenNext={}
             characterClass,characterConfig=nil,nil
             retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
@@ -3440,9 +3442,23 @@ local ctfFlagHud=(function()
         return {members=members,count=count,viewer=viewer,settled=settled}
     end
 
-    local function refresh_players(widget,roster)
-        local key=widget:GetAddress()
-        local old=playerSnapshots[key]
+    -- Only the map found at the last scan can receive a delayed player refresh.
+    -- A native reset can also destroy or transfer the widget before the next call.
+    local function current_map(key,binding,pc,world)
+        local widget=held_object(binding.widget)
+        if not widget or widget:GetAddress()~=key or not class_is(widget,mapClass)
+            or not same_object(widget:GetWorld(),world) or not same_object(widget:GetOwningPlayer(),pc) then
+            binding.roster=nil
+            return
+        end
+        local visibility=widget:GetVisibility()
+        if visibility~=1 and visibility~=2 then return widget end
+    end
+
+    local function refresh_players(key,binding,roster,world)
+        local widget=current_map(key,binding,roster.pc,world)
+        if not widget then return end
+        local old=binding.roster
         if old and old.viewer==roster.viewer and old.count==roster.count then
             local changed=false
             for id,row in pairs(roster.members) do
@@ -3454,9 +3470,12 @@ local ctfFlagHud=(function()
             end
             if not changed then return end
         end
+        -- If either call fails, even a rollback to the old roster needs a rebuild.
+        binding.roster=nil
         widget:ResetPlayers()
+        if not current_map(key,binding,roster.pc,world) then return end
         widget:FlagAllTeamsNeedUpdate()
-        playerSnapshots[key]=roster
+        if current_map(key,binding,roster.pc,world) then binding.roster=roster end
     end
 
     local function owned_widgets(name,class,pc,world)
@@ -3474,8 +3493,16 @@ local ctfFlagHud=(function()
             overlayWidgets=owned_widgets('UI_Game_Overlays_C',overlayClass,pc,world)
             local retained={}
             for _,widget in ipairs(mapWidgets) do
-                local key=widget:GetAddress()
-                retained[key]=playerSnapshots[key]
+                local held=keep_object(widget)
+                if held then
+                    local key=widget:GetAddress()
+                    local old=playerSnapshots[key]
+                    local binding={widget=held}
+                    if old and old.widget.name==held.name and same_object(held_object(old.widget),widget) then
+                        binding.roster=old.roster
+                    end
+                    retained[key]=binding
+                end
             end
             playerSnapshots=retained
             scanDelay=3
@@ -3598,11 +3625,20 @@ local ctfFlagHud=(function()
                       ..'|kind='..tostring(kind))
             return
         end
+        -- FIX(minimap-local-possession) #820: a ride can start and end on the same body
+        -- while another team row is unsettled. Forget the old bindings on each confirmed
+        -- change, even for a hidden map. Only the settled, visible path rebuilds them.
+        -- Depends on: the viewer checks above and refresh_players caching only after both native calls.
+        local stateKey,pawnKey=state:GetAddress(),pawn:GetAddress()
+        if mapStateKey~=stateKey or mapPawnKey~=pawnKey then
+            mapStateKey,mapPawnKey=stateKey,pawnKey
+            for _,binding in pairs(playerSnapshots) do binding.roster=nil end
+        end
         local roster=player_snapshot(gs,world,viewer)
         roster.kind,roster.pc=kind,pc
-        for _,widget in ipairs(mapWidgets) do
-            if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
-                reconcile_score_bar('minimap_players',function() refresh_players(widget,roster) end)
+        if roster.settled then
+            for key,binding in pairs(playerSnapshots) do
+                reconcile_score_bar('minimap_players',function() refresh_players(key,binding,roster,world) end)
             end
         end
         reconcile_score_bar('player_chevrons',function() refresh_overlays(roster,pc) end)

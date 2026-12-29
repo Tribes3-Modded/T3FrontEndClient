@@ -185,6 +185,7 @@ function f.score(team)
 end
 function f.map(foreign,nonOwner,hidden)
     local map=object('UI_Game_Map',foreign and elsewhere or world)
+    function map:GetFullName() return 'UI_Game_Map '..tostring(self) end
     map.Flags=panel()
     map.MapScale=0.01
     map.binds=0
@@ -220,7 +221,7 @@ function f.unrelated() return object('OtherWidget',world) end
 
 
 class FlagHudTest(unittest.TestCase):
-    def run_lua(self, checks, mutate=None):
+    def run_lua(self, checks, mutate=None, protected=False):
         source = SOURCE.read_text(encoding='utf-8')
         if mutate:
             source = mutate(source)
@@ -229,7 +230,11 @@ class FlagHudTest(unittest.TestCase):
         block = source[start:end].replace('local ctfFlagHud=', 'local hud=', 1)
         # The block reads a pawn's team through the file's own pawn_team (vehicle-pawn-team), defined near the top.
         team = re.search(r'\nlocal pawn_team=\(function\(\)\n.*?\nend\)\(\)\(.*?\n', source, re.S).group()
-        result = LuaRuntime().execute(FIXTURE + team + block + checks)
+        helpers = source[source.index('local function object_name(o)'):source.index('local function reconcile_score_bar(')]
+        if protected:
+            wrap = source.index('local function reconcile_score_bar(')
+            helpers += 'local scoreBarErrors={}\n' + source[wrap:source.index('\nend\n', wrap) + 5]
+        result = LuaRuntime().execute(FIXTURE + team + helpers + block + checks)
         self.assertTrue(result)
         return result
 
@@ -575,6 +580,149 @@ players={}
 tick(8)
 assert(refreshes==settled+3)
 return true
+''')
+
+    def run_player_maps(self, checks):
+        self.run_lua(r'''
+local viewer,otherState=object('viewer',world),object('other',world)
+local body,hull,remote=f.pawn(),object('hull',world),f.pawn()
+pc.PlayerState=viewer
+viewer.r_TeamId,otherState.r_TeamId=1,1
+remote.PlayerState,otherState.PawnPrivate=otherState,remote
+function body:GetTeamId() return 1 end
+function hull:IsA(_) return false end
+function hull:GetClass() return f.hullClass end
+function remote:GetTeamId() return self.team end
+remote.team=1
+local players={viewer,otherState}
+local gs={PlayerArray={ForEach=function(_,visit)
+    for i,ps in ipairs(players) do visit(i,{get=function()return ps end}) end
+end}}
+local function possess(pawn)
+    if pc.Pawn then pc.Pawn.PlayerState=nil end
+    pc.Pawn,viewer.PawnPrivate=pawn,pawn
+    if pawn then pawn.PlayerState=viewer end
+end
+local function watch(w)
+    w.resets,w.calls=0,0
+    function w:ResetPlayers() self.resets=self.resets+1 end
+    function w:FlagAllTeamsNeedUpdate() self.calls=self.calls+1 end
+    return w
+end
+local map,second=watch(f.map()),watch(f.map())
+local function update()
+    hud.prepare(pc,world)
+    hud.players(pc,world,gs,1)
+end
+possess(body)
+''' + checks + '\nreturn true', protected=True)
+
+    def test_local_minimap_rebinds_after_a_ride_hidden_by_unsettled_teams(self):
+        # The game renders the icon. Here the map stays fixed while bindings change.
+        self.run_player_maps(r'''
+local hidden=false
+function second:GetVisibility() return hidden and 1 or 0 end
+local centre={X=-15,Y=40}
+map.TargetTranslation,map.DefaultMapTranslation=centre,centre
+local function tick(expected,other)
+    update()
+    assert(map.calls==expected and second.calls==(other or expected),
+        ('expected %d/%d refreshes, got %d/%d'):format(expected,other or expected,map.calls,second.calls))
+    assert(map.resets==map.calls and second.resets==second.calls and not next(scoreBarErrors))
+    assert(map.TargetTranslation==centre and map.DefaultMapTranslation==centre and centre.X==-15 and centre.Y==40)
+end
+tick(1)
+-- A bad remote row alone, or a local pawn ahead of its PlayerState, cannot trigger a refresh.
+remote.team=2;tick(1)
+pc.Pawn=hull;hull.PlayerState=viewer;tick(1)
+pc.Pawn=body;hull.PlayerState=nil;remote.team=1;tick(1)
+-- The entire ride fits inside a mismatch. The settled roster is identical to the first.
+remote.team=2;possess(hull);tick(1);tick(1)
+possess(nil);tick(1)
+possess(body);tick(1)
+hidden=true;remote.team=1;tick(2,1);tick(2,1)
+hidden=false;tick(2);tick(2)
+-- Normal boarding and exit each rebind once. Delayed data can also settle mid-ride.
+possess(hull);tick(3);tick(3)
+possess(body);tick(4);tick(4)
+remote.team=2;possess(hull);tick(4)
+remote.team=1;tick(5);tick(5)
+remote.team=2;possess(body);tick(5)
+remote.team=1;tick(6);tick(6)
+''')
+
+    def test_delayed_minimap_refresh_skips_stale_widgets_between_scans(self):
+        for change in ('function map:GetOwningPlayer() return other end', 'map.world=elsewhere',
+                       'map.GetClass=f.unrelated().GetClass', 'map.invalid=true',
+                       'function map:GetFullName() return "recycled" end', 'function map:GetAddress() return 99 end'):
+            with self.subTest(change=change):
+                self.run_player_maps(r'''
+update()
+remote.team=2;possess(hull);update()
+assert(map.resets==1 and second.resets==1)
+''' + change + r'''
+remote.team=1;possess(body);update()  -- the next scan is one tick later
+assert(map.resets==1 and map.calls==1,'stale map received the delayed refresh')
+assert(second.calls==2 and not next(scoreBarErrors),'the other map must still refresh')
+''')
+
+        self.run_player_maps(r'''
+local owner=pc
+function map:GetOwningPlayer() return owner end
+update()
+owner=other;update()
+assert(map.resets==1)
+owner=pc;update()
+assert(map.calls==2 and second.calls==1,'same roster hid an ownership change')
+''')
+
+    def test_minimap_revalidates_after_each_native_call(self):
+        for change in ('self.invalid=true', 'self.world=elsewhere', 'function self:GetOwningPlayer() return other end',
+                       'function self:GetVisibility() return 2 end', 'function self:GetFullName() return "recycled" end'):
+            with self.subTest(change=change):
+                self.run_player_maps(r'''
+update()
+remote.team=2;possess(hull);update()
+function map:ResetPlayers()
+    self.resets=self.resets+1
+    ''' + change + r'''
+end
+remote.team=1;possess(body);update()
+assert(map.resets==2 and map.calls==1,'second call reached a stale map')
+assert(second.calls==2 and not next(scoreBarErrors))
+''')
+        self.run_player_maps(r'''
+local owner=pc
+function map:GetOwningPlayer() return owner end
+function map:FlagAllTeamsNeedUpdate() self.calls=self.calls+1;owner=other end
+update()
+owner=pc;update()
+assert(map.calls==2 and second.calls==1,'cached a map lost during the second call')
+''')
+
+    def test_replacement_minimap_cannot_inherit_a_recycled_address(self):
+        self.run_player_maps(r'''
+function map:GetAddress() return 42 end
+update()
+map.invalid=true
+local replacement=watch(f.map())
+function replacement:GetAddress() return 42 end
+for i=1,7 do update() end
+assert(replacement.calls==1 and second.calls==1,'replacement missed its first refresh or refreshed twice')
+''')
+
+    def test_failed_minimap_refresh_retries_even_if_the_roster_rolls_back(self):
+        self.run_player_maps(r'''
+update()
+local finish=map.FlagAllTeamsNeedUpdate
+function map:FlagAllTeamsNeedUpdate() error('widget tree rebuilding') end
+otherState.r_TeamId,remote.team=2,2
+update()
+assert(scoreBarErrors.minimap_players and map.resets==2 and second.calls==2)
+map.FlagAllTeamsNeedUpdate=finish
+otherState.r_TeamId,remote.team=1,1
+update();update()
+assert(map.resets==3 and map.calls==2 and second.calls==3,'failed reset left the old roster cached')
 ''')
 
     def test_overhead_chevrons_follow_settled_team_and_current_pawn(self):
