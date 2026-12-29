@@ -5031,6 +5031,30 @@
       "in_game": "pending: whether the native minimap arrow then follows the hull is seen on GS01."
     },
     {
+      "id": "minimap-local-possession",
+      "issues": [
+        820
+      ],
+      "summary": "A confirmed possession change clears the local minimap's cached roster even if a team mismatch lasts the whole ride. Only the same visible, locally owned map may complete the delayed refresh.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The viewer pawn, PlayerState and team agreeing before invalidation.",
+        "A settled roster and the saved widget identity, owner, world and visibility surviving both native calls.",
+        "Clearing the prior snapshot before ResetPlayers so a failed rebuild can retry even after a roster rollback."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_local_minimap_rebinds_after_a_ride_hidden_by_unsettled_teams",
+        "test_restored_hud.FlagHudTest.test_delayed_minimap_refresh_skips_stale_widgets_between_scans",
+        "test_restored_hud.FlagHudTest.test_minimap_revalidates_after_each_native_call",
+        "test_restored_hud.FlagHudTest.test_minimap_transfer_during_visibility_read_interrupts_the_refresh",
+        "test_restored_hud.FlagHudTest.test_replacement_minimap_cannot_inherit_a_recycled_address",
+        "test_restored_hud.FlagHudTest.test_failed_minimap_refresh_retries_even_if_the_roster_rolls_back"
+      ],
+      "in_game": "pending: check local arrow position and heading on foot, during a turn and after exit with both map centre settings."
+    },
+    {
       "id": "pawn-team-shared",
       "issues": [
         1138
