@@ -1334,13 +1334,17 @@ local function flag(x,own)
     function mesh:K2_SetRelativeLocation(v) self.RelativeLocation=v end
     function f.offset() return mesh.RelativeLocation.X-5 end
     function f.reattach() root.parent=parent;hooks[attach][2](ref) end
-    function f.throw(gap)
+    function f.throw(gap,delay,velocity,native)
+        local target=f.x
+        f.x=target-gap
         root.parent=parent
         hooks[attach][1](ref)
         root.parent=nil
         hooks[attach][2](ref)
-        f.ReplicatedMovement.Location=vec(f.x)
-        f.x=f.x-gap
+        now=now+(delay or 0)
+        f.ReplicatedMovement.Location=vec(target)
+        if velocity then f.ReplicatedMovement.LinearVelocity=vec(velocity) end
+        if native then f.x=target end
         hooks[move][2](ref)
     end
     return f
@@ -1353,6 +1357,54 @@ local function step(dt,...)
     for _,fn in ipairs(ready) do fn() end
 end
 ''' + checks, module, ping, speed)
+
+    def test_delayed_watched_flight_uses_the_flags_own_velocity(self):
+        # A standing carrier has zero speed. The flag has already travelled while its packet was late.
+        for delay, speed, gap in ((.19, 0, 562), (.4, 0, 982), (.35, 8200, 3752)):
+            with self.subTest(delay=delay, speed=speed):
+                self.run_overlap(f'local gap,delay={gap},{delay}\
+' + r'''
+local a=flag(0)
+a.throw(gap,delay)
+assert(a.writes==1 and a.x==0 and a.offset()==-gap and logs[1]:find('mode=watch'))
+step(.05,a)
+assert(a.offset()>-gap and a.offset()<0)
+step(.6,a)
+assert(a.offset()==0 and #queue==0 and a.writes==1)
+assert(service.retire())
+''', speed=speed)
+
+    def test_watcher_uses_last_attached_pose_when_native_movement_arrives_first(self):
+        self.run_overlap(r'''
+local a,b=flag(0),flag(5000)
+a.throw(182,0,2000,true)
+assert(a.offset()==-182 and a.writes==0 and a.x==0)
+b.throw(982,.4,2000,true)
+assert(b.offset()==-982 and b.writes==0 and b.x==5000)
+step(.01,a,b)
+assert(a.offset()==0 and b.offset()<0)
+b.reattach()
+assert(b.offset()==0)
+step(.02,a,b)
+assert(#queue==0 and service.retire())
+''')
+
+    def test_watch_extension_rejects_stops_returns_stale_packets_and_local_throws(self):
+        self.run_overlap(r'''
+local function refused(gap,age,v,own,reason)
+    local a=flag(0,own)
+    a.throw(gap,age,v)
+    assert(a.writes==0 and a.offset()==0 and #queue==0 and logs[#logs]:find(reason))
+end
+refused(982,.4,0,false,'too_old')
+refused(982,.4,-2000,false,'too_old')
+refused(1700,.4,2000,false,'too_old')
+refused(982,1.01,2000,false,'too_old')
+refused(4001,.2,20000,false,'teleport')
+refused(982,.4,2000,true,'too_old')
+refused(562,.19,2000,true,'too_far')
+assert(service.retire())
+''')
 
     def test_two_watched_flags_finish_on_their_own_clocks(self):
         for ping, speed, gap in ((50, 0, 182), (300, 8200, 1412)):

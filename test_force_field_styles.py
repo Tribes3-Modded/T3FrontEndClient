@@ -235,6 +235,57 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
                 self.assertIn('FORCE_FIELD_STYLED|style=TA|gate=T2Object77|type=trteamblockerstaticmeshactor|kind=graph',
                               self.lines())
 
+    def test_late_ta_field_data_recovers_once_without_repeating_the_retail_animation(self):
+        for case in ('team', 'scale', 'read', 'mesh'):
+            with self.subTest(case=case):
+                self.setUp()
+                tick = self.ta_tick(gates=self.TA_GATE[:-1] + ',roll_degrees=-39.4}')
+                self.spawn('first', 2)
+                actor = self.ta_field(roll=-39.4)
+                self.fakes.actors[1] = actor
+                team, size, mesh = actor.GetTeamId, actor.Box.GetScaledBoxExtent, actor.ForceFieldMesh
+                if case == 'team':
+                    actor.GetTeamId = self.lua.eval('function() return 0 end')
+                elif case == 'scale':
+                    actor.Box.GetScaledBoxExtent = self.lua.eval('function() return {X=10,Y=200,Z=160} end')
+                elif case == 'read':
+                    actor.GetTeamId = self.lua.eval("function() error('not ready') end")
+                else:
+                    actor.ForceFieldMesh = None
+                for _ in range(4):
+                    tick(self.fakes.gs, self.fakes.pc)
+                    self.fakes.tick()
+                self.assertEqual(self.lines().count('anim in'), 1)
+                self.assertFalse(any(s.startswith('param ') for s in self.lines()))
+                actor.GetTeamId, actor.Box.GetScaledBoxExtent, actor.ForceFieldMesh = team, size, mesh
+                for _ in range(3):
+                    tick(self.fakes.gs, self.fakes.pc)
+                    self.fakes.tick()
+                self.spawn('second', 1)
+                tick(self.fakes.gs, self.fakes.pc)
+                self.assertEqual(self.lines().count('anim in'), 1)
+                self.assertEqual(self.lines().count('material MI_trteamblockerstaticmeshactor'), 1)
+                self.assertEqual([s for s in self.lines() if s.startswith('param bBlocker')],
+                                 ['param bBlocker 1.000', 'param bBlocker 0.000'])
+
+    def test_late_ta_field_disappearance_clears_the_pending_match(self):
+        tick = self.ta_tick()
+        actor = self.ta_field(team=0)
+        self.fakes.actors[1] = actor
+        tick(self.fakes.gs, self.fakes.pc)
+        self.fakes.actors[1] = None
+        self.fakes.tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        replacement = self.ta_field(team=0)
+        self.fakes.actors[1] = replacement
+        self.fakes.tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual(self.lines().count('anim in'), 2)
+        replacement.GetTeamId = self.lua.eval('function() return 1 end')
+        self.fakes.tick()
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual(self.lines().count('material MI_trteamblockerstaticmeshactor'), 1)
+
     def test_ta_fields_leave_unmatched_or_ambiguous_actors_retail(self):
         for case, changes in (('rotation', dict(roll=8)), ('team', dict(team=2)), ('size', dict(height=300)),
                               ('owner', dict(owner=True)), ('above', {}), ('duplicate', {})):

@@ -439,6 +439,34 @@ return function(env)
   assert(same(target.ThirdPersonCameraBoom,r.arm)and same(target.ThirdPersonCameraComponent,r.camera),'spectator_local_camera_binding_failed')
   return true
  end
+ -- FIX(spectator-camera-roll) #45: add a viewer-only bank to the two local lenses.
+ -- Depends on: spectator-chase-rig and the admitted observer's existing follow callback.
+ -- Keep the offset on this rig. Replacement pawns and new matches start level.
+ local rollKeys
+ local function read_roll(r)
+  if not rollKeys then
+   rollKeys={}
+   for _,name in ipairs({'LeftControl','LeftShift','Left','Right','Down'})do
+    rollKeys[name]={KeyName=FName(name)}
+   end
+  end
+  local stamp=gameplayClock:GetTimeSeconds(world)
+  local dt=math.max(0,math.min(.1,stamp-(r.rollTime or stamp)))
+  r.rollTime=stamp
+  if pc.bShowMouseCursor==true or not pc:IsInputKeyDown(rollKeys.LeftControl)
+    or not pc:IsInputKeyDown(rollKeys.LeftShift)then return end
+  if pc:IsInputKeyDown(rollKeys.Down)then r.roll=0;return end
+  local direction=(pc:IsInputKeyDown(rollKeys.Right)and 1 or 0)-(pc:IsInputKeyDown(rollKeys.Left)and 1 or 0)
+  if direction~=0 then r.roll=((r.roll or 0)+direction*90*dt+180)%360-180 end
+ end
+ local function update_roll(r)
+  if rollKeys==false then return end
+  if not valid(gameplayClock)then r.roll=nil;r.rollTime=nil;return end
+  if not pcall(read_roll,r)then
+   r.roll=nil;rollKeys=false
+   report('SPECTATOR_ROLL_UNAVAILABLE')
+  end
+ end
  local function update_first_person(r)
   local target=r.target
   local eye=target.FirstPersonCameraComponent
@@ -462,7 +490,7 @@ return function(env)
   local fov=eye.FieldOfView
   if type(fov)=='number' and fov>0 and fov<180 then r.first.FieldOfView=fov end
   local aim=target:GetBaseAimRotation()
-  r.first:K2_SetWorldRotation({Pitch=aim.Pitch,Yaw=aim.Yaw,Roll=aim.Roll},false,{},true)
+  r.first:K2_SetWorldRotation({Pitch=aim.Pitch,Yaw=aim.Yaw,Roll=aim.Roll+(r.roll or 0)},false,{},true)
   return true
  end
  local function select_lens(r,third)
@@ -561,7 +589,7 @@ return function(env)
   -- Remote actor components can retain the spring arm's initial socket pose.
   -- Write the checked viewpoint directly to the owned camera component.
   local location=chase_endpoint(pivot,bestPitch,bestYaw,length)
-  r.camera:K2_SetWorldLocationAndRotation(location,{Pitch=bestPitch,Yaw=bestYaw,Roll=0},false,{},true)
+  r.camera:K2_SetWorldLocationAndRotation(location,{Pitch=bestPitch,Yaw=bestYaw,Roll=r.roll or 0},false,{},true)
  end
  local function ready_pawn(target)
   local characterClass=StaticFindObject('/Script/Valhalla.ValCharacter')
@@ -807,6 +835,7 @@ return function(env)
   scope()
   if not observer_context() then
    cameraRefresh=true
+   if rig then rig.roll=nil;rig.rollTime=nil end
    return
   end
   refresh_ski_hud()
@@ -829,6 +858,7 @@ return function(env)
    lastTarget=identity(target);renderedThird=nil;cameraRefresh=true
    report('SPECTATOR_TARGET|lease='..env.lease_id..'|watch='..env.watch_id..'|player='..target:GetFullName())
   end
+  update_roll(rig)
   if not apply_view(target) then return end
   if not ready then ready=true;report('SPECTATOR_READY|lease='..env.lease_id..'|watch='..env.watch_id..'|mode='..(preferredThird and'third'or'first'))end
  end
@@ -876,6 +906,7 @@ return function(env)
   scope()
   if started and same(controller,pc)and same(state,ps)and valid(gameState)
      and same(gameState:GetWorld(),world)and not same(gameState,match)then
+   if rig then rig.roll=nil;rig.rollTime=nil end
    match=gameState;watched=nil;checkedAt=nil;missingSince=nil;nativeStepAt=nil
   end
   if not started then

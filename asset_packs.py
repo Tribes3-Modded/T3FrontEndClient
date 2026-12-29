@@ -47,9 +47,10 @@ TIMEOUT = 15
 # FIX(asset-pack-inventory-station-client) #905: the inventory station joins them. The next TA-BASE gives every match
 # that names it an inventory_station row, placed or not, so without it every TA-BASE map would refuse the join. Its
 # collision is the plain actor lua/asset_pack_shapes.lua already places for a neutral station (#1112).
-# Depends on: asset_pack_shapes.lua PLAIN_ROLES naming inventory_station; repair_station staying out until a
-# release reads it (T3BackEndServer starter_features).
-CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor', 'inventory_station'}) | apc.NO_RETAIL_ROLES
+# Depends on: asset_pack_shapes.lua PLAIN_ROLES naming inventory_station.
+# FIX(asset-pack-repair-station-client) #816: a repair station uses the plain actor and its own pack model.
+# Depends on: the shared shape builder accepting teams 1, 2 and 255 and the contract excluding held tools.
+CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor', 'inventory_station', 'repair_station'}) | apc.NO_RETAIL_ROLES
 # Roles drawn as a look only, on the actor the game already has (flag-stand-pack-model, T3BackEndServer#881).
 DRAWN_ONLY_ROLES = frozenset({'flag_stand'})
 MAX_OBJECTIVES = 8 * 1024 * 1024
@@ -670,6 +671,28 @@ def _event_clips(animation, asset_root, events):
     return found if set(found) == set(events) else None
 
 
+# FIX(inventory-visit-playback) #642. Select a unique use_enter sequence on the actual inventory mesh.
+# Depends on: the pack exporter naming its event use_enter and installing the clip below this pack root.
+def _events(role, kind, model, asset_root):
+    if kind != 'skeletal':
+        return None
+    animation = model.get('animation')
+    if role == 'flag_stand':
+        return _event_clips(animation, asset_root, STAND_EVENTS)
+    if role != 'inventory_station' or not isinstance(animation, dict):
+        return None
+    try:
+        # This player starts immediately. A delayed trigger must stay still until it can be scheduled.
+        uses = [row for row in animation['triggers'] if row['event'] == 'use_enter']
+        if len(uses) != 1 or 'delay' in uses[0]:
+            return None
+        if sum(row['name'] == uses[0]['play'] for row in animation['sequences']) != 1:
+            return None
+    except (KeyError, TypeError):
+        return None
+    return _event_clips(animation, asset_root, ('use_enter',))
+
+
 def _model(document, role, asset_root):
     """{mesh, kind} for a role's model under the pack's asset root, else None (retail look)."""
     # FIX(asset-pack-skeletal-models) #614
@@ -698,6 +721,49 @@ def _model(document, role, asset_root):
     return drawn
 
 
+# FIX(turret-state-poses) #640
+# Depends on: model.animation trigger events, blend seconds and first-frame positions. These are
+# poses, not moving clips. Never infer an event from sequence names or a position in the child list.
+def _turret_poses(model):
+    animation = model.get('animation')
+    if not isinstance(animation, dict):
+        return None
+    try:
+        bones = animation['bones']
+        if (not isinstance(bones, list) or not 1 <= len(bones) <= 128
+                or not all(isinstance(b, str) and NAME.fullmatch(b) for b in bones)
+                or len({b.casefold() for b in bones}) != len(bones)):
+            return None
+        rows = animation['sequences']
+        clips = {row['name']: row for row in rows}
+        if len(rows) != len(clips) or animation['states'].get('loop') or animation.get('rate'):
+            return None
+        # A downed owner, and a live owner with or without power. Partial sets cannot
+        # distinguish a disabled turret from a destroyed one after joining in progress.
+        events = ('powered', 'unpowered', 'destroyed')
+        result = {}
+        folder = model['mesh'].rsplit('/', 1)[0] + '/'
+        for row in animation['triggers']:
+            event = row['event']
+            if event not in events:
+                continue
+            clip = clips[row['play']]
+            path = object_path(clip['asset'])
+            points = clip['poses']['first']
+            if (event in result or row['play'] not in animation['states']['children']
+                    or not _number(row['blend'], 0, 60) or type(clip['frames']) is not int or clip['frames'] != 1
+                    or any(key in row for key in ('delay', 'order', 'hold', 'spin'))
+                    or not path or path.rsplit('/', 1)[0] + '/' != folder
+                    or not isinstance(points, list) or len(points) != len(bones)
+                    or not all(apc.vector(point) for point in points)):
+                return None
+            result[event] = dict(asset=path, blend=row['blend'], points=points)
+        if set(result) == set(events):
+            return dict(bones=bones, clips=result)
+    except (TypeError, KeyError, AttributeError, OverflowError):
+        return None
+
+
 def _drawn(role, entry, model, asset_root):
     """{mesh, kind, ...} for one model (the role's or a variant's) under the asset root, else None."""
     if not isinstance(entry, dict) or not isinstance(model, dict):
@@ -717,6 +783,9 @@ def _drawn(role, entry, model, asset_root):
         drawn['turret'] = True
     if drawn.get('turret') and kind == 'skeletal' and isinstance(aim, dict):
         drawn['aim'] = {'look_at': aim.get('look_at') or [], 'recoil': aim.get('recoil') or []}
+        poses = _turret_poses(model)
+        if poses is not None:
+            drawn['aim']['poses'] = poses
     elif drawn.get('turret') and kind == 'skeletal':
         turns = turret_turns(entry, asset_root)
         if turns is not None:
@@ -724,10 +793,12 @@ def _drawn(role, entry, model, asset_root):
     loop = _loop(model.get('animation'), asset_root) if kind == 'skeletal' else None
     if loop is not None:
         drawn['loop'] = loop
-    events = _event_clips(model.get('animation'), asset_root, STAND_EVENTS) if (
-        role == 'flag_stand' and kind == 'skeletal') else None
+    events = _events(role, kind, model, asset_root)
     if events is not None:
         drawn['events'] = events
+    states = _model_states(model, asset_root)
+    if states:
+        drawn['states'] = states
     teams = _team_looks(role, entry, model, asset_root)
     if teams:
         drawn['teams'] = teams
@@ -740,6 +811,21 @@ def _drawn(role, entry, model, asset_root):
 # A team whose look is out of shape draws the role's model, as before; the others keep theirs.
 # Depends on: T3BackEndServer asset-pack-team-looks (the row form); lua/client.lua draw_model reading teams.
 TEAM_KEYS = {'1': 1, '2': 2, str(apc.NEUTRAL_TEAM): apc.NEUTRAL_TEAM}
+
+
+# FIX(asset-pack-model-states) #776: project only checked state meshes, never UE3 effect names or source paths.
+# Depends on: match_rows selecting the installed pack version, and lua/client.lua using the team's own base mesh.
+def _model_states(model, asset_root):
+    states = model.get('states')
+    if not isinstance(states, dict):
+        return {}
+    out = {}
+    for name in ('unpowered', 'destroyed'):
+        row = states.get(name)
+        mesh = object_path(row.get('mesh')) if isinstance(row, dict) else None
+        if mesh and mesh.startswith(asset_root.rstrip('/') + '/'):
+            out[name] = mesh
+    return out
 
 
 def _material_rows(rows, root):
@@ -774,9 +860,11 @@ def _team_looks(role, entry, model, asset_root):
             if mesh is None or not mesh.startswith(root) or kind not in MODEL_KINDS:
                 continue
             row.update(mesh=mesh, kind=kind)
+            states = _model_states(look, asset_root)
+            if states:
+                row['states'] = states
             # flag-stand-open-close: a team's own stand mesh plays that team's own Open and Close.
-            events = _event_clips(look.get('animation'), asset_root, STAND_EVENTS) if (
-                role == 'flag_stand' and kind == 'skeletal') else None
+            events = _events(role, kind, look, asset_root)
             if events is not None:
                 row['events'] = events
             slots = []

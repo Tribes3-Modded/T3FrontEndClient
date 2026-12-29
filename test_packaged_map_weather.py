@@ -638,16 +638,26 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 path.write_bytes(raw)
                 self.check_weather_runtime(dict(path=name, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
 
-    def check_weather_runtime(self, adapter):
+    def test_authored_weather_takes_precedence_in_the_legacy_world(self):
+        # #746. A map's own rain still runs when its world matches the pinned compatibility loader.
+        rain = DESCRIPTOR.replace('kind="snow"', 'kind="rain"')
+        self.check_weather_runtime(self.add_adapter(rain),
+                                   world='/Game/Maps/Community/Snowblind/Arena_Snowblind_Blizzard_P.Arena_Snowblind_Blizzard_P:')
+
+    def check_weather_runtime(self, adapter, *, world=None):
         maps = self.catalog([adapter])
+        if world:
+            self.assertTrue(maps[KATA.id].weather_authored)
+            maps[KATA.id].world = world
         self.lua.globals().maps = maps
         self.lua.globals().stub = (ROOT / 'lua/snowblind_weather.lua').as_posix()
         self.lua.execute('''
           local world={GetAddress=function()return 1 end}
           local row=maps.KatabaticT22026
-          local pc={GetWorld=function()return world end,IsLocalPlayerController=function()return true end}
+          local pc={GetWorld=function()return world end,IsLocalPlayerController=function()return true end,
+                    HasAuthority=function()return false end}
           pc.PlayerCameraManager={GetCameraLocation=function()return {X=0,Y=0,Z=0}end}
-          local gs={GetWorld=pc.GetWorld,HasAuthority=function()return false end,
+          local gs={GetWorld=pc.GetWorld,HasAuthority=pc.HasAuthority,GetAddress=function()return 2 end,
                     GetFullName=function()return row.world.."PersistentLevel.State"end}
           local actors={}
           for i=1,2 do

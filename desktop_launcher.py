@@ -39,7 +39,10 @@ from match_start_line import start_line
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
-from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
+from boundary_controls import (
+    KEPT_ANOTHER, MISSING_SWITCHES, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice,
+    saved_choices, send_choices,
+)
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
@@ -3827,7 +3830,7 @@ class Desktop:
         rows, current, chosen = gameplay_rows(caps), lobby_values(room, caps), self.chosen_for(room)
         # FIX(lobby-choices-kept) #826: a retained choice can work again without a request after rejoining.
         # Depends on: checking visible values before the shared lobby filter limits what we may send.
-        conditional = {'gameplay.' + row['key'] for row in rows if row.get('offered')}
+        conditional = MISSING_SWITCHES.keys() | {'gameplay.' + row['key'] for row in rows if row.get('offered')}
         matching = {name for name in conditional & chosen.keys() & current.keys()
                     if same_choice(chosen[name], current[name])}
         if due['previous'] is not None and room['code'] != self.choices_code and len(room['players']) > 1:
@@ -5275,6 +5278,7 @@ class Desktop:
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
         self.add_flag_marker_percent_setting(game)
         self.add_vehicle_key_setting(game)
+        self.add_network_budget_setting(game)
         self.button(game, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         if self.embedded:
@@ -5599,7 +5603,30 @@ class Desktop:
         tk.Label(window, textvariable=size_status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
 
-    def add_vehicle_key_setting(self, window):
+    # FIX(direct-network-budget) #802
+    # Depends on: player_profile storing only supported values and Direct reporting the last accepted rate.
+    def add_network_budget_setting(self, window):
+        from player_profile import NETWORK_BUDGETS, ProfileError, load_network_budget, save_network_budget
+        tk.Label(window, text='Connection speed', bg=BG, fg=TEXT).pack(anchor='w', pady=(8, 0))
+        picker = ttk.Combobox(window, values=list(NETWORK_BUDGETS.values()), state='readonly', width=28)
+        picker.set(NETWORK_BUDGETS[load_network_budget()])
+        picker.pack(anchor='w')
+        note = tk.StringVar(window, value=getattr(self.lobby, 'network_budget_note', '') or
+                            'Applies on the next join if the host allows it. Use Automatic if play stalls.')
+        tk.Label(window, textvariable=note, bg=BG, fg=MUTED, justify='left', wraplength=420).pack(anchor='w')
+
+        def choose(_event):
+            try:
+                save_network_budget(list(NETWORK_BUDGETS)[picker.current()])
+            except (OSError, ProfileError) as exc:
+                picker.set(NETWORK_BUDGETS[load_network_budget()])
+                note.set(f'Could not save the connection speed. {exc}')
+            else:
+                note.set('Saved for the next join. Hosts can require a higher rate.')
+
+        picker.bind('<<ComboboxSelected>>', choose)
+
+    def add_vehicle_key_setting(self, window, *, proton_storage=None):
         from player_profile import ProfileError, VEHICLE_KEYS, load_vehicle_key, save_vehicle_key, vehicle_key_clash
 
         # FIX(vehicle-key-setting) T3FrontEndClient#859: the key for getting in and out of a vehicle.
@@ -5614,10 +5641,12 @@ class Desktop:
 
         def describe(prefix=''):
             text = prefix + 'Applies from the next match.'
-            clash = vehicle_key_clash(key.get())
+            clash = vehicle_key_clash(key.get(), proton_storage=proton_storage)
             if clash:
                 text += (f' {key.get()} is also bound in the game to: {", ".join(clash)}. '
                          "Choose another key or change the game's binding.")
+            else:
+                text += ' Check game defaults in Controls too.'
             hint.set(text)
 
         def save(_event=None):

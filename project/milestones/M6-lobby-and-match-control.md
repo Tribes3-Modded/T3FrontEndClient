@@ -16,6 +16,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #981 In-game public map vote has no visible entry point or key binding
+
 - [ ] #888 First-time ranked invitations from Discord
 - [ ] #837 Open Ranked PUG from a Discord match invitation
 - [x] #718 Refresh team cooldown tips during public lobby polling
@@ -313,3 +315,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-29: Refs #821 and #826 on dev/t24085. Refresh open Gameplay settings from confirmed lobby changes and reject stale submissions. Keep explicit defaults and name hidden choices once until available again, including after rejoining. Offline Tk tests passed with simulated replies. Player checks pending.
 - 2026-12-29: Refs #740 on dev/t24085. Keep Leave queue available through automatic seat pickup and release a cancelled offer once. Queue, reconnect and game tests passed including #743. Full-round and spectator checks pending.
 - 2026-12-29: Refs #740 in #994. Cancel delayed seat pickup when the Starter accepts another join or spectator action. The Ubuntu Steam handoff checks cancellation before launch and releases unclaimed requests. All 35 queue tests passed with simulated workers.
+- 2026-12-29: Refs #833. Stop old callbacks as soon as match cancellation is accepted. The repeated travel simulation passed. A same-process Katabatic repeat is still needed. Branch dev/t24085.
+- 2026-12-29: Refs #981. Esc opens the public roster. Each seated human may propose once per round. A majority of seated humans has 30 seconds to select the next round. Preserve the current game and normal ballot when no proposal wins. Paired with backend #649. Walled In pending. Branch dev/t24085.
+- 2026-12-29: Refs #740 on dev/t24085. Once Steam claims a queued offer the worker releases it if cancelled before launching. Simulated handoff checks passed. Steam check pending.
+- 2026-12-29: Refs #826 on dev/t24085. Name unavailable enabled Outposts, Flag indicators and Vehicle stations once until the setting works again. Preserve the saved choice and leave disabled switches quiet.

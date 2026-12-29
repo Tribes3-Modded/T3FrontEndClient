@@ -232,6 +232,128 @@ class RiderLookTests(unittest.TestCase):
                     unhang(walker.RootComponent);drift();scan();assert(mesh.moved==1)
                 """)
 
+    def test_guard_late_observer_uses_this_characters_saved_mesh_offset(self):
+        for socket, x in (('Driver', 60), ('Passenger', 80), ('Driver', 100)):
+            with self.subTest(socket=socket, x=x):
+                run = self.rider_fixture()
+                run(f"aboard('{socket}',{x});drift()")
+                run('''
+                    local flag=carried(walker,true)
+                    function walker:GetBaseTranslationOffset() return {X=-4,Y=6,Z=-90} end
+                    scan();scan()
+                    local p=mesh.RelativeLocation
+                    assert(mesh.moved==1 and p.X==-4 and p.Y==6 and p.Z==-90)
+                    assert(drawn(flag) and shown(walker) and untouched(walker))
+                    unhang(walker.RootComponent);drift();scan();assert(mesh.moved==1)
+                ''')
+        self.rider_fixture()('''
+            function walker:GetBaseTranslationOffset() error('unexpected fallback') end
+            scan();aboard('Driver',60);drift();scan()
+            assert(mesh.moved==1 and mesh.RelativeLocation.X==3)
+        ''')
+
+    def test_guard_late_mesh_offset_requires_a_live_verified_seat_and_mesh(self):
+        for change in ("walker.Controller=pc", "walker.PlayerState=object('PS')",
+                       "unhang(walker.RootComponent)", "walker.RootComponent.socket='Passenger'",
+                       "walker.RootComponent.RelativeLocation.X=20", "walker.RootComponent.dead=true",
+                       "g.dead=true", "g.RootComponent.owner=body()", "walker.dead=true",
+                       "walker.Mesh=component(walker,true)", "mesh.dead=true", "mesh.owner=body()",
+                       "mesh.name='different'", "mesh.parent=g.RootComponent", "mesh.RelativeLocation.X=3",
+                       "function mesh:GetCollisionEnabled() return 1 end", "error('unreadable')",
+                       "v.X=0/0", "v.Y=251", "v.Z=math.huge", "v=nil"):
+            with self.subTest(change=change):
+                run = self.rider_fixture()
+                run("aboard('Driver',60);drift();function walker:GetBaseTranslationOffset() "
+                    "local v={X=3,Y=8,Z=-93};" + change + ";return v end;scan();assert(not mesh.moved)")
+        for change in ("function env.signature()error('unavailable')end",
+                       "function walker:GetMesh3P()return mesh end;walker.Mesh=component(walker,true)"):
+            with self.subTest(change=change):
+                self.rider_fixture()("aboard('Driver',60);drift();" + change +
+                                     ";function walker:GetBaseTranslationOffset()return {X=0,Y=0,Z=-85} end;"
+                                     "scan();assert(not mesh.moved)")
+
+    def test_guard_bound_role_can_disambiguate_the_same_seat_offset(self):
+        self.rider_fixture()('''
+            setup({row('assault_tank',30,20),row('grav_cycle',30,40)})
+            function walker:GetBaseTranslationOffset() return {X=0,Y=0,Z=-75} end
+            aboard('Driver',60);drift();scan();assert(not mesh.moved and shown(walker))
+            unhang(walker.RootComponent)
+            g=hull(12,'grav_cycle',{driver=true});g.bReplicates=true
+            function g:GetClass()return {GetFullName=function()return 'Class /Script/Engine.Character' end} end
+            aboard('Driver',60);scan()
+            assert(mesh.moved==1 and mesh.RelativeLocation.Z==-75 and shown(walker))
+        ''')
+
+    def test_guard_bound_seat_evidence_must_survive_the_offset_read(self):
+        for change in ("station.close()", "rows[12]=nil;scan()", "rows[12].role='assault_tank'",
+                       "rows[12].pawn=object('other')"):
+            with self.subTest(change=change):
+                self.rider_fixture()('''
+                    setup({row('assault_tank',30,20),row('grav_cycle',30,40)})
+                    g=hull(12,'grav_cycle',{driver=true});g.bReplicates=true
+                    function g:GetClass()return {GetFullName=function()return 'Class /Script/Engine.Character' end} end
+                    aboard('Driver',60);drift()
+                    local called=false
+                    function walker:GetBaseTranslationOffset()
+                     called=true
+                ''' + change + '''
+                     return {X=0,Y=0,Z=-75}
+                    end
+                    scan();assert(called and not mesh.moved)
+                ''')
+
+    def test_guard_final_mesh_offset_read_cannot_redirect_a_write(self):
+        for change in ("station.close()", "mesh.owner=body()", "unhang(walker.RootComponent)",
+                       "walker.Mesh=component(walker,true)"):
+            with self.subTest(change=change):
+                self.rider_fixture()('''
+                    scan();aboard('Driver',60);drift()
+                    local saved=mesh.RelativeLocation
+                    mesh.RelativeLocation=nil
+                    local reads=0
+                    setmetatable(mesh,{__index=function(_,key)
+                     if key=='RelativeLocation' then
+                      reads=reads+1
+                      if reads==2 then
+                ''' + change + '''
+                      end
+                      return saved
+                     end
+                    end})
+                    scan();assert(reads==2 and not mesh.moved)
+                ''')
+
+    def test_guard_station_close_during_visibility_read_cannot_hide_any_part(self):
+        for part in ('mesh', 'walker.Gun'):
+            with self.subTest(part=part):
+                self.rider_fixture()('''
+                    local closed=false
+                    function ''' + part + ''':IsVisible()
+                     station.close();closed=true;return true
+                    end
+                    aboard('Driver',20);scan()
+                    assert(closed and shown(walker) and untouched(walker))
+                ''')
+
+    def test_guard_last_mesh_owner_read_cannot_move_a_departed_rider(self):
+        for change in ("unhang(walker.RootComponent)", "walker.Controller=pc",
+                       "walker.PlayerState=object('PS')", "mesh.parent=g.RootComponent",
+                       "mesh.dead=true", "station.close()"):
+            with self.subTest(change=change):
+                self.rider_fixture()('''
+                    aboard('Driver',60);drift()
+                    function walker:GetBaseTranslationOffset()return {X=0,Y=0,Z=-75} end
+                    local reads=0
+                    function mesh:GetOwner()
+                     reads=reads+1
+                     if reads==2 then
+                ''' + change + '''
+                     end
+                     return self.owner
+                    end
+                    scan();assert(reads==2 and not mesh.moved)
+                ''')
+
     def test_guard_seat_replication_can_take_several_scans(self):
         run = self.rider_fixture()
         run("""

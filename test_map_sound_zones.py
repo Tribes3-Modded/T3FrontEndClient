@@ -71,11 +71,24 @@ class ZoneRowsTests(unittest.TestCase):
             zone('inside', 0, 10, interior={name: 1 for name in (
                 'exterior_volume', 'exterior_time_s', 'exterior_lpf', 'exterior_lpf_time_s', 'interior_volume',
                 'interior_time_s', 'interior_lpf', 'interior_lpf_time_s')})), WAVES)
-        self.assertEqual(skipped, {'disabled': 1, 'no_planes': 1, 'wave_missing': 1, 'reverb_no_preset': 1,
-                                   'interior_not_played': 1})
+        self.assertEqual(skipped, {'disabled': 1, 'no_planes': 1, 'wave_missing': 1, 'reverb_no_preset': 1})
         # A zone without a playable sound still decides who is heard, so it stays.
         self.assertEqual([row['id'] for row in zones], ['lost', 'echo', 'inside'])
         self.assertEqual([('sound' in row) for row in zones], [False, False, True])
+
+    def test_guard_interior_survives_missing_preset_and_names_each_omission(self):
+        settings = dict(exterior_volume=0.25, exterior_time_s=1, exterior_lpf=0.4, exterior_lpf_time_s=2,
+                        interior_volume=0.5, interior_time_s=3, interior_lpf=0.2, interior_lpf_time_s=4)
+        flat = zone('old_brush', 10, 20)
+        del flat['hull']['planes']
+        room = zone('hall', 0, 10, kind='reverb', clip=None, reverb=REVERB, interior=settings)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            lines = self.calls(json.dumps(document(flat, room)).encode())
+        self.assertEqual(out.getvalue().count('|id=old_brush|reason=no_planes'), 1)
+        self.assertEqual(out.getvalue().count('|id=hall|reason=reverb_no_preset|preset=StoneRoom'), 1)
+        self.assertTrue(any('row.map_zones=' in line and client_entry.pack_lua(settings) in line for line in lines))
+        self.assertNotIn('interior_not_played', out.getvalue())
 
     def test_guard_the_selected_map_gets_its_zone_rows(self):
         raw = json.dumps(document(zone('hum', 0, 500))).encode()
@@ -401,6 +414,125 @@ class ZonePlayerTests(unittest.TestCase):
         self.assertNotEqual(undone, HELPER)
         lua = self.run_lua([zone('hum', 0, 500, fade=0)], self.HELD_BODY, helper=undone)
         self.assertGreater(lua.globals().reused_calls, 0)
+
+
+@unittest.skipUnless(LuaRuntime, 'Lua 5.4 test runtime required')
+class InteriorTests(unittest.TestCase):
+    def simulate(self, body, setup=''):
+        from test_map_sound_player import FAKES
+
+        settings = dict(exterior_volume=0.25, exterior_time_s=1, exterior_lpf=0.4, exterior_lpf_time_s=2,
+                        interior_volume=0.5, interior_time_s=0.5, interior_lpf=0.2, interior_lpf_time_s=1)
+        rooms = document(zone('hall', 0, 100, kind='reverb', clip=None, reverb=REVERB, interior=settings),
+                         zone('inner', 75, 90, priority=1, kind='reverb', clip=None, reverb=REVERB,
+                              interior=dict(settings, exterior_volume=0.1, exterior_time_s=0)))
+        zones = client_entry.map_sound_zones(rooms, WAVES)[0]
+        runtime = LuaRuntime()
+        runtime.globals().factory = runtime.execute(SOURCE)[0]
+        runtime.execute(FAKES + '\nlocal zones=' + client_entry.pack_lua(zones) + r'''
+        local env={valid=function(o) return type(o)=='table' end,
+            report=function(line) reports[#reports+1]=line end, signature=function() end}
+        function game:IsA() return true end
+        function game:GetTimeSeconds() return -1 end  -- Water discovery can wait.
+        function gs:GetFullName() return 'MapRoom' end
+        local original=game.SpawnSoundAtLocation
+        function game:SpawnSoundAtLocation(...)
+            local c=original(self,...)
+            function c:SetLowPassFilterEnabled(on) self.filtered=on end
+            function c:SetLowPassFilterFrequency(hz) self.hz=hz end
+            return c
+        end
+        function gs:HasMatchEnded() return ended==true end
+        local function row(id,position)
+            return {id=id,choices={{asset=id,weight=1}},x=position,y=0,z=0,
+                    volume={1,1},pitch={1,1},mode='continuous'}
+        end
+        local map={map_zones=zones,map_sounds={row('out',-100),row('in',50),row('global',0)}}
+        map.map_sounds[3].everywhere=true
+        ''' + setup + r'''
+        map.world='MapRoom'
+        env.descriptors={map}
+        local tick=factory(env)
+        local function step(t,pos)
+            now,x=t,pos
+            tick(gs,pc)
+        end
+        local function eq(a,b) assert(a and math.abs(a-b)<0.0001,tostring(a)..' vs '..b) end
+        ''' + body)
+
+    def test_guard_two_way_room_and_filter_fades(self):
+        self.simulate(r'''
+        step(0,50)
+        local out,inside,global=table.unpack(spawned)
+        local outside_hz=40000*math.sin(math.pi*0.4/8)
+        eq(out.volume,0.25);assert(out.filtered);eq(out.hz,outside_hz)
+        eq(inside.volume,1);eq(global.volume,1);assert(not inside.filtered and not global.filtered)
+        step(0.25,-1);step(0.75,-1)
+        eq(out.volume,0.625);eq(out.hz,outside_hz+0.25*(20000-outside_hz))
+        eq(inside.volume,0.5);eq(inside.hz,10000+20000*math.sin(math.pi*0.2/8))
+        step(2.25,-1);eq(out.volume,1);assert(not out.filtered)
+        step(2.5,50);step(2.75,50)
+        eq(out.volume,0.8125);eq(inside.volume,0.75)
+        step(3,-1);step(3.5,-1)
+        eq(out.volume,0.8125);eq(inside.volume,0.5)
+        assert(#spawned==3);tick(nil);assert(playing()==0)
+        ''')
+
+    def test_guard_priority_and_cue_tracks_keep_distance_gain(self):
+        self.simulate(r'''
+        step(0,80)
+        eq(spawned[1].volume,0.1*0.5)
+        eq(spawned[2].volume,0.5*0.1*0.8)
+        assert(spawned[2].filtered)
+        eq(spawned[2].hz,40000*math.sin(math.pi*0.2/8))
+        step(0.25,50);step(2.25,50)
+        eq(spawned[1].volume,0.25*(1-150/360))
+        eq(spawned[2].volume,0.8);assert(not spawned[2].filtered)
+        set_world(9);step(3,-50)
+        eq(spawned[4].volume,1-50/360);assert(not spawned[4].filtered)
+        ''', r'''
+        map.map_sounds[1].inner,map.map_sounds[1].outer=0,360
+        map.map_sounds[2].event='cue'
+        map.map_sound_plans={cue={v=0.8,p=1,root={k='wave',a='hum',hold=true,tp=1}}}
+        ''')
+
+    def test_transition_through_an_unfiltered_zone_does_not_restart_audio(self):
+        self.simulate(r'''
+        step(0,50);eq(spawned[1].volume,0.25)
+        step(0.25,-1);step(0.5,80);step(1.25,80)
+        eq(spawned[1].volume,1);assert(#spawned==3)
+        for _,line in ipairs(reports) do assert(not line:find('MAP_SOUNDS_ERROR')) end
+        ''', 'zones[1].interior=nil')
+
+    def test_guard_filters_reset_at_match_end_and_on_reentry(self):
+        self.simulate(r'''
+        step(0,50);local out=spawned[1]
+        eq(out.volume,0.25);assert(out.filtered)
+        ended=true;step(0.25,50)
+        eq(out.volume,1);assert(not out.filtered)
+        ended=false;step(0.5,50)
+        eq(out.volume,0.25);assert(out.filtered)
+        ''')
+
+    def test_guard_filter_failure_keeps_gain_and_never_calls_a_reused_voice(self):
+        self.simulate(r'''
+        step(0,50);step(1,50)
+        eq(spawned[1].volume,0.25);eq(spawned[2].volume,1)
+        local errors=0
+        for _,line in ipairs(reports) do if line:match('^MAP_ZONES_FILTER_UNAVAILABLE') then errors=errors+1 end end
+        assert(errors==1)
+        ''', r'''
+        function env.signature(path)
+            if path:find('LowPassFilter') then error('unsupported') end
+        end
+        ''')
+        self.simulate(r'''
+        step(0,-1)
+        local first=spawned[1]
+        function first:GetFullName() return 'Other' end
+        function first:SetLowPassFilterFrequency() touched=true end
+        step(0.25,50);step(0.5,50);assert(not touched)
+        ''')
 
 
 class ZoneShippingTests(unittest.TestCase):

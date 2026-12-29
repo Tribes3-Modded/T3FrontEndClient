@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-27
+- Updated: 2026-12-29
 - Target: not set
 - Repos: client, backend
 
@@ -15,6 +15,8 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - [ ] Each issue below is verified in game where it affects gameplay, and closed.
 
 ## Issues
+
+- [ ] #549 Own disc should visibly leave the gun, with its trail on the real path (improvement over retail)
 
 - [x] #41 Projectile inheritance setting missing on many weapons; add per-loadout inheritance presets
 - [ ] #45 Discussion: free character orientation on all axes (not locked to the horizon), like Rocket League
@@ -54,3 +56,5 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740 review: other players' shots join the real path by 0.25 s and stay native over an 8 m gap; parts looked up at most three times per shot; own shots keep the full blend. Local commit; Lua fixtures only.
 - 2026-12-24: T3BackEndServer#1174 (local commit on the shot launch picture): the muzzle path declares SceneComponent DoesSocketExist and GetSocketLocation with signature() like the module's other native calls (a mismatch keeps other players' shots at the eye), and a PROJECTILE_LAUNCH_VISUAL_MUZZLE line counts muzzle and eye starts with reasons after 32 other players' shots and at map end. Offline lupa guards and revert proofs only; the parameter offsets are not confirmed in game.
 - 2026-12-27: Refs #957 on dev/aoakeley: the shot start visual keeps its world by address and full name and builds the trace ignore list without empty slots (both copies); check_native_names.py hides a prefix behind a parameter of the same name; retail_native_names.json regenerated from the backend's peer_list (same 152 paths, refused and run-time lists; labels and about text now as written). Fixture and source tests only; not seen in a game.
+- 2026-12-29: Refs #45. Optional roll in both spectator views with left Ctrl and left Shift plus Left or Right. Down resets the offset. No movement, gravity, hitbox or player camera changes. Rendered and on-foot work pending. Branch dev/t24085.
+- 2026-12-29: Refs #549 and #551. Retry a late disc attachment within the existing three lookups. Invalidate cached settings across a team change even when reads fail. Native trail and resend checks pending. Branch dev/t24085.

@@ -49,6 +49,19 @@ class StationRadarPassTest(unittest.TestCase):
         self.assertFalse(radars[1].overlay.visible)
         self.assertTrue(radars[1].mesh.visible)
 
+    def test_station_radar_does_not_keep_a_second_bar_after_a_failed_class_read(self):
+        for failure in ("self.GetClass=original;error('busy')", "return nil"):
+            with self.subTest(failure=failure):
+                lines, radars = self.run_station('''{(function()
+                    local r=radar(1,1050,2000,300)
+                    local original=r.overlay.GetClass
+                    function r.overlay:GetClass() ''' + failure + ''' end
+                    return r
+                end)()}''')
+                self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+                self.assertTrue(radars[1].hidden and radars[1].mesh.visible)
+                self.assertFalse(radars[1].overlay.visible)
+
     def test_the_station_radar_is_optional(self):
         lines, _ = self.run_station('{}')
         self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_STATION_RADAR'))],
@@ -145,7 +158,8 @@ return a,b,c:GetChildrenCount(),#LOG,LOG[1]
         self.assertIn('if before~=expected+extra then return false end', bind)
         self.assertIn("and not (env.station_radar and env.station_radar(env.descriptor,sensor)) then", text)
         self.assertIn(' station_radar=assetPacks.station_radar,\n', text)
-        self.assertIn('         station_radar=station_radar}', text)
+        exports = text[text.index(' return {check=check,tick=tick,reset=reset,vehicles=optIn,'):text.index('local assetPacks=asset_pack_runtime(')]
+        self.assertRegex(exports, r'[,{}]\s*station_radar\s*=\s*station_radar\s*[,}]')
 
 
 if __name__ == '__main__':

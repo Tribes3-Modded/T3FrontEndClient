@@ -147,8 +147,11 @@ local asset_pack_runtime=function(env)
  local turrets,turretClock,turretHooked,turretTimer
  local objectives,objectiveClock,objectiveState
  local bars
+ local changing,stationHealth={},{}
  local stationShapes={}  -- vehicle_station pack actor id -> its plain actor's collision components
+ local stations,viewer={},nil
  local function reset()
+  viewer=nil
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
   turretTimer=nil;turretClock=nil
@@ -274,8 +277,11 @@ local asset_pack_runtime=function(env)
  end
  -- The retail objective's own overlay (TopOverlayComponent: the game's icon and bars), by its exact class.
  local function is_overlay(part)
-  local ok,name=pcall(function() return part:GetClass():GetFName():ToString() end)
-  return ok and name=='TopOverlayComponent'
+  -- An unreadable class is unknown. Retry once before deciding whether to keep the retail look.
+  for _=1,2 do
+   local ok,name=pcall(function() return part:GetClass():GetFName():ToString() end)
+   if ok and type(name)=='string' and name~='' and name~='None' then return name=='TopOverlayComponent' end
+  end
  end
  local function hide_station_radar(radar,station)
   local ok,why=pcall(function()
@@ -291,7 +297,8 @@ local asset_pack_runtime=function(env)
    local parts=radar:K2_GetComponentsByClass(env.load_class('/Script/Engine.PrimitiveComponent')) or {}
    for i=1,#parts do
     local part=module().native_element(parts[i])
-    if valid(part) and is_overlay(part) then part:SetVisibility(false,false) end
+    -- This entire radar is hidden. An unknown part here may still draw a second bar.
+    if valid(part) and is_overlay(part)~=false then part:SetVisibility(false,false) end
    end
   end)
   report('ASSET_PACK_STATION_RADAR|id='..tostring(station.id)..'|team='..tostring(station.team)..'|hidden='..(ok and 1 or 0)..
@@ -448,13 +455,24 @@ local asset_pack_runtime=function(env)
  -- objective-bars-game-overlay-roles never drawing ours for the generator, turret and sensor.
  local OVERLAY_LIFT_CM=50
  local overlayReported={}
- -- Lift each kept overlay above the drawn model's top; on failure leave them visible where they are.
- local function keep_overlays(retail,model,roleName)
-  local overlays={}
+ -- Identify all parts before hiding any. Never guess that an unreadable objective overlay is a mesh.
+ local function model_parts(retail,role)
+  local hide,overlays={},{}
   for i=1,#retail do
    local part=module().native_element(retail[i])
-   if valid(part) and is_overlay(part) then overlays[#overlays+1]=part end
+   if valid(part) then
+    local overlay=is_overlay(part)
+    if overlay then overlays[#overlays+1]=part
+    elseif part:IsVisible() then
+     if overlay==nil and (role=='generator' or role=='base_turret' or role=='sensor') then return nil end
+     hide[#hide+1]=part
+    end
+   end
   end
+  return hide,overlays
+ end
+ -- Lift exactly the overlays we spared above the drawn model's top; on failure leave them where they are.
+ local function keep_overlays(overlays,model,roleName)
   if #overlays==0 then return end
   local ok,why=pcall(function()
    local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
@@ -501,7 +519,7 @@ local asset_pack_runtime=function(env)
   local component=owner:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
                                             Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
   if not valid(component) then return nil,'model_component' end
-  local hidden={}
+  local hidden,overlays={}
   local ok,why=pcall(function()
    local size=frame.scale*row.asset_pack_gameplay.cm_per_unit
    local scale=role.source_scale*size
@@ -536,9 +554,11 @@ local asset_pack_runtime=function(env)
      Y=frame.position[2]+offset[2],Z=frame.position[3]+offset[3]},Scale3D={X=scale,Y=scale,Z=scale}},false,{},true)
    -- UE4SS returns this array as remote params; read each with :get() (asset_pack_shapes.native_element).
    -- A skeletal model hides retail only once its pose is checked (check_pose).
-   for i=1,kind=='skeletal' and 0 or #retail do
-    local part=module().native_element(retail[i])
-    if valid(part) and part:IsVisible() and not is_overlay(part) then hidden[#hidden+1]=part;part:SetVisibility(false,false) end
+   if kind~='skeletal' then
+    local parts
+    parts,overlays=model_parts(retail,roleName)
+    assert(parts,'objective_part_class')
+    for _,part in ipairs(parts) do hidden[#hidden+1]=part;part:SetVisibility(false,false) end
    end
   end)
   if not ok then
@@ -546,7 +566,7 @@ local asset_pack_runtime=function(env)
    if valid(component) then component:K2_DestroyComponent(owner) end
    return nil,'model_'..tostring(why):sub(1,120)
   end
-  if kind~='skeletal' then keep_overlays(retail,component,roleName) end
+  if overlays then keep_overlays(overlays,component,roleName) end
   return component,nil,retail,kind
  end
  -- The worst bone difference between the component's evaluated pose and the mesh's own reference pose:
@@ -568,6 +588,162 @@ local asset_pack_runtime=function(env)
    cm,turn=math.max(cm,distance),math.max(turn,angle)
   end
   return cm,turn,count
+ end
+ -- FIX(asset-pack-model-states) #776: state changes affect only the checked visual, never collision.
+ -- Depends on: asset_packs._model_states, the matched layout team, and the station radar's replicated health.
+ local function visual_mesh(item)
+  if item.base.kind=='static' then return item.component.StaticMesh end
+  return item.component.SkeletalMesh
+ end
+ local function mesh_name(item,path)
+  return (item.base.kind=='static' and 'StaticMesh ' or 'SkeletalMesh ')..path
+ end
+ local function visual_identity(item)
+  local c=item.component
+  return valid(c) and c:GetAddress()==item.address and c:GetFullName()==item.name
+ end
+ local function current_mesh(item)
+  local mesh=visual_mesh(item)
+  return valid(mesh) and mesh:GetAddress()==item.meshAddress and mesh:GetFullName()==item.meshName
+ end
+ local function watch_state(item)
+  local look=team_look(item.model,item.team)
+  local base=look and look.mesh and look or item.model
+  if not base.states then return end
+  item.base=base
+  -- Keep values, not a second wrapper that can resolve to a replacement at the same address.
+  local ok=pcall(function()
+   local c=item.component
+   item.address,item.name=c:GetAddress(),c:GetFullName()
+   item.meshName=mesh_name(item,base.mesh)
+   item.meshAddress=visual_mesh(item):GetAddress()
+   assert(item.address and item.name and item.meshAddress and current_mesh(item))
+  end)
+  if not ok then return end
+  item.shown=base.mesh
+  item.retail,item.gameplay=nil,nil
+  changing[#changing+1]=item
+ end
+ local function state_of(item)
+  local actor=item.owner
+  if item.role=='vehicle_station' then
+   actor=stationHealth[item.id]
+   if valid(actor) and (not valid(actor:GetWorld()) or tostring(actor:GetWorld():GetAddress())~=world) then actor=nil end
+  end
+  local powered
+  if valid(actor) and item.role~='inventory_station' then
+   local ok,hp=pcall(function() return actor:GetHealth() end)
+   if ok and type(hp)=='number' and hp<=0 then return 'destroyed' end
+   local comp
+   pcall(function() comp=actor.PoweredComp end)
+   if valid(comp) then
+    if comp.r_bOwnerDowned==true then return 'destroyed' end
+    powered=comp.r_bGeneratorPowered
+   elseif item.role=='generator' and actor:IsOnline()==false then return 'destroyed' end
+  end
+  if powered==nil and (item.team==1 or item.team==2) then powered=team_powered(item.team) end
+  return powered==false and 'unpowered' or 'powered'
+ end
+ local function current_visual(item)
+  local c=item.component
+  if not valid(c) or not valid(item.owner) then return false end
+  local actor=c:GetOwner()
+  local w=item.owner:GetWorld()
+  return valid(actor) and actor:GetAddress()==item.owner:GetAddress() and valid(w) and tostring(w:GetAddress())==world
+         and visual_identity(item) and current_mesh(item)
+ end
+ local function switch_mesh(item,want)
+  local c=item.component
+  local mesh=env.load_asset(want)
+  assert(valid(mesh),'missing_mesh')
+  local name,address=mesh_name(item,want),mesh:GetAddress()
+  assert(address and mesh:GetFullName()==name,'state_mesh_type')
+  assert(current_visual(item),'stale_owner')
+  -- A poseable turret draws a copy and its mounted parts. Hide them only after a successful change.
+  if item.base.kind=='static' then
+   assert(c:SetStaticMesh(mesh)~=false,'static_mesh')
+   assert(visual_identity(item) and valid(c.StaticMesh) and c.StaticMesh:GetAddress()==address
+          and c.StaticMesh:GetFullName()==name,'static_mesh_readback')
+  else
+   local previous=c.SkeletalMesh
+   assert(valid(previous) or not item.shown,'missing_current_mesh')
+   local function assigned()
+    local seen=c.SkeletalMesh
+    return visual_identity(item) and valid(seen) and seen:GetAddress()==address and seen:GetFullName()==name
+   end
+   local function install(nextMesh,restoring)
+    assert((restoring and assigned()) or (not restoring and current_visual(item)),'stale_component')
+    pcall(function() c.bForceRefpose=true end)
+    assert((restoring and assigned()) or (not restoring and current_visual(item)),'stale_component')
+    c:SetSkinnedAssetAndUpdate(nextMesh,true)
+    assert((restoring and current_visual(item)) or (not restoring and assigned()),'mesh_readback')
+    local cm,turn=pose_error(c)
+    assert(cm<=POSE_CM and turn<=POSE_TURN,'state_pose')
+   end
+   local function resume()
+    if item.model.loop then
+     objective_loop().bind(item.id,c,item.model.loop,objective_holds(item.owner))
+    end
+   end
+   local function reveal(path)
+    if path==item.base.mesh then resume() end
+    local handled=item.model.turret and turrets and turrets.set_alternate
+                  and turrets.set_alternate(item.owner,c,path~=item.base.mesh)
+    if not handled then c:SetVisibility(true,false) end
+   end
+   assert(current_visual(item),'stale_visual')
+   c:SetVisibility(false,false)
+   local ok,why=pcall(function()
+    install(mesh)
+    assert(assigned(),'state_mesh_changed')
+    reveal(want)
+   end)
+   if not ok then
+    -- A setter may fail before or after changing the mesh. Never lose a still-valid original.
+    if not item.shown then error(why,0) end
+    if not current_visual(item) then
+     -- A failed native call can also have replaced the component. Undo only our own write.
+     if not assigned() then error(why,0) end
+     local restored=pcall(install,previous,true)
+     if not restored then
+      item.shown=nil
+      error('state_restore_pending',0)
+     end
+    end
+    reveal(item.shown)
+    error(why,0)
+   end
+  end
+  item.meshAddress,item.meshName=address,name
+  item.shown=want
+ end
+ local function update_states()
+  for index=#changing,1,-1 do
+   local item=changing[index]
+   local ok,why=pcall(function()
+    if not current_visual(item) then
+     table.remove(changing,index)
+     return
+    end
+    local state=state_of(item)
+    if not current_visual(item) then table.remove(changing,index);return end
+    local want=item.shown and item.base.states[state] or item.base.mesh
+    if want==item.shown then item.retry=nil;return end
+    if item.retry==want and os.clock()<item.retryAt then return end
+    item.retry,item.retryAt=want,os.clock()+2
+    local changed,problem=pcall(switch_mesh,item,want)
+    if not changed then
+     if item.shown~=item.base.mesh and current_visual(item) then switch_mesh(item,item.base.mesh) end
+     error(problem,0)
+    end
+    item.retry=nil
+    report('ASSET_PACK_STATE|id='..tostring(item.id)..'|state='..state)
+   end)
+   if not ok and not item.warned then
+    item.warned=true
+    report('ASSET_PACK_STATE_SKIPPED|id='..tostring(item.id)..'|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
+   end
+  end
  end
  local function await_pose(component,actor,retail,id,role,model,gameplay,parts)
   posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0,parts=parts,
@@ -622,6 +798,73 @@ local asset_pack_runtime=function(env)
   end
   step()
  end
+ -- FIX(inventory-visit-playback) #642. Only bind a shown, pose-checked inventory station. No proximity
+ -- guesses. The host owns the visit, including power, lockout and accepted visits with nothing to give.
+ -- Depends on: station_touch.lua sending T3InventoryVisitV1, map key, placement, team, serial and server ms.
+ local function remember(o)
+  if not valid(o) then return end
+  local name,address=o:GetFullName(),o:GetAddress()
+  if type(name)=='string' and name~='' and address then return {o=o,name=name,address=address} end
+ end
+ local function matches(saved,o)
+  return saved and valid(o) and o:GetAddress()==saved.address and o:GetFullName()==saved.name
+ end
+ local function bind_station(item)
+  if not item.visit or not item.visit.clip then return end
+  local c=item.component
+  stations[item.id]={clip=item.visit.clip,team=item.visit.team,serial=0,actor=remember(item.owner),
+                     component=remember(c),mesh=remember(c.SkeletalMesh),world=remember(c:GetWorld())}
+ end
+ local function observe_stations(gs,pc,row)
+  if not valid(pc) or not pc:IsLocalPlayerController() or not valid(pc.PlayerState) then return end
+  viewer={gs=remember(gs),pc=remember(pc),ps=remember(pc.PlayerState),row=row}
+ end
+ local function play_visit(pc,text)
+  if failed or stopped or not viewer or type(text)~='string' or #text>240 then return end
+  local map,id,team,serial,ms=text:match('^([%w_%-]+)|([%w_:%-]+)|(%d+)|([1-9]%d*)|(%d+)$')
+  local station=id and stations[id]
+  if not station or descriptors[map]~=viewer.row or team~=tostring(station.team)
+     or #serial>10 or #ms>11 or tonumber(serial)<=station.serial then return end
+  local current=viewer
+  local gs=current.gs.o
+  local c=station.component.o
+  local function owned()
+   return viewer==current and stations[id]==station and not failed and not stopped
+      and matches(current.pc,pc) and pc:IsLocalPlayerController() and not pc:HasAuthority()
+      and matches(current.ps,pc.PlayerState) and matches(current.gs,gs) and not gs:HasAuthority()
+      and matches(station.world,gs:GetWorld()) and matches(station.world,pc:GetWorld())
+      and matches(station.world,pc.PlayerState:GetWorld()) and matches(station.world,c:GetWorld())
+      and matches(station.actor,c:GetOwner()) and matches(station.world,station.actor.o:GetWorld())
+      and matches(station.mesh,c.SkeletalMesh) and matches(station.component,c)
+  end
+  if not matches(station.component,c) or not owned() then return end
+  local age=gs:GetServerWorldTimeSeconds()-tonumber(ms)/1000
+  if not (age>=-0.25 and age<math.min(station.clip.length,2)) then return end
+  station.serial=tonumber(serial)
+  if not c:IsVisible() or not owned() then return end
+  local clip=station.clip
+  local full=clip.asset..'.'..clip.asset:match('([^/]+)$')
+  local anim=env.load_asset(full)
+  if not valid(anim) or not owned() then return end
+  -- UE4SS needs the second SetAnimationMode argument. Drop the reference-pose hint only after the pose check.
+  pcall(function() c.bForceRefpose=false end)
+  if not owned() then return end
+  c:SetAnimationMode(1,true)
+  if not owned() then return end
+  c:SetAnimation(anim)
+  if not owned() then return end
+  c:SetPlayRate(1)
+  if not owned() then return end
+  c:SetPosition(0,false)
+  if owned() then c:Play(false) end
+ end
+ local function inventoryVisit(pc,text)
+  local ok=pcall(play_visit,pc,text)
+  if not ok and viewer and not viewer.warned then
+   viewer.warned=true
+   report('ASSET_PACK_INVENTORY_VISIT_UNAVAILABLE')
+  end
+ end
  local function check_pose()
   for index=#posing,1,-1 do
    local item=posing[index]
@@ -634,14 +877,17 @@ local asset_pack_runtime=function(env)
     table.remove(posing,index)
     local detail=ok and ('|bones='..bones..'|worst_cm='..string.format('%.3f',cm)..'|worst_turn='..string.format('%.6f',turn))
                  or ('|reason='..tostring(cm):gsub('[\r\n|]',' '):sub(1,120))
+    local parts,overlays
     if good then
-     for i=1,#item.retail do
-      local part=module().native_element(item.retail[i])
-      if valid(part) and part:IsVisible() and not is_overlay(part) then part:SetVisibility(false,false) end
-     end
-     keep_overlays(item.retail,item.component,item.role)
+     parts,overlays=model_parts(item.retail,item.role)
+     if not parts then detail='|reason=objective_part_class' end
+    end
+    if parts then
+     for _,part in ipairs(parts) do part:SetVisibility(false,false) end
+     keep_overlays(overlays,item.component,item.role)
      item.component:SetVisibility(true,false)
      if item.role=='vehicle_pad' then padMeshes[item.id]=item.component end
+     if item.role=='inventory_station' then pcall(bind_station,item) end
      -- FIX(turret-role-animation) #661
      -- Depends on: asset_packs._model emitting aim only for skeletal turret roles.
      if type(item.model.aim)=='table' then
@@ -661,6 +907,7 @@ local asset_pack_runtime=function(env)
      if type(item.model.loop)=='table' then
       objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner))
      end
+     watch_state(item)
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
     else
      if valid(item.component) then item.component:K2_DestroyComponent(item.owner) end
@@ -697,8 +944,20 @@ local asset_pack_runtime=function(env)
   if drawn then
    if kind=='skeletal' then
     await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay,parts)
-   elseif model.turret then
-    report('ASSET_PACK_TURRET_STATIC|id='..tostring(id)..'|role='..roleName..'|reason=static_mesh')
+    if roleName=='inventory_station' then
+     local look=team_look(model,team)
+     local shown=look and look.mesh and look or model
+     local events=shown.events
+     if type(events)=='table' and type(events.use_enter)=='table' then
+      posing[#posing].visit={team=team,clip=events.use_enter}
+     end
+    end
+    posing[#posing].team=team
+   else
+    watch_state({component=drawn,owner=owner,id=id,role=roleName,team=team,model=model})
+    if model.turret then
+     report('ASSET_PACK_TURRET_STATIC|id='..tostring(id)..'|role='..roleName..'|reason=static_mesh')
+    end
    end
    report('ASSET_PACK_MODEL|id='..tostring(id)..'|role='..roleName..'|pack='..tostring(model.pack)..'|version='..tostring(model.version))
   elseif not modelReported[roleName] then
@@ -886,13 +1145,19 @@ local asset_pack_runtime=function(env)
     reset()
     world,built,used,actorsPlaced,vehiclePads,padMeshes,sceneryMeshes,posing,teamWait=key,{},{},false,{},{},{},{},{}
     stationShapes={}
+    stations={}
+    changing,stationHealth={},{}
    end
+   objectiveState=gs
    check_pose()
+   if next(stations) then
+    viewer=nil
+    pcall(observe_stations,gs,pc,row)
+   end
    tick_turrets()
    if bars and valid(pc) then bars.tick(pc,row.asset_pack_gameplay.cm_per_unit) end
    if objectives then
     local now=os.clock()
-    objectiveState=gs
     objectives.tick(objectiveClock and math.min(now-objectiveClock,0.25) or 0)
     objectiveClock=now
    end
@@ -960,9 +1225,13 @@ local asset_pack_runtime=function(env)
     -- the match. Vehicles that stopped on an error and cleaned up fully start again 2 s later, at most 3 times in one
     -- match. Vehicles that could not clean up stay off, as before: a second start would find their parts.
     -- Depends on: vehicle_runtime.lua setting service.failed only after a complete close.
+    local restartPilot
     if vehicles and vehicles.failed then
      local match=gs:GetAddress()
      if restartMatch~=match then restartMatch,restarts,restartAt,restartRefused=match,0,nil,nil end
+     -- FIX(vehicle-driver-restart) #860: only this clean stop can pass a confirmed ride to its replacement.
+     -- Depends on: vehicle_client.lua retiring the ride on a changed seat during the restart delay.
+     if restarts<3 and vehicles.restartPilot then restartPilot=vehicles.restartPilot() end
      if restarts>=3 then
       if not restartRefused then restartRefused=true;report('VEHICLE_RESTART_REFUSED|limit') end
      elseif not restartAt then restartAt=os.clock()+2
@@ -1007,7 +1276,7 @@ local asset_pack_runtime=function(env)
      end
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
-      vehicle_rules=(clientRules or {}).vehicle,
+      restartPilot=restartPilot,vehicle_rules=(clientRules or {}).vehicle,
       -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
       vehicle_key=vehicleKey or 'G',
       -- vehicle-station-stop (T3BackEndServer#991): a station stops a player only while its team has power, as on the host.
@@ -1030,6 +1299,9 @@ local asset_pack_runtime=function(env)
        return {}
       end,
       report=vehicle_report_for(gs:GetAddress(),key),directory=directory(),shapes=module(),
+      -- FIX(vehicle-exit-notice) #862: keep the feedback file local to this run.
+      -- Depends on: client_entry setting OUTPUT to this game's events.txt.
+      events_path=OUTPUT,
       rows=row.asset_pack_gameplay,actors=row.asset_pack_actors,
       load=env.load_asset,resolveSound=row.resolve_vehicle_sound or row.resolve_sound,
       pads=vehiclePads,padMeshes=padMeshes,sceneryMeshes=sceneryMeshes,player=SPECTATOR_ROLE=='player',
@@ -1128,6 +1400,7 @@ local asset_pack_runtime=function(env)
       if station then
        built[tostring(radar:GetAddress())]=true
        hide_station_radar(radar,station)
+       stationHealth[station.id]=radar
        objective_bars().bind(station.id,'vehicle_station',radar,stationShapes[station.id] or {},
                              module().source_transform(station.source_transform),row.asset_pack_gameplay.cm_per_unit)
       end
@@ -1173,6 +1446,7 @@ local asset_pack_runtime=function(env)
      end
     end
    end
+   update_states()
    draw_stands(row,current,key)
    stand_motion(current,key)
   end)
@@ -1212,7 +1486,11 @@ local asset_pack_runtime=function(env)
  end
  return {check=check,tick=tick,reset=reset,vehicles=optIn,crewHull=crewHull,crewHealth=crewHealth,
          vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleBoard=vehicleBoard,vehicleShape=vehicleShape,stationReply=stationReply,
-         station_radar=station_radar}
+         station_radar=station_radar,inventoryVisit=inventoryVisit,
+         inventoryMap=function(gs)
+          local row=valid(gs) and map_row(gs)
+          return row and row.asset_pack_models and row.asset_pack_models.inventory_station~=nil
+         end}
 end
 local assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors=mapDefinitions,shapes_path=@@ASSET_PACK_SHAPES@@,
  load_asset=load_community_asset,load_class=function(path)
@@ -1946,6 +2224,25 @@ return function(env)
  -- their eye), and native code leaving the moved parts' relative offsets alone.
  -- Parts are looked up at the shot's start and on its first two frames (the trail can be added a frame
  -- late), then kept for the rest of the blend.
+ local function consider(row,c)
+  if not valid(c) or same(c,row.root) then return end
+  local address=c:GetAddress()
+  local pending=row.seen[address]
+  if pending==true then return end
+  row.seen[address]=true
+  if not same(c:GetOwner(),row.p) then return end
+  local parent=c:GetAttachParent()
+  local attached=same(parent,row.root)
+  if not attached and (row.who~='own' or valid(parent)) then return end
+  if c:GetCollisionEnabled()~=0 then return end
+  local k=keep(c)
+  if not k or (pending and (not held(pending) or k.name~=pending.name)) then return end
+  -- #549: the own trail can be listed before attachment. Retry only that same component
+  -- within the existing three lookups. Never move it before it attaches directly to the root.
+  if not attached then row.seen[address]=k;return end
+  local home=vec(c.RelativeLocation)
+  row.parts[#row.parts+1]={k=k,home=home,last=home}
+ end
  local function parts(row)
   if row.lookups>=3 then return end
   row.lookups=row.lookups+1
@@ -1953,14 +2250,7 @@ return function(env)
   if type(list)~='table' or #list>32 then return end
   for _,item in ipairs(list) do
    local c=item.get and item:get() or item
-   if valid(c) and not same(c,row.root) and not row.seen[c:GetAddress()] then
-    row.seen[c:GetAddress()]=true
-    local k=same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0 and keep(c)
-    if k then
-     local home=vec(c.RelativeLocation)
-     row.parts[#row.parts+1]={k=k,home=home,last=home}
-    end
-   end
+   consider(row,c)
   end
  end
  local function owned(row,part)
@@ -3180,7 +3470,7 @@ local ctfFlagHud=(function()
     local mapWidgets={}
     local observedAttachments,previousFlag={},{}
     local playerSnapshots={}
-    local mapStateKey,mapPawnKey
+    local mapStateKey,mapPawnKey,mapStateName,mapPawnName
     local overlayWidgets,overlayBindings={},{}
     local relationSet=false  -- driver-neutral-markers: HUD_TEAM_RELATION_SET is reported once per session
     -- FIX(team-answer-lines) T3BackEndServer#1138: every wrong team answer and every player the marker correction
@@ -3392,7 +3682,7 @@ local ctfFlagHud=(function()
             controllerIdentity,worldIdentity=pc,world
             previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
             teamLines,teamLineCount={},0
-            mapStateKey,mapPawnKey=nil,nil
+            mapStateKey,mapPawnKey,mapStateName,mapPawnName=nil,nil,nil,nil
             hiddenNext={}
             characterClass,characterConfig=nil,nil
             retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
@@ -3655,11 +3945,18 @@ local ctfFlagHud=(function()
         -- while another team row is unsettled. Forget the old bindings on each confirmed
         -- change, even for a hidden map. Only the settled, visible path rebuilds them.
         -- Depends on: the viewer checks above and refresh_players caching only after both native calls.
+        -- A replacement can reuse an address. Compare the last known full names too,
+        -- without mistaking new Lua wrappers or a failed read for a possession change.
         local stateKey,pawnKey=state:GetAddress(),pawn:GetAddress()
-        if mapStateKey~=stateKey or mapPawnKey~=pawnKey then
+        local stateName,pawnName=object_name(state),object_name(pawn)
+        if mapStateKey~=stateKey or mapPawnKey~=pawnKey
+            or (mapStateName and stateName and mapStateName~=stateName)
+            or (mapPawnName and pawnName and mapPawnName~=pawnName) then
             mapStateKey,mapPawnKey=stateKey,pawnKey
+            mapStateName,mapPawnName=nil,nil
             for _,binding in pairs(playerSnapshots) do binding.roster=nil end
         end
+        mapStateName,mapPawnName=stateName or mapStateName,pawnName or mapPawnName
         local roster=player_snapshot(gs,world,viewer)
         roster.kind,roster.pc=kind,pc
         if roster.settled then
@@ -5149,9 +5446,9 @@ local force_field_styles=function(env)
  -- carrying the same centre, rotation and half extents. Keep legacy T2 matching separate.
  local SAME_TURN=math.cos(math.rad(1)*.5)
  local function ta_gate(rows,actor)
-  if valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return end
+  if valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return false end
   local box=actor.Box
-  if not valid(box) then return end
+  if not valid(box) or not valid(actor.ForceFieldMesh) then return end
   local centre,extent,rot=box:K2_GetComponentLocation(),box:GetScaledBoxExtent(),box:K2_GetComponentRotation()
   local x,y,z,w=turn(rot.Pitch,rot.Yaw,rot.Roll)
   local team,matched=actor:GetTeamId(),nil
@@ -5236,7 +5533,8 @@ local force_field_styles=function(env)
  -- own copy only, so a client kept the bare mesh: an untextured thin line (TWL Minotaur, DeadManWalking, Dec 8). A
  -- field a player deploys has an owner and runs that path on every machine, so it is left alone.
  local function show_retail(actor)
-  if valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return end
+  local owned,skip=pcall(function() return valid(actor:GetOwner()) or valid(actor:GetInstigator()) end)
+  if not owned or skip then return end
   local ok,why=pcall(function()
    actor:UpdateTeamColors()
    actor:StartForceFieldAnimIn()
@@ -5275,12 +5573,16 @@ local force_field_styles=function(env)
     if valid(actor) then
      local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
      present[key]=true
-     if not decided[key] then
-      decided[key]=true  -- Styled or shown retail, each actor is decided once.
+     -- FIX(force-field-ta-late-replication) #753: a late join can see the actor before its team, box or mesh.
+     -- Depends on: the normal half-second field poll pruning missing actors and clearing decisions on world change.
+     -- Show retail once while waiting. Retry only the live match, never the animation or a completed draw.
+     if decided[key]~=true then
+      local waiting=decided[key]=='waiting'
+      decided[key]=true
       local gate
       if style=='TA' then
        local ok,found=pcall(ta_gate,row.force_fields,actor)
-       if ok then gate=found end
+       if not ok or found==nil then decided[key]='waiting' else gate=found end
       elseif style then
        gate=gate_for(row.force_fields,actor:K2_GetActorLocation())
       end
@@ -5288,7 +5590,7 @@ local force_field_styles=function(env)
       if gate then kind,viewer=kind_of(row,style,gate) end
       if gate and kind and draw(style,actor,gate,kind,viewer) then
        report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type..'|kind='..kind)
-      else
+      elseif not waiting then
        show_retail(actor)
       end
      end
@@ -6040,7 +6342,7 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
-                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1'
+                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1' or tag=='t3inventoryvisitv1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
        local receive=env.crewHealth
@@ -6057,6 +6359,9 @@ return function(env)
        -- FIX(t2-lightning-client) T3BackEndServer#1283: host lightning strike notice for players and spectators.
        -- Depends on: host/lua/lightning.lua sending T3LightningStrikeV1 and lua/client.lua passing lightningStrike.
        if tag=='t3lightningstrikev1' then receive=env.lightningStrike end
+       -- FIX(inventory-visit-playback) #642. Only this world's local controller can receive a station visit.
+       -- Depends on: the host sending T3InventoryVisitV1 only for accepted visits.
+       if tag=='t3inventoryvisitv1' then receive=env.inventoryVisit end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end
@@ -6145,7 +6450,7 @@ end
 -- END SHARED mission_boundary_warning.lua
 end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
  forceFieldRules=receive_force_field_rules,
- lightningStrike=lightning_client.receive,
+ lightningStrike=lightning_client.receive,inventoryVisit=assetPacks.inventoryVisit,
  crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
  vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,vehicleBoard=assetPacks.vehicleBoard,
  stationReply=assetPacks.stationReply})
@@ -8011,6 +8316,20 @@ return function(env)
   ExecuteInGameThreadAfterFrames(1,frame)
   return true
  end
+ -- The carrier can be standing still while the flag flies several metres before
+ -- its first packet. Only accept extra travel along the reported flight segment.
+ local function watchedFlight(flag,release,age,delta)
+  local v=flight_velocity(flag)
+  local speed=length(v)
+  if speed<1 then return end
+  local along=-(v.X*delta.X+v.Y*delta.Y+v.Z*delta.Z)/speed
+  if along<=0 then return end
+  local travel=speed*math.min(age+(release.ping or 0),MAX_AGE)
+  local t=math.min(along,travel)/speed
+  if (delta.X+t*v.X)^2+(delta.Y+t*v.Y)^2+(delta.Z+t*v.Z)^2<=MARGIN_CM^2 then
+   return math.min(travel+MARGIN_CM,SANITY_CM)
+  end
+ end
  local function before_attach(context)
   local flag=context:get()
   if not active or not valid(flag) or flag:GetClass():GetFullName()~=flagClass
@@ -8027,7 +8346,12 @@ return function(env)
   local carrier=root:GetAttachParent():GetOwner()
   local localThrow=valid(pc) and (same(holder,pc.Pawn) or same(holder,pc.PlayerState)
    or same(carrier,pc.Pawn))
-  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),
+  local carried
+  if not localThrow then
+   local ok,p=pcall(function() return flag:K2_GetActorLocation() end)
+   if ok and p and bounded_vector(p) then carried=vector(p) end
+  end
+  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),carried=carried,
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
  end
@@ -8043,7 +8367,7 @@ return function(env)
   local _,maxAge=limits(release,0)
   if age<0 or flag:HasAuthority() or not same(flag:GetWorld(),world)
      or not same(flag,release.flag) or not same(flag.RootComponent,release.root) then pending[id]=nil;return end
-  if age>maxAge then pending[id]=nil;skipped('too_old',release,nil,age);return end
+  if age>MAX_AGE or (release.localThrow and age>maxAge) then pending[id]=nil;skipped('too_old',release,nil,age);return end
   if valid(release.root:GetAttachParent()) then pending[id]=nil;skipped('reattached',release,nil,age);return end
   local owner=flag:GetOwner()
   if valid(owner) then
@@ -8058,22 +8382,29 @@ return function(env)
   if not bounded_vector(to) then return end
   local from=flag:K2_GetActorLocation()
   if not bounded_vector(from) then return end
-  local distance=math.sqrt((to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2)
-  local allowed=limits(release,age)
-  -- Beyond the sanity bound the flag went home or the carrier respawned.
-  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
-  if distance>allowed then skipped('too_far',release,distance,age,allowed);return end
-  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
+  -- A movement notification may already have placed the root. In that case
+  -- bridge from the last attached picture without touching the actor again.
+  local placed=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2<1
+  if placed and release.carried then from=release.carried end
   local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
-  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
+  local distance=length(delta)
+  local allowed=limits(release,age)
+  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
+  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
+  if age>maxAge or distance>allowed then
+   local flight=not release.localThrow and watchedFlight(flag,release,age,delta)
+   if not flight then skipped(age>maxAge and 'too_old' or 'too_far',release,distance,age,allowed);return end
+   allowed=flight
+  end
+  if not placed and not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
    skipped('seed_refused',release,distance,age,allowed);return
   end
   -- FIX(flag-release-watch-ease) #853: another player's throw also eases only the flag art, from where it
   -- was drawn on the carrier onto the flag, so it leaves from the carrier instead of jumping ahead. The
   -- offset is held in the flag root's local space and shrinks to zero, so the art rides the moving flag;
   -- the root and collision stay at the server's position. No lead: that is the thrower's own picture.
-  -- Depends on: flag-release-handoff (the same limits, seed and ease), the detach leaving the flag
-  -- where the carrier held it until the first movement update, and owned frame callbacks (#833).
+  -- Depends on: flag-release-handoff, the attached pose, the first movement packet's
+  -- velocity for delayed throws and owned frame callbacks (#833).
   local duration=ease_time(distance)
   local ok,started=false,false
   if visualOK and valid(meshClass) then
@@ -8221,6 +8552,12 @@ local inheritanceSetting=(function()
    check()
    -- FIX(inheritance-read-recovery) #551
    -- Depends on: saved() only reads settings. Never retry an uncertain RPC.
+   -- Observe the change even when the settings read fails. If the original team returns
+   -- before the next good read, it still needs the saved set once.
+   local ps=pc.PlayerState
+   local team=valid(ps) and ps.r_TeamId or nil
+   local address=pawn:GetAddress()
+   if sentPawn~=address or sentRecord~=record or sentTeam~=team then sentValues=nil end
    local readOk,values=pcall(saved)
    if not readOk then
     if not readDeferred then report('PROJECTILE_INHERITANCE_SETTING_DEFERRED|settings_read') end
@@ -8229,13 +8566,10 @@ local inheritanceSetting=(function()
    end
    if not values then return end
    readDeferred=false
-   local ps=pc.PlayerState
-   local team=valid(ps) and ps.r_TeamId or nil
-   local resend=sentPawn~=pawn:GetAddress() or sentRecord~=record or sentTeam~=team
    local changed={}
    for _,category in ipairs(categories) do
     local now,before=values[category],sentValues and sentValues[category]
-    if now and (resend or not before or before[1]~=now[1] or before[2]~=now[2]) then
+    if now and (not before or before[1]~=now[1] or before[2]~=now[2]) then
      changed[#changed+1]=category
     end
    end
@@ -8243,7 +8577,7 @@ local inheritanceSetting=(function()
     local value=values[category]
     pc:ServerSetProjectileInheritanceSetting(enumValues[category],value[1],value[2])
    end
-   sentPawn,sentTeam,sentValues,sentRecord=pawn:GetAddress(),team,values,record
+   sentPawn,sentTeam,sentValues,sentRecord=address,team,values,record
   end)
   if not ok then
    failed=true
@@ -9836,7 +10170,9 @@ local function client_tick(sys)
     end
     local ps=pc.PlayerState
     if SPECTATOR_ROLE=="spectator" then
-        if vehicleMap or lightningMap then reconcile_score_bar('notices',function() refresh_match_notices(pc,ps,true) end) end
+        local inventoryMap=same_object(world,gs:GetWorld()) and assetPacks.inventoryMap(gs)
+        if inventoryMap and not vehicleMap then assetPacks.tick(gs,pc) end
+        if vehicleMap or lightningMap or inventoryMap then reconcile_score_bar('notices',function() refresh_match_notices(pc,ps,true) end) end
         if not spectatorRuntime then spectatorRuntime=assert(loadfile(@@SPECTATOR_RUNTIME@@))()({valid=valid,scope=scope,signature=signature,report=report,lease_id=SPECTATOR_LEASE,watch_id=SPECTATOR_WATCH,material_factory=assert(loadfile(@@SPECTATOR_MATERIAL_RUNTIME@@))()})end
         spectatorRuntime.tick(pc,ps,gs);return
     end

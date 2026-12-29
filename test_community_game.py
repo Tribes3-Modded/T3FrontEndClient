@@ -140,6 +140,55 @@ class CommunityGameTest(unittest.TestCase):
         self.assertNotIn('-server', captured['argv'])
         self.assertNotIn('--speed-caps', captured['argv'])
 
+    def network_retry(self, public, before, after):
+        from unittest.mock import Mock
+        game, lobby = self.game, self.lobby
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract': 'prepared-client-v1'}))
+        game.map_sync = Mock(session_enabled=True)
+        game._prepared_for_join = Mock(return_value={'path': 'prepared', 'sha256': 'a'*64})
+        game._retire_payload = Mock()
+        argv = []
+        game._run = lambda args, artifacts: argv.extend(args)
+        base = dict(lobby.match_target(), manifestHash='b'*64, grant='same')
+        if public:
+            base['publicRound'] = ('arena', 3)
+            lobby.public_map = lambda: dict(base, manifestHash='a'*64)
+            lobby.public_join = Mock()
+            lobby.public_leave = Mock()
+        targets = Mock(side_effect=[dict(base, **before), dict(base, **after)])
+        if public:
+            lobby.public_target = targets
+        else:
+            lobby.match_target = targets
+        self.assertEqual(game._start(public_name='Player' if public else None), 'starting')
+        game.thread.join(3)
+        self.assertEqual(targets.call_count, 2)
+        self.assertEqual(game._prepared_for_join.call_count, 2 if public else 1)
+        return argv
+
+    def test_network_retry_private_consumes_latest_grant_rate(self):
+        argv = self.network_retry(False, {}, dict(networkBudget=500000))
+        self.assertEqual(argv[argv.index('--match-network-rate') + 1], '500000')
+
+    def test_network_retry_public_remap_consumes_latest_grant_rate(self):
+        argv = self.network_retry(True, {}, dict(networkBudget=500000))
+        self.assertEqual(argv[argv.index('--match-network-rate') + 1], '500000')
+
+    def test_network_retry_public_remap_drops_unconfirmed_rate(self):
+        self.assertNotIn('--match-network-rate', self.network_retry(True, dict(networkBudget=750000), {}))
+
+    def test_network_retry_private_does_not_ignore_grant_change(self):
+        with self.assertRaisesRegex(CommunityError, 'match changed'):
+            self.network_retry(False, {}, dict(grant='replacement', networkBudget=500000))
+
+    def test_network_retry_public_keeps_endpoint_identity(self):
+        with self.assertRaisesRegex(CommunityError, 'round changed'):
+            self.network_retry(True, {}, dict(endpoint='another', networkBudget=500000))
+
+    def test_network_retry_public_keeps_round_identity(self):
+        with self.assertRaisesRegex(CommunityError, 'round changed'):
+            self.network_retry(True, {}, dict(publicRound=('arena', 4), networkBudget=500000))
+
     def test_prepared_private_join_uses_verified_speed_caps(self):
         game = self.game
         (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract': 'prepared-client-v1'}))

@@ -7,7 +7,7 @@ from pathlib import Path
 import tarfile
 from zipfile import ZipFile
 
-from map_sync import overlay
+from map_sync import overlay_with_runtime
 from map_sync_contract import CATALOG_VERSION
 from tools.build_player_release import encoded, git, sha
 from tools.verify_player_release import map_catalog, safe_name
@@ -80,12 +80,14 @@ def build(source, source_sha, archive, proof, server_catalog, map_assets):
         remote = json.loads(Path(server_catalog).read_bytes())
         if remote['format'] != CATALOG_VERSION:
             raise ValueError('Expected the current server map catalog.')
-        cooked, origins, catalog, custom = overlay(manifest, remote)
+        # FIX(portable-map-runtime-owner) #746: carry the verified runtime through to the final manifest.
+        # Depends on: overlay_with_runtime returning the ownership used to compute the host catalog.
+        cooked, origins, catalog, custom, runtime = overlay_with_runtime(manifest, remote)
         rows = {name: row for name, row in rows.items() if not name.startswith('content/')}
         rows.update(cooked)
         manifest.update(shared_content=remote['shared_content'], community_maps=remote['community_maps'],
                         map_definitions=custom,
-                        map_runtime={name: manifest['map_runtime'].get(name, []) for name in catalog})
+                        map_runtime=runtime)
         changed_maps = sorted(name for name in catalog if catalog[name] != baseline_catalog.get(name))
         assets = Path(map_assets)
         replacements = {name: (ROOT / name).read_bytes() for name in SOURCE_FILES}

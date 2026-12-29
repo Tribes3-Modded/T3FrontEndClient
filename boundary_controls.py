@@ -523,7 +523,13 @@ CHOICE_LABELS = {
     'teamBalanceLimit': 'Max team size difference', 'waitForAllPlayers': 'Wait for all players to load',
     'speedCaps': 'Speed caps', 'stationVehicles': 'Vehicle stations', 'allowSpectators': 'Allow spectators',
     'blueSide': 'Blue team side'}
-# Where a setting is missing, a choice equal to these changes nothing, so there is nothing to tell the player.
+# FIX(lobby-choices-kept) #826: an explicit On is lost when a map or mode drops the switch.
+# Depends on: lobby_values omitting unsupported switches, including ones that normally default to On.
+MISSING_SWITCHES = {
+    'flagIndicators': 'This match mode has no flags.',
+    'retailCapturePoint': 'This map or mode has no outposts.',
+    'stationVehicles': 'This map or mode has no vehicle stations.'}
+# For the remaining settings, a missing choice equal to its default changes nothing.
 CHOICE_DEFAULTS = {
     **DEFAULT_LOBBY_RULES, 'weather': None, 'boundary': None, 'matchLimits': DEFAULT_MATCH_LIMITS, 'teamBalanceLimit': 1,
     'waitForAllPlayers': False, 'speedCaps': DEFAULT_SPEED_CAPS, 'stationVehicles': True, 'allowSpectators': True, 'blueSide': 'A'}
@@ -619,6 +625,10 @@ def plan_choices(chosen, current, rows, *, flags=True, rules=True, room=None):
                 unused[name] = 'This server does not take this value any more.'
             elif not _same(value, current[name]):
                 todo[name] = value
+        elif name in MISSING_SWITCHES:
+            if value is not False:  # An unavailable feature is already off.
+                unused[name] = ('This server does not have this setting.' if not rules and name != 'stationVehicles'
+                                else MISSING_SWITCHES[name])
         elif name in CHOICE_DEFAULTS and _same(value, CHOICE_DEFAULTS[name]):
             continue
         elif name.startswith(GAMEPLAY):
@@ -632,8 +642,6 @@ def plan_choices(chosen, current, rows, *, flags=True, rules=True, room=None):
                                 else 'This map or mode does not offer this setting.')
         elif name not in CHOICE_LABELS:
             unused[name] = 'This Starter does not have this setting.'
-        elif name == 'stationVehicles' or name in ('flagIndicators', 'retailCapturePoint') and rules:
-            continue  # Turned off, and this map or mode has none: that is what the player chose.
         elif name == 'boundary':
             unused[name] = ('This server does not take boundary changes on this map.' if flags
                             else 'This match mode has no flags, so it has no boundary rules.')

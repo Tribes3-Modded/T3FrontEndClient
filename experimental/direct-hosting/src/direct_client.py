@@ -618,6 +618,9 @@ class DirectClient(CommunityClient):
                 raise CommunityError('The projectile settings belong to another public round.')
             return self._projectile_reply(response, match_id)
 
+    def public_mode_vote(self, match_id, round_id, proposal, choice):
+        return self._public('mode-vote', matchId=match_id, round=round_id, proposal=proposal, choice=choice)
+
     def public_vote(self, round_id, map_id):
         return self._public('vote', round=round_id, map=map_id)
 
@@ -711,12 +714,18 @@ class DirectClient(CommunityClient):
             'X-Direct-Session': self.direct_session,
             UDP_GRANT_HEADER: UDP_GRANT_RELATIVE,
             'X-Community-Host': '1',
+            **({'X-Match-Net-Rate': str(self.network_budget)} if getattr(self, 'network_budget', 0) else {}),
         })
 
     def begin_game_attempt(self):
         """Use a new admission and native socket for each owned game process."""
         with self.lock:
             self.close()
+            # FIX(direct-network-budget) #802
+            # Depends on: a fresh Direct session for each join. The server only reads this at UDP admission.
+            from player_profile import load_network_budget
+            self.network_budget = load_network_budget()
+            self.network_budget_note = ''
             self.direct_session = secrets.token_hex(16)
             self.public_transport_state = None
 
@@ -845,6 +854,14 @@ class DirectClient(CommunityClient):
                        and match.get('role', 'player') == 'player'
                        and any(p['id'] == 'TA-VEH' for p in target.get('assetPacks', {}).get('packs', ())))
             proxy.vehicle_session = self.direct_session if enabled else None
+            requested = getattr(self, 'network_budget', 0)
+            if requested and not spectator and not existing_only:
+                accepted = match.get('networkBudget')
+                if not remote and type(accepted) is int and requested <= accepted and accepted in (500000, 750000):
+                    target['networkBudget'] = accepted
+                    self.network_budget_note = f'Last join used a host budget of {accepted // 1000} KB/s.'
+                else:
+                    self.network_budget_note = 'Last join used the host default. This host did not accept a lower rate.'
             return dict(target,endpoint='127.0.0.1:'+str(proxy.port))
 
     def close(self):
@@ -2098,7 +2115,13 @@ class PublicCTFPanel:
         tk.Label(self.panel, textvariable=self.format_label, bg=BG, fg=MUTED).pack(anchor='w', pady=(4, 18))
         tk.Label(self.panel, textvariable=self.status, bg=BG, fg=MUTED, wraplength=580,
                  justify='left').pack(anchor='w', pady=(0, 12))
-        roster = tk.Frame(self.panel, bg=BG)
+        self.mode_box = tk.Frame(self.panel, bg=PANEL, padx=10, pady=6)
+        self.mode_text = tk.Label(self.mode_box, bg=PANEL, fg=TEXT, justify='left', anchor='w', wraplength=370)
+        self.mode_text.pack(fill='x')
+        self.mode_actions = tk.Frame(self.mode_box, bg=PANEL)
+        self.mode_actions.pack(fill='x')
+        self.mode_key = None
+        roster = self.roster = tk.Frame(self.panel, bg=BG)
         roster.pack(fill='both' if desktop.embedded else 'x', expand=bool(desktop.embedded), pady=(0, 10))
         roster.rowconfigure(0, weight=1)
         self.team_lists = {}
@@ -2120,7 +2143,7 @@ class PublicCTFPanel:
             names.pack(side='left', fill='both', expand=True)
             self.team_lists[team] = (label, heading, names)
         self.empty_roster = desktop.label(self.panel, 'No players yet, be the first!', color=MUTED)
-        actions = tk.Frame(self.panel, bg=BG)
+        actions = self.join_actions = tk.Frame(self.panel, bg=BG)
         actions.pack(anchor='w', pady=(2, 0))
         self.team_buttons = {}
         self.team_reasons = {}
@@ -2151,6 +2174,7 @@ class PublicCTFPanel:
         bar = tk.Frame(parent, bg=PANEL)
         bar.pack(fill='x', before=before, pady=(0, 8))
         image = getattr(ui, 'header_art', None) or art_photo(self.root, 'phoenix-world.png')
+        self.public_bar = bar
         self.public_banner = MenuArt(bar, image, height=self.root.winfo_pixels('.93i'))
         self.public_banner.caption('Public lobby', self.status.get())
         self.status.trace_add('write', lambda *_: self.public_banner.caption('Public lobby', self.status.get()))
@@ -2173,7 +2197,8 @@ class PublicCTFPanel:
         from desktop_launcher import PANEL, TEXT
         button = event.widget
         text = ('Join the public lobby with automatic team balance. New sessions start in Arena. '
-                'Bots fill open slots and players vote on the next mode or map after each match.')
+                'Bots fill open slots. During a public match, open the pause menu with Esc for the roster '
+                'and votes on supported hosts. Otherwise vote after the match.')
         reason = self.team_reasons.get('auto')
         tip = self.tooltip = self.tk.Toplevel(button)
         tip.wm_overrideredirect(True)
@@ -2522,6 +2547,111 @@ class PublicCTFPanel:
         ballot.deiconify()
         ballot.lift()
 
+    # FIX(public-mode-vote) #981
+    # Depends on: a current confirmed public round and the host issuing a new proposal ID at each transition.
+    def live_roster(self):
+        ui, state = self.desktop, self.state
+        return (ui.game_status == 'playing' and ui.game is not None and ui.game.role == 'public'
+                and ui.room is None and ui.lobby_start is None and ui.watch_id is None
+                and state.get('phase') == 'playing' and state.get('team') in ('blue', 'red')
+                and isinstance(state.get('id'), str) and type(state.get('round')) is int
+                and ui.game.public_round == (state['id'], state['round']) and PUBLIC_QUEUE_FIELD not in state)
+
+    def mode_controls(self):
+        state = self.state
+        if not self.live_roster():
+            return None, '', ()
+        vote = state.get('modeVote')
+        if not isinstance(vote, dict) or not isinstance(vote.get('id'), str):
+            return None, 'In-match voting unavailable. Vote after the round.', ()
+        key = (state['id'], state['round'], vote['id'])
+        if vote.get('passed') is True:
+            return key, 'Vote passed. Next round · ' + str(vote.get('label', '')), ()
+        if 'label' in vote:
+            text = (f"Next round · {vote['label']}?\n{vote.get('yes')} yes · {vote.get('no')} no · "
+                    f"{vote.get('needed')} yes needed · {vote.get('seconds')}s left")
+            if vote.get('answer') in ('yes', 'no'):
+                return key, text + ' · You voted ' + vote['answer'], ()
+            return key, text, (('yes', 'Yes'), ('no', 'No'))
+        options = vote.get('options')
+        rows = tuple((row['id'], 'Propose ' + row['label']) for row in options[:3]
+                     if isinstance(row, dict) and isinstance(row.get('id'), str)
+                     and isinstance(row.get('label'), str)) if isinstance(options, list) else ()
+        if not rows:
+            return key, vote.get('notice') or 'No other map and mode fits this roster.', ()
+        notice = vote.get('notice') or ''
+        return key, (notice + ' Choose once per round. A majority in 30s sets the next round.').strip(), rows
+
+    def send_mode_vote(self, key, choice):
+        current, _, choices = self.mode_controls()
+        if ('mode' in self.pending or not key or key != current or choice not in dict(choices)
+                or 'leave' in self.pending or self.desktop.closing):
+            return
+        self.submit('mode', lambda: self.lobby.public_mode_vote(*key, choice))
+
+    def publish_vote_hint(self):
+        """Only a short, fixed prompt crosses into the active game. The vote stays in the Starter."""
+        session = getattr(self.desktop.embedded, 'retail_session', None)
+        nonce = getattr(getattr(session, 'artifacts', None), 'name', None)
+        if not isinstance(nonce, str) or not re.fullmatch('[0-9a-f]{32}', nonce) or not session.travelling:
+            return
+        vote = self.state.get('modeVote') if self.live_roster() else None
+        if not isinstance(vote, dict):
+            if getattr(self, 'vote_hint', None) is None:
+                return
+            token, message, duration = None, 'clear', 0
+        elif 'label' not in vote:
+            token, message, duration = (nonce, 'ready'), 'ready', 6
+        elif vote.get('passed') is True:
+            token, message, duration = (nonce, vote.get('id'), 'passed'), 'passed', 5
+        elif vote.get('answer') in ('yes', 'no'):
+            token, message, duration = (nonce, vote.get('id'), 'clear'), 'clear', 0
+        else:
+            token, message = (nonce, vote.get('id'), 'open'), 'open'
+            seconds = vote.get('seconds')
+            duration = min(30, max(0, seconds)) if type(seconds) is int else 0
+        if token == getattr(self, 'vote_hint', None):
+            return
+        from phoenix_menu_panels import atomic_bytes
+        try:
+            atomic_bytes(session.exchange / 'mode-hint.txt',
+                         f'{nonce}|{message}|{int(time.time()) + duration}\n'.encode('ascii'))
+        except OSError:
+            return  # An unavailable local notice must never interrupt the public poll.
+        self.vote_hint = token
+
+    def refresh_mode_controls(self):
+        if not hasattr(self, 'mode_box'):
+            return
+        self.publish_vote_hint()
+        if not self.live_roster():
+            if self.mode_box.winfo_manager():
+                self.mode_box.pack_forget()
+                self.join_actions.pack(anchor='w', pady=(2, 0))
+                if self.lobby.public_only:
+                    self.public_bar.pack(fill='x', before=self.panel.pack_slaves()[0], pady=(0, 8))
+            self.mode_key = None
+            return
+        if not self.mode_box.winfo_manager():
+            self.mode_box.pack(fill='x', before=self.roster, pady=(0, 8))
+            if self.desktop.embedded:
+                self.join_actions.pack_forget()
+                if self.lobby.public_only:
+                    self.public_bar.pack_forget()
+        key, message, choices = self.mode_controls()
+        busy = 'mode' in self.pending
+        self.mode_text.configure(text='Sending vote…' if busy else message)
+        signature = key, choices, busy
+        if self.mode_key != signature:
+            self.mode_key = signature
+            for child in self.mode_actions.winfo_children():
+                child.destroy()
+            for choice, label in choices:
+                button = self.desktop.button(self.mode_actions, label,
+                                             lambda value=choice: self.send_mode_vote(key, value), False)
+                button.configure(state='disabled' if busy else 'normal')
+                button.pack(fill='x', pady=(4, 0))
+
     def refresh_ballot(self, state, active):
         from desktop_launcher import ACCENT, BG, MUTED, PANEL, TEXT
 
@@ -2595,6 +2725,11 @@ class PublicCTFPanel:
             while True:
                 action, state, error = self.results.get_nowait()
                 self.pending.discard(action)
+                if action == 'mode':
+                    if error:
+                        self.status.set(error)
+                    self.poll_at = 0
+                    continue
                 if action == 'poll':
                     self.resolve_default_play(state if not error and isinstance(state, dict) else {})
                 if error and action == 'queue':
@@ -2627,7 +2762,10 @@ class PublicCTFPanel:
         if public and state.get('phase') == 'playing' and state.get('team'):
             current = game.public_round
             round_id = state.get('round')
-            if current and current[0] == state.get('id') and type(round_id) is int and round_id > current[1]:
+            # FIX(ubuntu-public-round) #981
+            # Depends on: the Ubuntu worker already handling travel for GameHandoff.
+            if (current and current[0] == state.get('id') and type(round_id) is int and round_id > current[1]
+                    and callable(getattr(game, 'continue_public', None))):
                 self.submit('continue', lambda: game.continue_public((current[0], round_id)))
         if public and ui.game_status != 'playing':
             self.status.set(ui.status.get())
@@ -2645,6 +2783,7 @@ class PublicCTFPanel:
         elif 'start' in self.pending:
             self.status.set('Joining the public lobby… Startup can take up to three minutes.')
         self.render_teams(state, can_join)
+        self.refresh_mode_controls()
         waiting = getattr(self, 'queued', None) is not None
         can_cancel = waiting or self.cancel_pickup is not None
         self.leave.configure(text='Leave queue' if can_cancel else 'Leave game',

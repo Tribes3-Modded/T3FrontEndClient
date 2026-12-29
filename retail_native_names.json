@@ -25,6 +25,7 @@
     "/Script/Engine.AudioComponent:SetPaused": "headers+exe",
     "/Script/Engine.AudioComponent:SetVolumeMultiplier": "headers+exe",
     "/Script/Engine.AudioComponent:Stop": "headers+exe",
+    "/Script/Engine.Character:GetBaseTranslationOffset": "headers+exe",
     "/Script/Engine.Character:LaunchCharacter": "headers+exe",
     "/Script/Engine.CharacterMovementComponent:SetMovementMode": "headers+exe",
     "/Script/Engine.Controller:GetControlRotation": "headers+exe",

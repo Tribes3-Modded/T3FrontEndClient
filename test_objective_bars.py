@@ -178,7 +178,7 @@ class LayoutTest(unittest.TestCase):
     def test_the_vehicle_station_draws_health_only(self):
         # T3BackEndServer#947: TrVehicleStation (no shield health), TrStation MarkerOffset 48, default width 75.
         parts = self.parts('vehicle_station', False, 1000, 4000, 1000, 1000)
-        self.assertEqual(parts.name.text, 'Vehicle Station')
+        self.assertIsNone(parts.name)
         self.assertEqual((parts.health.width, parts.health.fill), (75, 75 / 4))
         self.assertIsNone(parts.shield)
         marker = self.lua.eval('function() return bars.marker("vehicle_station",frame(0),2) end')()
@@ -548,7 +548,8 @@ class GameOverlayRolesTest(unittest.TestCase):
         lua.execute('bars=assert(load(...))()({valid=valid,report=report,clock=function() return now end,'
                     'schedule=function(ms,fn) queue[#queue+1]={ms=ms,fn=fn};return #queue end})',
                     source or MODULE.read_text(encoding='utf-8'))
-        lua.execute("bars.bind('t',...,objective(2,1000,4000,500,1000),{component(5000,0,0)},frame(5000),2.5)", role)
+        lua.execute("target=objective(2,1000,4000,500,1000)")
+        lua.execute("bars.bind('t',...,target,{component(5000,0,0)},frame(5000),2.5)", role)
         lua.execute('bars.tick(pc,2.5);for i=1,30 do pump() end')
         return lua
 
@@ -567,6 +568,22 @@ class GameOverlayRolesTest(unittest.TestCase):
             self.assertGreater(len(lua.eval('shown()')), 0, riding)
         flags = lua.eval('bars.GAME_OVERLAY')
         self.assertEqual(sorted(flags.keys()), ['base_turret', 'generator', 'sensor'])
+
+    def check_station_health(self, riding):
+        lua = self.loop('vehicle_station', riding=riding)
+        for hp in (1000, 3000):
+            lua.execute('target.health=...;for i=1,12 do pump() end', hp)
+            visible = list(lua.eval('shown()').values())
+            self.assertEqual([w.kind for w in visible], ['Image', 'Image'])
+            self.assertEqual(sorted(w.slot.size.X for w in visible), [75 * hp / 4000, 75])
+            self.assertEqual([w.slot.size.Y for w in visible], [10, 10])
+            self.assertIn('OBJECTIVE_BAR_SHOWN|role=vehicle_station|shield=0', list(lua.eval('log').values()))
+
+    def test_station_shows_only_radar_health_on_foot(self):
+        self.check_station_health(False)
+
+    def test_station_shows_only_radar_health_while_riding(self):
+        self.check_station_health(True)
 
     def test_no_read_of_the_games_widget_is_left(self):
         source = MODULE.read_text(encoding='utf-8')

@@ -246,9 +246,18 @@ class GameHandoff:
         with self.lock:
             if self.directory is None:
                 return {'status':'idle','error':None}
+            # FIX(ubuntu-public-round) #981
+            # Depends on: the owned Proton worker publishing an atomic status on every public round change.
+            self.public_round = None
             status_file = self.directory/'status.json'
             try:
                 result = json.loads(status_file.read_bytes())
+                admitted = result.get('publicRound')
+                if (self.role == 'public' and result.get('status') == 'playing'
+                        and isinstance(admitted, list) and len(admitted) == 2
+                        and isinstance(admitted[0], str) and re.fullmatch('[0-9a-f]{32}', admitted[0])
+                        and type(admitted[1]) is int and admitted[1] > 0):
+                    self.public_round = tuple(admitted)
                 if result.get('watch_released') and self.watch_id:
                     with self.lobby.lock:
                         self.lobby._watch_tokens.pop(self.watch_id, None)
@@ -293,11 +302,16 @@ class GameHandoff:
                                code=self.lobby.code, token=self.lobby.token, player=self.lobby.player_id,
                                direct_session=self.lobby.direct_session,
                                flag_marker_percent=load_flag_marker_percent(),
+                               # FIX(direct-network-budget) #802
+                               # Depends on: the Proton worker using this same choice throughout the admission.
+                               network_budget=getattr(self.lobby, 'network_budget', 0) if role != 'spectator' else 0,
                                # FIX(vehicle-key-setting) T3FrontEndClient#859
                                # Depends on: ubuntu_join_worker passing it on as --vehicle-key.
                                vehicle_key=load_vehicle_key(),
                                match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
+            if cancel is not None:
+                details['queued_offer'] = True
             write_private(request/'request.json', details)
             if cancel is not None and cancel.is_set():
                 (request/'request.json').unlink()
@@ -313,6 +327,7 @@ class GameHandoff:
                 raise
             self.public_cancel = cancel
             self.directory = request
+            self.public_round = None
             self.deadline = time.monotonic() + HANDOFF_WAIT
             self.role = 'player' if role == 'ranked' else role
             self.watch_id = values.get('watch_id')
@@ -767,7 +782,10 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 if self.cluster_picker is not None:
                     self.cluster_picker.add_local_list_setting(settings)
             self.add_flag_marker_percent_setting(settings)
-            self.add_vehicle_key_setting(settings)
+            # FIX(vehicle-key-setting) #859
+            # Depends on: the match using storage/compatdata for the community Proton prefix.
+            self.add_vehicle_key_setting(settings, proton_storage=storage)
+            self.add_network_budget_setting(settings)
             self.button(settings, 'About this launcher', lambda: show_message(
                 'About this launcher',
                 f'Clan Wars connects to {lobby.authority} for lobbies and matches. '

@@ -224,6 +224,34 @@ cross(pc.Pawn,false)
 cross(first,false)
 ''')
 
+    # Guard (ta-velocity-zones): the capsule reaches x=-43 halfway between these two samples.
+    def test_the_local_brake_uses_velocity_at_contact(self):
+        self.run_observer('''
+local p=pawn(42,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+p.at,p.CharacterMovement.Velocity={-88,0,300},{X=2800,Y=-100,Z=200}
+observe_launchers(pc,gsZ)
+poll()
+p.at,p.CharacterMovement.Velocity={2,0,300},{X=3200,Y=100,Z=-200}
+poll()
+local v=p.CharacterMovement.Velocity
+assert(v.X==1500 and v.Y==0 and v.Z==0,v.X)
+poll()
+assert(#fires==1 and p.CharacterMovement.Velocity.X==1500)
+''')
+
+    def test_incomplete_zone_velocity_does_not_stop_local_launchers(self):
+        self.run_observer('''
+local p=pawn(43,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+p.at,p.CharacterMovement.Velocity={0,0,300},{X=200,Y=10}
+observe_launchers(pc,gsZ)
+poll()
+assert(#offs==1 and #fires==0)
+activate(first)
+assert(#fires==1 and #offs==1)
+''')
+
     # Guard (ta-velocity-zones): the local pawn on a map with only velocity zones is braked once per entry, and a
     # correction that puts it back inside does not brake it again.
     def test_the_local_pawn_is_braked_once_by_a_zone(self):

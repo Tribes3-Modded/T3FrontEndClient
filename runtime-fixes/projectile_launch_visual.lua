@@ -131,6 +131,25 @@ return function(env)
  -- their eye), and native code leaving the moved parts' relative offsets alone.
  -- Parts are looked up at the shot's start and on its first two frames (the trail can be added a frame
  -- late), then kept for the rest of the blend.
+ local function consider(row,c)
+  if not valid(c) or same(c,row.root) then return end
+  local address=c:GetAddress()
+  local pending=row.seen[address]
+  if pending==true then return end
+  row.seen[address]=true
+  if not same(c:GetOwner(),row.p) then return end
+  local parent=c:GetAttachParent()
+  local attached=same(parent,row.root)
+  if not attached and (row.who~='own' or valid(parent)) then return end
+  if c:GetCollisionEnabled()~=0 then return end
+  local k=keep(c)
+  if not k or (pending and (not held(pending) or k.name~=pending.name)) then return end
+  -- #549: the own trail can be listed before attachment. Retry only that same component
+  -- within the existing three lookups. Never move it before it attaches directly to the root.
+  if not attached then row.seen[address]=k;return end
+  local home=vec(c.RelativeLocation)
+  row.parts[#row.parts+1]={k=k,home=home,last=home}
+ end
  local function parts(row)
   if row.lookups>=3 then return end
   row.lookups=row.lookups+1
@@ -138,14 +157,7 @@ return function(env)
   if type(list)~='table' or #list>32 then return end
   for _,item in ipairs(list) do
    local c=item.get and item:get() or item
-   if valid(c) and not same(c,row.root) and not row.seen[c:GetAddress()] then
-    row.seen[c:GetAddress()]=true
-    local k=same(c:GetOwner(),row.p) and same(c:GetAttachParent(),row.root) and c:GetCollisionEnabled()==0 and keep(c)
-    if k then
-     local home=vec(c.RelativeLocation)
-     row.parts[#row.parts+1]={k=k,home=home,last=home}
-    end
-   end
+   consider(row,c)
   end
  end
  local function owned(row,part)

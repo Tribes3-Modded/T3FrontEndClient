@@ -16,6 +16,14 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
+
+- [ ] #746 Retired-maps leftovers: fog branch, legacy-id branch, Blizzard loader, menu world in Rollercoaster
+
+- [ ] #738 Map-id conditions in client.lua: retail levels vs conversions (map-agnostic audit)
+
+- [ ] #642 Inventory station: play TA's Deploy on use
+
 - [ ] #786 Weather that follows the camera, with weather areas
 
 - [ ] #960 Support up to 64 lift zones per map
@@ -230,3 +238,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-27: #963 dev/t24085 keeps independent T2 fields and applies their authored depth once. All 59 map and access tests passed. Scarabrae and Broadside still need a native run.
 - 2026-12-27: #822 and Tribes3MapTool#586 keep neutral inventory stations and dressing pads in the Starter catalog when a map has no legacy equipment placement. The real catalog and Lua source fixtures verify drawing, collision and role validation. Whiteout still needs a rebuilt map and in-game verification.
 - 2026-12-29: Refs #786 on dev/t24085. Hide camera layers and visible doorway effects for Weather Off without replacing their timers. Camera and packaged map tests passed with simulated actors. A rebuilt map still needs a match check.
+- 2026-12-29: Refs #642. Play the inventory station use animation once per accepted host visit. Paired with backend #1103. Simulated packet checks passed. In-game playback pending. Branch dev/t24085.
+- 2026-12-29: Refs #738 and #746. Use authored water markers and respect explicit map Lua when replacing retired entries. Offline checks passed for all three archive builders, old bundles and unique water actors. The wider map check remains open. Branch dev/t24085.
+- 2026-12-29: Refs #760. Scale the velocity at contact and isolate invalid launcher samples. Keep velocity zones disabled pending a measured limit. Branch dev/t24085.
+- 2026-12-29: Refs #776 and #816. Switch ordinary pack meshes on state changes. Admit supported repair stations while excluding held tools. Pack checks and native validation pending. Branch dev/t24085.
+- 2026-12-29: Refs #901. Apply room gains and filter fades to placed sounds and cue tracks. Name missing presets and hulls. Listening and level travel checks pending. Branch dev/t24085.

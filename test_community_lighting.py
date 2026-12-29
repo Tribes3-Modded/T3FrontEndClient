@@ -95,3 +95,59 @@ class CommunityLightingTest(unittest.TestCase):
         self.tick(state)
         self.assertEqual(self.fx.writes, 0)
         self.assertIn('UNAVAILABLE', self.fx.reports[1])
+
+
+class FogProfileTest(unittest.TestCase):
+    """Exercise the optional lighting fields without restoring a retired map (#746)."""
+
+    def setUp(self):
+        marker = 'local profiles={'
+        self.assertEqual(PROFILE.count(marker), 1)
+        fixture = """
+        ['/Game/Maps/Community/Fixture/Arena_Fixture_P.Arena_Fixture_P:']={
+            map='Fixture', sky=6, targetSky=3,
+            fog={
+                {field='FogDensity', setter='SetFogDensity', authored=0.45, target=0.2},
+                {field='StartDistance', setter='SetStartDistance', authored=1575, target=3000},
+                {field='FogMaxOpacity', setter='SetFogMaxOpacity', authored=1, target=0.7},
+            },
+        },
+        """
+        profile = PROFILE.replace(marker, marker + fixture, 1)
+        self.lua = LuaRuntime()
+        self.fx, self.tick = self.lua.execute(FIXTURE + profile + 'return f,configure_community_lighting')
+        self.state = self.fx.load('Fixture', 'Arena_Fixture_P', 6)
+
+    def test_waits_for_own_world_and_applies_once(self):
+        actor = self.fx.fogActor
+        own_world = actor.GetWorld
+        actor.GetWorld = self.lua.eval('function() return {} end')
+        self.tick(self.state)
+        self.assertEqual(self.fx.writes, 0)
+        actor.GetWorld = own_world
+        self.tick(self.state)
+        self.tick(self.state)
+        fog = self.fx.fog
+        self.assertEqual((self.fx.sky.Intensity, fog.FogDensity, fog.StartDistance, fog.FogMaxOpacity),
+                         (3, 0.2, 3000, 0.7))
+        self.assertEqual(self.fx.writes, 4)
+        self.assertEqual(list(self.fx.reports.values()), ['COMMUNITY_MAP_LIGHTING_APPLIED|map=Fixture'])
+
+    def test_changed_fog_keeps_all_authored_values(self):
+        self.fx.fog.StartDistance = 1700
+        self.tick(self.state)
+        self.assertEqual(self.fx.writes, 0)
+        self.assertIn('authored_values_changed', self.fx.reports[1])
+
+    def test_last_fog_signature_is_checked_before_any_write(self):
+        self.fx.badSignature = 'SetFogMaxOpacity'
+        self.tick(self.state)
+        self.assertEqual(self.fx.writes, 0)
+        self.assertIn('UNAVAILABLE', self.fx.reports[1])
+
+    def test_failed_readback_stops_later_writes(self):
+        self.fx.fog.SetStartDistance = self.lua.eval('function() end')
+        self.tick(self.state)
+        self.assertEqual(self.fx.fog.FogMaxOpacity, 1)
+        self.assertIn('StartDistance_readback_failed', self.fx.reports[1])
+        self.assertEqual(len(self.fx.reports), 1)

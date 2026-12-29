@@ -1154,6 +1154,67 @@ class VehicleClientTests(unittest.TestCase):
         changes, lines = self.stopped_exit(self.STOPS['while_still_seated'])
         self.assertEqual((changes, lines), (2, [self.RESTORED]))
 
+    def test_guard_exit_view_restores_when_vehicles_stop_before_the_first_infantry_tick(self):
+        # T3BackEndServer#1377: possession changed but the view update has not seen the new pawn yet.
+        for target in ('p', 'camera'):
+            with self.subTest(target=target):
+                lines = self.settle_run(f"""
+                    assert(camera and pc.target==camera)
+                    possess(p);pc.target={target};pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+                    settle();lens=chest;service.stop()
+                    for _=1,40 do if scheduled or side then tick() end end
+                    assert(camera.dead and not scheduled and not side)
+                """)
+                self.assertEqual((self.lua.eval('eyes.Z-lens.Z'), self.lua.globals().changes, lines),
+                                 (0, 2, [self.RESTORED]))
+                self.assertTrue(self.lua.eval('pc.target==p and third==false'))
+
+    def test_guard_exit_view_preserves_other_views_when_vehicles_stop_before_the_first_infantry_tick(self):
+        for state in ('third=true', 'ps.r_bDead=true', 'pc.target=object()'):
+            with self.subTest(state=state):
+                changes, lines = self.stopped_exit(f"""
+                    possess(p);{state}
+                    priorTarget,priorThird=pc.target,third
+                    service.stop()
+                """)
+                self.assertEqual(changes, 0)
+                self.assertTrue(self.lua.eval('pc.target==priorTarget and third==priorThird'))
+                self.assertFalse(any(line.startswith('VEHICLE_EXIT_VIEW|restored|') for line in lines))
+
+    def test_guard_exit_view_waits_for_the_infantry_target_during_shutdown(self):
+        # #749 and #813: the target and the pawn can arrive in either order around a wreck.
+        for pending in ('pc.target=nil', 'pc.target=car', 'camera.dead=true',
+                        'camera.dead=true;car.dead=true;pc.target=camera', 'pc.Pawn=nil;pc.target=nil'):
+            with self.subTest(pending=pending):
+                lines = self.settle_run(f"""
+                    service.wreck(pc,'13')
+                    possess(p);settle();lens=chest
+                    {pending}
+                    service.stop()
+                    assert(changes==0)
+                    possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+                    for _=1,40 do if scheduled or side then tick() end end
+                    assert(not scheduled and not side and not third)
+                """)
+                self.assertEqual((self.lua.eval('eyes.Z-lens.Z'), self.lua.globals().changes, lines),
+                                 (0, 2, [self.RESTORED]))
+
+    def test_guard_exit_view_abandons_a_pending_target_on_loss_of_control(self):
+        for loss in ('pc.target=object()', 'ps.r_bDead=true', 'ps.bOnlySpectator=true',
+                     'ps.r_TeamId=1', 'pc.PlayerState=object()', 'third=true'):
+            with self.subTest(loss=loss):
+                lines = self.settle_run(f"""
+                    possess(p);pc.target=nil;settle();lens=chest;service.stop()
+                    assert(scheduled or side)
+                    pc.target=p;pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+                    {loss}
+                    local target=pc.target
+                    for _=1,40 do if scheduled or side then tick() end end
+                    assert(not scheduled and not side and changes==0 and pc.target==target)
+                """)
+                self.assertEqual(len(lines), 1)
+                self.assertIn('|skipped|', lines[0])
+
     def test_exit_view_after_a_stop_ends_when_the_world_is_gone(self):
         run = self.start()
         run(self.EXIT_VIEW)
@@ -1458,11 +1519,403 @@ class VehicleClientTests(unittest.TestCase):
         self.assertIn('VEHICLE_EXIT_VIEW_OWED|first_person|third=0', list(self.lua.globals().events.values()))
 
     def test_exit_view_goes_back_to_first_person_when_the_body_never_settles(self):
-        # The body never settles and the view is wrong: the wait in first person ends after SETTLE_S, the check starts a
-        # cycle, and the cycle's own wait ends back in first person.
-        lines = self.settle_run("exitRide(true,true);for _=1,60 do tick() end;assert(third==false and changes==2)")
+        # The body never settles and the view is wrong: the wait in first person ends after SETTLE_S, the cycle goes to
+        # third person, and third person is held until HOLD_S, then back in first person.
+        lines = self.settle_run("exitRide(true,true);for _=1,120 do tick() end;assert(third==false and changes==2)")
         self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
                                  '|attached=1|mode=5|collision=0|third=0'])
+
+    def test_guard_exit_view_holds_third_person_past_the_old_settle_wait(self):
+        """FIX(vehicle-exit-view-late-settle) T3BackEndServer#1377: the body still unsettled after the old 3 s wait
+        stays in third person until it settles, then one return to first person puts the view right."""
+        lines = self.settle_run("""
+            exitRide(true,true)
+            inBody=true
+            untilThird()
+            for _=1,30 do tick() end
+            assert(third==true and changes==1,'returned to first person while the body was unsettled')
+            settle()
+            for _=1,40 do tick() end
+            assert(third==false and changes==2 and inBody==false,'not put right after the late settle')
+        """)
+        self.assertEqual(lines, [self.RESTORED])
+
+    def test_guard_exit_view_cycles_once_the_body_settles_after_the_hold(self):
+        """FIX(vehicle-exit-view-late-settle) T3BackEndServer#1377: a body that settles only after the hold has ended
+        and first person is back still gets one cycle, and that cycle returns to first person after the settle."""
+        lines = self.settle_run("""
+            exitRide(true,true)
+            inBody=true
+            for _=1,80 do tick() end
+            assert(third==false and changes==2 and inBody==true,'hold did not end back in first person')
+            settle()
+            for _=1,40 do tick() end
+            assert(third==false and changes==4 and inBody==false,'no cycle after the body settled late')
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
+                                 '|attached=1|mode=5|collision=0|third=0'])
+
+    def test_guard_exit_view_does_not_cycle_late_while_the_body_stays_unsettled(self):
+        # vehicle-exit-view-late-settle: no extra switch while the body is still attached, flying or without collision.
+        lines = self.settle_run("""
+            exitRide(true,true)
+            for _=1,200 do tick() end
+            assert(third==false and changes==2,'switched again while the body stayed unsettled')
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
+                                 '|attached=1|mode=5|collision=0|third=0'])
+
+    def test_guard_exit_view_requires_consecutive_ticks_during_the_long_hold(self):
+        lines = self.settle_run("""
+            exitRide(true,true);untilThird()
+            for _=1,16 do tick() end
+            settle();tick();tick()
+            unsettle();tick()
+            settle();tick();tick()
+            assert(third and changes==1,'counted settled ticks across a new attachment')
+            tick();assert(not third and changes==2 and lens==eyes)
+            for _=1,20 do tick() end
+        """)
+        self.assertEqual(lines, [self.RESTORED])
+
+    def test_guard_exit_view_cancels_late_recovery_on_a_changed_body_or_view(self):
+        for change in ('third=true', 'ps.r_bDead=true', 'pc.target=object()', 'pc.Pawn=object()',
+                       'pc.AcknowledgedPawn=object()', 'ps.PawnPrivate=object()',
+                       'pc.bShowMouseCursor=true', 'pc.ignoreLook=true'):
+            with self.subTest(change=change):
+                self.settle_run(f"""
+                    exitRide(true,true)
+                    for _=1,80 do tick() end
+                    assert(not third and changes==2)
+                    {change}
+                    local target,mode=pc.target,third
+                    settle();for _=1,25 do tick() end
+                    assert(changes==2 and pc.target==target and third==mode)
+                """)
+
+    # T3BackEndServer#1377: the last observation and the actual switch are separate ticks.
+    LATE_READY = """
+        exitRide(true,true);inBody=true
+        for _=1,80 do tick() end
+        assert(not third and changes==2)
+        settle();tick();tick();tick()
+        assert(not third and changes==2)
+    """
+
+    def test_guard_exit_view_restarts_the_late_count_if_the_body_reattaches(self):
+        self.settle_run(self.LATE_READY + """
+            unsettle();tick()
+            assert(not third and changes==2,'late switch after reattachment')
+            settle();tick();tick();tick()
+            assert(not third and changes==2,'stale settled ticks survived reattachment')
+            tick();assert(third and changes==3)
+            for _=1,30 do tick() end
+            assert(not third and not inBody and changes==4 and lens==eyes)
+        """)
+
+    def test_guard_exit_view_checks_the_late_deadline_on_the_switch_tick(self):
+        for jump in ('now=now+20', 'now=now-6'):
+            with self.subTest(jump=jump):
+                self.settle_run(self.LATE_READY + jump + """
+                    for _=1,40 do tick() end
+                    assert(not third and changes==2,'late switch outside the recovery window')
+                """)
+
+    def test_guard_exit_view_skips_the_late_switch_after_natural_recovery(self):
+        self.settle_run(self.LATE_READY + """
+            lens=eyes;inBody=false;p.Mesh.bOwnerNoSee=FOOT
+            for _=1,40 do tick() end
+            assert(not third and changes==2 and lens==eyes,'cycled an already restored view')
+        """)
+
+    def test_guard_exit_view_needs_both_readings_to_skip_a_late_switch(self):
+        for evidence in ('lens=eyes', 'p.Mesh.bOwnerNoSee=FOOT',
+                         'lens={X=eyes.X,Y=eyes.Y,Z=eyes.Z+2};p.Mesh.bOwnerNoSee=FOOT'):
+            with self.subTest(evidence=evidence):
+                self.settle_run(self.LATE_READY + evidence + """
+                    for _=1,40 do tick() end
+                    assert(not third and changes==4 and not inBody,'incomplete proof suppressed recovery')
+                """)
+
+    def test_guard_exit_view_rechecks_control_on_every_switch_to_third(self):
+        for stage in ('stop', 'late', 'repeat'):
+            for change in ('pc.AcknowledgedPawn=object()', 'ps.PawnPrivate=object()',
+                           'pc.ignoreLook=true', 'pc.bShowMouseCursor=true', 'third=true',
+                           'ps.r_bDead=true', 'pc.target=object()'):
+                with self.subTest(stage=stage, change=change):
+                    ready = {
+                        'stop': """
+                            possess(p);pc.target=p;pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+                            settle();lens=chest;service.stop();tick();tick();tick()
+                            assert(changes==0)
+                        """,
+                        'late': self.LATE_READY,
+                        'repeat': """
+                            exitRide(false,true);untilThird()
+                            for _=1,8 do if not third then break end;tick() end
+                            lens=chest;tick();tick()
+                            assert(changes==2)
+                        """,
+                    }[stage]
+                    self.settle_run(ready + f"""
+                        {change}
+                        local count,mode,target=changes,third,pc.target
+                        for _=1,40 do if scheduled or side then tick() end end
+                        assert(changes==count and third==mode and pc.target==target,'lost control before the switch')
+                    """)
+
+    def test_guard_exit_view_cancels_a_late_retry_on_manual_third_during_reattachment(self):
+        self.settle_run(self.LATE_READY + """
+            third=true;unsettle();tick()
+            assert(third and changes==2)
+            third=false;settle()
+            for _=1,40 do tick() end
+            assert(not third and changes==2,'resumed a cancelled retry after manual third person')
+        """)
+
+    # T3BackEndServer#1377: exercise the service's real close path with a registered seat but no camera.
+    def stop_without_chase(self, sequence):
+        run = self.start()
+        run(self.SETTLE.replace("car=vehicle(13,'scout_flier')", "pc.bShowMouseCursor=true;car=vehicle(13,'grav_cycle')"))
+        run("""
+            assert(not camera)
+            function walk()
+                possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p;pc.bShowMouseCursor=false
+                settle();lens=chest
+            end
+        """)
+        run(sequence)
+        run("""
+            for _=1,40 do if scheduled or side then tick() end end
+            assert(not scheduled and not side)
+        """)
+        return self.lua.globals().changes, self.exit_view_lines()
+
+    def test_guard_exit_view_stops_without_a_chase_camera_in_any_order(self):
+        for order in ('walk();service.stop()', 'service.stop();walk()', 'walk();tick();service.stop()'):
+            with self.subTest(order=order):
+                self.assertEqual(self.stop_without_chase(order), (2, [self.RESTORED]))
+                self.assertTrue(self.lua.eval('not third and lens==eyes and pc.target==p'))
+
+    def test_guard_exit_view_drops_a_stale_or_interrupted_seat_before_stop(self):
+        for lost in ('ps.r_bDead=true;tick();ps.r_bDead=false', 'ps.bIsSpectator=true;tick();ps.bIsSpectator=false',
+                     'ps.bOnlySpectator=true;tick();ps.bOnlySpectator=false', 'ps.r_TeamId=1;tick();ps.r_TeamId=2',
+                     'now=now+1.1', 'now=now-.1'):
+            with self.subTest(lost=lost):
+                self.assertEqual(self.stop_without_chase(lost + ';walk();service.stop()'), (0, []))
+        for state in ('third=true', 'pc.target=object()', 'ps.r_bDead=true', 'ps.r_TeamId=1', 'pc.ignoreLook=true'):
+            with self.subTest(state=state):
+                count, lines = self.stop_without_chase('walk();' + state + ';mode,target=third,pc.target;service.stop()')
+                self.assertEqual(count, 0)
+                self.assertTrue(self.lua.eval('third==mode and pc.target==target'))
+                self.assertFalse(any('|restored|' in line for line in lines))
+
+    def test_guard_exit_view_dates_a_new_restore_from_close(self):
+        for target in ('p', 'camera'):
+            with self.subTest(target=target):
+                lines = self.settle_run(f"""
+                    possess(p);pc.target={target};pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+                    settle();lens=chest;now=now+4;service.stop()
+                    for _=1,40 do if scheduled or side then tick() end end
+                    assert(changes==2 and not third and lens==eyes and not scheduled and not side)
+                """)
+                self.assertEqual(lines, [self.RESTORED])
+
+    def test_guard_exit_view_rechecks_ownership_after_late_camera_reads(self):
+        for change in ('pc.Pawn=object()', 'pc.target=object()', 'pc.bShowMouseCursor=true', 'pc.ignoreLook=true',
+                       'pc.AcknowledgedPawn=object()', 'ps.PawnPrivate=object()', 'ps.r_bDead=true', 'ps.r_TeamId=1',
+                       'third=true', 'now=now+20', 'now=now-6', 'function clock:IsGamePaused() return true end'):
+            with self.subTest(change=change):
+                self.settle_run(self.LATE_READY + f"""
+                    function pc.PlayerCameraManager:GetCameraLocation()
+                        {change}
+                        observed,mode,target=true,third,pc.target
+                        return lens
+                    end
+                    tick()
+                    assert(observed and changes==2 and third==mode and pc.target==target)
+                """)
+
+    def test_guard_exit_view_restarts_the_count_if_the_camera_read_reattaches(self):
+        self.settle_run(self.LATE_READY + """
+            function pc.PlayerCameraManager:GetCameraLocation()
+                if not sampled then sampled=true;unsettle() end
+                return lens
+            end
+            tick();assert(sampled and not third and changes==2)
+            settle();tick();tick();tick();assert(not third and changes==2)
+            tick();assert(third and changes==3)
+            for _=1,25 do tick() end
+            assert(not third and changes==4 and lens==eyes)
+        """)
+
+    def test_guard_exit_view_never_starts_a_late_switch_in_a_paused_frame(self):
+        for pause in ('function clock:IsGamePaused() return true end;tick()', 'tick(nil,0)'):
+            with self.subTest(pause=pause):
+                self.settle_run(self.LATE_READY + pause + ';assert(not third and changes==2)')
+
+    def test_guard_exit_view_bounds_shutdown_callbacks_when_time_stalls(self):
+        for start, count, mode in (
+                ('service.stop()', 0, 'false'),
+                ('exitRide(true,true);untilThird();service.stop()', 2, 'false'),
+                ('exitRide(true,true);untilThird();pc.target=object();service.stop()', 1, 'true'),
+                ('exitRide(false,true);untilThird();tick();tick();tick();service.stop()', 2, 'false'),
+                (self.LATE_READY + 'service.stop()', 2, 'false')):
+            with self.subTest(start=start):
+                self.settle_run(start + f"""
+                    for _=1,200 do if scheduled or side then tick(nil,0) end end
+                    assert(not scheduled and not side,'shutdown timer still pending')
+                    assert(changes=={count} and third=={mode},'stalled timer changed an unowned view')
+                    assert(#exits()==1)
+                """)
+
+    def test_guard_exit_view_keeps_an_owned_hold_through_a_bounded_pause(self):
+        # #749, #813: shutdown can overlap a pause while the body is still attached.
+        for count in (119, 120, 130, 201):
+            with self.subTest(count=count):
+                lines = self.settle_run(f"""
+                    exitRide(true,true);untilThird();service.stop()
+                    function clock:IsGamePaused() return true end
+                    for _=1,{count} do if scheduled or side then tick(nil,0) end end
+                    assert(third and changes==1 and (scheduled or side))
+                    function clock:IsGamePaused() return false end
+                    settle()
+                """ + self.DRAIN_EXIT)
+                self.assertTrue(self.lua.eval('not third and changes==2 and lens==eyes'))
+                self.assertEqual(lines, [self.RESTORED])
+
+    def test_guard_exit_view_ends_a_long_pause_without_reclaiming_another_view(self):
+        for change, expected in (('', 2), ('pc.target=object()', 1), ('pc.AcknowledgedPawn=object()', 1),
+                                 ('third=false', 1), ('pc.ignoreLook=true', 1)):
+            with self.subTest(change=change):
+                lines = self.settle_run(f"""
+                    exitRide(true,true);untilThird();service.stop()
+                    function clock:IsGamePaused() return true end
+                    for _=1,201 do if scheduled or side then tick(nil,0) end end
+                    assert(third and changes==1 and (scheduled or side))
+                    {change}
+                    local target=pc.target
+                    for _=1,400 do if scheduled or side then tick(nil,0) end end
+                    assert(not scheduled and not side and changes=={expected} and pc.target==target)
+                """)
+                self.assertEqual(len(lines), 1)
+                if not change:
+                    self.assertFalse(self.lua.globals().third)
+                    self.assertIn('clock_stalled', lines[0])
+
+    def test_guard_exit_view_allows_a_brief_clock_stall_during_shutdown(self):
+        lines = self.settle_run("""
+            possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p;settle();lens=chest;service.stop()
+            for _=1,10 do tick(nil,0) end
+            assert(changes==0)
+            for _=1,40 do if scheduled or side then tick() end end
+            assert(not scheduled and not side and changes==2 and not third and lens==eyes)
+        """)
+        self.assertEqual(lines, [self.RESTORED])
+
+    # T3BackEndServer#1377: callbacks still see a manual change while the game clock stands still.
+    STALLS = ('tick(nil,0)', 'function clock:IsGamePaused() return true end;tick();'
+              'function clock:IsGamePaused() return false end')
+    STOP_ON_FOOT = """
+        possess(p);pc.target=p;pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+        settle();lens=chest;service.stop()
+    """
+    DRAIN_EXIT = """
+        for _=1,200 do if scheduled or side then tick() end end
+        assert(not scheduled and not side)
+    """
+
+    def test_guard_exit_view_respects_leaving_a_hold_on_a_stalled_callback(self):
+        for stall in self.STALLS:
+            with self.subTest(stall=stall):
+                lines = self.settle_run(f"""
+                    exitRide(true,true);untilThird();service.stop()
+                    third=false;{stall};assert(not third and changes==1)
+                    third=true;settle()
+                """ + self.DRAIN_EXIT)
+                self.assertTrue(self.lua.eval('third and changes==1'))
+                self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|left_third|cycles=1|settle_ticks=0'])
+
+    def test_guard_exit_view_cancels_a_pending_switch_if_control_is_lost_during_a_stall(self):
+        for stall in self.STALLS:
+            for changed, restored in (
+                    ('pc.target=object()', 'pc.target=p'), ('pc.Pawn=object()', 'pc.Pawn=p'),
+                    ('ps.r_bDead=true', 'ps.r_bDead=false'), ('ps.bIsSpectator=true', 'ps.bIsSpectator=false'),
+                    ('ps.bOnlySpectator=true', 'ps.bOnlySpectator=false'), ('ps.r_TeamId=1', 'ps.r_TeamId=2'),
+                    ('pc.AcknowledgedPawn=object()', 'pc.AcknowledgedPawn=p'), ('ps.PawnPrivate=object()', 'ps.PawnPrivate=p'),
+                    ('pc.ignoreLook=true', 'pc.ignoreLook=false'), ('pc.bShowMouseCursor=true', 'pc.bShowMouseCursor=false'),
+                    ('third=true', 'third=false')):
+                with self.subTest(stall=stall, changed=changed):
+                    lines = self.settle_run(self.STOP_ON_FOOT + f"""
+                        tick();tick();tick();assert(changes==0)
+                        {changed};{stall};assert(changes==0);{restored}
+                    """ + self.DRAIN_EXIT)
+                    self.assertTrue(self.lua.eval('not third and changes==0'))
+                    self.assertEqual(len(lines), 1)
+                    self.assertIn('|skipped|', lines[0])
+
+    def test_guard_exit_view_observes_a_stall_before_and_during_the_first_wait(self):
+        for stage in ('', 'tick()'):
+            with self.subTest(stage=stage):
+                self.settle_run(self.STOP_ON_FOOT + stage + """
+                    pc.target=object();tick(nil,0);pc.target=p
+                """ + self.DRAIN_EXIT)
+                self.assertEqual(self.lua.globals().changes, 0)
+        for changed in ('pc.target=object()', 'third=true'):
+            with self.subTest(waiting=changed):
+                self.settle_run(f"""
+                    possess(p);ps.PawnPrivate=p;pc.AcknowledgedPawn=car;settle();lens=chest;service.stop()
+                    {changed};tick(nil,0);third=false;pc.target=p;pc.AcknowledgedPawn=p
+                """ + self.DRAIN_EXIT)
+                self.assertEqual(self.lua.globals().changes, 0)
+
+    def test_guard_exit_view_does_not_retry_after_a_stalled_check_or_late_switch_loses_control(self):
+        for start in (self.LATE_READY, 'exitRide(false,true);untilThird();tick();tick();tick()'):
+            for changed in ('pc.target=object()', 'third=true', 'pc.ignoreLook=true'):
+                with self.subTest(start=start, changed=changed):
+                    lines = self.settle_run(start + f"""
+                        service.stop();assert(changes==2 and not third)
+                        {changed};tick(nil,0);pc.target=p;third=false;pc.ignoreLook=false;lens=chest
+                    """ + self.DRAIN_EXIT)
+                    self.assertTrue(self.lua.eval('not third and changes==2'))
+                    self.assertEqual(len(lines), 1)
+
+    def test_guard_exit_view_never_reclaims_a_stalled_hold_after_another_view_took_over(self):
+        for changed, restored in (('pc.target=object()', 'pc.target=p'), ('ps.r_TeamId=1', 'ps.r_TeamId=2')):
+            with self.subTest(changed=changed):
+                self.settle_run(f"""
+                    exitRide(true,true);untilThird();service.stop()
+                    {changed};tick(nil,0);{restored};settle()
+                """ + self.DRAIN_EXIT)
+                self.assertTrue(self.lua.eval('third and changes==1'))
+
+    def test_guard_exit_view_gives_back_a_stalled_death_hold_unless_first_person_was_already_seen(self):
+        for manual in (True, False):
+            with self.subTest(manual=manual):
+                self.settle_run("""
+                    exitRide(true,true);untilThird();service.stop()
+                    ps.r_bDead=true;tick(nil,0);assert(third and changes==1)
+                """ + ('third=false;tick(nil,0);third=true' if manual else '') + """
+                    ps.r_bDead=false;settle()
+                """ + self.DRAIN_EXIT)
+                self.assertEqual((self.lua.globals().third, self.lua.globals().changes),
+                                 (True, 1) if manual else (False, 2))
+
+    def test_guard_exit_view_resumes_after_a_short_stall_without_counting_samples(self):
+        for stall in self.STALLS:
+            with self.subTest(stall=stall):
+                lines = self.settle_run(self.STOP_ON_FOOT + f"""
+                    tick();for _=1,5 do {stall} end
+                    tick();tick();assert(not third and changes==0)
+                    tick();assert(third and changes==1)
+                """ + self.DRAIN_EXIT)
+                self.assertEqual(lines, [self.RESTORED])
+                self.assertTrue(self.lua.eval('not third and changes==2 and lens==eyes'))
+        lines = self.settle_run("""
+            possess(p);ps.PawnPrivate=p;pc.AcknowledgedPawn=car;settle();lens=chest;service.stop()
+            tick(nil,0);pc.AcknowledgedPawn=p
+        """ + self.DRAIN_EXIT)
+        self.assertEqual(lines, [self.RESTORED])
 
     def test_guard_exit_view_reads_each_probe_on_its_own(self):
         # The GS01 .002 line was restored|check_unavailable: one probe failing hid all of them.
@@ -2552,6 +3005,42 @@ class VehicleClientTests(unittest.TestCase):
             if saved is not None:
                 RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = saved
 
+    def test_guard_ride_shape_survives_target_activation(self):
+        # #891: model the camera component returning to its default when activated.
+        for state in ('reset', 'refused_once', 'normal'):
+            with self.subTest(state=state):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"""
+                    local spawn,activate=world.SpawnActor,pc.SetViewTargetWithBlend
+                    local count,constrained=0,true
+                    function world:SpawnActor(cls,...)
+                     local c=spawn(self,cls,...)
+                     local component=c.CameraComponent
+                     c.CameraComponent=setmetatable({{}},{{
+                      __index=function(_,k)
+                       if k=='bConstrainAspectRatio' then return constrained end
+                       return component[k]
+                      end,
+                      __newindex=function(_,k,v)
+                       if k~='bConstrainAspectRatio' then component[k]=v;return end
+                       count=count+1
+                       if '{state}'=='refused_once' and count==1 then error('not ready') end
+                       constrained=v
+                      end
+                     }})
+                     return c
+                    end
+                    function pc:SetViewTargetWithBlend(target,...)
+                     activate(self,target,...)
+                     if '{state}'=='reset' and target==camera then constrained=true end
+                    end
+                    mount(13,'grav_cycle',false)
+                    assert(not constrained and camera.CameraComponent.fov==84 and pc.target==camera)
+                    tick();tick();assert(count==('{state}'=='normal' and 1 or 2))
+                    for _,line in ipairs(events) do assert(line~='VEHICLE_VIEW_SHAPE|kept_16_9') end
+                    service.stop()
+                """)
+
     def test_guard_a_ride_keeps_the_screens_own_shape(self):
         """FIX(vehicle-camera-screen-shape) T3FrontEndClient#891: no 16:9 bars on a wider screen while riding."""
         self.ride_shape()
@@ -2652,8 +3141,7 @@ class VehicleClientTests(unittest.TestCase):
         from lupa.lua54 import LuaError
         source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
         guarded = ("  local shaped,free=pcall(function()\n"
-                   "   camera.CameraComponent.bConstrainAspectRatio=false\n"
-                   "   return camera.CameraComponent.bConstrainAspectRatio==false\n"
+                   "   return camera.CameraComponent.bConstrainAspectRatio==false or freeShape()\n"
                    "  end)\n"
                    "  if not (shaped and free) and not shapeSaid then shapeSaid=true;env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end\n")
         fatal = ("  camera.CameraComponent.bConstrainAspectRatio=false\n"
@@ -3800,6 +4288,149 @@ class VehicleClientTests(unittest.TestCase):
                     pcall(tick);pcall(tick);pcall(service.stop)
                     assert(pc.moveHolds==1,'and only once: '..pc.moveHolds)
                     for k,v in pairs(events) do if v:find('^VEHICLE_UNAVAILABLE|') then events[k]='(expected) '..v end end
+                """)
+
+    def test_guard_picking_a_vehicle_releases_only_the_station_hold(self):
+        run = self.start("env.vehicle_rules={station_hold_ms=10000}")
+        run("""
+            tick();assert(pc.moveHolds==1)
+            pc:SetIgnoreMoveInput(true)
+            tick({F7=true})
+            assert(pc.moveHolds==1,'the pick must hand back just the station hold')
+            tick();service.stop();assert(pc.moveHolds==1)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|scout_flier|0'])
+
+    def test_guard_pending_order_does_not_catch_a_returning_player(self):
+        for progress in ('', 'deploy', 'ready'):
+            with self.subTest(progress=progress):
+                run = self.start()
+                run("tick();tick({F7=true})")
+                if progress:
+                    run(f"service.stationReply(pc,'scout_flier|{progress}')")
+                run("""
+                    -- Leave the 102 cm edge and cross it again with the order still pending.
+                    tick(nil,1);p.pos.X=-1210+103;tick()
+                    p.CharacterMovement.Velocity.X=-500
+                    p.pos.X=-1210+101;tick();tick({F5=true})
+                    assert(p.CharacterMovement.stops==1 and p.CharacterMovement.Velocity.X==-500)
+                    assert(not pc:IsMoveInputIgnored() and label.text:find('Shrike'))
+                    service.stationReply(pc,'scout_flier|blocked')
+                    tick(nil,3);assert(p.CharacterMovement.stops==1,'no new entry on denial')
+                    p.pos.X=-1210+103;tick();p.pos.X=-1210+101;tick()
+                    assert(p.CharacterMovement.stops==2 and pc:IsMoveInputIgnored(),'fresh entry')
+                """)
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|scout_flier|0'])
+
+    def test_guard_station_order_wait_is_bounded_and_does_not_renew_on_reentry(self):
+        for delay, reply in ((4, ''), (78, 'deploy'), (48, 'ready')):
+            with self.subTest(reply=reply):
+                run = self.start()
+                run("tick();tick({F7=true});p.pos.X=15000")
+                if reply:
+                    run(f"service.stationReply(pc,'scout_flier|{reply}')")
+                run(f"""
+                    tick(nil,{delay - .5});p.pos.X=-1210;tick()
+                    assert(p.CharacterMovement.stops==1 and not pc:IsMoveInputIgnored())
+                    tick({{F6=true}});assert(#actions==1)
+                    p.pos.X=15000;tick();p.pos.X=-1210;tick()
+                    assert(p.CharacterMovement.stops==2 and pc:IsMoveInputIgnored())
+                    tick({{F6=true}});assert(#actions==2)
+                """)
+
+    def test_guard_late_station_progress_keeps_the_original_order_and_receipt(self):
+        for phase, seconds in (('deploy', 19), ('ready', 19), ('deploy', 60), ('ready', 30), ('both', 60)):
+            with self.subTest(phase=phase, seconds=seconds):
+                run = self.start()
+                run("""
+                    tick();tick({F7=true});p.pos.X=15000
+                    function reply(code)service.stationReply(pc,'scout_flier|'..code)end
+                """)
+                if phase == 'both':
+                    run("reply('deploy');tick(nil,30);reply('ready')")
+                    seconds -= 30
+                else:
+                    run(f"reply('{phase}')")
+                run(f"tick(nil,{seconds});p.pos.X=-1210;tick();tick({{F6=true}})")
+                run("""
+                    assert(p.CharacterMovement.stops==1 and not pc:IsMoveInputIgnored())
+                    assert(#actions==1 and actions[1]=='VEHICLE_ACTION|scout_flier|0')
+                    local craft=object()
+                    craft.PlayerState,craft.Controller=ps,pc
+                    local bound=0
+                    env.fleet.pilot=function(owner,pawn,id,team,role,deadline)
+                        assert(owner==pc and pawn==craft and id==42 and team==2 and role=='scout_flier')
+                        assert(deadline>now and deadline<=now+18,'do not prolong model binding')
+                        bound=bound+1;return true
+                    end
+                    possess(craft);tick(nil,1)
+                    reply('driver|42|2');reply('driver|42|2')
+                    assert(bound==1,'late driver notice must bind exactly once')
+                """)
+
+    def test_guard_duplicate_progress_cannot_renew_the_station_receipt(self):
+        for phase, delay in (('deploy', 78), ('ready', 48)):
+            with self.subTest(phase=phase):
+                run = self.start()
+                run(f"""
+                    tick();tick({{F7=true}})
+                    function reply(code)service.stationReply(pc,'scout_flier|'..code)end
+                    reply('{phase}');tick(nil,{delay - 1})
+                    reply('{phase}');reply('deploy');tick(nil,2)
+                    assert(label.text:find('F5  Grav Cycle'))
+                    local craft=object()
+                    craft.PlayerState,craft.Controller=ps,pc
+                    local seen=false
+                    env.fleet.pilot=function() seen=true end
+                    possess(craft);reply('driver|42|2')
+                    assert(not seen)
+                """)
+
+    def test_guard_confirmed_order_survives_a_brief_pawn_gap(self):
+        for reply in ('deploy', 'ready'):
+            with self.subTest(reply=reply):
+                run = self.start()
+                run(f"""
+                    tick();tick({{F7=true}});service.stationReply(pc,'scout_flier|{reply}')
+                    pc.Pawn=nil;tick()
+                    p.CharacterMovement.Velocity.X=-500
+                    pc.Pawn=p;tick();tick({{F6=true}})
+                    assert(p.CharacterMovement.stops==1 and p.CharacterMovement.Velocity.X==-500)
+                    assert(not pc:IsMoveInputIgnored() and label.text:find('Shrike'))
+                    assert(#actions==1 and actions[1]=='VEHICLE_ACTION|scout_flier|0')
+                    local craft=object()
+                    craft.PlayerState,craft.Controller=ps,pc
+                    local seen=0
+                    env.fleet.pilot=function() seen=seen+1;return true end
+                    possess(craft);tick();service.stationReply(pc,'scout_flier|driver|42|2')
+                    assert(seen==1)
+                """)
+
+    def test_guard_station_gap_cannot_keep_a_stale_order(self):
+        for change in ('tick(nil,1.1)', 'tick(nil,.6);tick(nil,.6)', 'ps.r_bDead=true;tick();ps.r_bDead=false',
+                       'pc.remote=true;tick();pc.remote=false', 'ps.r_TeamId=1;tick();ps.r_TeamId=2',
+                       'now=now-.3;tick()', 'ended=true;tick();ended=false', 'p.dead=true;tick();p.dead=false',
+                       'p=setmetatable({},{__index=p})'):
+            with self.subTest(change=change):
+                run = self.start()
+                run("""
+                    tick();tick({F7=true});service.stationReply(pc,'scout_flier|deploy')
+                    pc.Pawn=nil;tick()
+                """)
+                run(change)
+                run("""
+                    pc.Pawn=p;tick();tick({F6=true})
+                    assert(p.CharacterMovement.stops==2 and #actions==2)
+                """)
+
+    def test_guard_station_hold_ends_when_the_station_is_lost(self):
+        for leave in ("p.pos.X=15000", "env.powered=function()return false end", "ended=true"):
+            with self.subTest(leave=leave):
+                run = self.start("env.vehicle_rules={station_hold_ms=10000}")
+                run(f"""
+                    tick();assert(pc.moveHolds==1)
+                    {leave};tick();assert(pc.moveHolds==0)
+                    tick();assert(p.CharacterMovement.stops==1)
                 """)
 
     def test_guard_after_the_pick_the_player_goes_anywhere(self):

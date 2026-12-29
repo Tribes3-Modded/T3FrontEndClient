@@ -387,6 +387,20 @@ return function(env)
   ExecuteInGameThreadAfterFrames(1,frame)
   return true
  end
+ -- The carrier can be standing still while the flag flies several metres before
+ -- its first packet. Only accept extra travel along the reported flight segment.
+ local function watchedFlight(flag,release,age,delta)
+  local v=flight_velocity(flag)
+  local speed=length(v)
+  if speed<1 then return end
+  local along=-(v.X*delta.X+v.Y*delta.Y+v.Z*delta.Z)/speed
+  if along<=0 then return end
+  local travel=speed*math.min(age+(release.ping or 0),MAX_AGE)
+  local t=math.min(along,travel)/speed
+  if (delta.X+t*v.X)^2+(delta.Y+t*v.Y)^2+(delta.Z+t*v.Z)^2<=MARGIN_CM^2 then
+   return math.min(travel+MARGIN_CM,SANITY_CM)
+  end
+ end
  local function before_attach(context)
   local flag=context:get()
   if not active or not valid(flag) or flag:GetClass():GetFullName()~=flagClass
@@ -403,7 +417,12 @@ return function(env)
   local carrier=root:GetAttachParent():GetOwner()
   local localThrow=valid(pc) and (same(holder,pc.Pawn) or same(holder,pc.PlayerState)
    or same(carrier,pc.Pawn))
-  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),
+  local carried
+  if not localThrow then
+   local ok,p=pcall(function() return flag:K2_GetActorLocation() end)
+   if ok and p and bounded_vector(p) then carried=vector(p) end
+  end
+  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),carried=carried,
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
  end
@@ -419,7 +438,7 @@ return function(env)
   local _,maxAge=limits(release,0)
   if age<0 or flag:HasAuthority() or not same(flag:GetWorld(),world)
      or not same(flag,release.flag) or not same(flag.RootComponent,release.root) then pending[id]=nil;return end
-  if age>maxAge then pending[id]=nil;skipped('too_old',release,nil,age);return end
+  if age>MAX_AGE or (release.localThrow and age>maxAge) then pending[id]=nil;skipped('too_old',release,nil,age);return end
   if valid(release.root:GetAttachParent()) then pending[id]=nil;skipped('reattached',release,nil,age);return end
   local owner=flag:GetOwner()
   if valid(owner) then
@@ -434,22 +453,29 @@ return function(env)
   if not bounded_vector(to) then return end
   local from=flag:K2_GetActorLocation()
   if not bounded_vector(from) then return end
-  local distance=math.sqrt((to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2)
-  local allowed=limits(release,age)
-  -- Beyond the sanity bound the flag went home or the carrier respawned.
-  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
-  if distance>allowed then skipped('too_far',release,distance,age,allowed);return end
-  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
+  -- A movement notification may already have placed the root. In that case
+  -- bridge from the last attached picture without touching the actor again.
+  local placed=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2<1
+  if placed and release.carried then from=release.carried end
   local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
-  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
+  local distance=length(delta)
+  local allowed=limits(release,age)
+  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
+  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
+  if age>maxAge or distance>allowed then
+   local flight=not release.localThrow and watchedFlight(flag,release,age,delta)
+   if not flight then skipped(age>maxAge and 'too_old' or 'too_far',release,distance,age,allowed);return end
+   allowed=flight
+  end
+  if not placed and not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
    skipped('seed_refused',release,distance,age,allowed);return
   end
   -- FIX(flag-release-watch-ease) #853: another player's throw also eases only the flag art, from where it
   -- was drawn on the carrier onto the flag, so it leaves from the carrier instead of jumping ahead. The
   -- offset is held in the flag root's local space and shrinks to zero, so the art rides the moving flag;
   -- the root and collision stay at the server's position. No lead: that is the thrower's own picture.
-  -- Depends on: flag-release-handoff (the same limits, seed and ease), the detach leaving the flag
-  -- where the carrier held it until the first movement update, and owned frame callbacks (#833).
+  -- Depends on: flag-release-handoff, the attached pose, the first movement packet's
+  -- velocity for delayed throws and owned frame callbacks (#833).
   local duration=ease_time(distance)
   local ok,started=false,false
   if visualOK and valid(meshClass) then

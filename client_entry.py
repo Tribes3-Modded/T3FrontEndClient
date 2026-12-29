@@ -731,13 +731,15 @@ def map_sound_cues(document, waves):
 # keeps playing after the map. Zones are sorted here, highest priority first, so the player stops at the first hit.
 # Depends on: map_sounds zones carrying hull planes and the optional sound (T3BackEndServer#1300); the zone player
 # in lua/damnation_water.lua; pack waves resolved as for emitters.
-def map_sound_zones(document, waves, reverb=None):
+# FIX(map-room-acoustics) #901: keep the eight interior fields even if a reverb preset is unavailable.
+# Depends on: map_sounds.check_zone validating each setting and each diagnostic id before use.
+def map_sound_zones(document, waves, reverb=None, *, omissions=None):
     """(zones, skipped) for the Lua zone player from a checked sounds.json zones[] (T3FrontEndClient#901).
 
     Each zone keeps its priority, its pieces as planes with a bounding box per piece and per zone, and its looping
     sound resolved to pack assets. A zone's reverb takes its numbers from ``reverb``, the ENV pack's table
-    ({casefolded preset: ReverbEffect fields}); a preset the pack lacks, and interior settings, are counted in
-    ``skipped`` by name, as is every zone left out."""
+    ({casefolded preset: ReverbEffect fields}); a missing preset or hull is counted in
+    ``skipped`` and reported to the caller with its zone id."""
     zones, skipped = [], {}
 
     def skip(reason):
@@ -749,6 +751,8 @@ def map_sound_zones(document, waves, reverb=None):
             continue
         planes = zone['hull'].get('planes')
         if not planes:
+            if omissions is not None:
+                omissions.append(f"id={zone['id']}|reason=no_planes")
             skip('no_planes')  # docs/MAP_SOUNDS.md: a game skips a zone without planes; old exports are re-exported
             continue
         pieces = []
@@ -766,9 +770,11 @@ def map_sound_zones(document, waves, reverb=None):
             if effect:
                 row['reverb'] = {'effect': dict(effect), 'volume': wanted['volume'], 'fade': wanted['fade_s']}
             else:
+                if omissions is not None:
+                    omissions.append(f"id={zone['id']}|reason=reverb_no_preset|preset={wanted['preset']}")
                 skip('reverb_no_preset')  # an older pack without the table, or a preset it does not name (#920)
         if 'interior' in zone:
-            skip('interior_not_played')
+            row['interior'] = dict(zone['interior'])
         sound = zone.get('sound')
         if sound is not None:
             played = {'volume': list(sound['volume']), 'pitch': list(sound['pitch']), 'fade': sound['fade_s']}
@@ -1171,7 +1177,9 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
         wave_map = {**pack, **waves.get('map:' + map_id, {})}
         rows, skipped = map_sound_rows(document, wave_map, weather_off)
         cues, cue_skipped = map_sound_cues(document, wave_map)
-        zones, zone_skipped = map_sound_zones(document, wave_map, waves.get('reverb:' + document['set']))
+        omissions = []
+        zones, zone_skipped = map_sound_zones(document, wave_map, waves.get('reverb:' + document['set']),
+                                              omissions=omissions)
     except (OSError, ValueError, MapSoundsError) as exc:
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason={type(exc).__name__}', flush=True)
         return []
@@ -1210,7 +1218,9 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     else:
         # Nothing the Starter can play (every row left out, a missing pack for instance): keep today's sounds.
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=no_rows|left_out={summary or "none"}', flush=True)
-    if any('sound' in zone or 'reverb' in zone for zone in zones):
+    for detail in omissions:
+        print(f'MAP_SOUND_ZONE_DETAIL|map={map_id}|{detail}', flush=True)
+    if any('sound' in zone or 'reverb' in zone or 'interior' in zone for zone in zones):
         zone_summary = ','.join(f'{reason}={count}' for reason, count in sorted(zone_skipped.items()))
         print(f'MAP_SOUND_ZONES|map={map_id}|zones={len(zones)}|with_sound={sum("sound" in z for z in zones)}'
               f'|with_reverb={sum("reverb" in z for z in zones)}|left_out={zone_summary or "none"}', flush=True)
@@ -1730,6 +1740,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
     parser.add_argument('--vehicle-key', type=vehicle_key_argument, help=argparse.SUPPRESS)
+    parser.add_argument('--match-network-rate', type=int, choices=(500000, 750000), help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--speed-caps', help=argparse.SUPPRESS)
@@ -2103,6 +2114,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 '-abslog=' + str(run / 'game.log'), '-UserDir=' + str(profile), '-nobots',
                 '-httpproxy=127.0.0.1:1', '-DefaultPlatformService=NULL', '-nosteam',
                 '-noSteamV2', '-noeos', '-Port=0', '-REAResearchScope=' + uuid.uuid4().hex]
+        # FIX(direct-network-budget) #802
+        # Depends on: the accepted match rate. Override Engine.Player for this process only, preserving Engine.ini.
+        rate = getattr(args, 'match_network_rate', None)
+        if rate and retail_join is None and not args.spectate:
+            argv.append(f'-ini:Engine:[/Script/Engine.Player]:ConfiguredInternetSpeed={rate},ConfiguredLanSpeed={rate}')
         if args.test_source:
             argv.append('-MULTIHOME=' + args.test_source)
         argv += ['-nullrhi', '-nosound', '-unattended'] if args.headless else ['-d3d11'] + (['-fullscreen'] if player_profile.fullscreen_default else [])
