@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-27
+- Updated: 2026-12-28
 - Target: not set
 - Repos: client, backend
 
@@ -26,6 +26,7 @@ Client changes reach players only through reviewed, explained commits and verifi
 - [x] #607 Check both host turret copies during Starter peer validation
 - [x] #611 Catch split and normalized map ID conditions in Starter checks
 - [ ] #825 Unit tests open real settings windows on the desktop
+- [ ] #867 Add an affected-tests tool to the client
 
 ## Progress log
 
@@ -74,3 +75,5 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-24: AI sessions (Tribes3-Modded/T3BackEndServer#1133): AGENTS.md says that one session owns a module, extra work goes to its sub agents, and a person confirms a step once. CI starts the weekly full run where it can. Rules text only.
 - 2026-12-25: Replacement records (Tribes3-Modded/T3BackEndServer#1226): into `test` a complete record is enough; straight at `production` or `main` another admin still approves it, and the check lists new records for the reviewer of a promotion. Unit tests only.
 - 2026-12-27: Refs #805 and #851. Correct Windows CI test expectations for Store Python venv process images and give saved lobby-rule fixtures a bounded wait with useful timeout diagnostics. No Starter runtime changes.
+- 2026-12-27: Refs #867. Port the backend affected-test selector for local Starter checks. Added tests select the hidden-window guard, and edits to client.lua pick its direct and indirect readers. Frontend CI still runs its existing suite.
+- 2026-12-28: Refs #867. Refresh the local Starter selector on test after #983. Guard the shipped hidden-window configuration and select direct and indirect client Lua readers. The follow-up includes wildcard Lua readers and their importers after a simulated client edit missed the component argument check. Pending independent review and PR checks.
