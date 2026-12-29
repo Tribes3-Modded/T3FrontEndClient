@@ -5340,6 +5340,56 @@ class Desktop:
         from release_channel import switch
         return switch(ROOT, channel, progress=report, save=False)
 
+    def check_linux_release_update(self, root, window, status):
+        """Look up the current Linux channel before asking the player to restart."""
+        # FIX(linux-same-channel-update) T3FrontEndClient#788: keep this check in Settings to avoid startup prompts.
+        # Depends on: available_update filtering for a newer release on the running channel.
+        from linux_release import available_update
+
+        def can_update():
+            return (self.room is None and not self.controls_busy and not self.closing
+                    and self.game_status in ('idle', 'stopped', 'finished', 'failed'))
+
+        wait_message = 'Leave your lobby, close TRIBES 3 and wait for Starter to finish before updating.'
+        if not can_update():
+            status.set(wait_message)
+            return
+
+        def check():
+            try:
+                return available_update(root), None
+            except (OSError, ValueError, RuntimeError) as error:
+                return None, str(error)
+
+        def checked(result):
+            if self.closing or not window.winfo_exists():
+                return
+            tag, error = result
+            if error is not None:
+                status.set(f'Could not check for Linux Starter updates. {error}')
+                return
+            if tag is None:
+                status.set('Your Linux Starter is up to date on this channel.')
+                return
+            status.set(f'Linux Starter {tag} is available.')
+            if not can_update():
+                status.set(wait_message)
+                return
+            if not ask_yes_no('Linux Starter update', f'Install {tag} and restart Starter?', parent=window):
+                return
+            if not can_update():
+                status.set(wait_message)
+                return
+            if self.start_release_switch(tag, lambda report: self.install_server_release(tag, report)):
+                window.destroy()
+            else:
+                status.set('Starter is busy. Try again in a moment.')
+
+        if self.run_async(check, checked):
+            status.set('Checking for Linux Starter updates…')
+        else:
+            status.set('Starter is busy. Try again in a moment.')
+
     def add_release_channel_setting(self, window):
         """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""
         import release_channel as rc
@@ -5409,6 +5459,12 @@ class Desktop:
         notice = tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                           justify='left', wraplength=420, anchor='w')
         notice.pack(fill='x', pady=(4, 0))
+        native = self.native_releases()
+        linux_root = native.package if native is not None else ROOT
+        if (native is not None or sys.platform.startswith('linux')) and (linux_root / 'linux-support.json').is_file():
+            self.button(window, 'Check for updates',
+                        lambda: self.check_linux_release_update(linux_root, window, status), False).pack(
+                            anchor='w', pady=(8, 0), before=notice)
         update()
         tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(10, 14))
 

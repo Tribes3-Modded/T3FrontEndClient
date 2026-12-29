@@ -554,12 +554,14 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             return linux_release.versions_text(ROOT)
 
         def install_release_channel(self, channel, report):
-            return linux_release.switch_channel(ROOT, channel, progress=report)
+            # FIX(linux-same-channel-update) T3FrontEndClient#788: surface failures on explicit channel switches.
+            # Depends on: switch_channel surfacing lookup errors in strict mode and the desktop showing them.
+            return linux_release.switch_channel(ROOT, channel, progress=report, strict=True)
 
         def install_server_release(self, needed, report):
             from release_installs import STABLE
             if needed == STABLE:
-                return self.install_release_channel('stable', report)
+                return linux_release.switch_channel(ROOT, 'stable', progress=report)
             return linux_release.stage(ROOT, needed, progress=report)
 
         def launch_switched_release(self, folder, reconnect_server):

@@ -157,6 +157,22 @@ def newest_linux_tag(channel, listing):
     return newest_tag(channel, json.dumps([release for release in releases if has_linux_record(release)]))
 
 
+def available_update(root, *, listing=linux_listing):
+    """Return a newer Linux release on the running release's channel, if one is published."""
+    # FIX(linux-same-channel-update) T3FrontEndClient#788: check the running channel before offering a restart.
+    # Depends on: Settings calling this lookup and installing only the verified Linux release it returns.
+    current = installed_tag(root)
+    if current is None:
+        raise InstallError('Could not identify the installed Linux Starter release.')
+    channel, version = parse_tag(current)
+    latest = newest_linux_tag(channel, listing())
+    if latest is None:
+        raise InstallError('No Linux Starter was found for this channel in the release list.')
+    if version_key(parse_tag(latest)[1]) > version_key(version):
+        return latest
+    return None
+
+
 def stage(root, tag, *, progress=None, fetch_record=_record, fetch=store_fetch, reserve_bytes=RESERVE_BYTES):
     """Install a verified Linux release without changing the selected version."""
     base = base_folder(root)
@@ -189,7 +205,7 @@ def select(root, folder):
     _select(top, tag)
 
 
-def switch_channel(root, channel, *, listing=linux_listing, install=stage, progress=None):
+def switch_channel(root, channel, *, listing=linux_listing, install=stage, progress=None, strict=False):
     """Prepare the latest intact release of a player-selected channel."""
     checked(channel)
     base = base_folder(root)
@@ -197,13 +213,13 @@ def switch_channel(root, channel, *, listing=linux_listing, install=stage, progr
     local_tag, local_folder = _newest_local(base, top, channel)
     try:
         tag = newest_linux_tag(channel, listing())
-        if tag is None and local_folder is None:
+        if tag is None and (strict or local_folder is None):
             raise InstallError('No Linux Starter has been published for this channel yet.')
         if tag is None or (local_tag and version_key(parse_tag(tag)[1]) <= version_key(parse_tag(local_tag)[1])):
             return local_folder
         return install(base, tag, progress=progress)
     except (OSError, ValueError, InstallError):
-        if local_folder is None:
+        if strict or local_folder is None:
             raise
         return local_folder
 

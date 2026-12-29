@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-27
+- Updated: 2026-12-28
 - Target: not set
 - Repos: client, backend
 
@@ -45,6 +45,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #248 Remember Starter window size and position between sessions (#142 is a duplicate)
 - [ ] #538 Keep the previous match's client events.txt instead of deleting it at the next match
 - [ ] #782 Starter release lookup only reads the newest 50 releases; stable can drop out
+- [ ] #788 Linux Starter does not check for same-channel updates
 
 ## Progress log
 
@@ -136,3 +137,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-26: T3BackEndServer#1328: shared compare_map_packages.py and verified_file_cache.py copied from the backend fix. Package checks list each folder once instead of resolving every file (Start timed out on maps with many asset pack files); links and junctions still resolve, sizes still come from a fresh stat, and changed, added or missing files still refuse. New shared guard test_package_check_speed.py and registry entry package-check-no-resolve-per-file. Two review changes (exact names, specific refusal) not tested locally; GitHub's run is the gate. Not released.
 - 2026-12-27: T3BackEndServer#1348: the Starter's copy of verified_file_cache.py keeps a hash only for a file at least 2 s older than its hashing (git's racy rule), so a same-size rewrite within one clock tick is no longer missed. Same bytes as the host; guards in test_hash_cache_racy.py. A fresh map's first check after an install hashes once more (420 MB on a dev PC: +0.44 s), later checks as before. Local w1348; not pushed.
 - 2026-12-27: T3BackEndServer#1348 follow-up: the shared test_package_check_speed.py's warm-cache guard no longer depends on how long the tests before it took. Same bytes as the host. Local w1348b.
+- 2026-12-28: Refs #788 on dev/t24085. Added Check for updates to Linux Settings for native and Proton launches. Manual lookups report errors and players confirm a verified release before restarting. Startup is unchanged. On Windows, 222 focused tests passed and 30 Linux-only tests were skipped. Packaged Linux and Proton checks are pending.

@@ -485,6 +485,43 @@ class ReleaseChannelSetting(unittest.TestCase):
         app.start_release_switch = Mock(return_value=True)
         return Desktop, app
 
+    def test_only_linux_and_proton_offer_updates_and_recheck_the_lobby_after_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder)
+            (package / 'linux-support.json').touch()
+            for platform, proton in (('win32', False), ('linux', False), ('win32', True)):
+                with self.subTest(platform=platform, proton=proton):
+                    for child in self.window.winfo_children():
+                        child.destroy()
+                    Desktop, app = self.desktop()
+                    if proton:
+                        app.embedded = SimpleNamespace(releases=SimpleNamespace(package=package))
+                    app.installed_release_versions = Mock(return_value='Stable')
+                    app.check_linux_release_update = Desktop.check_linux_release_update.__get__(app)
+                    with (patch('desktop_launcher.ROOT', package), patch.object(sys, 'platform', platform),
+                          patch('release_channel.current', return_value='stable')):
+                        Desktop.add_release_channel_setting(app, self.window)
+                    buttons = [w for w in self.widgets() if 'text' in w.keys() and w.cget('text') == 'Check for updates']
+                    self.assertEqual(len(buttons), int(proton or platform == 'linux'))
+                    if not buttons:
+                        continue
+
+                    def join_lobby(*args, **kwargs):
+                        app.room = {'code': 'ABC234'}
+                        return True
+
+                    with (patch('linux_release.available_update', return_value=STABLE_TAG) as lookup,
+                          patch('desktop_launcher.ask_yes_no', side_effect=join_lobby) as ask):
+                        buttons[0].invoke()
+                        check, checked = app.run_async.call_args.args
+                        checked(check())
+                    lookup.assert_called_once_with(package)
+                    ask.assert_called_once()
+                    app.start_release_switch.assert_not_called()
+                    self.assertTrue(any('Leave your lobby' in text for text in self.texts()))
+
     def test_switch_to_beta_restarts_in_the_newest_test_release(self):
         import tkinter as tk
         from unittest.mock import patch
