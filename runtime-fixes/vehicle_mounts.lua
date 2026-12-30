@@ -14,8 +14,10 @@ local mounts={
  grav_cycle={{-14.6235,78.9666,56.4219},{13.3765,78.9666,56.4219},sight=true,held=true},
  scout_flier={{75.5,-.1188,10.0463},{-75,-.1188,10.0463},sight=true,held=true},
  -- turretAim / PilotGun and turretTopRotate / GunnerGun are separate weapons.
- -- Barrel forward is local -X on these two, +X on the Root pairs.
- assault_tank={{-.749,96.10216,185.05939},pitch=-2.7},
+ -- Barrel forward is local -X on these two, +X on the Root pairs. gunnerHeld: the gunner's trigger is held, the host
+ -- firing the chaingun on its own clock while it is (beowulf-gunner-gun, T3BackEndServer#1450: TA's
+ -- TrVehicleWeapon_BeowulfGunner is a TrVehicleWeapon_FullAuto).
+ assault_tank={{-.749,96.10216,185.05939},pitch=-2.7,gunnerHeld=true},
  gunner={{-65.7914,-93.1776,212.2823}}
 }
 local function finite(n) return type(n)=='number' and math.abs(n)<2000000 end
@@ -167,9 +169,14 @@ return function(env)
  -- FIX(scout-flier-gun) #927: the seats whose fire is held (the profile's held), so the Starter sends 'fire' while it
  -- is and 'stop' on the release, and every other seat one request at a time.
  -- Depends on: the host's vehicle_weapon.lua firing each of these seats on its clock (its <role>_gun_ rules).
+ -- FIX(beowulf-gunner-gun) T3BackEndServer#1450: a vehicle's gunner seat is held when its profile says so
+ -- (gunnerHeld); a passenger of any other vehicle still asks one request at a time.
+ -- Depends on: the host firing that seat's gun on its clock (its <role>_gunner_gun_ rules).
  local function holds(role,passenger)
   local profile=profiles[role]
-  return not passenger and type(profile)=='table' and profile.held==true
+  if type(profile)~='table' then return false end
+  if passenger then return profile.gunnerHeld==true end
+  return profile.held==true
  end
  return ray,step,sight,sighted,holds
 end

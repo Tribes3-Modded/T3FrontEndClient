@@ -914,6 +914,24 @@
       "in_game": "Pending T3BackEndServer#1449: on a test server, the Beowulf's shell is drawn dropping on its way and bursts where it hits."
     },
     {
+      "id": "beowulf-gunner-gun",
+      "issues": [
+        "T3BackEndServer#1450"
+      ],
+      "summary": "The Beowulf's gunner seat holds fire (its mount profile's gunnerHeld): this Starter sends 'fire' while the button is down and 'stop' on the release, so the host fires the chaingun on its own clock, 10 a second. No other vehicle's passenger holds; the drivers' seats are as before. The bullets are drawn from seat 1's launch records as every vehicle shot.",
+      "code": [
+        "runtime-fixes/vehicle_mounts.lua"
+      ],
+      "depends_on": [
+        "The host's vehicle_weapon.lua firing the gunner's gun on its clock from the assault_tank_gunner_gun_ rules (backend beowulf-gunner-gun); vehicle_client.lua asking holds(row.role,passenger) for the seat."
+      ],
+      "guards": [
+        "test_vehicle_gunner_hold.GunnerHoldTests.test_guard_the_gunner_seat_is_held_only_where_its_profile_says",
+        "test_vehicle_gunner_hold.GunnerHoldTests.test_undo_proof_the_hold_guard_fails_without_its_part"
+      ],
+      "in_game": "Pending T3BackEndServer#1450: on a test server, a Beowulf gunner holding fire fires 10 a second and stops on the release."
+    },
+    {
       "id": "vehicle-exit-view-owed-infantry",
       "issues": [
         "T3BackEndServer#1377"
