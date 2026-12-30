@@ -9743,7 +9743,8 @@
         "test_match_world_stop.MatchWorldStopTests.test_rejoin_and_match_to_match_bring_every_service_back_once",
         "test_match_world_stop.MatchWorldStopTests.test_wrappers_keep_handles_return_values_and_both_hook_callbacks",
         "test_match_world_stop.MatchWorldStopTests.test_cancelled_match_with_its_world_alive_keeps_its_clean_up",
-        "test_match_world_stop.MatchWorldStopTests.test_match_code_reaches_callbacks_only_through_the_gated_env"
+        "test_match_world_stop.MatchWorldStopTests.test_match_code_reaches_callbacks_only_through_the_gated_env",
+        "test_match_world_stop.MatchWorldStopTests.test_home_timers_live_through_every_map_load"
       ],
       "in_game": "Pending: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. Check RETAIL_MATCH_WORLD_STOP_READY and the before/after lines in menu-events.txt."
     },

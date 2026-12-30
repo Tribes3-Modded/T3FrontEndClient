@@ -194,6 +194,18 @@ end
         self.assertEqual(set(self.ran(lua)), set(KINDS))
         self.assertFalse(any(line.startswith('RETAIL_MATCH_WORLD_STOP|') for line in self.lines(lua)))
 
+    def test_home_timers_live_through_every_map_load(self):
+        # The menu schedules with the real UE4SS call, not through a match's env: the stop never drops it.
+        lua = self.lua()
+        lua.execute(r'''
+            home = 0
+            local function tick() home = home + 1; ExecuteInGameThreadWithDelay(80, tick) end
+            ExecuteInGameThreadWithDelay(80, tick)
+        ''')
+        lua.execute(f'run_timers(); join_world("{self.FIRST}", "world-1"); run_timers()')
+        lua.execute('load_map(); run_timers(); poll(true, {}, "home"); run_timers(); load_map(); run_timers()')
+        self.assertEqual(lua.globals().home, 5)  # one run per run_timers()
+
     def test_clean_up_after_the_world_is_gone_only_forgets(self):
         lua = self.lua()
         lua.execute(f'join_world("{self.FIRST}", "world-1"); load_map(); poll(true, {{}}, "home")')
