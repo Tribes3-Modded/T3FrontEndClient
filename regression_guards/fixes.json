@@ -9911,6 +9911,53 @@
         "test_turret_states.TurretStateTests.test_guard_the_pose_and_the_mesh_share_one_reading"
       ],
       "in_game": "Pending: a destroyed TA base turret folds in a match on a test server, with an ASSET_PACK_TURRET_STATE|state=destroyed line."
+    },
+    {
+      "id": "turret-shot-lead",
+      "issues": [
+        "T3BackEndServer#1439"
+      ],
+      "summary": "A TA turret's barrel aims along the lead its own projectiles show, not at its target. After each fire cue the turret looks for its own new projectile (by Instigator) 30, 100 and 250 ms after the cue at any frame rate, in one scan shared by all waiting turrets and at most six scans a second; its direction against the view at the cue, over the view's turning rate, gives the seconds the turret leads. The barrel leads the view's turning by that much, at most 30 degrees, fading out a second after the turret stops firing. A standing or lost target has no lead. The look-at speed and limits still apply.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "The fire cue reaching fired(); env.find_projectiles listing the world's projectiles; the projectile's Instigator being the turret pawn; its velocity, else its rotation, being the shot's direction."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_a_crossing_target_is_led_both_ways",
+        "test_turret_states.TurretStateTests.test_guard_a_new_target_never_keeps_the_old_side",
+        "test_turret_states.TurretStateTests.test_guard_a_standing_target_has_no_lead",
+        "test_turret_states.TurretStateTests.test_guard_a_lost_target_returns_the_barrel_to_the_view",
+        "test_turret_states.TurretStateTests.test_guard_another_turrets_shot_is_ignored",
+        "test_turret_states.TurretStateTests.test_guard_an_old_projectile_is_not_read_again",
+        "test_turret_states.TurretStateTests.test_guard_the_look_ends_when_no_projectile_arrives",
+        "test_turret_states.TurretStateTests.test_guard_a_late_projectile_is_compared_with_the_view_at_its_cue",
+        "test_turret_states.TurretStateTests.test_guard_the_lead_angle_is_capped",
+        "test_turret_states.TurretStateTests.test_guard_a_turret_that_stops_firing_drops_its_lead",
+        "test_turret_states.TurretStateTests.test_guard_scans_are_shared_and_capped_when_turrets_fire_at_once",
+        "test_turret_states.TurretStateTests.test_guard_the_look_lasts_as_long_at_500_fps",
+        "test_turret_states.TurretStateTests.test_guard_a_shot_replicated_200_ms_late_is_found_at_500_fps"
+      ],
+      "in_game": "Pending: a TA base turret's barrel lines up with its shots at a target moving across, in a match on a test server; one ASSET_PACK_TURRET_LEAD line per engagement."
+    },
+    {
+      "id": "turret-shot-lead-source",
+      "issues": [
+        "T3BackEndServer#1439"
+      ],
+      "summary": "turret_anim gets the world's projectiles from client.lua's find_projectiles (FindAllOf ValProjectile), read only while a turret waits for its shot. No begin-play hook: the shipped UE4SS settings turn HookBeginPlay off.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "turret-shot-lead; FindAllOf finding subclasses of ValProjectile; HookEngineTick driving the turret tick."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_no_begin_play_hook_and_projectiles_come_from_the_tick_look",
+        "test_turret_states.TurretStateTests.test_guard_the_look_ends_when_no_projectile_arrives"
+      ],
+      "in_game": "Pending: as turret-shot-lead."
     }
   ],
   "replaced": [

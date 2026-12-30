@@ -226,6 +226,11 @@ local asset_pack_runtime=function(env)
  -- Depends on: GetHealth and GetHealthMax replicating together; TopPoweredComponent r_bOwnerDowned and
  -- r_bGeneratorPowered on the actor's own PoweredComp.
  -- Returns destroyed (true or nil), then the component's power (a boolean or nil) and the component.
+ -- FIX(turret-shot-lead-source) T3BackEndServer#1439: the world's projectiles, for turret_anim's short look after a
+ -- turret's fire cue. Never a begin-play hook: the shipped UE4SS settings turn HookBeginPlay off.
+ -- Depends on: turret-shot-lead (turret_anim.lua looks only while a turret waits for its shot); FindAllOf finding
+ -- subclasses of ValProjectile.
+ local function find_projectiles() return FindAllOf('ValProjectile') or {} end
  local function objective_state(actor)
   local ok,health=pcall(function() return actor:GetHealth() end)
   if ok and type(health)=='number' and health<=0 then
@@ -299,7 +304,7 @@ local asset_pack_runtime=function(env)
    if ok then
     ok,start=pcall(start,{valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
                           rotate=module().rotate,load_asset=env.load_asset,
-                          objective_state=objective_state})
+                          objective_state=objective_state,find_projectiles=find_projectiles})
    end
    if not ok then
     report('ASSET_PACK_TURRET_ANIM|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))

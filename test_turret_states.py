@@ -47,6 +47,8 @@ class TurretStateTests(unittest.TestCase):
         shapes = lua.execute((ROOT / 'runtime-fixes/asset_pack_shapes.lua').read_text(encoding='utf-8'))
         lua.execute(WORLD + """
             events={}
+            projectiles={}
+            function find_projectiles_impl() return projectiles end
             function source:GetAddress() return 8 end
             function source:SetVisibility(on) self.visible=on end
             owner.RemoteViewPitch=0
@@ -84,7 +86,8 @@ class TurretStateTests(unittest.TestCase):
                               'report': lua.eval('function(s) events[#events+1]=s end'),
                               'rotator_quat': shapes.rotator_quat, 'quat_mul': shapes.quat_mul,
                               'rotate': shapes.rotate, 'load_asset': lua.globals().load,
-                              'objective_state': objective_state(lua, valid)})
+                              'objective_state': objective_state(lua, valid),
+                              'find_projectiles': lua.eval('function() return find_projectiles_impl() end')})
         lua.globals().anim = lua.execute((ROOT / 'runtime-fixes/turret_anim.lua').read_text(encoding='utf-8'))(env)
         lua.globals().spec = lua.execute('return ' + asset_packs.apc.lua_value(model(turret())['aim']))
         turns = asset_packs.turret_turns(T2_TURRET, PACK_ROOT)
@@ -312,11 +315,178 @@ class TurretStateTests(unittest.TestCase):
         client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('local down,power=env.objective_state(item.owner)', anim)
         self.assertNotIn('r_bOwnerDowned', anim)
-        self.assertIn('objective_state=objective_state})', client)
+        self.assertIn('objective_state=objective_state,', client)
         state_of = client[client.index(' local function state_of(item)'):]
         state_of = state_of[:state_of.index('\n end\n')]
         self.assertIn('objective_state(actor)', state_of)
         self.assertIn('health<=0', objective_state_source())
+
+    # T3BackEndServer#1439: the turret's model faced the player while its shot left at the led angle. The barrel
+    # now aims along the lead its own projectiles show (turret-shot-lead). Each shot is the fire cue, then the
+    # projectile turning up in the world a tick or two later, as replication can deliver it.
+    LEAD = """
+        function yaw_of(q) return math.deg(2*math.atan(q.Z,q.W)) end
+        shots=0
+        function projectile(degrees,pawn,still)
+         shots=shots+1
+         local r,id=math.rad(degrees),1000+shots
+         return {Instigator=pawn,GetAddress=function() return id end,
+                 GetVelocity=function() if still then return {X=0,Y=0,Z=0} end
+                                        return {X=9000*math.cos(r),Y=9000*math.sin(r),Z=0} end,
+                 K2_GetActorRotation=function() return {Pitch=0,Yaw=degrees,Roll=0} end}
+        end
+        function shoot(degrees,pawn,still,late)
+         anim.fired(owner)
+         for i=1,late or 1 do anim.tick(.0) end
+         projectiles[#projectiles+1]=projectile(degrees,pawn==nil and owner or pawn,still)
+        end
+        function turn(rate,seconds)
+         for i=1,math.floor(seconds/.1+.5) do owner.rotation=owner.rotation+rate*.1;anim.tick(.1) end
+        end
+        owner.rotation=0
+        anim.bind('l',source,owner,spec,'base_turret')
+        for i=1,10 do anim.tick(.1) end
+        pose=added[1]
+        function off() return yaw_of(pose.DumTurn.Rotation)-owner.rotation end
+        function leads()
+         local n=0
+         for _,line in ipairs(events) do if line:find('ASSET_PACK_TURRET_LEAD|id=l|',1,true) then n=n+1 end end
+         return n
+        end
+    """
+
+    def lead(self, script):
+        self.lua.execute(self.LEAD + script)
+
+    def test_guard_a_crossing_target_is_led_both_ways(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5,nil,nil,2)
+            turn(10,.8);assert(math.abs(off()-5)<.2,off())
+            anim.fired(owner);turn(-10,.8);assert(math.abs(off()+5)<.3,off())
+            assert(leads()==1)
+        """)
+
+    def test_guard_a_standing_target_has_no_lead(self):
+        self.lead("""
+            turn(0,2);shoot(owner.rotation+.3)
+            turn(0,.8);assert(math.abs(off())<.01,off())
+        """)
+
+    def test_guard_a_lost_target_returns_the_barrel_to_the_view(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5)
+            turn(0,2);assert(math.abs(off())<.05,off())
+        """)
+
+    def test_guard_a_new_target_never_keeps_the_old_side(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5)
+            turn(-30,.5);assert(off()<0,off())
+        """)
+
+    def test_guard_another_turrets_shot_is_ignored(self):
+        self.lead("""
+            local other={GetAddress=function() return 9 end}
+            turn(10,2);shoot(owner.rotation+5,other)
+            projectiles[#projectiles+1]={Instigator=nil,GetAddress=function() return 5 end}
+            turn(10,.8);assert(math.abs(off())<.2,off())
+        """)
+
+    def test_guard_an_old_projectile_is_not_read_again(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5)
+            turn(10,.5);anim.fired(owner)
+            turn(20,.5);assert(math.abs(off()-10)<.5,off())
+        """)
+
+    def test_guard_the_look_ends_when_no_projectile_arrives(self):
+        self.lead("""
+            local looks=0
+            local find=find_projectiles_impl
+            find_projectiles_impl=function() looks=looks+1;return find() end
+            turn(10,2);anim.fired(owner)
+            for i=1,60 do anim.tick(1/30) end
+            assert(looks==3,looks)
+            local before=looks;turn(10,1);assert(looks==before)
+        """)
+
+    def test_guard_scans_are_shared_and_capped_when_turrets_fire_at_once(self):
+        # Many turrets firing in one fight: a cue every tick keeps a look due every tick, yet one scan serves all
+        # waiting turrets and no more than six run in any second.
+        self.lead("""
+            local looks=0
+            local find=find_projectiles_impl
+            find_projectiles_impl=function() looks=looks+1;return find() end
+            turn(10,1)
+            for i=1,30 do anim.fired(owner);owner.rotation=owner.rotation+1;anim.tick(.1) end
+            assert(looks<=18 and looks>=12,looks)
+            local before=looks
+            for i=1,3 do anim.fired(owner);anim.fired(owner);anim.tick(.01) end
+            assert(looks-before<=1,looks-before)
+        """)
+
+    def test_guard_the_look_lasts_as_long_at_500_fps(self):
+        # The user plays at up to 500 fps: three scans spaced 30, 100 and 250 ms after the cue, not three frames.
+        self.lead("""
+            local looks,at=0,{}
+            local find=find_projectiles_impl
+            local clock=0
+            find_projectiles_impl=function() looks=looks+1;at[#at+1]=clock;return find() end
+            turn(10,2);anim.fired(owner)
+            for i=1,500 do clock=clock+1/500;anim.tick(1/500) end
+            assert(looks==3,looks)
+            assert(math.abs(at[1]-.03)<.003 and math.abs(at[2]-.1)<.003 and math.abs(at[3]-.25)<.003,
+                   at[1]..' '..at[2]..' '..at[3])
+        """)
+
+    def test_guard_a_shot_replicated_200_ms_late_is_found_at_500_fps(self):
+        self.lead("""
+            for i=1,20 do owner.rotation=owner.rotation+1;anim.tick(.1) end
+            anim.fired(owner);local cue=owner.rotation
+            for i=1,100 do owner.rotation=owner.rotation+10/500;anim.tick(1/500) end
+            projectiles[#projectiles+1]=projectile(cue+5,owner)
+            for i=1,100 do owner.rotation=owner.rotation+10/500;anim.tick(1/500) end
+            assert(leads()==1,leads())
+            assert(math.abs(off()-5)<.2,off())
+        """)
+
+    def test_guard_a_late_projectile_is_compared_with_the_view_at_its_cue(self):
+        self.lead("""
+            turn(10,2);anim.fired(owner);local cue=owner.rotation
+            turn(10,.2);projectiles[#projectiles+1]=projectile(cue+5,owner)
+            turn(10,.5);assert(math.abs(off()-5)<.2,off())
+        """)
+
+    def test_a_shot_without_velocity_reads_its_rotation(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5,nil,true)
+            turn(10,.8);assert(math.abs(off()-5)<.2,off())
+        """)
+
+    def test_guard_the_lead_angle_is_capped(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+19)
+            turn(90,.8);assert(off()<=30.01 and off()>25,off())
+        """)
+
+    def test_guard_a_turret_that_stops_firing_drops_its_lead(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5)
+            turn(10,.8);assert(math.abs(off()-5)<.2,off())
+            turn(10,1.5);assert(math.abs(off())<.01,off())
+            shoot(owner.rotation+5);turn(10,.5);assert(leads()==2)
+        """)
+
+    def test_guard_no_begin_play_hook_and_projectiles_come_from_the_tick_look(self):
+        client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        anim = (ROOT / 'runtime-fixes/turret_anim.lua').read_text(encoding='utf-8')
+        self.assertNotIn('RegisterBeginPlay', anim)
+        self.assertNotIn('turrets.shot', client)
+        start = client.index('-- FIX(turret-shot-lead-source)')
+        self.assertIn("local function find_projectiles() return FindAllOf('ValProjectile') or {} end",
+                      client[start:start + 600])
+        self.assertIn('find_projectiles=find_projectiles})', client)
+        self.assertIn('local looked,why=pcall(find_shots,dt)', anim)
 
     def test_state_sampler_takes_the_mesh_from_the_model_not_the_poseable_copy(self):
         # T3FrontEndClient#1002: in UE 5.3 a poseable mesh component has no GetSkeletalMeshAsset, so reading the mesh
