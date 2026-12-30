@@ -37,5 +37,22 @@ class CancelSupersededRuns(unittest.TestCase):
         self.assertNotIn('cancel-in-progress: true', self.text)
 
 
+class DedicatedChecks(unittest.TestCase):
+    def test_trusted_changes_only(self):
+        job = WORKFLOW.read_text(encoding='utf-8').split('  checks:\n', 1)[1].split('    timeout-minutes:', 1)[0]
+        policy = ' '.join(job.split('runs-on: >-', 1)[1].split())
+        expected = '''${{ github.repository == 'Tribes3-Modded/T3FrontEndClient' &&
+            github.actor == 'T24085' && github.triggering_actor == 'T24085' &&
+            ((github.event_name == 'pull_request' && github.base_ref == 'test' &&
+              github.event.pull_request.head.repo.full_name == github.repository &&
+              github.event.pull_request.user.login == 'T24085' && github.head_ref == 'dev/t24085') ||
+             (github.event_name == 'push' && github.ref == 'refs/heads/dev/t24085') ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/test' &&
+              startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+              contains(github.event.head_commit.message, ' from Tribes3-Modded/dev/t24085'))) &&
+            't24085-bench-win-1229' || 'windows-latest' }}'''
+        self.assertEqual(policy, ' '.join(expected.split()))
+
+
 if __name__ == '__main__':
     unittest.main()

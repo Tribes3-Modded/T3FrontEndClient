@@ -14,7 +14,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
-    runs-on: windows-latest
+    # Use the dedicated runner for the owner's developer push, PR and test merge.
+    runs-on: >-
+      ${{ github.repository == 'Tribes3-Modded/T3FrontEndClient' &&
+          github.actor == 'T24085' && github.triggering_actor == 'T24085' &&
+          ((github.event_name == 'pull_request' && github.base_ref == 'test' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.user.login == 'T24085' && github.head_ref == 'dev/t24085') ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/dev/t24085') ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/test' &&
+            startsWith(github.event.head_commit.message, 'Merge pull request #') &&
+            contains(github.event.head_commit.message, ' from Tribes3-Modded/dev/t24085'))) &&
+          't24085-bench-win-1229' || 'windows-latest' }}
     timeout-minutes: 10
     env:
       REQUIRE_STABLE_RECOVERY: '1'
@@ -25,15 +36,43 @@ jobs:
       - name: Fetch the affected Stable profile for the recovery test
         run: git fetch --depth=1 --no-tags origin refs/tags/v2026.12.11.017:refs/tags/v2026.12.11.017
       - uses: actions/setup-python@v5
+        if: runner.name != 't24085-experimental'
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements-dev.txt
+        if: runner.name != 't24085-experimental'
+      - name: Prepare an isolated Python 3.13 environment
+        if: runner.name == 't24085-experimental'
+        shell: pwsh
+        run: |
+          $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+          if (-not (Test-Path -LiteralPath $python)) { $python = 'python' }
+          & $python -c 'import sys; sys.exit(sys.version_info[:2] != (3, 13))'
+          if ($LASTEXITCODE) { throw 'Python 3.13 is required' }
+          $venv = Join-Path $env:RUNNER_TEMP "checks-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Get-Command uv -ErrorAction SilentlyContinue) {
+            uv venv --python $python $venv
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            uv pip install --python "$venv\Scripts\python.exe" --only-binary :all: -r requirements-dev.txt
+          } else {
+            & $python -m venv $venv
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & "$venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements-dev.txt
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_PATH -Value "$venv\Scripts" -Encoding utf8
       - run: python tools/check_source.py
       # Every tracked Lua file compiles as Lua 5.4 (AGENTS.md, "Checks").
       - run: python tools/check_lua_syntax.py
       # Confirmed fixes keep their FIX comments, dependencies and guard tests (#579, AGENTS.md).
       - run: python tools/check_fix_registry.py
       - run: python -m unittest discover -s . -p "test_*.py" -v
+        if: runner.name != 't24085-experimental'
+      - name: Run the full suite in isolated workers
+        if: runner.name == 't24085-experimental'
+        # Long published audio paths need a short, private parent on Windows.
+        shell: pwsh
+        run: python tools/ci_parallel.py --workers 5 --temp-root "$env:USERPROFILE"
   commit-messages:
     # Every commit added by a push or pull request must explain what changed and why.
     # The registry coverage check reads the pull request (description, labels, head) from the API.
