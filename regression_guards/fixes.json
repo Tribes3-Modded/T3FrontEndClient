@@ -854,7 +854,7 @@
       "issues": [
         640
       ],
-      "summary": "Blend verified single-frame turret states underneath live aim and recoil.",
+      "summary": "Blend verified single-frame turret states underneath live aim (while powered, turret-aim-off-when-down) and recoil.",
       "code": [
         "asset_packs.py",
         "runtime-fixes/turret_anim.lua"
@@ -9892,6 +9892,25 @@
         "test_turret_states.TurretStateTests.test_guard_the_pose_and_the_mesh_share_one_reading"
       ],
       "in_game": "Pending: a TA base turret folds when destroyed and rises when repaired, in a match on a test server."
+    },
+    {
+      "id": "turret-aim-off-when-down",
+      "issues": [
+        1002
+      ],
+      "summary": "A destroyed or unpowered turret shows its state clip: each look-at row blends out over its blend_out time while the turret is destroyed or unpowered, and back in over its blend_in time when it is powered, as TA's TrDeployable_Turret.UpdateAim switches its look-at controls off without a target. Before, the look-at turned the clip's drooped barrel back toward the target.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "objective-state-reading (client.lua) passing objective_state; tick reading it once a frame for the state pose and the aim switch; state_pose giving the clip's pose as the base the look-at turns from."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_a_destroyed_or_unpowered_turret_shows_its_clip_not_its_aim",
+        "test_turret_states.TurretStateTests.test_power_destruction_and_interrupted_repairs_keep_live_aim",
+        "test_turret_states.TurretStateTests.test_guard_the_pose_and_the_mesh_share_one_reading"
+      ],
+      "in_game": "Pending: a destroyed TA base turret droops and an unpowered one folds, in a match on a test server."
     },
     {
       "id": "turret-state-reading",

@@ -262,10 +262,11 @@ class TurretStateTests(unittest.TestCase):
             power.r_bGeneratorPowered=false;anim.tick(.25)
             assert(p.Tip.Translation.Z==7.5)
             owner.rotation=-30;power.r_bOwnerDowned=true;anim.tick(.5)
-            assert(p.DumTurn.Rotation.Z<0 and p.Tip.Translation.Z==-1.25)
+            -- TA switches aim off when a turret is down (turret-aim-off-when-down): the clip's own turn shows.
+            assert(p.DumTurn.Rotation.Z==0 and p.Tip.Translation.Z==-1.25)
             anim.tick(.5);assert(p.Tip.Translation.Z==-10)
             power.r_bOwnerDowned=false;anim.tick(1);assert(p.Tip.Translation.Z==0)
-            power.r_bGeneratorPowered=true;anim.tick(1);assert(p.Tip.Translation.Z==10)
+            power.r_bGeneratorPowered=true;anim.tick(1);assert(p.Tip.Translation.Z==10 and p.DumTurn.Rotation.Z<0)
             power.GetOwner=function() return source end
             power.r_bGeneratorPowered=false;anim.tick(1);assert(p.Tip.Translation.Z==10)
         """)
@@ -313,13 +314,73 @@ class TurretStateTests(unittest.TestCase):
     def test_guard_the_pose_and_the_mesh_share_one_reading(self):
         anim = (ROOT / 'runtime-fixes/turret_anim.lua').read_text(encoding='utf-8')
         client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        self.assertIn('local down,power=env.objective_state(item.owner)', anim)
+        # One reading a frame in tick, passed to the state pose and the aim switch (turret-aim-off-when-down).
+        self.assertEqual(anim.count('env.objective_state(item.owner)'), 1)
+        self.assertIn('pcall(state_pose,item,dt,down,power)', anim)
+        self.assertIn('item.aiming=not (down or power==false)', anim)
         self.assertNotIn('r_bOwnerDowned', anim)
         self.assertIn('objective_state=objective_state,', client)
         state_of = client[client.index(' local function state_of(item)'):]
         state_of = state_of[:state_of.index('\n end\n')]
         self.assertIn('objective_state(actor)', state_of)
         self.assertIn('health<=0', objective_state_source())
+
+    # T3FrontEndClient#1002, second report: a destroyed turret still pointed its barrel at its target. The state clip
+    # turns the very bone the look-at turns (TA's Damaged clip pitches DEP_gunPivot down), and the look-at turned it
+    # back. TA's TrDeployable_Turret.UpdateAim switches its look-at controls off while it has no target, and being
+    # destroyed or unpowered clears the target; each control blends out over its BlendOutTime and in over its
+    # BlendInTime. This checks the barrel as finally written to the visible copy, not the state name.
+    TURNED = """
+        -- Each clip turns DumTurn, the look-at bone, and Tip sits 10 units out along DumTurn's X.
+        local turned={Raised=0,Folded=45,Broken=-60}
+        local add2=owner.AddComponentByClass
+        function owner:AddComponentByClass(class)
+         local c=add2(self,class)
+         if class.path=='/Script/Engine.SkeletalMeshComponent' then
+          local component=c.GetSocketTransform
+          function c:GetSocketTransform(n,space)
+           if space~=3 or not self.anim then return component(self,n,space) end
+           local a=math.rad(turned[self.anim.path:match('_([%a]+)$')])
+           if n=='DumTurn' then return {Rotation={X=0,Y=0,Z=math.sin(a/2),W=math.cos(a/2)},Translation={X=0,Y=0,Z=0}} end
+           if n=='Tip' then return {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=10,Y=0,Z=0}} end
+           return {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0}}
+          end
+         end
+         return c
+        end
+        spec.look_at[1].blend_in,spec.look_at[1].blend_out=.5,.5
+        owner.health,owner.most=5000,5000
+        function owner:GetHealth() return self.health end
+        function owner:GetHealthMax() return self.most end
+        owner.rotation=90
+        anim.bind('f',source,owner,spec,'base_turret')
+        for i=1,20 do anim.tick(.1) end
+        pose=added[1]
+        function tip_yaw() local t=pose.Tip.Translation;return math.deg(math.atan(t.Y,t.X)) end
+        function near(a,b) return math.abs(a-b)<1e-6 end
+    """
+
+    def test_guard_a_destroyed_or_unpowered_turret_shows_its_clip_not_its_aim(self):
+        self.lua.execute(self.TURNED + """
+            assert(near(tip_yaw(),90),tip_yaw())
+            owner.health=-1;anim.tick(.25)
+            local half=tip_yaw();assert(half>-60+1 and half<90-1,half)
+            for i=1,20 do anim.tick(.1) end
+            assert(near(tip_yaw(),-60),tip_yaw())
+            owner.health=5000;power.r_bGeneratorPowered=false
+            for i=1,20 do anim.tick(.1) end
+            assert(near(tip_yaw(),45),tip_yaw())
+            power.r_bGeneratorPowered=true
+            for i=1,20 do anim.tick(.1) end
+            assert(near(tip_yaw(),90),tip_yaw())
+        """)
+
+    def test_aim_without_a_readable_state_stays_on(self):
+        self.lua.execute(self.TURNED + """
+            owner.PoweredComp=nil
+            for i=1,20 do anim.tick(.1) end
+            assert(near(tip_yaw(),90),tip_yaw())
+        """)
 
     # T3BackEndServer#1439: the turret's model faced the player while its shot left at the led angle. The barrel
     # now aims along the lead its own projectiles show (turret-shot-lead). Each shot is the fire cue, then the
