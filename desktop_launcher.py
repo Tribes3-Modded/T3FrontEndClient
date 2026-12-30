@@ -39,6 +39,7 @@ from match_start_line import start_line
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
+from boundary_controls import SPEED_CAP_CHOICES, parse_speed_cap, speed_cap_text
 from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
@@ -1807,7 +1808,9 @@ class Desktop:
         self.label(speed, 'Speed caps (km/h)', 10, True, bg=PANEL).grid(row=0, column=0, columnspan=3, sticky='w')
         self.speed_inputs = {}
         self.confirmed_speed_caps = None
-        values = ('Off', *(str(v) for v in range(50, MAX_SPEED_KMH + 1, 50)))
+        # FIX(speed-caps-lift) T3BackEndServer#1494, #1038: T3, a number or No limit per armor.
+        # Depends on: boundary_controls.parse_speed_cap and speed_cap_text.
+        values = SPEED_CAP_CHOICES
         for column, armor in enumerate(DEFAULT_SPEED_CAPS):
             self.label(speed, armor.title(), 9, bg=PANEL).grid(row=1, column=column, sticky='w')
             control = ttk.Combobox(speed, width=5, values=values, state='disabled', style='Mutators.TCombobox')
@@ -4119,7 +4122,7 @@ class Desktop:
 
     def show_speed_caps(self, caps):
         for armor, control in self.speed_inputs.items():
-            control.set(str(caps[armor]) if caps[armor] else 'Off')
+            control.set(speed_cap_text(caps[armor]))
         self.confirmed_speed_caps = caps
 
     def render_speed_caps(self, room, editable):
@@ -4142,13 +4145,11 @@ class Desktop:
             return
         values = {}
         for armor, control in self.speed_inputs.items():
-            text = control.get().strip()
-            if text.lower() == 'off':
-                values[armor] = 0
-            elif re.fullmatch(r'[0-9]{1,4}', text) and int(text) <= MAX_SPEED_KMH:
-                values[armor] = int(text)
+            value = parse_speed_cap(control.get())
+            if value is not None:
+                values[armor] = value
             else:
-                self.show_rule_set_status(f'{armor.title()} speed must be Off or 0–{MAX_SPEED_KMH} km/h.')
+                self.show_rule_set_status(f'{armor.title()} speed: choose T3, No limit or 1–{MAX_SPEED_KMH - 1} km/h.')
                 control.focus_set()
                 control.selection_range(0, 'end')
                 return

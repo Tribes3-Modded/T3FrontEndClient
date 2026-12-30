@@ -116,5 +116,55 @@ class StarterMovementLimits(unittest.TestCase):
         self.assertIn('runtime-fixes/movement_limits.lua', RELEASE_FILES)
 
 
+
+# FIX(speed-caps-lift) T3BackEndServer#1494: the Speed caps field lifts T3's own limits for its armor on the Starter too.
+class StarterSpeedCapsLift(unittest.TestCase):
+    def test_guard_the_field_reads_t3_a_number_or_no_limit(self):
+        from boundary_controls import SPEED_CAP_CHOICES, choice_text, parse_speed_cap, speed_cap_text
+        self.assertEqual(SPEED_CAP_CHOICES[:3], ('T3', 'No limit', '50'))
+        self.assertNotIn('1000', SPEED_CAP_CHOICES)
+        for text, value in (('T3', 0), ('t3', 0), ('Off', 0), ('No limit', 1000), ('no limit', 1000), ('1000', 1000),
+                            ('300', 300), (' 0 ', 0)):
+            self.assertEqual(parse_speed_cap(text), value, text)
+        for text in ('', '1001', '-5', 'fast', '3.5', '20 km/h'):
+            self.assertIsNone(parse_speed_cap(text), text)
+        self.assertEqual([speed_cap_text(v) for v in (0, 300, 1000)], ['T3', '300', 'No limit'])
+        self.assertEqual(choice_text('speedCaps', {'light': 1000, 'medium': 300, 'heavy': 0}),
+                         'Light No limit, Medium 300 km/h, Heavy T3')
+
+    def test_guard_the_caps_start_the_module_without_rules(self):
+        self.assertEqual(CLIENT.count('local playerSpeedCaps=nil'), 1)
+        self.assertLess(CLIENT.index('local playerSpeedCaps=nil'), CLIENT.index('local observe_movement_limits='))
+        self.assertIn("template.replace(marker, 'local playerSpeedCaps=' + pack_lua(args.speed_caps))", ENTRY)
+        lua = LuaRuntime()
+        lua.execute('''
+            started=nil;stopped=false
+            function valid(o) return o~=nil and not o.invalid end
+            function same_object(a,b) return a~=nil and a==b end
+            function scope() end
+            function report() end
+            function loadfile() return function() return function(env) seen=env
+              return {start=function() started=true end} end end end
+            playerRules,playerSpeedCaps=nil,nil
+        ''')
+        lua.execute(observer().replace('@@MOVEMENT_LIMITS@@', "'limits.lua'")
+                    .replace('local observe_movement_limits', 'observe_movement_limits', 1))
+        lua.execute('''
+            local gs={HasAuthority=function() return false end}
+            local pc={IsLocalPlayerController=function() return true end,HasAuthority=function() return false end}
+            observe_movement_limits(pc,gs);assert(started==nil)
+            playerSpeedCaps={light=1000,medium=0,heavy=0}
+            observe_movement_limits(pc,gs)
+            assert(started and seen.caps==playerSpeedCaps and next(seen.rules)==nil)
+        ''')
+
+    def test_guard_no_limit_is_not_clamped_on_the_starter(self):
+        start = CLIENT.index('local predictSpeedCap=(function()')
+        self.assertIn('if speed>0 and speed<1000 then limits[armor]=speed/0.036 end', CLIENT[start:start + 600])
+
+    def test_the_starter_says_it_can_lift(self):
+        self.assertEqual(CLIENT_RULES['player.speed_caps_lift'], ('on',))
+
+
 if __name__ == '__main__':
     unittest.main()

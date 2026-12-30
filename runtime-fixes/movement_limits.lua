@@ -15,7 +15,15 @@
 -- The fields are 32-bit floats: what the game stores after a write (8333.333 for 300 km/h) is kept and compared,
 -- never the Lua number written, so a field is rewritten only when the game changed it, and restored at the end.
 --
+-- An armor with a lobby speed cap (env.caps, km/h per armor as the lobby's Speed caps field: 0 is T3, 1..999 a cap,
+-- 1000 no limit) has every limit its rules leave at the game's own value lifted (km/h rules 0) and the jets' braking
+-- off; speed_caps.lua then clamps the total for 1..999. A rule the lobby changed in Gameplay settings keeps its value.
+-- The flag carrier's air drag is drag, not a limit, and stays as the rules say.
+--
 -- FIX(player-movement-limits) T3BackEndServer#1494
+-- FIX(speed-caps-lift) T3BackEndServer#1494: Speed caps lifts T3's own limits for its armor.
+-- Depends on: the pawn class BP_TopazCharacter_<Armor>_C naming the armor, as speed_caps.lua reads it, and both sides
+-- passing the lobby's speedCaps as env.caps.
 -- Depends on: the retail field names above on ValCharacterMovementComponent, gameplay_settings.py's 'player' group
 -- reaching both sides unchanged, and speed_caps.lua clamping after this, so a lobby cap still wins.
 local POLL_MS=25
@@ -54,37 +62,52 @@ local NATIVE={
 local ORDER={'jet_speed_limit_kmh','jet_brake','fall_speed_limit_kmh','ski_speed_limit_kmh','flag_speed_limit_kmh',
  'flag_air_drag'}
 local LIMITS={jet_speed_limit_kmh=true,fall_speed_limit_kmh=true,ski_speed_limit_kmh=true,flag_speed_limit_kmh=true}
+-- What a speed cap lifts, for each rule the lobby left alone.
+local LIFTED={jet_speed_limit_kmh=0,jet_brake='off',fall_speed_limit_kmh=0,ski_speed_limit_kmh=0,flag_speed_limit_kmh=0}
+local ARMORS={'light','medium','heavy'}
 -- Choices that change the game only when 'off'.
 local TOGGLES={jet_brake=true,flag_air_drag=true}
 
 return function(env)
  local valid,report=env.valid,env.report
  local rules=type(env.rules)=='table' and env.rules or {}
- local active={}
- for _,name in ipairs(ORDER) do
-  local value=rules[name]
-  if (LIMITS[name] and type(value)=='number' and value==math.floor(value) and value>=0 and value<=1000)
-   or (TOGGLES[name] and value=='off') then
-   active[#active+1]={name=name,value=value,fields=NATIVE[name]}
+ local caps=type(env.caps)=='table' and env.caps or {}
+ local function changes(lifted)
+  local list={}
+  for _,name in ipairs(ORDER) do
+   local value=rules[name]
+   local set=(LIMITS[name] and type(value)=='number' and value==math.floor(value) and value>=0 and value<=1000)
+    or (TOGGLES[name] and value=='off')
+   if not set and lifted then value,set=LIFTED[name],LIFTED[name]~=nil end
+   if set then list[#list+1]={name=name,value=value,fields=NATIVE[name]} end
   end
+  return list
+ end
+ -- speed-caps-lift: one list for every armor, and its own for each armor with a cap.
+ local active,byArmor,any=changes(false),{},false
+ any=#active>0
+ for _,armor in ipairs(ARMORS) do
+  local cap=caps[armor]
+  if type(cap)=='number' and cap>0 and cap<=1000 then byArmor[armor]=changes(true);any=true end
  end
 
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function player_movement(pawn)
   if not valid(pawn) or pawn.bInitialized~=true then return end
   -- Player bodies only (people and bots), never base turrets, which also have bot player states.
-  if not pawn:GetClass():GetFullName():match('%.BP_TopazCharacter_%a+_C$') then return end
+  local armor=pawn:GetClass():GetFullName():match('%.BP_TopazCharacter_(%a+)_C$')
+  if not armor then return end
   local movement=pawn.CharacterMovement
-  if valid(movement) and same(movement:GetOwner(),pawn) then return movement end
+  if valid(movement) and same(movement:GetOwner(),pawn) then return movement,armor:lower() end
  end
 
  -- Saved originals, per component and field, so the match's end puts every value back.
  local saved,order,warned={},{},false
  local function apply(pawn)
-  local movement=player_movement(pawn)
+  local movement,armor=player_movement(pawn)
   if not movement then return end
   local base=tostring(movement:GetAddress())
-  for _,rule in ipairs(active) do
+  for _,rule in ipairs(byArmor[armor] or active) do
    for _,field in ipairs(rule.fields) do
     local k=base..'|'..field.property
     local entry=saved[k]
@@ -133,7 +156,7 @@ return function(env)
  -- pawns(): the pawns this side moves itself (the host: every player's; the Starter: its own). live(): keep going.
  local running=false
  local function start(pawns,live)
-  if running or #active==0 then return end
+  if running or not any then return end
   running=true
   local polls=0
   local function poll()
@@ -165,9 +188,12 @@ return function(env)
   end
   local names={}
   for _,rule in ipairs(active) do names[#names+1]=rule.name..'='..rule.value end
+  for _,armor in ipairs(ARMORS) do
+   if byArmor[armor] then names[#names+1]=armor..'=lifted' end
+  end
   report('MOVEMENT_LIMITS_READY|'..table.concat(names,','))
   poll()
  end
 
- return {start=start,apply=apply,restore=restore,active=#active>0}
+ return {start=start,apply=apply,restore=restore,active=any}
 end

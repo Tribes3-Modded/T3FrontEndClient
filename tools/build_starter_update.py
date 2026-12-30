@@ -64,9 +64,13 @@ def bundled_boundary_launcher(raw, root):
     # Depends on: desktop_launcher.py importing this line exactly as written here.
     choices = (b'from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, '
                b'plan_choices, same_choice, saved_choices, send_choices')
-    if raw.count(marker) != 1 or raw.count(gameplay) != 1 or raw.count(choices) != 1:
+    # FIX(speed-caps-lift) T3BackEndServer#1494: the Speed caps field's wording comes from boundary_controls too.
+    # Depends on: desktop_launcher.py importing this line exactly as written here.
+    speed = b'from boundary_controls import SPEED_CAP_CHOICES, parse_speed_cap, speed_cap_text'
+    if raw.count(marker) != 1 or raw.count(gameplay) != 1 or raw.count(choices) != 1 or raw.count(speed) != 1:
         raise ValueError('Missing canonical launcher boundary import.')
-    raw = raw.replace(gameplay, b'', 1).replace(choices, b'', 1)  # The same bundled source defines these.
+    # The same bundled source defines these.
+    raw = raw.replace(gameplay, b'', 1).replace(choices, b'', 1).replace(speed, b'', 1)
     return raw.replace(marker, source.read_bytes() + b'\nboundary_summary = summary', 1)
 
 

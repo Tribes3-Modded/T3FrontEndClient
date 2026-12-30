@@ -2841,7 +2841,7 @@ class DesktopTest(unittest.TestCase):
         app.render(lobby.create('One'))
         self.assertEqual(app.speed_caps_row.winfo_manager(), 'grid')
         light, medium, heavy = app.speed_inputs.values()
-        self.assertEqual([field.get() for field in (light, medium, heavy)], ['Off'] * 3)
+        self.assertEqual([field.get() for field in (light, medium, heavy)], ['T3'] * 3)
         light.set('337')
         medium.set('250')
         app.render(dict(lobby.room))  # unchanged poll while a custom value is being entered
@@ -2856,7 +2856,7 @@ class DesktopTest(unittest.TestCase):
         self.wait_for_mutator_response(app, lambda: app.room['speedCaps']['light'] == 337)
         expected = dict(light=337, medium=250, heavy=0)
         self.assertIn(('rules', {'speedCaps': expected}), lobby.calls)
-        self.assertEqual(heavy.get(), 'Off')
+        self.assertEqual(heavy.get(), 'T3')
         self.assertEqual(json.loads(app.lobby_rules_path.read_bytes())['speedCaps'], expected)
         light.set('1000')
         guest = dict(lobby.room, playerId='another')

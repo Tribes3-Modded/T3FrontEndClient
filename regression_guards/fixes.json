@@ -10455,6 +10455,34 @@
     "test_movement_limits.StarterMovementLimits.test_guard_a_32_bit_field_is_written_once_and_restored_in_the_starter"
       ],
       "in_game": "pending: on GS01, a capper jetting above 323 km/h and falling with each setting; MOVEMENT_LIMITS_SAMPLE lines on host and Starter show the speed held and no correction"
+    },
+    {
+      "id": "speed-caps-lift",
+      "issues": [
+        1045,
+        1038
+      ],
+      "summary": "The Speed caps field offers T3 (0, also a saved Off), a number or No limit (1000) per armor. An armor with a cap has T3's own jet, jet brake, fall, ski and flag-carrier limits lifted on the player's own pawn from the same caps as the host, a number also clamps there and No limit does not; the Starter announces player.speed_caps_lift (T3BackEndServer#1494, #1505).",
+      "code": [
+        "boundary_controls.py",
+        "desktop_launcher.py",
+        "lua/client.lua",
+        "client_entry.py",
+        "community_transport.py",
+        "runtime-fixes/movement_limits.lua",
+        "tools/build_starter_update.py"
+      ],
+      "depends_on": [
+        "The host's validated_speed_caps taking 0..1000 and treating 1000 as no limit.",
+        "client_entry writing the verified speedCaps into client.lua's playerSpeedCaps line; movement_limits.lua reading env.caps."
+      ],
+      "guards": [
+        "test_movement_limits.StarterSpeedCapsLift.test_guard_the_field_reads_t3_a_number_or_no_limit",
+        "test_movement_limits.StarterSpeedCapsLift.test_guard_the_caps_start_the_module_without_rules",
+        "test_movement_limits.StarterSpeedCapsLift.test_guard_no_limit_is_not_clamped_on_the_starter",
+        "test_starter_update.StarterUpdateTest.test_signed_launcher_includes_boundary_controls_without_a_new_update_path"
+      ],
+      "in_game": "pending: on GS01 with Light at 1000, a Light player passes T3's jet and fall speeds with no correction"
     }
   ],
   "replaced": [

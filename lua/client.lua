@@ -10327,6 +10327,10 @@ local starterChampionSkinChoices = nil -- Starter champion weapon skins
 -- Depends on: client_entry writing the module path and clientRules; runtime-fixes/movement_limits.lua.
 -- The match's 'player' rules (clientRules.player); nil: the game's own values. client_entry writes this line.
 local playerRules=nil
+-- FIX(speed-caps-lift) T3BackEndServer#1494: the match's speed caps per armor; an armor with a cap has T3's own limits
+-- lifted on this player's own pawn, as on the host. nil: no armor has a cap. client_entry writes this line.
+-- Depends on: client_entry writing the verified speedCaps here; movement_limits.lua reading env.caps.
+local playerSpeedCaps=nil
 local observe_movement_limits=(function()
     local path,service,failed,owner=@@MOVEMENT_LIMITS@@,nil,false,nil
     local function own()
@@ -10338,10 +10342,11 @@ local observe_movement_limits=(function()
     end
     return function(pc,gs)
         owner=valid(pc) and valid(gs) and not gs:HasAuthority() and pc or nil
-        local rules=playerRules
+        local rules,caps=playerRules,playerSpeedCaps
+        if type(rules)~='table' and type(caps)=='table' then rules={} end
         if failed or service or not owner or not path or type(rules)~='table' then return end
         local ok,why=pcall(function()
-            service=assert(loadfile(path))()({valid=valid,scope=scope,report=report,rules=rules})
+            service=assert(loadfile(path))()({valid=valid,scope=scope,report=report,rules=rules,caps=caps})
             service.start(own,function() return not stopped end)
         end)
         if not ok then failed=true;report('MOVEMENT_LIMITS_UNAVAILABLE|'..tostring(why):sub(1,300)) end
@@ -10355,7 +10360,8 @@ local predictSpeedCap=(function()
     if not speedCaps or SPECTATOR_ROLE~='player' then return nil end
     local limits={}
     for armor,speed in pairs(speedCaps) do
-        if speed>0 then limits[armor]=speed/0.036 end
+        -- speed-caps-lift: 1000 is no limit, so nothing clamps.
+        if speed>0 and speed<1000 then limits[armor]=speed/0.036 end
     end
     if not next(limits) then return nil end
 
