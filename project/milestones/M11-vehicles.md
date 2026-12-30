@@ -54,6 +54,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] T3BackEndServer#1288 Vehicles: the rider's body rides on its seat (host + client)
 - [ ] T3BackEndServer#1316 Pin TA-VEH 2026.12.26.001 on the host and the Starter (host + client)
 - [ ] T3BackEndServer#1417 Pin TA-BASE and TA-VEH 2026.12.29.004 on the host and the Starter (host + client)
+- [ ] T3BackEndServer#1377 Vehicles: first-person view after leaving a vehicle
 - [ ] #938 Joining with vehicles on fails: Prepared vehicle folder changed
 - [ ] #968 Large explosion, expanding wave, smoke and positional sound on a confirmed wreck
 - [ ] #869 Keep a verified vehicle seat through one rotation read miss
@@ -242,3 +243,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-29: Refs #774, T3BackEndServer#1221 (dev/t24085). Advertise all 16 Beowulf handling settings. Verified the client request and old host fallback offline. Match checks pending.
 - 2026-12-29: Refs #859 and T3BackEndServer#740 (dev/t24085). Verify InputSettings.RemoveActionMapping and its parameters against the Unreal 5.3 headers and the installed retail name list. The name check covers exit cleanup. Input consumption still needs a player check.
 - 2026-12-29: T3BackEndServer#1417: Starter pins TA-BASE and TA-VEH 2026.12.29.004 (Map Tool 43bdfb59): pack.json and store manifests in vehicle_assets.py, shared asset_pack_contract.py, vehicle_mounts.lua and vehicle_runtime.lua. Station cook 72 files; vehicle cook mounts 128 hull files and 14 Decals files so hit-decal playback can load pack materials. Effects/ stays skipped. TA-BASE has no SentryTurret folder; skip name kept. Source tests only; not in game. Paired backend pin still pending.
+- 2026-12-29: T3BackEndServer#1377: VEHICLE_EXIT_VIEW for an exit whose hold ends with the body unsettled is written once the late watch ends: late_restored with after_s when the view comes right late, settle_timeout with late=<reason> when it never does. test_vehicle_client and test_vehicle_sight_probe pass offline; not run in game.

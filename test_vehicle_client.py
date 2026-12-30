@@ -1579,10 +1579,10 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_exit_view_goes_back_to_first_person_when_the_body_never_settles(self):
         # The body never settles and the view is wrong: the wait in first person ends after SETTLE_S, the cycle goes to
-        # third person, and third person is held until HOLD_S, then back in first person.
-        lines = self.settle_run("exitRide(true,true);for _=1,120 do tick() end;assert(third==false and changes==2)")
-        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
-                                 '|attached=1|mode=5|collision=0|third=0'])
+        # third person, and third person is held until HOLD_S, then back in first person. The line comes when the late
+        # watch ends (vehicle-exit-view-late-log).
+        lines = self.settle_run("exitRide(true,true);for _=1,160 do tick() end;assert(third==false and changes==2)")
+        self.assertEqual(lines, [self.TIMED_OUT + '|late=late_timeout'])
 
     def test_guard_exit_view_holds_third_person_past_the_old_settle_wait(self):
         """FIX(vehicle-exit-view-late-settle) T3BackEndServer#1377: the body still unsettled after the old 3 s wait
@@ -1611,8 +1611,7 @@ class VehicleClientTests(unittest.TestCase):
             for _=1,40 do tick() end
             assert(third==false and changes==4 and inBody==false,'no cycle after the body settled late')
         """)
-        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
-                                 '|attached=1|mode=5|collision=0|third=0'])
+        self.assertEqual(lines, [self.LATE_RESTORED])
 
     def test_guard_exit_view_does_not_cycle_late_while_the_body_stays_unsettled(self):
         # vehicle-exit-view-late-settle: no extra switch while the body is still attached, flying or without collision.
@@ -1621,8 +1620,149 @@ class VehicleClientTests(unittest.TestCase):
             for _=1,200 do tick() end
             assert(third==false and changes==2,'switched again while the body stayed unsettled')
         """)
-        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
-                                 '|attached=1|mode=5|collision=0|third=0'])
+        self.assertEqual(lines, [self.TIMED_OUT + '|late=late_timeout'])
+
+    # FIX(vehicle-exit-view-late-log) T3BackEndServer#1377: the hold's end, the one line both outcomes wrote before.
+    TIMED_OUT = ('VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
+                 '|attached=1|mode=5|collision=0|third=0')
+    # The late cycle put the view right; after_s counts from the exit (0.2 s ticks).
+    LATE_RESTORED = ('VEHICLE_EXIT_VIEW|late_restored|after_s=20.6|cycles=2|settle_ticks=3|third=0|camera_cm=0'
+                     '|body_hidden=1|on_foot=1')
+
+    def test_guard_exit_view_logs_a_late_recovery_once_with_its_time(self):
+        """FIX(vehicle-exit-view-late-log) T3BackEndServer#1377: a view that comes right only after the hold has ended
+        writes its own line, once, with the seconds since the exit. Nothing is written at the hold's end."""
+        for proof, line in (('', self.LATE_RESTORED),
+                            # Right on its own after the late settle: no cycle, the same line.
+                            ('lens=eyes;inBody=false;p.Mesh.bOwnerNoSee=FOOT',
+                             'VEHICLE_EXIT_VIEW|late_restored|after_s=16.8|cycles=1|settle_ticks=0')):
+            with self.subTest(proof=proof):
+                lines = self.settle_run(self.LATE_READY + """
+                    assert(#exits()==0,'reported at the end of the hold')
+                    """ + proof + """
+                    for _=1,140 do tick() end
+                    assert(not third and not inBody and lens==eyes)
+                """)
+                self.assertEqual(lines, [line])
+
+    def test_guard_exit_view_logs_a_body_that_never_settles_once(self):
+        """FIX(vehicle-exit-view-late-log) T3BackEndServer#1377: a body that never settles writes the hold's line once,
+        when the late watch ends, with how the watch ended; never a late_restored line."""
+        lines = self.settle_run("""
+            exitRide(true,true)
+            for _=1,80 do tick() end
+            assert(#exits()==0,'reported at the end of the hold')
+            for _=1,300 do tick() end
+        """)
+        self.assertEqual(lines, [self.TIMED_OUT + '|late=late_timeout'])
+        # A new ride during the late watch ends it: the hold's line, once.
+        lines = self.settle_run("""
+            exitRide(true,true)
+            for _=1,80 do tick() end
+            possess(car)
+            for _=1,100 do tick() end
+        """)
+        self.assertEqual(lines, [self.TIMED_OUT + '|late=changed'])
+
+    def test_guard_exit_view_logs_a_late_watch_a_new_ride_ends_once(self):
+        """FIX(vehicle-exit-view-late-log) T3BackEndServer#1377: a new ride's camera opening during the late watch
+        (update() before the restore sees the changed pawn) still writes the hold's line, once."""
+        lines = self.settle_run("""
+            exitRide(true,true)
+            for _=1,80 do tick() end
+            assert(#exits()==0)
+            local old=camera
+            possess(car);pc.AcknowledgedPawn=car;ps.PawnPrivate=car
+            tick()
+            assert(camera~=old and pc.target==camera,'no new ride')
+            for _=1,100 do tick() end
+        """)
+        self.assertEqual(lines, [self.TIMED_OUT + '|late=new_ride'])
+
+    def test_guard_exit_view_logs_a_late_watch_an_error_ends_once(self):
+        """FIX(vehicle-exit-view-late-log) T3BackEndServer#1377: an error in tick() during the late watch, or during the
+        check after its cycle, still writes the hold's line, once."""
+        # The error comes from inside the view's own update(), which tick() runs under pcall: FAIL_VIEW fails it once.
+        name, anchor = 'vehicle_view.lua', " local function update(pc,now)\n"
+        prior = RUNTIME_SOURCE_OVERRIDE.get(name)
+        source = prior if prior is not None else (RUNTIME / name).read_text('utf-8')
+        self.assertEqual(source.count(anchor), 1)
+        RUNTIME_SOURCE_OVERRIDE[name] = source.replace(
+            anchor, anchor + "  if FAIL_VIEW then FAIL_VIEW=nil;error('broken') end\n")
+        try:
+            for stage, ready in (('watch', 'exitRide(true,true);for _=1,80 do tick() end'),
+                                 ('check', self.LATE_READY + """
+                                     for _=1,20 do if changes==4 then break end;tick() end
+                                     assert(changes==4 and not third,'no late cycle')
+                                 """)):
+                with self.subTest(stage=stage):
+                    lines = self.settle_run(ready + """
+                        assert(#exits()==0)
+                        FAIL_VIEW=true
+                        for _=1,40 do tick() end
+                        assert(FAIL_VIEW==nil)
+                    """)
+                    self.assertEqual(lines, [self.TIMED_OUT + '|late=error'])
+                    # The one error this test makes, said as before.
+                    errors = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_VIEW_ERROR|')]
+                    self.assertEqual(len(errors), 1, errors)
+                    self.lua.execute("events={}")
+        finally:
+            if prior is None:
+                RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+            else:
+                RUNTIME_SOURCE_OVERRIDE[name] = prior
+
+    def test_guard_exit_view_keeps_the_late_reason_within_the_line_cap(self):
+        """FIX(vehicle-exit-view-late-log) T3BackEndServer#1377: a held line at the 400-character cap gives way to
+        |late=<reason>; the line stays within 400 characters after VEHICLE_EXIT_VIEW|."""
+        lines = self.settle_run("""
+            exitRide(true,true)
+            p.CharacterMovement.MovementMode=string.rep('x',500)
+            for _=1,300 do tick() end
+        """)
+        self.assertEqual(len(lines), 1, lines)
+        line = lines[0]
+        self.assertTrue(line.startswith('VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0|attached=1'
+                                        '|mode=xxx'), line)
+        self.assertTrue(line.endswith('|late=late_timeout'), line)
+        self.assertEqual(len(line) - len('VEHICLE_EXIT_VIEW|'), 400)
+
+    def test_undo_proof_the_late_log_guards_fail_without_the_fix(self):
+        guards = ('test_guard_exit_view_logs_a_late_recovery_once_with_its_time',
+                  'test_guard_exit_view_logs_a_body_that_never_settles_once',
+                  'test_guard_exit_view_cancels_late_recovery_on_a_changed_body_or_view',
+                  'test_guard_exit_view_logs_a_late_watch_a_new_ride_ends_once',
+                  'test_guard_exit_view_logs_a_late_watch_an_error_ends_once')
+        undo = (
+            # The hold's end reports at once, as before: a late recovery and a failure both read settle_timeout.
+            ("    s.timedOut=cycleLine(s,'stopped|settle_timeout',values,errs)\n",
+             "    sayCycle(s,'stopped|settle_timeout',values,errs)\n", guards),
+            # The watch's end written as it is, without the hold's line.
+            ("  local held=s.timedOut\n", "  local held=nil\n", guards),
+            # A new ride clears the watch without its line.
+            ("  if s and s.timedOut then note(s,'stopped|new_ride') end\n", "",
+             ('test_guard_exit_view_logs_a_late_watch_a_new_ride_ends_once',)),
+            # An error during the late check clears it without its line.
+            ("   if returning or (s and s.timedOut) then note(s,'skipped|error') end\n",
+             "   if returning then note(returning,'skipped|error') end\n",
+             ('test_guard_exit_view_logs_a_late_watch_an_error_ends_once',)),
+            # The held line cut to 400 before the reason is added.
+            ("    outcome=held:sub(1,400-#tail)..tail\n", "    outcome=held..tail\n",
+             ('test_guard_exit_view_keeps_the_late_reason_within_the_line_cap',)),
+        )
+        for old, new, guards in undo:
+            source = (RUNTIME / 'vehicle_view.lua').read_text('utf-8')
+            self.assertEqual(source.count(old), 1, old)
+            for guard in guards:
+                with self.subTest(undo=new.strip(), guard=guard):
+                    RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = source.replace(old, new)
+                    try:
+                        result = unittest.TestResult()
+                        VehicleClientTests(guard).run(result)
+                    finally:
+                        RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+                    self.assertTrue(result.failures or result.errors, guard + ' passed without its fix')
 
     def test_guard_exit_view_requires_consecutive_ticks_during_the_long_hold(self):
         lines = self.settle_run("""
@@ -1642,7 +1782,7 @@ class VehicleClientTests(unittest.TestCase):
                        'pc.AcknowledgedPawn=object()', 'ps.PawnPrivate=object()',
                        'pc.bShowMouseCursor=true', 'pc.ignoreLook=true'):
             with self.subTest(change=change):
-                self.settle_run(f"""
+                lines = self.settle_run(f"""
                     exitRide(true,true)
                     for _=1,80 do tick() end
                     assert(not third and changes==2)
@@ -1651,6 +1791,9 @@ class VehicleClientTests(unittest.TestCase):
                     settle();for _=1,25 do tick() end
                     assert(changes==2 and pc.target==target and third==mode)
                 """)
+                # vehicle-exit-view-late-log: a watch cut short is not a recovery: the hold's line, once, and why.
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(lines[0].startswith(self.TIMED_OUT + '|late='), lines)
 
     # T3BackEndServer#1377: the last observation and the actual switch are separate ticks.
     LATE_READY = """

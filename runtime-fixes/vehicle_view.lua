@@ -293,10 +293,29 @@ return function(env,world,view,probe)
  -- the body's place plus BaseEyeHeight for the check line.
  -- A third/first cycle refreshes the native body and gun as well as the camera.
  -- Each exit reports once: VEHICLE_EXIT_VIEW|restored|... or |skipped|<reason>.
+ -- FIX(vehicle-exit-view-late-log) T3BackEndServer#1377: an exit whose hold ended unsettled (s.timedOut, the
+ -- settle_timeout line) reports once the late watch is over, as one of two lines: late_restored|after_s=<seconds
+ -- since the exit>|... when the view came right late, or the settle_timeout line with |late=<how the watch ended>
+ -- when it never did. Before, both wrote settle_timeout at the hold's end.
+ -- Depends on: vehicle-exit-view-late-settle setting s.timedOut instead of reporting at the hold's end, and ending
+ -- the watch itself; clockNow being the time of the tick that ends it; s.at being the exit's time.
  local function note(s,outcome)
   if s.noted then return end
   s.noted=true
-  env.report('VEHICLE_EXIT_VIEW|'..outcome)
+  local held=s.timedOut
+  if held then
+   local rest=outcome:match('^stopped|restored(.*)$') or outcome:match('^restored(.*)$')
+   if rest then
+    local after=clockNow and s.at and string.format('%.1f',math.max(0,clockNow-s.at)) or '?'
+    outcome='late_restored|after_s='..after..rest
+   else
+    local why=outcome:match('^stopped|([^|]+)') or outcome:match('^skipped|([^|]+)') or outcome:match('^([^|]+)')
+    -- Within the 400 characters of any exit line: the held values give way, never the reason.
+    local tail='|late='..tostring(why or '?'):sub(1,40)
+    outcome=held:sub(1,400-#tail)..tail
+   end
+  end
+  env.report('VEHICLE_EXIT_VIEW|'..outcome:sub(1,400))
  end
  -- FIX(vehicle-exit-view-settle) #1107: after a ride ends the body is still attached, flying or without collision for a
  -- moment. A third/first switch in that moment left the camera in the chest. A cycle goes to real third person,
@@ -360,12 +379,13 @@ return function(env,world,view,probe)
   pc:ToggleThirdPerson()
   env.report('VEHICLE_EXIT_VIEW_OWED|first_person|third='..bit(pc:IsThirdPerson()))
  end
- local function sayCycle(s,outcome,values,errs)
+ local function cycleLine(s,outcome,values,errs)
   local line=outcome..'|cycles='..tostring(s.cycle or 0)..'|settle_ticks='..tostring(s.ticks or 0)
   if values then line=line..'|'..values end
   if errs and #errs>0 then line=line..'|errors='..table.concat(errs,';') end
-  note(s,line:sub(1,400))
+  return line:sub(1,400)
  end
+ local function sayCycle(s,outcome,values,errs) note(s,cycleLine(s,outcome,values,errs)) end
  local function eyeReadings(pc,c,errs)
   local lens=probe(errs,'camera',function()
    env.signature('/Script/Engine.PlayerCameraManager:GetCameraLocation',{{'ReturnValue','StructProperty',0}})
@@ -478,7 +498,8 @@ return function(env,world,view,probe)
     local third=pc:IsThirdPerson()
     values=values..'|third='..bit(third)
     if now<s.since or third~=false or s.watched or s.cycle>=CYCLES then return stop('settle_timeout',values,errs) end
-    sayCycle(s,'stopped|settle_timeout',values,errs)
+    -- vehicle-exit-view-late-log: the line waits for the watch's end, which writes it once (note()).
+    s.timedOut=cycleLine(s,'stopped|settle_timeout',values,errs)
     s.phase,s.since,s.ticks,s.watched='late',now,0,true
     return
    end
@@ -683,6 +704,9 @@ return function(env,world,view,probe)
   local target=pc:GetViewTarget()
   if prior and not valid(target) then resume=prior;return end
   if not same(target,p) then return end
+  -- vehicle-exit-view-late-log: a late watch that a new ride ends still reports its exit, once.
+  local s=returning or checking and checking.s
+  if s and s.timedOut then note(s,'stopped|new_ride') end
   returning,checking,owed=nil,nil,nil
   if wait then
    waitTried=p
@@ -705,7 +729,9 @@ return function(env,world,view,probe)
   end
   if not ok then
    release()
-   if returning then note(returning,'skipped|error') end
+   -- vehicle-exit-view-late-log: so does a late watch's check that an error ends.
+   local s=returning or checking and checking.s
+   if returning or (s and s.timedOut) then note(s,'skipped|error') end
    resume,returning,checking=nil,nil,nil
    env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
   end
