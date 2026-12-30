@@ -48,7 +48,7 @@
     "map_sounds.py": "361a459dc1776fc86f369f4f141641ad5286d1b81a84e9c26d7983663d16fdf2",
     "testdata/map_sounds/TA.fixture.json": "020e129e28e74ede4875ab3ca13f053ab86b4ee769a44df9ccd357c2125c0999",
     "testdata/map_sounds/T2.fixture.json": "a246e337279ea8761bd4379f30b0b043928a5f72f6bc49f370ca3fc45802e87a",
-    "runtime-fixes/movement_limits.lua": "7c75dca576d080a63a2cd21fd924228b6630f345b2b4c03f7f6b0f0e56d2b37c"
+    "runtime-fixes/movement_limits.lua": "719aa827b915a447443501557d1e43f2df49cca86c3a7db2e0cc3390711d2f33"
   },
   "map_runtime": {
     "lua/community_maps.lua": "f32fc291eaf7326abb88b6e911c70b744761f38af1cf195b04eec3fb08252e33",
