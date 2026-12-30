@@ -2,6 +2,24 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "ranked-role-labels",
+      "issues": [
+        1032
+      ],
+      "summary": "Show full ranked roles, send host codes and distinguish queue preferences from assigned seats.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "T3BackEndServer #1488 supplies roleOptions, queuedRoles in queuedList order and room.myRole by authenticated seat."
+      ],
+      "guards": [
+        "test_ranked_launcher.RankedLauncherTests.test_ranked_picker_sends_queue_codes_and_refreshes_preferences",
+        "test_ranked_launcher.RankedLauncherTests.test_ranked_assignment_uses_authenticated_role_until_everyone_loads"
+      ],
+      "in_game": "Pending 14-player ranked queue, role change, ballot, loading and simultaneous start."
+    },
+    {
       "id": "base-turret-idle-pose",
       "issues": [
         1012

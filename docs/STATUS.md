@@ -487,6 +487,12 @@ host cues. The fix for duplicate cues is tracked in frontend issue #60.
 # Play and ranked stats
 
 On a host that advertises ranked PUG support, Play offers a 7v7 queue.
+Choose a role before joining, or select Flex to fill an open seat. Use
+Update queued role to change your preference. Each team has two Cappers
+and one each of Medium Offense, Heavy Offense, Medium Defense, Light
+Defense and Heavy on Flag. With T3BackEndServer #1488 the queue shows
+preferences and the ballot shows your assigned role beside your team.
+The match waits for all 14 players to join the game (#1032).
 The launcher shows the automatically assigned teams, three-map ballot,
 winning map, and server-confirmed loading progress. Launch game verifies the
 selected room and map before connecting through the owned client session.

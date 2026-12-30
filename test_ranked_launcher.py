@@ -402,6 +402,70 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertFalse(tree.get_children())
         self.assertFalse(panel.roster.winfo_manager())
 
+    def test_ranked_picker_sends_queue_codes_and_refreshes_preferences(self):
+        from direct_client import open_startup_page
+
+        panel = self.queue_panel()
+        desktop = panel.ui
+        desktop.pug_panel = panel
+        pages = []
+        desktop.show_panel = pages.append
+        desktop.play_actions.winfo_children()[0].invoke()
+        open_startup_page(desktop, 'ranked')
+        self.assertEqual(pages, ['pug', 'pug'])
+        requests = []
+        desktop.player_name_for_action = lambda: 'Twin'
+        panel.action = lambda action, **data: requests.append((action, data))
+        codes = ['Flex', 'Capper', 'MO', 'HO', 'MD', 'LD', 'HoF']
+        labels = ('Flex', 'Capper', 'Medium Offense', 'Heavy Offense', 'Medium Defense',
+                  'Light Defense', 'Heavy on Flag')
+        panel.state = dict(roleOptions=codes[:0:-1], queuedList=['Twin', 'Twin'], queuedPlayers=2,
+                           queuedRoles=['Flex', 'MD'])
+        panel.render()
+        self.assertIn('two Cappers', panel.status.get())
+        self.assertEqual(tuple(panel.role_picker['values']), labels)
+        tree = panel.queue_tree
+        for i, code in enumerate(codes):
+            panel.role_picker.current(i)
+            panel.join.invoke()
+            self.assertEqual(requests.pop(), ('join', dict(name='Twin', role=code)))
+            panel.state['queuedRoles'][0] = code
+            panel.render()
+            self.assertEqual([tree.set(item, 'role') for item in tree.get_children()], [labels[i], labels[4]])
+        panel.state.update(queued=True, queuedRole='HoF')
+        panel.render()
+        self.assertIn('Queued as Heavy on Flag', panel.status.get())
+        panel.role_picker.current(2)
+        panel.render()
+        panel.change_role.invoke()
+        self.assertEqual(requests.pop(), ('join', dict(name='Twin', role='MO')))
+        for invalid in (None, ['MO'], ['HO', {'userId': 123}], ['MO', 'unrecognized']):
+            panel.state['queuedRoles'] = invalid
+            panel.render()
+            self.assertNotIn('role', tree['displaycolumns'])
+            self.assertEqual([tree.set(item, 'name') for item in tree.get_children()], ['Twin', 'Twin'])
+
+    def test_ranked_assignment_uses_authenticated_role_until_everyone_loads(self):
+        panel = self.queue_panel()
+        roles = ['Capper', 'Capper', 'MO', 'HO', 'MD', 'LD', 'HoF']
+        room = dict(phase='voting', seconds=15, team='red', options=[], blue=['Twin']*7, red=['Twin']*7,
+                    blueRoles=roles, redRoles=roles[::-1], myRole='LD')
+        panel.state = dict(room=room, queuedRole='Flex')
+        panel.render()
+        self.assertIn('Red · Light Defense', panel.status.get())
+        for label in panel.teams.values():
+            self.assertEqual(label.cget('text').count('Capper · Twin'), 2)
+            self.assertIn('Heavy on Flag · Twin', label.cget('text'))
+        room.update(phase='loading', map='Arena', game={'matchId': 'b'*32}, loading={'ready': 13})
+        panel.render()
+        self.assertIn('Waiting for all 14 players', panel.status.get())
+        self.assertIn('13/14 ready', panel.status.get())
+        self.assertIn('Red · Light Defense', panel.status.get())
+        room.update(phase='playing', myRole='HO', team='blue')
+        panel.render()
+        self.assertNotIn('Waiting', panel.status.get())
+        self.assertIn('Blue · Heavy Offense', panel.status.get())
+
     def test_count_only_and_invalid_queue_snapshots_clear_previous_names(self):
         panel = self.queue_panel()
         for optional in ({}, {'queuedList': 'guest'}, {'queuedList': ['only one']},
