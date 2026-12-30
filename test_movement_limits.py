@@ -1,4 +1,5 @@
 """T3BackEndServer#1494: the Starter sets the lobby's jet and fall limits on its own pawn, from the host's rules."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from pathlib import Path
 import re
 import unittest
