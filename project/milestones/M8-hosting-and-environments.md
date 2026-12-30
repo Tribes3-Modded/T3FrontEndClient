@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-29
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -17,6 +17,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] Each issue below is verified in game where it affects gameplay, and closed.
 
 ## Issues
+
+- [ ] #1036 Release the retail session before switching Starter channels
 
 - [ ] #802 Starter setting: network rate for slow connections
 
@@ -52,6 +54,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #991 Linux Starter can reopen a damaged install after repairing the same release
 
 ## Progress log
+
+- 2026-12-30: #1036 on dev/t24085. Release the retail session before switching Starter channels. 60 menu tests passed. Packaged Stable to Beta handoff pending.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M8.
 - 2026-11-28: `feat/regional-server-picker` adds server selection in Windows and Linux Starter using the configured coordinator directory and host-bound enrollment (Tribes3-Modded/T3BackEndServer#23). The selected host owns the browser, lobby and match connection. Live regional gameplay remains pending.

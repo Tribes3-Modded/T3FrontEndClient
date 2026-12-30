@@ -527,6 +527,31 @@ class RadarProjectionTest(unittest.TestCase):
             "image_bounds={{-28500,-54000},{31500,46000}}}"
         ))
 
+    def test_fixed_hud_keeps_only_authored_background_across_switch_and_reset(self):
+        self.private_settings()
+        player_profile.save_minimap_center('playfield')
+        f = self.cropped_hud()
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        for now, mode, terrain in ((0, 'playfield', 1), (.3, 'player', 3), (.6, 'playfield', 1)):
+            player_profile.save_minimap_center(mode)
+            self.lua.globals().clock = now
+            self.assertEqual(f.next_frame(), 1)
+            self.assertEqual(f.terrain.visibility, terrain)
+            if mode == 'playfield':
+                w.MapTexture.Brush.ResourceObject = w.Material
+                w.EmptyTexture.visibility = 0
+                f.brush_lost = True
+                self.assertEqual(f.next_frame(), 1)
+                f.brush_lost = False
+                self.assertEqual(f.next_frame(), 1)
+                self.assertEqual(w.EmptyTexture.visibility, 1)
+                image = w.MapTexture.Brush.ResourceObject
+                self.assertEqual(image.GetFullName(image), 'valid.png')
+            self.assertTrue(f.tick())
+            self.assertEqual(f.terrain.visibility, terrain)
+
     def test_visible_hud_corners_stay_on_terrain_during_follow_and_alt_tab(self):
         # Synthetic Slate geometry in local units, independent of desktop DPI.
         # A raised zoom, a rotated rectangle and an off-centre map must all work.

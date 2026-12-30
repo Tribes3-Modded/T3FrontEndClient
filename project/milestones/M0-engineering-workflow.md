@@ -17,8 +17,10 @@ Client changes reach players only through reviewed, explained commits and verifi
 
 ## Issues
 
+- [ ] #1042 Document Starter release discovery and verified installation
+
 - [ ] #1024 Run trusted Starter checks in five isolated Windows workers
-- [ ] #1043 Record pao1 as the Linux test server and the Dec 30 production approval rule
+- [x] #1043 Record pao1 as the Linux test server and the Dec 30 production approval rule
 
 - [ ] #121 Starter r95 regression: features from unmerged branches missing (skins, Phoenix artwork, map queue, lobby codes, Steam lookup, retail import, armor viewer)
 - [ ] #159 Bake the Phoenix Rising icon set into the Starter, host and Map Tool builds
@@ -32,6 +34,8 @@ Client changes reach players only through reviewed, explained commits and verifi
 - [ ] #867 Add an affected-tests tool to the client
 
 ## Progress log
+
+- 2026-12-30: #1042 on dev/t24085. Document Starter release discovery and verified installation. Checked source and document links. No release or deployment.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M0.
 - 2026-11-29: Re-applied client workflow and hook setup lost in the Nov 25 rollback on dev/aoakeley (PR #138): milestone/commit-explanation structure, LF hook scripts, and branch-only commit checks. Logged so the M0 tracker check passes; no runtime code change.

@@ -7111,12 +7111,36 @@ return function(env)
   end
   return fixedCenter
  end
+ local function background_visible(widget)
+  local visibility=widget.MapTexture:GetVisibility()
+  local placeholder=valid(widget.EmptyTexture) and widget.EmptyTexture:GetVisibility() or 1
+  return (visibility==0 or visibility==3 or visibility==4) and (placeholder==1 or placeholder==2)
+ end
+ local function bind_map_image(widget,record,image,background,frame)
+  if valid(image) and not record.png_failed then
+   local ok=pcall(function()
+    if not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
+     background:SetBrushFromTexture(image,false)
+     if not same(background.Brush.ResourceObject,image) then return end
+     if valid(widget.EmptyTexture) then widget.EmptyTexture:SetVisibility(1) end
+     background:SetVisibility(4)
+    end
+   end)
+   -- A transient reset during paint can retry until the service tick decides fallback.
+   if frame then return end
+   if not ok or not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
+    record.png_failed=true
+    report('MINIMAP_BRUSH_FALLBACK|map='..env.descriptor.name)
+   end
+  end
+ end
  -- Both modes use the same projection. Only the moving mode needs edge clamping.
  local function follow_pawn(widget,record,initialize)
   local scale,center=widget.MapScale,state.capture_center
   if not center or not finite(scale) or scale<=0 then return false end
   local x,y=center.X,center.Y
-  if not playfield_centered() then
+  local fixed=playfield_centered()
+  if not fixed then
    local pawn=state.pc.Pawn
    local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
    if not (at and finite(at.X) and finite(at.Y)) then return false end
@@ -7132,6 +7156,14 @@ return function(env)
    widget.DefaultMapTranslation=translation
    widget.TargetTranslation=translation
    widget:UpdateTranslation(0,false)
+  end
+  -- FIX(minimap-fixed-background) #1037: native translation can restore the loading
+  -- layer or capture between service ticks. Keep the gap filler for moving views.
+  -- Depends on: hud-minimap-center, radar-frame-coverage and a working map image.
+  if fixed and record.background_image then bind_map_image(widget,record,state.texture,widget.MapTexture,true) end
+  if valid(record.terrain) and record.terrain_fixed~=fixed then
+   record.terrain:SetVisibility(fixed and 1 or 3)
+   record.terrain_fixed=fixed
   end
   record.applied_center=translation
   pin_static_layers(widget,record)
@@ -7283,7 +7315,15 @@ return function(env)
     widget.TargetTranslation=translation
     widget:UpdateTranslation(0,false)
    end
-   record.applied_center=translation
+   -- FIX(minimap-fixed-background) #1037: native translation can restore the loading
+  -- layer or capture between service ticks. Keep the gap filler for moving views.
+  -- Depends on: hud-minimap-center, radar-frame-coverage and a working map image.
+  if fixed and record.background_image then bind_map_image(widget,record,state.texture,widget.MapTexture,true) end
+  if valid(record.terrain) and record.terrain_fixed~=fixed then
+   record.terrain:SetVisibility(fixed and 1 or 3)
+   record.terrain_fixed=fixed
+  end
+  record.applied_center=translation
    -- #569: icons placed while following go back with the view.
    if hud then pin_static_layers(widget,record) end
   end
@@ -7301,11 +7341,6 @@ return function(env)
     end
    end
   end
- end
- local function background_visible(widget)
-  local visibility=widget.MapTexture:GetVisibility()
-  local placeholder=valid(widget.EmptyTexture) and widget.EmptyTexture:GetVisibility() or 1
-  return (visibility==0 or visibility==3 or visibility==4) and (placeholder==1 or placeholder==2)
  end
  -- Slate may restore a default slot during a same-resolution display change.
  local function slot_matches(slot,x,y,w,h)
@@ -7342,7 +7377,8 @@ return function(env)
     terrain=StaticConstructObject(class,canvas:GetOuter())
     assert(valid(terrain),'missing_terrain_image')
     record.terrain=terrain
-    terrain:SetVisibility(3) -- Never intercept map input.
+    record.terrain_fixed=not widget.DefaultRadar and playfield_centered()
+    terrain:SetVisibility(record.terrain_fixed and 1 or 3) -- Never intercept map input.
     local slot=canvas:AddChildToCanvas(terrain)
     assert(valid(slot),'missing_map_canvas')
     local pivot={X=.5,Y=.5}
@@ -7373,20 +7409,7 @@ return function(env)
   local image=state.texture
   local background=widget.MapTexture
   local material=widget.Material
-  if valid(image) and not record.png_failed then
-   local ok=pcall(function()
-    if not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
-     background:SetBrushFromTexture(image,false)
-     if not same(background.Brush.ResourceObject,image) then return end
-     if valid(widget.EmptyTexture) then widget.EmptyTexture:SetVisibility(1) end
-     background:SetVisibility(4)
-    end
-   end)
-   if not ok or not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
-    record.png_failed=true
-    report('MINIMAP_BRUSH_FALLBACK|map='..env.descriptor.name)
-   end
-  end
+  bind_map_image(widget,record,image,background)
   if record.png_failed then image=nil end
   -- UpdateTexture may return before a valid brush is available.
   if not valid(image) and record.terrain then terrain_underlay(widget,record,nil) end

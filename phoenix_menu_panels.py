@@ -1742,6 +1742,10 @@ def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_wor
         folder, server = panels.restart
         if releases is not None:
             releases.restart(folder, reconnect_server=server)
+        elif retail_session is not None:
+            # FIX(retail-switch-after-cleanup) #1036: the retail caller still owns the Windows game.
+            # Depends on: phoenix_retail_start launching only after profile cleanup and gate release.
+            return dict(result, starter_restart=panels.restart)
         else:
             from release_installs import launch_install
             launch_install(folder, reconnect_server=server)

@@ -2,6 +2,43 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "retail-switch-after-cleanup",
+      "issues": [
+        1036
+      ],
+      "summary": "Launch the replacement Starter only after the retail game exits and its native gate and profile are released.",
+      "code": [
+        "phoenix_menu_panels.py",
+        "phoenix_retail_start.py",
+        "phoenix_unreal_start.py"
+      ],
+      "depends_on": [
+        "The retail session passes a successful terminal restart to its owner. A busy native gate must not fall back to classic."
+      ],
+      "guards": [
+        "test_unreal_starter.MenuGameFolder.test_retail_switch_waits_for_gate_release",
+        "test_unreal_starter.UnrealStarter.test_a_menu_that_fails_before_the_game_begins_can_fall_back_to_the_classic_launcher"
+      ],
+      "in_game": "Pending packaged Windows verification."
+    },
+    {
+      "id": "minimap-fixed-background",
+      "issues": [
+        1037
+      ],
+      "summary": "Keep the authored map visible in a playfield-centred minimap when native widgets reset.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "hud-minimap-center, radar-frame-coverage and the authored map image."
+      ],
+      "guards": [
+        "test_radar_projection.RadarProjectionTest.test_fixed_hud_keeps_only_authored_background_across_switch_and_reset"
+      ],
+      "in_game": "Pending packaged Windows verification."
+    },
+    {
       "id": "ranked-role-labels",
       "issues": [
         1032
