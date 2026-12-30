@@ -1199,19 +1199,62 @@ local function check_graphics(pc)
     assert(os.rename(path .. ".tmp", path))
 end
 
+-- FIX(match-world-stop) #833: what outlives a match's world is only the retail home's own code: its tick (schedule),
+-- the key and begin-play dispatchers and the map-load stop below, plus the engine's default objects (the input
+-- settings). Every timer, hook, frame call, key handler and begin-play handler a match runtime registers belongs to
+-- the world it runs in. The gate closes when the engine starts loading the next map, before the old world is torn
+-- down, so no match code touches that world's objects afterwards: not even an "is it valid" check, which reads the
+-- object's own memory. A dropped callback is logged once by the part that registered it; the last one that ran is
+-- named in the stop line, so a crash after it points at code that still ran.
+-- Depends on: RegisterLoadMapPreHook calling stop_match_world before the old world's teardown (the menu tick's
+-- world change check is the late fallback); match runtimes reaching the callback APIs only through env.
+local function callback_part(callback)
+    local info = debug and debug.getinfo and debug.getinfo(callback, "S")
+    if not info then return "?" end
+    local source = tostring(info.short_src or info.source or "?"):gsub("\\", "/"):match("([^/]*)$") or "?"
+    source = source:gsub("^match%-%x+%.lua$", "client.lua")
+    return source .. ":" .. tostring(info.linedefined or "?")
+end
+
+local function report_dropped(match)
+    local parts = {}
+    for part, count in pairs(match.dropped or {}) do parts[#parts+1] = part .. "=" .. count end
+    if #parts == 0 then return end
+    table.sort(parts)
+    report("RETAIL_MATCH_CALLBACKS_DROPPED|" .. table.concat(parts, ";"))
+end
+
+-- Count a callback the gate dropped, by the part that registered it; the first drop of each part is logged.
+local function note_dropped(match, part)
+    match.dropped = match.dropped or {}
+    local count = (match.dropped[part] or 0) + 1
+    match.dropped[part] = count
+    if count == 1 then
+        report("RETAIL_MATCH_CALLBACK_DROPPED|part=" .. part .. "|reason="
+               .. tostring(match.worldGone or (match.returning and "returning") or "finished"))
+    end
+end
+
 local function install_match_runtime(match)
     local env = setmetatable({}, {__index=_G})
     local hooks = {}
-    local function owned(callback)
+    -- stopped is what a dropped callback returns: true ends a LoopAsync loop and a new-object notification.
+    local function owned(callback, kind, stopped)
         if not callback then return nil end
+        local part = callback_part(callback) .. " " .. kind
         return function(...)
-            if retailMatch == match and not match.returning then return callback(...) end
+            if retailMatch == match and not match.returning and not match.worldGone then
+                match.last = part
+                return callback(...)
+            end
+            note_dropped(match, part)
+            return stopped
         end
     end
     env.RegisterHook = function(path, before, after)
         local pre, post
-        if after then pre, post = RegisterHook(path, owned(before), owned(after))
-        else pre, post = RegisterHook(path, owned(before)) end
+        if after then pre, post = RegisterHook(path, owned(before, "hook"), owned(after, "hook"))
+        else pre, post = RegisterHook(path, owned(before, "hook")) end
         hooks[#hooks+1] = {path, pre, post}
         return pre, post
     end
@@ -1236,11 +1279,26 @@ local function install_match_runtime(match)
             end)
             keyHandlers[key] = true
         end
-        match.keys[key] = owned(callback)
+        match.keys[key] = owned(callback, "key")
     end
-    env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback)) end
+    env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback, "game_thread")) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
-        return ExecuteInGameThreadWithDelay(delay, owned(callback))
+        return ExecuteInGameThreadWithDelay(delay, owned(callback, "timer"))
+    end
+    -- The other schedulers UE4SS offers. Match code uses none today; a module that starts to is gated all the same.
+    if NotifyOnNewObject then
+        env.NotifyOnNewObject = function(class, callback)
+            return NotifyOnNewObject(class, owned(callback, "new_object", true))
+        end
+    end
+    if LoopAsync then
+        env.LoopAsync = function(delay, callback) return LoopAsync(delay, owned(callback, "loop", true)) end
+    end
+    if ExecuteWithDelay then
+        env.ExecuteWithDelay = function(delay, callback) return ExecuteWithDelay(delay, owned(callback, "delay")) end
+    end
+    if ExecuteAsync then
+        env.ExecuteAsync = function(callback) return ExecuteAsync(owned(callback, "async")) end
     end
     -- FIX(retail-match-frame-callbacks) #833: per-frame chains and begin-play handlers belong to one match, like
     -- its timers and hooks. Ungated, a finished match's frame chains kept running and its begin-play handler kept
@@ -1249,7 +1307,7 @@ local function install_match_runtime(match)
     -- retailMatch on arrival. The match runtime and its modules resolve the callback APIs through env.
     if ExecuteInGameThreadAfterFrames then
         env.ExecuteInGameThreadAfterFrames = function(frames, callback)
-            return ExecuteInGameThreadAfterFrames(frames, owned(callback))
+            return ExecuteInGameThreadAfterFrames(frames, owned(callback, "frame"))
         end
     end
     if RegisterBeginPlayPostHook then
@@ -1261,7 +1319,10 @@ local function install_match_runtime(match)
             RegisterBeginPlayPostHook(function(...)
                 local current = retailMatch
                 for _, handler in ipairs(current and current.beginPlay or {}) do
-                    if retailMatch ~= current or current.returning then return end
+                    if retailMatch ~= current or current.returning or current.worldGone then
+                        if current and current.worldGone then note_dropped(current, "begin_play") end
+                        return
+                    end
                     -- One failing handler must not skip the others in the hook every later match shares.
                     local ok, why = pcall(handler, ...)
                     if not ok and not current.beginPlayFailed then
@@ -1290,17 +1351,38 @@ local function install_match_runtime(match)
         if close then pcall(close) end
     end
     match.cleanup = function()
-        match.stopRoll()
+        -- After the world is gone, forget only: the roll effect lived on that world's camera. The exit key is a
+        -- row in the engine's default input settings, which outlive every world, so it is still removed.
+        if not match.worldGone then match.stopRoll() end
         match.stopInput()
         for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
     end
     assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
 end
 
+-- FIX(match-world-stop) #833: called when the engine starts loading a map (or, late, when the menu sees a new world).
+-- Only flags and log lines: it must never call into the engine or raise into the map load.
+-- Depends on: owned() checking match.worldGone; a match that has not reached its world yet (connected) keeps running
+-- through the load that takes it there.
+local function stop_match_world(reason)
+    local match = retailMatch
+    if not match or not match.connected or match.worldGone then return end
+    local thread = "?"
+    if IsInGameThread then
+        local ok, inGame = pcall(IsInGameThread)
+        if ok then thread = inGame and "game" or "other" end
+    end
+    report("RETAIL_MATCH_WORLD_STOP|before|reason=" .. reason .. "|last=" .. tostring(match.last or "none")
+           .. "|thread=" .. thread)
+    match.worldGone = reason
+    report("RETAIL_MATCH_WORLD_STOP|after|reason=" .. reason)
+end
+
 local function finish_retail_match(state)
     local match = retailMatch
     retailMatch, networkWorld, departure = nil, false, nil
     if match.cleanup then match.cleanup() end
+    report_dropped(match)
     write_match_state(match, state)
     report("RETAIL_MATCH_" .. state)
 end
@@ -1390,11 +1472,37 @@ local function mode_hint(pc, match)
     clear_mode_hint(match)
 end
 
-local function check_retail_match(pc, standalone)
+-- A match that loads another match world without going home gets a fresh runtime there, exactly once. The
+-- Starter still sees one match: its state stays PLAYING.
+local function restart_match_world(worldKey)
+    local old = retailMatch
+    retailMatch = nil
+    if old.cleanup then old.cleanup() end
+    report_dropped(old)
+    local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage}
+    retailMatch = match
+    local ok, why = pcall(install_match_runtime, match)
+    if not ok then
+        report("RETAIL_MATCH_SETUP_ERROR|" .. tostring(why))
+        finish_retail_match("FAILED")
+        return
+    end
+    report("RETAIL_MATCH_WORLD_CHANGED")
+end
+
+local function check_retail_match(pc, standalone, worldKey)
     if retailMatch then
+        -- The late stop: the map-load stop did not run (its hook is missing or failed), so the gate closes only now.
+        if retailMatch.connected and not retailMatch.worldGone and worldKey and retailMatch.worldKey
+            and worldKey ~= retailMatch.worldKey then
+            stop_match_world("world_changed")
+        end
         if standalone and (retailMatch.connected or retailMatch.returning) then
             finish_retail_match("RETURNED")
         elseif retailMatch.returning then
+            return
+        elseif retailMatch.worldGone then
+            restart_match_world(worldKey)
             return
         elseif read("match-cancel.txt") == retailMatch.id .. "\n" then
             -- #833, #981: stop match work before travel, including the pause and hint polls below.
@@ -1406,6 +1514,7 @@ local function check_retail_match(pc, standalone)
             return
         elseif not standalone and not retailMatch.connected then
             retailMatch.connected = true
+            retailMatch.worldKey = worldKey
             write_match_state(retailMatch, "PLAYING")
             report("RETAIL_MATCH_ENTERED")
         elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
@@ -1480,7 +1589,7 @@ local function tick()
         menu_graphics(pc, false)
         match_display()
     end
-    check_retail_match(pc, standalone)
+    check_retail_match(pc, standalone, key)
     if retailMatch then return end
     if not standalone then
         if not networkWorld then report("MATCH_WORLD_ENTERED") end
@@ -1700,6 +1809,18 @@ local function schedule()
         end
         schedule()
     end)
+end
+
+-- FIX(match-world-stop) #833: the map-load stop is registered once per game process, before any match.
+-- Depends on: UE4SS calling it on the game thread inside UEngine::LoadMap, before the old world's teardown.
+if RegisterLoadMapPreHook then
+    local ok, why = pcall(RegisterLoadMapPreHook, function()
+        pcall(stop_match_world, "load_map")
+        -- Return nothing: a value returned from this hook would replace the engine's own map load.
+    end)
+    report(ok and "RETAIL_MATCH_WORLD_STOP_READY" or "RETAIL_MATCH_WORLD_STOP_UNAVAILABLE|" .. tostring(why))
+else
+    report("RETAIL_MATCH_WORLD_STOP_UNAVAILABLE|missing")
 end
 
 report("BRIDGE_LOADED")

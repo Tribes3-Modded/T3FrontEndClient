@@ -9719,6 +9719,33 @@
         "test_vehicle_pack_effects.VehicleEffectsTest.test_impact_once_at_hit_and_never_on_withdrawal"
       ],
       "in_game": "Pending a TA-ENV pack carrying matching one-shot cues, two clients and real impact audio."
+    },
+    {
+      "id": "match-world-stop",
+      "issues": [
+        833
+      ],
+      "summary": "Leaving a match stops all of that match's code when the engine starts loading the next map, before the old world is torn down: timers, hooks, frame calls, key and begin-play handlers and the other UE4SS schedulers. Clean-up after that only forgets, never touches the gone world. A missing map-load hook falls back to a late stop when the menu sees the new world, and says so. A match that loads another match world gets one fresh runtime there. The crash's call is inferred, not proven.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "UE4SS RegisterLoadMapPreHook calling the stop on the game thread inside UEngine::LoadMap, before the old world's teardown; it must return nothing.",
+        "Match runtimes and their modules reach every callback API through the env install_match_runtime gives them (env.loadfile).",
+        "A match that has not reached its world (connected) keeps running through the load that takes it there."
+      ],
+      "guards": [
+        "test_match_world_stop.MatchWorldStopTests.test_map_load_stops_every_kind_of_match_callback_before_teardown",
+        "test_match_world_stop.MatchWorldStopTests.test_the_map_load_hook_is_registered_once_and_returns_nothing",
+        "test_match_world_stop.MatchWorldStopTests.test_clean_up_after_the_world_is_gone_only_forgets",
+        "test_match_world_stop.MatchWorldStopTests.test_without_the_map_load_hook_the_menu_says_so_and_stops_late",
+        "test_match_world_stop.MatchWorldStopTests.test_loading_into_the_match_keeps_the_new_match_running",
+        "test_match_world_stop.MatchWorldStopTests.test_rejoin_and_match_to_match_bring_every_service_back_once",
+        "test_match_world_stop.MatchWorldStopTests.test_wrappers_keep_handles_return_values_and_both_hook_callbacks",
+        "test_match_world_stop.MatchWorldStopTests.test_cancelled_match_with_its_world_alive_keeps_its_clean_up",
+        "test_match_world_stop.MatchWorldStopTests.test_match_code_reaches_callbacks_only_through_the_gated_env"
+      ],
+      "in_game": "Pending: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. Check RETAIL_MATCH_WORLD_STOP_READY and the before/after lines in menu-events.txt."
     }
   ],
   "replaced": [

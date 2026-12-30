@@ -1,0 +1,280 @@
+"""Leaving a match stops all of its code before the engine tears its world down (#833).
+
+The retail home (phoenix_retail_menu.lua) closes a match runtime's gate when the engine starts loading a map, through
+the map-load hook. After that no timer, hook, frame call, key handler or begin-play handler of that match runs, and
+the clean-up at home only forgets what the match held. Each test runs the real bridge code with fake UE4SS calls.
+"""
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+from test_retail_match_callbacks import FAKES, MENU, bridge
+
+ROOT = Path(__file__).parent
+
+# The UE4SS schedulers the bridge also wraps. Each fake keeps the callback, returns a known value and records what
+# the wrapped callback returned, so the tests can check both the gate and that the wrapper passes values through.
+MORE_FAKES = r'''
+loops, notified, delayed, asyncs, returned = {}, {}, {}, {}, {}
+function NotifyOnNewObject(class, fn) notified[#notified+1] = fn; return "notify-handle" end
+function LoopAsync(ms, fn) loops[#loops+1] = fn; return "loop-handle" end
+function ExecuteWithDelay(ms, fn) delayed[#delayed+1] = fn; return "delay-handle" end
+function ExecuteAsync(fn) asyncs[#asyncs+1] = fn; return "async-handle" end
+function IsInGameThread() return true end
+keys = {}
+function RegisterKeyBind(k, f) keys[k] = f end
+function ExecuteInGameThreadWithDelay(_, fn) timers[#timers+1] = fn; return 4242 end
+function RegisterHook(path, pre, post) nativeHooks[path] = {pre=pre, post=post}; return 7, 8 end
+function fire_everything()
+    run_frames(1); run_timers()
+    for path, hook in pairs(nativeHooks) do
+        if hook.pre then returned[#returned+1] = tostring(hook.pre("context")) end
+        if hook.post then hook.post("context") end
+    end
+    for _, k in pairs(keys) do k() end
+    begin_play({id="after"})
+    for _, fn in ipairs(notified) do returned[#returned+1] = tostring(fn("object")) end
+    for _, fn in ipairs(loops) do returned[#returned+1] = tostring(fn()) end
+    local once = delayed; delayed = {}
+    for _, fn in ipairs(once) do fn() end
+    once = asyncs; asyncs = {}
+    for _, fn in ipairs(once) do fn() end
+end
+'''
+
+# A match runtime that registers one callback of every kind. Each one counts its runs in ran[kind].
+EVERY_KIND = r'''
+local function bump(kind) return function() ran[kind] = (ran[kind] or 0) + 1; return kind end end
+local handles = {}
+HANDLES[MATCH_ID] = handles
+local saved = ExecuteInGameThreadWithDelay  -- saved at load, as a module might: still the gated one
+handles.timer = ExecuteInGameThreadWithDelay(1000, bump("timer"))
+handles.saved = saved(1000, bump("saved_timer"))
+ExecuteInGameThreadAfterFrames(1, bump("frame"))
+handles.hook = {RegisterHook("/Script/Fixture.Fixture:Tick", bump("hook_pre"), bump("hook_post"))}
+RegisterKeyBind("esc", bump("key"))
+RegisterBeginPlayPostHook(bump("begin_play"))
+handles.notify = NotifyOnNewObject("/Script/Engine.Actor", bump("new_object"))
+handles.loop = LoopAsync(100, bump("loop"))
+handles.delay = ExecuteWithDelay(100, bump("delay"))
+handles.async = ExecuteAsync(bump("async"))
+PhoenixStopPlayerRoll = function() cleanup_calls[#cleanup_calls+1] = MATCH_ID .. ":roll" end
+PhoenixStopVehicleExit = function() cleanup_calls[#cleanup_calls+1] = MATCH_ID .. ":exit" end
+loads[MATCH_ID] = (loads[MATCH_ID] or 0) + 1
+'''
+
+KINDS = ['timer', 'saved_timer', 'frame', 'hook_pre', 'hook_post', 'key', 'begin_play', 'new_object', 'loop',
+         'delay', 'async']
+
+
+def registration():
+    """The bottom of the menu that registers the map-load stop, as the game loads it."""
+    start = MENU.index('-- FIX(match-world-stop) #833: the map-load stop is registered')
+    return MENU[start:MENU.index('report("BRIDGE_LOADED")', start)]
+
+
+class MatchWorldStopTests(unittest.TestCase):
+    FIRST, SECOND = 'a' * 32, 'b' * 32
+
+    def lua(self, script=EVERY_KIND, *, hook=True):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for match in (self.FIRST, self.SECOND):
+            (Path(folder.name) / f'match-{match}.lua').write_text(
+                f'local MATCH_ID = {match!r}\n' + script, encoding='utf-8')
+        lua = LuaRuntime()
+        lua.execute(FAKES)
+        lua.execute(MORE_FAKES)
+        lua.execute('ran, loads, cleanup_calls, stopHooks, HANDLES = {}, {}, {}, {}, {}\n'
+                    'function read() end\nfunction open_menu() end\nfunction valid(o) return o ~= nil end\n')
+        if hook:
+            lua.execute('function RegisterLoadMapPreHook(fn) stopHooks[#stopHooks+1] = fn end')
+        lua.execute(bridge(Path(folder.name).as_posix()) + '\n' + registration() + r'''
+function start_match(id)
+    retailMatch = {id=id, started=0}
+    install_match_runtime(retailMatch)
+end
+function join_world(id, key)
+    start_match(id)
+    check_retail_match({}, false, key)
+end
+function current() return retailMatch end
+function load_map()
+    local results = {}
+    for _, fn in ipairs(stopHooks) do results[#results+1] = select("#", fn("engine", "context", "url")) end
+    return table.unpack(results)
+end
+''')
+        return lua
+
+    @staticmethod
+    def lines(lua):
+        reports = lua.globals().reports
+        return [reports[i] for i in range(1, len(reports) + 1)]
+
+    @staticmethod
+    def ran(lua):
+        return dict(lua.globals().ran)
+
+    def test_map_load_stops_every_kind_of_match_callback_before_teardown(self):
+        lua = self.lua()
+        lua.execute(f'join_world("{self.FIRST}", "world-1")')
+        # One callback runs while the match is in its world: the stop line names it.
+        lua.execute('nativeHooks["/Script/Fixture.Fixture:Tick"].pre("context")')
+        self.assertEqual(self.ran(lua), {'hook_pre': 1})
+        lua.execute('ran = {}; returned = {}')
+        # The engine starts loading home: the stop runs before the world is torn down.
+        lua.execute('load_map(); fire_everything()')
+        self.assertEqual(self.ran(lua), {})
+        g = lua.globals()
+        # A dropped loop and new-object notification ask UE4SS to stop calling them.
+        self.assertEqual(list(g.returned.values()).count('true'), 2)
+        lines = self.lines(lua)
+        stop = [line for line in lines if line.startswith('RETAIL_MATCH_WORLD_STOP|')]
+        self.assertEqual(len(stop), 2)
+        self.assertTrue(stop[0].startswith('RETAIL_MATCH_WORLD_STOP|before|reason=load_map|last=client.lua:'))
+        self.assertTrue(stop[0].endswith('|thread=game'))
+        self.assertEqual(stop[1], 'RETAIL_MATCH_WORLD_STOP|after|reason=load_map')
+        dropped = [line for line in lines if line.startswith('RETAIL_MATCH_CALLBACK_DROPPED|')]
+        # Logged once per part: where the callback was written and what kind it is.
+        kinds = sorted(re.search(r'part=(.*?)\|', line)[1].rsplit(' ', 1)[-1] for line in dropped)
+        self.assertEqual(kinds, sorted(['timer', 'frame', 'hook', 'key', 'begin_play', 'new_object', 'loop',
+                                        'delay', 'async']))
+        self.assertTrue(all(line.endswith('|reason=load_map') for line in dropped))
+        self.assertTrue(all(re.search(r'part=(client\.lua:\d+ \w+|begin_play)\|', line) for line in dropped))
+        lua.execute('fire_everything()')
+        self.assertEqual(len([line for line in self.lines(lua) if 'CALLBACK_DROPPED' in line]), len(dropped))
+
+    def test_wrappers_keep_handles_return_values_and_both_hook_callbacks(self):
+        lua = self.lua()
+        lua.execute(f'join_world("{self.FIRST}", "world-1"); fire_everything()')
+        g = lua.globals()
+        self.assertEqual(set(self.ran(lua)), set(KINDS))
+        h = g.HANDLES[self.FIRST]
+        self.assertEqual((h.timer, h.saved, h.notify, h.loop, h.delay, h["async"]),
+                         (4242, 4242, 'notify-handle', 'loop-handle', 'delay-handle', 'async-handle'))
+        self.assertEqual((h.hook[1], h.hook[2]), (7, 8))
+        # A running callback's own return value reaches UE4SS unchanged.
+        self.assertIn('hook_pre', list(g.returned.values()))
+        self.assertIn('new_object', list(g.returned.values()))
+        self.assertIn('loop', list(g.returned.values()))
+
+    def test_the_map_load_hook_is_registered_once_and_returns_nothing(self):
+        lua = self.lua()
+        g = lua.globals()
+        self.assertEqual(len(g.stopHooks), 1)
+        self.assertIn('RETAIL_MATCH_WORLD_STOP_READY', self.lines(lua))
+        lua.execute(f'join_world("{self.FIRST}", "world-1")')
+        # A value returned from the hook would replace the engine's own map load.
+        self.assertEqual(lua.execute('return load_map()'), 0)
+        # An error inside the stop never reaches the map load either.
+        lua.execute(f'poll(true, {{}}, "home"); join_world("{self.SECOND}", "world-2")')
+        self.assertEqual(lua.execute(
+            'local real = tostring; tostring = function() error("boom") end\n'
+            'local n = select("#", stopHooks[1]("engine")); tostring = real; return n'), 0)
+
+    def test_without_the_map_load_hook_the_menu_says_so_and_stops_late(self):
+        lua = self.lua(hook=False)
+        self.assertIn('RETAIL_MATCH_WORLD_STOP_UNAVAILABLE|missing', self.lines(lua))
+        lua.execute(f'join_world("{self.FIRST}", "world-1"); fire_everything(); ran = {{}}')
+        lua.execute('poll(true, {}, "home")')
+        self.assertIn('RETAIL_MATCH_WORLD_STOP|after|reason=world_changed', self.lines(lua))
+        self.assertIn('RETAIL_MATCH_RETURNED', self.lines(lua))
+        lua.execute('fire_everything()')
+        self.assertEqual(self.ran(lua), {})
+
+    def test_loading_into_the_match_keeps_the_new_match_running(self):
+        lua = self.lua()
+        # Joined from home, not yet in the match world: the load that takes it there must not stop it.
+        lua.execute(f'start_match("{self.FIRST}")')
+        lua.execute('load_map(); fire_everything()')
+        self.assertEqual(set(self.ran(lua)), set(KINDS))
+        self.assertFalse(any(line.startswith('RETAIL_MATCH_WORLD_STOP|') for line in self.lines(lua)))
+
+    def test_clean_up_after_the_world_is_gone_only_forgets(self):
+        lua = self.lua()
+        lua.execute(f'join_world("{self.FIRST}", "world-1"); load_map(); poll(true, {{}}, "home")')
+        g = lua.globals()
+        # No camera roll clean-up on the gone world; the exit key row in the default input settings is removed.
+        self.assertEqual(list(g.cleanup_calls.values()), [f'{self.FIRST}:exit'])
+        self.assertEqual(g.unregistered, 1)
+        lines = self.lines(lua)
+        self.assertIn('RETAIL_MATCH_RETURNED', lines)
+        self.assertEqual(len([line for line in lines if line.startswith('RETAIL_MATCH_CALLBACKS_DROPPED|')]), 0)
+        # A match left while its world is still there (cancel before travel) still cleans up as before.
+        lua.execute(f'''
+            cleanup_calls = {{}}
+            join_world("{self.SECOND}", "world-2")
+            fire_everything(); load_map(); fire_everything(); poll(true, {{}}, "home")
+        ''')
+        self.assertEqual(list(g.cleanup_calls.values()), [f'{self.SECOND}:exit'])
+        summary = [line for line in self.lines(lua) if line.startswith('RETAIL_MATCH_CALLBACKS_DROPPED|')]
+        self.assertEqual(len(summary), 1)
+        self.assertIn(' hook=2', summary[0])
+
+    def test_cancelled_match_with_its_world_alive_keeps_its_clean_up(self):
+        lua = self.lua()
+        lua.execute(f'''
+            join_world("{self.FIRST}", "world-1")
+            function read(name) if name == "match-cancel.txt" then return "{self.FIRST}\\n" end end
+            poll(false, {{}}, "world-1")
+        ''')
+        g = lua.globals()
+        self.assertEqual(list(g.cleanup_calls.values()), [f'{self.FIRST}:roll', f'{self.FIRST}:exit'])
+
+    def test_rejoin_and_match_to_match_bring_every_service_back_once(self):
+        lua = self.lua()
+        first, second = self.FIRST, self.SECOND
+        # Join, leave, rejoin the same map in one game process.
+        lua.execute(f'''
+            join_world("{first}", "world-1"); fire_everything()
+            load_map(); poll(true, {{}}, "home"); fire_everything()
+            lastRetailMatch = nil
+            join_world("{second}", "world-1b"); ran = {{}}; fire_everything()
+        ''')
+        g = lua.globals()
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+        self.assertEqual(dict(g.loads), {first: 1, second: 1})
+        self.assertEqual(len(g.nativeBeginPlay), 1)
+        # The match loads another match world without going home: one fresh runtime there, the old one silent.
+        lua.execute('ran = {}; load_map(); poll(false, {}, "world-2"); fire_everything()')
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+        self.assertEqual(dict(g.loads), {first: 1, second: 2})
+        self.assertIn('RETAIL_MATCH_WORLD_CHANGED', self.lines(lua))
+        self.assertEqual(lua.execute('return current().worldKey'), 'world-2')
+        # The next tick in the same world changes nothing.
+        lua.execute('ran = {}; poll(false, {}, "world-2"); fire_everything()')
+        self.assertEqual(dict(g.loads), {first: 1, second: 2})
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS if kind not in ('timer', 'saved_timer',
+                                                                                  'frame', 'delay', 'async')})
+        self.assertFalse(any(line.startswith('RETAIL_MATCH_RETURNED') for line in self.lines(lua)[-3:]))
+
+    def test_match_code_reaches_callbacks_only_through_the_gated_env(self):
+        # A match runtime and every module it loads resolve these names in the env the bridge gives them. Reaching
+        # the real ones another way (_G, rawget, require, dofile, an env-less load) would bypass the gate.
+        gated = {'RegisterHook', 'UnregisterHook', 'RegisterKeyBind', 'ExecuteInGameThread',
+                 'ExecuteInGameThreadWithDelay', 'ExecuteInGameThreadAfterFrames', 'RegisterBeginPlayPostHook',
+                 'NotifyOnNewObject', 'LoopAsync', 'ExecuteWithDelay', 'ExecuteAsync'}
+        schedulers = re.compile(r'\b(Register\w*Hook|Register\w*Callback|NotifyOnNewObject|LoopAsync|ExecuteWithDelay|'
+                                r'ExecuteAsync|ExecuteInGameThread\w*|RegisterKeyBind\w*|RegisterCustomEvent|'
+                                r'RegisterConsoleCommand\w*)\b')
+        bypass = re.compile(r'\b_G\b|rawget\(\s*_G|\brequire\s*\(|\bdofile\s*\(|\bsetfenv\b|getfenv\b')
+        files = [ROOT / 'lua/client.lua', *sorted((ROOT / 'runtime-fixes').glob('*.lua')),
+                 *(path for path in sorted((ROOT / 'lua').glob('*.lua'))
+                   if path.name not in ('client.lua', 'phoenix_retail_menu.lua'))]
+        for path in files:
+            text = path.read_text(encoding='utf-8')
+            code = '\n'.join(line.split('--', 1)[0] for line in text.splitlines())
+            self.assertIsNone(bypass.search(code), path.name)
+            used = set(schedulers.findall(code)) - {'UnregisterHook'}
+            self.assertLessEqual(used, gated, path.name)
+        # The bridge loads every module of a match into that match's env.
+        self.assertIn('env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end',
+                      MENU)
+
+
+if __name__ == '__main__':
+    unittest.main()
