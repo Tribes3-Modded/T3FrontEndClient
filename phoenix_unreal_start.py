@@ -117,8 +117,10 @@ def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels, 
                         return start(root, host, progress)
                     finally:
                         os.environ.pop(SKIP_RELEASE_ENV, None)
-            except NativeResourceBusy:
-                raise
+            except NativeResourceBusy as exc:
+                # FIX(retail-switch-after-cleanup) #1036: a busy session must not fall back to classic.
+                # Depends on: the same bounded gate wait as the standalone menu.
+                raise NativeResourceBusy(BUSY_MESSAGE) from exc
             except Exception as exc:
                 if progress.get('game_started'):
                     raise

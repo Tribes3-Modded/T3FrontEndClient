@@ -825,8 +825,15 @@ def start(root, host, progress=None):
                 return True
             if result['status'] != 'terminal' or result['exit_code'] != 0:
                 raise OSError(f'The retail Phoenix home exited with code {result["exit_code"]}.')
-            return True
         finally:
             # A folder of its own is this start's alone, so it goes when the game has. The kept game stays.
             if kept is None and run is not None and (not native_started or cleanup_confirmed):
                 remove_staged_game(workspace, run)
+
+    # FIX(retail-switch-after-cleanup) #1036: never race our replacement for the shared game or mutex.
+    # Depends on: the panels returning a Windows switch only after a successful terminal exit.
+    if result.get('starter_restart') is not None:
+        from release_installs import launch_install
+        folder, server = result['starter_restart']
+        launch_install(folder, reconnect_server=server)
+    return True

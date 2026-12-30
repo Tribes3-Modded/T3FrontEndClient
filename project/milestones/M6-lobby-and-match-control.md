@@ -96,9 +96,11 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #933 Show why a match couldn't start
 - [ ] #934 Starting a match: long waits with no sign of what is happening
 - [ ] #929 In-game menu does not start when the server lacks the menu's home map
-- [ ] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
+- [x] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
 
 ## Progress log
+
+- 2026-12-30: #1034 on dev/t24085. Record source closure for saved lobby choices. Verified #1035 on test. Native verification remains separate.
 
 - 2026-12-22 #718 Update visible team reasons in place and preserve Play Now guidance on expiry. Verified with simulated widgets.
 

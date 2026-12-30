@@ -916,8 +916,8 @@ class UnrealStarter(unittest.TestCase):
                      self.assertRaisesRegex(OSError, 'exited with code 3'):
                     close_starter_after_menu(self.root, host=self.host_menu)  # the game ran: not a fallback
                 with patch('phoenix_retail_start.start', side_effect=NativeResourceBusy('busy')), \
-                     self.assertRaises(NativeResourceBusy):
-                    close_starter_after_menu(self.root, host=self.host_menu)  # its own message, as before
+                     self.assertRaisesRegex(NativeResourceBusy, 'Map Tool map build'):
+                    close_starter_after_menu(self.root, host=self.host_menu)
                 (self.root / 'RetailMenu/package.json').unlink()
                 (self.root / 'RetailMenu').rmdir()
 
@@ -1069,7 +1069,7 @@ class MenuGameFolder(unittest.TestCase):
         self.assertEqual(prune_menu_runs(self.runs, self.runs / ('f' * 32), keep=0), 0)
         self.assertTrue((outside / 'keep.txt').is_file())
 
-    def start_menu(self):
+    def start_menu(self, *, gate=None, finish=None):
         from contextlib import contextmanager, nullcontext
         import phoenix_retail_start
         from client_support import REL
@@ -1104,6 +1104,8 @@ class MenuGameFolder(unittest.TestCase):
                 # The menu closed its game to free a file from the last match (#663).
                 (artifact / phoenix_retail_start.RELAUNCH).write_text('{}')
                 return {'status': 'cancelled_by_owner_request', 'exit_code': 1}, False
+            if finish:
+                return finish(artifact), False
             return {'status': 'terminal', 'exit_code': 0}, False
 
         @contextmanager
@@ -1122,13 +1124,46 @@ class MenuGameFolder(unittest.TestCase):
               patch('client_support.discover_game', return_value=self.source),
               patch('client_support.verify_game',
                     return_value=({'files': [{'bytes': 9_000_000_000}, {'bytes': 234_141_681}]}, {}, 'verified')),
-              patch('native_resource_gate.native_resources', return_value=nullcontext()),
+              patch('native_resource_gate.native_resources', return_value=gate or nullcontext()),
               patch('player_profile.apply_queued_retail_import', return_value=None) as queued,
               patch('player_profile.ProfileSession', profile),
               patch('player_profile.retail_slate_override', return_value=lambda: None),
               patch('client_preparation.stage', stage)):
             self.assertTrue(phoenix_retail_start.start(self.root, Mock()))
         return started[0]
+
+    def test_retail_switch_waits_for_gate_release(self):
+        from contextlib import contextmanager
+        from phoenix_menu_panels import run_fullscreen_panels
+        events = []
+        folder = self.top / 'beta'
+
+        @contextmanager
+        def gate():
+            events.append('acquired')
+            yield
+            events.append('released')
+            if fail:
+                raise OSError('cleanup failed')
+
+        def finish(artifact):
+            with (patch('phoenix_menu_panels.PanelWindow', return_value=Mock(restart=(folder, 'target'))),
+                  patch('phoenix_menu_panels.packaged_armor_suits', return_value=[])):
+                return run_fullscreen_panels(lambda *_: dict(status='terminal', exit_code=0),
+                                             [], self.root, {}, artifact, retail_session=Mock())
+
+        def launch(path, *, reconnect_server):
+            events.append((path, reconnect_server))
+
+        with patch('release_installs.launch_install', side_effect=launch):
+            fail = False
+            self.start_menu(gate=gate(), finish=finish)
+            self.assertEqual(events, ['acquired', 'released', (folder, 'target')])
+            events.clear()
+            fail = True
+            with self.assertRaisesRegex(OSError, 'cleanup failed'):
+                self.start_menu(gate=gate(), finish=finish)
+            self.assertEqual(events, ['acquired', 'released'])
 
     def test_two_starts_run_the_same_executable_and_nothing_is_removed_when_the_menu_closes(self):
         left = self.workspace / 'client-0123456789ab/game'  # staged by a Starter from before this change
