@@ -9701,6 +9701,31 @@
       "in_game": "Pending a full TA-BASE pack with converted pad layers. Verify placement, timing and removal on both teams."
     },
     {
+      "id": "vehicle-pad-socket-data",
+      "issues": [
+        "T3BackEndServer#1255",
+        258
+      ],
+      "summary": "A pad cue's socket is the pack's model.sockets row (bone and offset in that bone's space), not a socket on the cooked mesh, which the Map Tool never writes. The cue is placed from the bone's live world transform plus the row's offset and turn. Each failed condition reports its own reason instead of one effect_socket.",
+      "code": [
+        "asset_packs.py",
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "Map Tool socket_rows: UE3 RelativeLocation in bone space and rotation as pitch, yaw, roll degrees.",
+        "GetSocketTransform accepting a bone name; GetBoneIndex returning -1 for a bone the mesh lacks."
+      ],
+      "guards": [
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_real_pack_cue_carries_its_socket_row_and_installed_layers",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_real_pack_cue_plays_from_its_bone_on_a_mesh_without_sockets",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_socket_offset_and_turn_follow_the_bone",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_a_missing_bone_is_named",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_guards_fail_without_the_socket_row_fix",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_notify_only_for_installed_layer_paths_and_finite_clip_time"
+      ],
+      "in_game": "pending: order a vehicle on a TA map on GS01 and look for the blue ball at the pad; no EFFECT_UNAVAILABLE line"
+    },
+    {
       "id": "vehicle-weapon-cues",
       "issues": [
         674

@@ -1,0 +1,158 @@
+{
+ "about": "roles.vehicle_pad.model of the published pack.json, fields kept verbatim; sequence poses left out. Guards T3BackEndServer#1255.",
+ "pack": "TA-BASE",
+ "version": "2026.12.29.004",
+ "pack_json_sha256": "6ce581ca93c8f5d4c3f6ad43f0d83652e52e13f40bc5579f45ef1c206b7f958e",
+ "asset_root": "/Game/Community/AssetPacks/TA/BASE",
+ "model": {
+  "mesh": "/Game/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner",
+  "sockets": [
+   {
+    "name": "FX_Spawner",
+    "bone": "Root",
+    "location": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rotation": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "source": "STN_Vehicle.Models.SKL_STN_VehicleSpawner.SkeletalMeshSocket_2 SocketName=FX_Spawner BoneName=Root"
+   }
+  ],
+  "effects": {
+   "STN_Vehicle.Effects.FX_Pylon_Light": {
+    "one_shot": true,
+    "duration_s": 3.15,
+    "start_parameter": "Effect start",
+    "units_per_metre": 52.083333333333336,
+    "key": "stn_vehicle.effects.fx_pylon_light",
+    "layers": [
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_0.SM_TAMesh13_39e277a872_0",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_0.M_TAMesh13_39e277a872_0"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_1.SM_TAMesh13_39e277a872_1",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_1.M_TAMesh13_39e277a872_1"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAEffect6_39e277a872_2.SM_TAEffect6_39e277a872_2",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAEffect22_39e277a872_2.M_TAEffect22_39e277a872_2"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_3.SM_TAMesh13_39e277a872_3",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_3.M_TAMesh13_39e277a872_3"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_4.SM_TAMesh13_39e277a872_4",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_4.M_TAMesh13_39e277a872_4"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_5.SM_TAMesh13_39e277a872_5",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_5.M_TAMesh13_39e277a872_5"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_6.SM_TAMesh13_39e277a872_6",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_6.M_TAMesh13_39e277a872_6"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_7.SM_TAMesh13_39e277a872_7",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_7.M_TAMesh13_39e277a872_7"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_8.SM_TAMesh13_39e277a872_8",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_8.M_TAMesh13_39e277a872_8"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_9.SM_TAMesh13_39e277a872_9",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_9.M_TAMesh13_39e277a872_9"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_10.SM_TAMesh13_39e277a872_10",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_10.M_TAMesh13_39e277a872_10"
+     },
+     {
+      "mesh": "/Game/Community/AssetPacks/TA/BASE/Effects/SM_TAMesh13_39e277a872_11.SM_TAMesh13_39e277a872_11",
+      "material": "/Game/Community/AssetPacks/TA/BASE/Effects/M_TAMesh13_39e277a872_11.M_TAMesh13_39e277a872_11"
+     }
+    ],
+    "left_out": [],
+    "source": "STN_Vehicle.Effects.FX_Pylon_Light"
+   }
+  },
+  "animation": {
+   "sequences": [
+    {
+     "name": "Idle",
+     "asset": "/Game/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Idle",
+     "length": 0.0333,
+     "frames": 1,
+     "rate": 1.0,
+     "source": "STN_Vehicle.AS_Station_Spawner.Idle"
+    },
+    {
+     "name": "Deploy",
+     "asset": "/Game/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Deploy",
+     "length": 2.0,
+     "frames": 60,
+     "rate": 1.0,
+     "source": "STN_Vehicle.AS_Station_Spawner.Deploy",
+     "notifies": [
+      {
+       "time": 0.0,
+       "kind": "AnimNotify_Sound",
+       "source": "STN_Vehicle.AS_Station_Spawner.Deploy.Notifies[0]",
+       "cue": "AUD_UI_VehicleStation.Use_Station.A_CUE_ENV_VehicleSpawnStation_4"
+      },
+      {
+       "time": 1.25,
+       "kind": "AnimNotify_Sound",
+       "source": "STN_Vehicle.AS_Station_Spawner.Deploy.Notifies[1]",
+       "cue": "AUD_UI_VehicleStation.Use_Station.A_CUE_ENV_VehicleSpawnStation_7"
+      },
+      {
+       "time": 1.5,
+       "kind": "AnimNotify_PlayParticleEffect",
+       "source": "STN_Vehicle.AS_Station_Spawner.Deploy.Notifies[2]",
+       "effect": "STN_Vehicle.Effects.FX_Pylon_Light",
+       "socket": "FX_Spawner",
+       "attach": true
+      }
+     ]
+    },
+    {
+     "name": "Collapse",
+     "asset": "/Game/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Collapse",
+     "length": 2.0,
+     "frames": 60,
+     "rate": 1.0,
+     "source": "STN_Vehicle.AS_Station_Spawner.Collapse",
+     "notifies": [
+      {
+       "time": 0.0,
+       "kind": "AnimNotify_Sound",
+       "source": "STN_Vehicle.AS_Station_Spawner.Collapse.Notifies[0]",
+       "cue": "AUD_UI_VehicleStation.Use_Station.A_CUE_ENV_VehicleSpawnStation_3"
+      },
+      {
+       "time": 0.3256,
+       "kind": "AnimNotify_Sound",
+       "source": "STN_Vehicle.AS_Station_Spawner.Collapse.Notifies[1]",
+       "cue": "AUD_UI_VehicleStation.Use_Station.A_CUE_ENV_VehicleSpawnStation_6"
+      },
+      {
+       "time": 1.6086,
+       "kind": "AnimNotify_Sound",
+       "source": "STN_Vehicle.AS_Station_Spawner.Collapse.Notifies[2]",
+       "cue": "AUD_UI_VehicleStation.Use_Station.A_CUE_ENV_VehicleSpawnStation_5"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

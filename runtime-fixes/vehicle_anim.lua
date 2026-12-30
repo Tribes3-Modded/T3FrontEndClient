@@ -625,13 +625,36 @@ return function(env)
    and valid(item.owner) and item.owner:GetAddress()==item.ownerAddress
    and item.owner:GetFullName()==item.ownerName
  end
+ -- FIX(vehicle-pad-socket-data) T3BackEndServer#1255: the cue's socket is the pack's row, not a socket on the cooked
+ -- mesh (the Map Tool writes none, so DoesSocketExist('FX_Spawner') failed on every order). The cue is placed from
+ -- its bone's live world transform and the row's offset in that bone's space. Each failed condition has its own reason.
+ -- Depends on: asset_packs._note_socket projecting {bone, location, rotation XYZW}; GetSocketTransform accepting a
+ -- bone name; GetBoneIndex returning -1 for a bone the mesh lacks.
+ local function qmul(a,b)
+  return {X=a.W*b.X+a.X*b.W+a.Y*b.Z-a.Z*b.Y,Y=a.W*b.Y-a.X*b.Z+a.Y*b.W+a.Z*b.X,
+          Z=a.W*b.Z+a.X*b.Y-a.Y*b.X+a.Z*b.W,W=a.W*b.W-a.X*b.X-a.Y*b.Y-a.Z*b.Z}
+ end
+ local function qrot(q,v)
+  local tx,ty,tz=2*(q.Y*v[3]-q.Z*v[2]),2*(q.Z*v[1]-q.X*v[3]),2*(q.X*v[2]-q.Y*v[1])
+  return v[1]+q.W*tx+(q.Y*tz-q.Z*ty),v[2]+q.W*ty+(q.Z*tx-q.X*tz),v[3]+q.W*tz+(q.X*ty-q.Y*tx)
+ end
  local function notify(item,note,now)
-  local socket=FName(note.socket)
+  local row=note.socket
+  local bone=FName(row.bone)
+  local turn={X=row.rotation[1],Y=row.rotation[2],Z=row.rotation[3],W=row.rotation[4]}
   local function frame()
+   assert(not item.dead,'effect_dead')
+   assert(kept(item),'effect_model_replaced')
    local c=item.pose or item.source
-   assert(not item.dead and kept(item) and valid(c) and same(c:GetOwner(),item.owner)
-     and c:DoesSocketExist(socket),'effect_socket')
-   return c:GetSocketTransform(socket,0)
+   assert(valid(c),'effect_component')
+   assert(same(c:GetOwner(),item.owner),'effect_owner')
+   assert(c:GetBoneIndex(bone)>=0,'effect_bone='..row.bone)
+   local t=c:GetSocketTransform(bone,0)
+   local q,s=t.Rotation,t.Scale3D or {X=1,Y=1,Z=1}
+   assert(type(q.W)=='number','effect_bone_rotation')
+   local l=row.location
+   local x,y,z=qrot(q,{l[1]*s.X,l[2]*s.Y,l[3]*s.Z})
+   return {Translation={X=t.Translation.X+x,Y=t.Translation.Y+y,Z=t.Translation.Z+z},Rotation=qmul(q,turn)}
   end
   local t=frame()
   local r=effects.play(note.effect,item.owner,t.Translation,t.Rotation,scenery[item.role].scale,now)
