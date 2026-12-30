@@ -623,10 +623,21 @@ def _stage_executable(source, target, original_sha, patches, stable):
     return expected if stable else digest(target)
 
 
+_DEFAULT=object()
+
+
+def _too_long(paths,path_limit):
+ """The longest placed path of these game paths when it is over path_limit, else 0."""
+ if path_limit is None:return 0
+ from content_paths import placed_length
+ longest=max((placed_length(path) for path in paths),default=0)
+ return longest if longest>path_limit else 0
+
+
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
           emit=print,cache_factory=BulkStageCache,patches=PATCHES,map_overlay=None,custom_maps=None,
           objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=(),
-          objective_copies=False,additive=False,asset_pack_models=((),{}),replace_stale=False):
+          objective_copies=False,additive=False,asset_pack_models=((),{}),replace_stale=False,path_limit=_DEFAULT):
  """Stage the verified inventory while the caller owns any stable slot.
 
  additive=True is for a match prepared while the in-game menu runs its game from the slot
@@ -635,6 +646,9 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  replace_stale=True (additive only) is for a menu whose last match has returned home: a community file with
  other bytes is replaced instead of refused, and one the game still holds open raises OpenAssetLocked.
  objective_copies=True keeps downloaded map objectives beside the session, as the menu's home map does."""
+ if path_limit is _DEFAULT:
+  from content_paths import WINDOWS_PATH_LIMIT
+  path_limit=WINDOWS_PATH_LIMIT if os.name=='nt' else None
  if additive and not stable:raise ValueError('Maps can only be added to the kept game.')
  if replace_stale and not additive:raise ValueError('Only maps added to the menu\'s game replace stale files.')
  root=Path(root).resolve(strict=True);source=Path(source).resolve(strict=True);workspace=Path(workspace).resolve(strict=True)
@@ -755,22 +769,40 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  # the session for the sound catalog. A pack never displaces a packaged or map file.
  staged_packs=[]
  taken={os.path.normcase(str(job[1])) for job in jobs}
+ # FIX(sound-pack-never-blocks-join) T3BackEndServer#1424: a downloaded sound pack whose files can't be placed (a
+ # path over Windows' limit in this game folder) is left out as a whole, its pack.json too, with one line; the
+ # join goes on with retail sounds. Only the sounds are lost, never the match.
+ # Depends on: content_paths.placed_length counting the .staging- temporary name _replace_file uses; path_limit
+ # being Windows' limit on Windows; sound pack rows naming content/Community/SoundPacks/<set>/<type>/ or
+ # sound-packs/<set>-<type>/pack.json (sound_packs.stage_rows).
+ by_sound_pack={}
  for item,cached in sound_packs:
   name=item['path']
-  src=_member(workspace,Path(cached).resolve(strict=True).relative_to(workspace).as_posix())
-  if name.startswith('content/Community/SoundPacks/'):
-   dst=game/'Topaz/Content'/_relative(name[len('content/'):])
-   if os.path.normcase(str(dst)) in taken:continue
-   taken.add(os.path.normcase(str(dst)))
-   jobs.append((src,dst,item['sha256'],item['bytes'],None))
-  elif re.fullmatch(r'sound-packs/[A-Z0-9]{2}-(?:ENV|MUS)/pack\.json',name):
-   target=run/_relative(name)
-   target.parent.mkdir(parents=True,exist_ok=True)
-   _copy_private(src,target)
-   if target.stat().st_size!=item['bytes'] or digest(target)!=item['sha256']:
-    raise ValueError('Prepared sound pack descriptor differs: '+name)
-   staged_packs.append(dict(item))
-  else:raise ValueError('Unexpected sound pack file: '+name)
+  found=(re.fullmatch(r'content/Community/SoundPacks/([A-Z0-9]{2})/(ENV|MUS)/.+',name)
+         or re.fullmatch(r'sound-packs/([A-Z0-9]{2})-(ENV|MUS)/pack\.json',name))
+  if not found:raise ValueError('Unexpected sound pack file: '+name)
+  by_sound_pack.setdefault(found[1]+'-'+found[2],[]).append((item,cached))
+ for pack,items in sorted(by_sound_pack.items()):
+  placed=[game/'Topaz/Content'/_relative(item['path'][len('content/'):]) for item,_ in items
+          if item['path'].startswith('content/')]
+  if (length:=_too_long(placed,path_limit)):
+   emit('SOUND_PACK_NOT_STAGED|id='+pack+'|reason=path_too_long|length='+str(length)+'|limit='+str(path_limit))
+   continue
+  for item,cached in items:
+   name=item['path']
+   src=_member(workspace,Path(cached).resolve(strict=True).relative_to(workspace).as_posix())
+   if name.startswith('content/'):
+    dst=game/'Topaz/Content'/_relative(name[len('content/'):])
+    if os.path.normcase(str(dst)) in taken:continue
+    taken.add(os.path.normcase(str(dst)))
+    jobs.append((src,dst,item['sha256'],item['bytes'],None))
+   else:
+    target=run/_relative(name)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    _copy_private(src,target)
+    if target.stat().st_size!=item['bytes'] or digest(target)!=item['sha256']:
+     raise ValueError('Prepared sound pack descriptor differs: '+name)
+    staged_packs.append(dict(item))
  # Installed asset pack models (#614): cooked files beside the game content, as sound packs. The descriptor records
  # each staged pack version, and the client draws a model only when that is the announced version.
  # FIX(asset-pack-model-version-match) #614
@@ -793,6 +825,12 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   if keys&taken or len(keys)!=len(planned):
    emit('ASSET_PACK_MODEL_NOT_STAGED|id='+pack+'|reason=a model file would displace another file')
    continue  # that pack draws retail; the join goes on
+  # FIX(asset-pack-model-path-limit) T3BackEndServer#1424: a model pack with a path over Windows' limit in this game
+  # folder draws retail, as a displaced one does; the join goes on.
+  # Depends on: content_paths.placed_length; path_limit being Windows' limit on Windows.
+  if (length:=_too_long([job[1] for job in planned],path_limit)):
+   emit('ASSET_PACK_MODEL_NOT_STAGED|id='+pack+'|reason=path_too_long|length='+str(length)+'|limit='+str(path_limit))
+   continue
   taken|=keys
   jobs.extend(planned)
   staged_models[pack]=model_versions[pack]
@@ -801,6 +839,14 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  required=[*(() if additive else (exe,)),*[job[1] for job in jobs],*[job[1] for job in runtimes]]
  wanted={os.path.normcase(str(path)) for path in required}
  if len(required)!=len(wanted):raise ValueError('Game preparation inventories overlap.')
+ # FIX(map-path-limit-plain-error) T3BackEndServer#1424: a map or game file that can't be placed in this game folder
+ # stops the join before anything is copied, naming the file, instead of a Windows error halfway through.
+ # Depends on: content_paths.placed_length; sound and model packs filtered out above (they are left out, not refused).
+ if (length:=_too_long([job[1] for job in jobs],path_limit)):
+  from content_paths import placed_length
+  name=max(jobs,key=lambda job:placed_length(job[1]))[1].relative_to(game).as_posix()
+  raise ValueError('A map file path is too long for Windows in this game folder ('+str(length)+' characters, limit '
+                   +str(path_limit)+'): '+name)
  if stable:
   # Remove only unexpected files in the owned game tree, including prior per-run Lua.
   for path in existing.values():
