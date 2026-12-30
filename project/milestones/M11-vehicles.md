@@ -28,6 +28,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #667 Vehicle order before the match starts closes the client (backend #907)
 - [ ] #771 Lobby: setting for how long an empty vehicle stays (backend #1033)
 - [ ] #775 Vehicles: drive through players as the host does, and share the run-over settings
+- [ ] #1016 Vehicles: play the pack's muzzle flash at the gun's socket
 - [ ] #774 Vehicles: Tribes: Ascend handling (host + client)
 - [ ] #670 Lobby Reset turns vehicle stations off; the host default is now on (backend #918)
 - [ ] #708 TA vehicle station health: recognise the station's hidden radar on the client (host + client)
@@ -245,3 +246,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-29: T3BackEndServer#1417: Starter pins TA-BASE and TA-VEH 2026.12.29.004 (Map Tool 43bdfb59): pack.json and store manifests in vehicle_assets.py, shared asset_pack_contract.py, vehicle_mounts.lua and vehicle_runtime.lua. Station cook 72 files; vehicle cook mounts 128 hull files and 14 Decals files so hit-decal playback can load pack materials. Effects/ stays skipped. TA-BASE has no SentryTurret folder; skip name kept. Source tests only; not in game. Paired backend pin still pending.
 - 2026-12-29: T3BackEndServer#1377: VEHICLE_EXIT_VIEW for an exit whose hold ends with the body unsettled is written once the late watch ends: late_restored with after_s when the view comes right late, settle_timeout with late=<reason> when it never does. test_vehicle_client and test_vehicle_sight_probe pass offline; not run in game.
 - 2026-12-30: T3BackEndServer#1255 on dev/aoakeley: the pad's spawn effect is placed from the pack's own socket row (bone plus offset); the cooked pad mesh carries no FX_Spawner socket, so every order on test-v2026.12.29.001-.003 logged effect_socket. Reasons are now named. Guards on the published TA-BASE 2026.12.29.004 pad slice passed offline; the blue ball on GS01 is not checked yet.
+- 2026-12-30: T3FrontEndClient#1016 on dev/aoakeley: one helper places every pack socket (pad cue, gun flash, turret part mounts) from the pack's row on its bone; the gun flash sits on the seat's GunSocket, where the shot leaves (the WeaponEffects socket and offset put the TA-VEH .004 flash 35 source units behind the muzzle). Dropped cues are reported with a reason. Guards on the published TA-VEH 2026.12.29.004 rows passed offline; the flash in game on GS01 is not checked yet.

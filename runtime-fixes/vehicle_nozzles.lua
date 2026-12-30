@@ -541,15 +541,16 @@ return function(env,view)
  end
  -- FIX(vehicle-weapon-layers) #674
  -- Depends on: the visible pose replacing the actor's rest mesh only while the original is hidden.
- function view.shotSocket(row,name)
+ -- FIX(pack-socket-place) #1016: the gun's socket is a pack row placed on this mesh by vehicle_anim's place(); the
+ -- cooked mesh has no sockets, so this hands over only the visible mesh.
+ -- Depends on: vehicle_shot placing the pack socket row with place().
+ function view.shotMesh(row)
   local t=tracks[row.id]
   local a=row.actor
   if not here(a) then return end
   local c=t and t.row==row and t.hidden and t.pose or a.RootComponent
   if not here(c) or not same(c:GetOwner(),a) or not c:IsVisible() then return end
-  local key=FName(name)
-  if not c:DoesSocketExist(key) then return end
-  return copy(c:GetSocketTransform(key,0))
+  return c
  end
  return {tick=tick,close=close,shown=shown,fire=fire}
 end

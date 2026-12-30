@@ -1,0 +1,1178 @@
+{
+ "about": "The weapon rows, their gun and WeaponEffects socket rows, their muzzle effects and the skeleton bones those sockets hang from, verbatim from the published pack.json. Guards T3FrontEndClient#1016.",
+ "pack": "TA-VEH",
+ "version": "2026.12.29.004",
+ "pack_json_sha256": "8b7257c4fa23fb42ffc6982b650904d7d90a75b34e057732275ec398380ff942",
+ "asset_root": "/Game/Community/AssetPacks/TA/VEH",
+ "roles": {
+  "grav_cycle": {
+   "model": {
+    "mesh": "/Game/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle",
+    "weapons": {
+     "driver": {
+      "fire_mode": "EWFT_Projectile",
+      "refire_s": 0.10000000149011612,
+      "ammo": 12,
+      "cost": 1,
+      "carried": 10000,
+      "reload_s": 2.0,
+      "low_ammo": 2,
+      "projectile": "TrProj_GravCyclePilot",
+      "muzzle": "VEH_GravCycle.Effects.P_MuzzleFlash",
+      "ammo_indicator": true,
+      "state": "WeaponFiring",
+      "weapon_class": "TrVehicleWeapon_GravCyclePilot",
+      "sources": {
+       "fire_mode": "Default__TrVehicleWeapon_GravCyclePilot.WeaponFireTypes",
+       "refire_s": "Default__TrVehicleWeapon_GravCyclePilot.FireInterval",
+       "ammo": "Default__TrVehicleWeapon_GravCyclePilot.MaxAmmoCount",
+       "cost": "Default__TrVehicleWeapon_GravCyclePilot.ShotCost",
+       "carried": "Default__TrVehicleWeapon_GravCyclePilot.m_nCarriedAmmo",
+       "reload_s": "Default__TrVehicleWeapon_GravCyclePilot.m_fReloadTime",
+       "low_ammo": "Default__TrVehicleWeapon_GravCyclePilot.m_nLowAmmoWarning",
+       "projectile": "Default__TrVehicleWeapon_GravCyclePilot.WeaponProjectiles",
+       "muzzle": "Default__TrVehicleWeapon_GravCyclePilot.MuzzleFlashPSCTemplate",
+       "ammo_indicator": "Default__TrVehicleWeapon.m_bShowAmmoIndicator",
+       "state": "Default__UTWeapon.FiringStatesArray",
+       "fade_in_s": "Default__TrProj_GravCyclePilot.m_fAmbientSoundFadeIn",
+       "fade_out_s": "Default__TrProj_GravCyclePilot.m_fAmbientSoundFadeOut",
+       "speed": "Default__TrProj_GravCyclePilot.Speed",
+       "max_speed": "Default__TrProj_GravCyclePilot.MaxSpeed",
+       "lifetime_s": "Default__TrProj_GravCyclePilot.LifeSpan",
+       "check_radius": "Default__TrProj_GravCyclePilot.CheckRadius",
+       "damage": "Default__TrProj_GravCyclePilot.Damage",
+       "radius": "Default__TrProj_GravCyclePilot.DamageRadius",
+       "momentum": "Default__TrProj_GravCyclePilot.MomentumTransfer",
+       "direct_multiplier": "Default__TrProj_GravCyclePilot.m_fDirectHitMultiplier",
+       "damage_type": "Default__TrProj_GravCyclePilot.MyDamageType",
+       "flight": "Default__TrProj_GravCyclePilot.ProjFlightTemplate",
+       "explosion": "Default__TrProj_GravCyclePilot.ProjExplosionTemplate",
+       "decal_source": "Default__TrProj_GravCyclePilot.ExplosionDecal",
+       "decal_width": "Default__TrProj_GravCyclePilot.DecalWidth",
+       "decal_height": "Default__TrProj_GravCyclePilot.DecalHeight",
+       "inheritance": "Default__TrProjectile.m_fProjInheritVelocityPct",
+       "terminal_velocity": "Default__UTProjectile.TerminalVelocity",
+       "gravity": "Default__UTProjectile.CustomGravityScaling",
+       "decal_seconds": "Default__UTProjectile.DurationOfDecal",
+       "physics": "Default__Projectile.Physics",
+       "sounds.fire": "Default__TrVehicleWeapon_GravCyclePilot.WeaponFireSnd",
+       "sounds.reload": "Default__TrVehicleWeapon_GravCyclePilot.m_ReloadAmmoSoundCue",
+       "sounds.flight": "Default__TrProj_GravCyclePilot.AmbientSound",
+       "sounds.explosion": "Default__TrProj_GravCyclePilot.ExplosionSound",
+       "multipliers.m_fMinDamagePct": "Default__TrDmgType_GravCyclePilot.m_fMinDamagePct",
+       "multipliers.m_fDamageMultiplierAgainstArmor": "Default__TrDmgType_GravCyclePilot.m_fDamageMultiplierAgainstArmor",
+       "multipliers.m_fDamageMultiplierAgainstGenerators": "Default__TrDmgType_GravCyclePilot.m_fDamageMultiplierAgainstGenerators",
+       "multipliers.m_fDamageMultiplierAgainstBeowulf": "Default__TrDmgType_GravCyclePilot.m_fDamageMultiplierAgainstBeowulf",
+       "multipliers.m_fDamageMultiplierAgainstGravCycle": "Default__TrDmgType_GravCyclePilot.m_fDamageMultiplierAgainstGravCycle",
+       "multipliers.m_fDamageMultiplierAgainstBaseTurrets": "Default__TrDmgType_GravCyclePilot.m_fDamageMultiplierAgainstBaseTurrets",
+       "multipliers.m_fDamageMultiplierAgainstBaseSensors": "Default__TrDmgType_GravCyclePilot.m_fDamageMultiplierAgainstBaseSensors",
+       "multipliers.NodeDamageScaling": "Default__TrDmgType_GravCyclePilot.NodeDamageScaling",
+       "multipliers.VehicleDamageScaling": "Default__TrDmgType_GravCyclePilot.VehicleDamageScaling",
+       "multipliers.VehicleMomentumScaling": "Default__TrDmgType_GravCyclePilot.VehicleMomentumScaling",
+       "multipliers.m_fDamageMultiplierAgainstNonArmoredObjectives": "Default__TrDmgType_Base.m_fDamageMultiplierAgainstNonArmoredObjectives",
+       "multipliers.m_fDamageMultiplierAgainstShrike": "Default__TrDmgType_Base.m_fDamageMultiplierAgainstShrike",
+       "offset": "Default__TrVehicle_GravCycle.Seats[0].WeaponEffects[0].Offset",
+       "scale": "Default__TrVehicle_GravCycle.Seats[0].WeaponEffects[0].Scale3D"
+      },
+      "fade_in_s": 0.4000000059604645,
+      "fade_out_s": 0.20000000298023224,
+      "speed": 9000.0,
+      "max_speed": 9000.0,
+      "lifetime_s": 10.0,
+      "check_radius": 25.0,
+      "damage": 180.0,
+      "radius": 200.0,
+      "momentum": 5000.0,
+      "direct_multiplier": 1.25,
+      "damage_type": "TrDmgType_GravCyclePilot",
+      "flight": "VEH_GravCycle.Effects.P_Tracer",
+      "explosion": "VEH_GravCycle.Effects.P_Explode",
+      "decal_source": "FX_Impacts.Decals.MIT_FX_Explosion_Spinfusor",
+      "decal_width": 150.0,
+      "decal_height": 150.0,
+      "inheritance": 0.20000000298023224,
+      "terminal_velocity": 3500.0,
+      "gravity": 1.0,
+      "decal_seconds": 24.0,
+      "physics": "PHYS_Projectile",
+      "sounds": {
+       "fire": "AUD_VEH_GravBike.Fire.A_CUE_GravBike_3P_Fire",
+       "reload": "AUD_VEH_GravBike.reload.A_CUE_VEH_GravBike_Reload_1",
+       "flight": "AUD_VEH_GravBike.Projectile_LP.A_CUE_VEH_GravBike_Projectile_LP",
+       "explosion": "AUD_VEH_GravBike.Impact_Explosion.A_CUE_VEH_GravBike_ImpactExplosion"
+      },
+      "multipliers": {
+       "m_fMinDamagePct": 0.5,
+       "m_fDamageMultiplierAgainstArmor": 1.0,
+       "m_fDamageMultiplierAgainstGenerators": 1.0,
+       "m_fDamageMultiplierAgainstBeowulf": 1.600000023841858,
+       "m_fDamageMultiplierAgainstGravCycle": 1.0,
+       "m_fDamageMultiplierAgainstBaseTurrets": 2.0,
+       "m_fDamageMultiplierAgainstBaseSensors": 2.0,
+       "NodeDamageScaling": 0.800000011920929,
+       "VehicleDamageScaling": 0.699999988079071,
+       "VehicleMomentumScaling": 2.0,
+       "m_fDamageMultiplierAgainstNonArmoredObjectives": 1.0,
+       "m_fDamageMultiplierAgainstShrike": 2.5
+      },
+      "decal": {
+       "material": "/Game/Community/AssetPacks/TA/VEH/Decals/M_Decal6_1e5fc7f77fe0051c.M_Decal6_1e5fc7f77fe0051c",
+       "source": "FX_Impacts.Decals.MIT_FX_Explosion_Spinfusor",
+       "seconds": 24.0,
+       "size": [
+        288.0,
+        144.0,
+        144.0
+       ]
+      },
+      "offset": [
+       -35.0,
+       -3.0,
+       0.0
+      ],
+      "scale": [
+       3.0,
+       6.0,
+       6.0
+      ],
+      "sockets": [
+       "PilotGun01",
+       "PilotGun02"
+      ],
+      "gun_sockets": [
+       "PilotGun01",
+       "PilotGun02"
+      ],
+      "source": "Default__TrVehicle_GravCycle.Seats[0].GunClass"
+     }
+    },
+    "sockets": [
+     {
+      "name": "PilotGun01",
+      "bone": "Root",
+      "location": [
+       58.0,
+       14.0,
+       20.0
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "VEH_GravCycle.Models.SKL_VEH_GravCycle.SkeletalMeshSocket_3 SocketName=PilotGun01 BoneName=Root"
+     },
+     {
+      "name": "PilotGun02",
+      "bone": "Root",
+      "location": [
+       58.0,
+       -14.0,
+       20.0
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "VEH_GravCycle.Models.SKL_VEH_GravCycle.SkeletalMeshSocket_4 SocketName=PilotGun02 BoneName=Root"
+     }
+    ],
+    "effects": {
+     "VEH_GravCycle.Effects.P_MuzzleFlash": {
+      "one_shot": false,
+      "start_parameter": "Effect start",
+      "units_per_metre": 52.083333333333336,
+      "key": "veh_gravcycle.effects.p_muzzleflash",
+      "layers": [
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_906270dfe4_0.SM_TAEffect6_906270dfe4_0",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_906270dfe4_0.M_TAEffect22_906270dfe4_0"
+       }
+      ],
+      "left_out": [
+       {
+        "emitter": "ParticleSpriteEmitter_10",
+        "reason": "ParticleModuleRequired.SortMode: The order its particles are drawn in is not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_10",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       }
+      ],
+      "source": "VEH_GravCycle.Effects.P_MuzzleFlash"
+     }
+    }
+   },
+   "gameplay": {
+    "skeleton": [
+     {
+      "name": "Root",
+      "parent": null,
+      "location": [
+       -0.6235,
+       20.9666,
+       36.4219
+      ],
+      "rotation": [
+       0.0,
+       90.0,
+       0.0
+      ],
+      "source": "SKL_VEH_GravCycle.RefSkeleton.Root"
+     }
+    ]
+   }
+  },
+  "assault_tank": {
+   "model": {
+    "mesh": "/Game/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf",
+    "weapons": {
+     "driver": {
+      "fire_mode": "EWFT_Projectile",
+      "refire_s": 3.0,
+      "ammo_indicator": false,
+      "projectile": "TrProj_BeowulfPilot",
+      "muzzle": "VEH_Beowulf.Effects.P_Main_MuzzleFlash",
+      "cost": 0,
+      "state": "WeaponFiring",
+      "ammo": 1,
+      "weapon_class": "TrVehicleWeapon_BeowulfPilot",
+      "sources": {
+       "fire_mode": "Default__TrVehicleWeapon_BeowulfPilot.WeaponFireTypes",
+       "refire_s": "Default__TrVehicleWeapon_BeowulfPilot.FireInterval",
+       "ammo_indicator": "Default__TrVehicleWeapon_BeowulfPilot.m_bShowAmmoIndicator",
+       "projectile": "Default__TrVehicleWeapon_BeowulfPilot.WeaponProjectiles",
+       "muzzle": "Default__TrVehicleWeapon_BeowulfPilot.MuzzleFlashPSCTemplate",
+       "cost": "Default__UTVehicleWeapon.ShotCost",
+       "state": "Default__UTWeapon.FiringStatesArray",
+       "ammo": "Default__UTWeapon.MaxAmmoCount",
+       "fade_in_s": "Default__TrProj_BeowulfPilot.m_fAmbientSoundFadeIn",
+       "speed": "Default__TrProj_BeowulfPilot.Speed",
+       "max_speed": "Default__TrProj_BeowulfPilot.MaxSpeed",
+       "terminal_velocity": "Default__TrProj_BeowulfPilot.TerminalVelocity",
+       "physics": "Default__TrProj_BeowulfPilot.Physics",
+       "gravity": "Default__TrProj_BeowulfPilot.CustomGravityScaling",
+       "lifetime_s": "Default__TrProj_BeowulfPilot.LifeSpan",
+       "check_radius": "Default__TrProj_BeowulfPilot.CheckRadius",
+       "damage": "Default__TrProj_BeowulfPilot.Damage",
+       "radius": "Default__TrProj_BeowulfPilot.DamageRadius",
+       "momentum": "Default__TrProj_BeowulfPilot.MomentumTransfer",
+       "direct_multiplier": "Default__TrProj_BeowulfPilot.m_fDirectHitMultiplier",
+       "damage_type": "Default__TrProj_BeowulfPilot.MyDamageType",
+       "flight": "Default__TrProj_BeowulfPilot.ProjFlightTemplate",
+       "explosion": "Default__TrProj_BeowulfPilot.ProjExplosionTemplate",
+       "decal_source": "Default__TrProj_BeowulfPilot.ExplosionDecal",
+       "decal_width": "Default__TrProj_BeowulfPilot.DecalWidth",
+       "decal_height": "Default__TrProj_BeowulfPilot.DecalHeight",
+       "fade_out_s": "Default__TrProjectile.m_fAmbientSoundFadeOut",
+       "inheritance": "Default__TrProjectile.m_fProjInheritVelocityPct",
+       "decal_seconds": "Default__UTProjectile.DurationOfDecal",
+       "sounds.fire": "Default__TrVehicleWeapon_BeowulfPilot.WeaponFireSnd",
+       "sounds.reload": "Default__TrVehicleWeapon_BeowulfPilot.m_ReloadAmmoSoundCue",
+       "sounds.flight": "Default__TrProj_BeowulfPilot.AmbientSound",
+       "sounds.explosion": "Default__TrProj_BeowulfPilot.ExplosionSound",
+       "multipliers.m_fMinDamagePct": "Default__TrDmgType_BeowulfPilot.m_fMinDamagePct",
+       "multipliers.m_fDamageMultiplierAgainstArmor": "Default__TrDmgType_BeowulfPilot.m_fDamageMultiplierAgainstArmor",
+       "multipliers.m_fDamageMultiplierAgainstGenerators": "Default__TrDmgType_BeowulfPilot.m_fDamageMultiplierAgainstGenerators",
+       "multipliers.m_fDamageMultiplierAgainstShrike": "Default__TrDmgType_BeowulfPilot.m_fDamageMultiplierAgainstShrike",
+       "multipliers.m_fDamageMultiplierAgainstBeowulf": "Default__TrDmgType_BeowulfPilot.m_fDamageMultiplierAgainstBeowulf",
+       "multipliers.m_fDamageMultiplierAgainstGravCycle": "Default__TrDmgType_BeowulfPilot.m_fDamageMultiplierAgainstGravCycle",
+       "multipliers.m_fDamageMultiplierAgainstBaseTurrets": "Default__TrDmgType_BeowulfPilot.m_fDamageMultiplierAgainstBaseTurrets",
+       "multipliers.m_fDamageMultiplierAgainstBaseSensors": "Default__TrDmgType_BeowulfPilot.m_fDamageMultiplierAgainstBaseSensors",
+       "multipliers.NodeDamageScaling": "Default__TrDmgType_BeowulfPilot.NodeDamageScaling",
+       "multipliers.VehicleDamageScaling": "Default__TrDmgType_BeowulfPilot.VehicleDamageScaling",
+       "multipliers.VehicleMomentumScaling": "Default__TrDmgType_BeowulfPilot.VehicleMomentumScaling",
+       "multipliers.m_fDamageMultiplierAgainstNonArmoredObjectives": "Default__TrDmgType_Base.m_fDamageMultiplierAgainstNonArmoredObjectives",
+       "offset": "Default__TrVehicle_Beowulf.Seats[0].WeaponEffects[0].Offset",
+       "scale": "Default__TrVehicle_Beowulf.Seats[0].WeaponEffects[0].Scale3D"
+      },
+      "fade_in_s": 0.10000000149011612,
+      "speed": 9000.0,
+      "max_speed": 20000.0,
+      "terminal_velocity": 10000.0,
+      "physics": "PHYS_Falling",
+      "gravity": 0.44999998807907104,
+      "lifetime_s": 8.0,
+      "check_radius": 25.0,
+      "damage": 1000.0,
+      "radius": 800.0,
+      "momentum": 100000.0,
+      "direct_multiplier": 1.25,
+      "damage_type": "TrDmgType_BeowulfPilot",
+      "flight": "VEH_Beowulf.Effects.P_Proj_Trail",
+      "explosion": "VEH_Beowulf.Effects.P_Explosion",
+      "decal_source": "FX_Impacts.Decals.MIT_FX_Explosion_Saber",
+      "decal_width": 768.0,
+      "decal_height": 768.0,
+      "fade_out_s": 0.10000000149011612,
+      "inheritance": 0.20000000298023224,
+      "decal_seconds": 24.0,
+      "sounds": {
+       "fire": "AUD_VEH_Beowulf.Fire.A_CUE_VEH_Beowulf_Fire",
+       "reload": "AUD_VEH_Beowulf.reload.A_CUE_VEH_Beowulf_Reload_1",
+       "flight": "AUD_VEH_Beowulf.Projectile_LP.A_CUE_VEH_Beowulf_Projectile_LP",
+       "explosion": "AUD_VEH_Beowulf.Projectile_Explosion.A_CUE_VEH_Beowulf_ProjectileExplosion"
+      },
+      "multipliers": {
+       "m_fMinDamagePct": 0.25,
+       "m_fDamageMultiplierAgainstArmor": 2.5,
+       "m_fDamageMultiplierAgainstGenerators": 2.5,
+       "m_fDamageMultiplierAgainstShrike": 3.0,
+       "m_fDamageMultiplierAgainstBeowulf": 3.0,
+       "m_fDamageMultiplierAgainstGravCycle": 1.5,
+       "m_fDamageMultiplierAgainstBaseTurrets": 2.5,
+       "m_fDamageMultiplierAgainstBaseSensors": 2.5,
+       "NodeDamageScaling": 0.800000011920929,
+       "VehicleDamageScaling": 0.699999988079071,
+       "VehicleMomentumScaling": 2.0,
+       "m_fDamageMultiplierAgainstNonArmoredObjectives": 1.0
+      },
+      "decal": {
+       "material": "/Game/Community/AssetPacks/TA/VEH/Decals/M_Decal6_2d5b9c86ee63b0f2.M_Decal6_2d5b9c86ee63b0f2",
+       "source": "FX_Impacts.Decals.MIT_FX_Explosion_Saber",
+       "seconds": 24.0,
+       "size": [
+        288.0,
+        737.28,
+        737.28
+       ]
+      },
+      "offset": [
+       -35.0,
+       -3.0,
+       0.0
+      ],
+      "scale": [
+       3.0,
+       6.0,
+       6.0
+      ],
+      "sockets": [
+       "WSO_Emit01"
+      ],
+      "gun_sockets": [
+       "PilotGun"
+      ],
+      "source": "Default__TrVehicle_Beowulf.Seats[0].GunClass"
+     },
+     "gunner:1": {
+      "fire_mode": "EWFT_Projectile",
+      "refire_s": 0.10000000149011612,
+      "ammo": 100,
+      "cost": 1,
+      "carried": 100000,
+      "reload_s": 2.0,
+      "low_ammo": 2,
+      "instant_hit": true,
+      "projectile": "TrProj_BeowulfGunner",
+      "muzzle": "VEH_Beowulf.Effects.P_Gunner_MuzzleFlash",
+      "tracer": "VEH_Beowulf.Effects.P_FX_Gunner_Tracer",
+      "state": "WeaponFullAutoFiring",
+      "ammo_indicator": true,
+      "weapon_class": "TrVehicleWeapon_BeowulfGunner",
+      "sources": {
+       "fire_mode": "Default__TrVehicleWeapon_BeowulfGunner.WeaponFireTypes",
+       "refire_s": "Default__TrVehicleWeapon_BeowulfGunner.FireInterval",
+       "ammo": "Default__TrVehicleWeapon_BeowulfGunner.MaxAmmoCount",
+       "cost": "Default__TrVehicleWeapon_BeowulfGunner.ShotCost",
+       "carried": "Default__TrVehicleWeapon_BeowulfGunner.m_nCarriedAmmo",
+       "reload_s": "Default__TrVehicleWeapon_BeowulfGunner.m_fReloadTime",
+       "low_ammo": "Default__TrVehicleWeapon_BeowulfGunner.m_nLowAmmoWarning",
+       "instant_hit": "Default__TrVehicleWeapon_BeowulfGunner.bInstantHit",
+       "projectile": "Default__TrVehicleWeapon_BeowulfGunner.WeaponProjectiles",
+       "muzzle": "Default__TrVehicleWeapon_BeowulfGunner.MuzzleFlashPSCTemplate",
+       "tracer": "Default__TrVehicleWeapon_BeowulfGunner.m_TracerBeamTemplate",
+       "state": "Default__TrVehicleWeapon_FullAuto.FiringStatesArray",
+       "ammo_indicator": "Default__TrVehicleWeapon.m_bShowAmmoIndicator",
+       "fade_in_s": "Default__TrProj_BeowulfGunner.m_fAmbientSoundFadeIn",
+       "speed": "Default__TrProj_BeowulfGunner.Speed",
+       "max_speed": "Default__TrProj_BeowulfGunner.MaxSpeed",
+       "gravity": "Default__TrProj_BeowulfGunner.CustomGravityScaling",
+       "inheritance": "Default__TrProj_BeowulfGunner.m_fProjInheritVelocityPct",
+       "lifetime_s": "Default__TrProj_BeowulfGunner.LifeSpan",
+       "check_radius": "Default__TrProj_BeowulfGunner.CheckRadius",
+       "damage": "Default__TrProj_BeowulfGunner.Damage",
+       "damage_type": "Default__TrProj_BeowulfGunner.MyDamageType",
+       "flight": "Default__TrProj_BeowulfGunner.ProjFlightTemplate",
+       "explosion": "Default__TrProj_BeowulfGunner.ProjExplosionTemplate",
+       "decal_source": "Default__TrProj_BeowulfGunner.ExplosionDecal",
+       "decal_width": "Default__TrProj_BeowulfGunner.DecalWidth",
+       "decal_height": "Default__TrProj_BeowulfGunner.DecalHeight",
+       "fade_out_s": "Default__TrProjectile.m_fAmbientSoundFadeOut",
+       "direct_multiplier": "Default__TrProjectile.m_fDirectHitMultiplier",
+       "terminal_velocity": "Default__UTProjectile.TerminalVelocity",
+       "radius": "Default__UTProjectile.DamageRadius",
+       "decal_seconds": "Default__UTProjectile.DurationOfDecal",
+       "physics": "Default__Projectile.Physics",
+       "sounds.fire": "Default__TrVehicleWeapon_BeowulfGunner.WeaponFireFullAutoSnd",
+       "sounds.reload": "Default__TrVehicleWeapon_BeowulfGunner.m_ReloadAmmoSoundCue",
+       "sounds.flyby": "Default__TrVehicleWeapon_BeowulfGunner.BulletWhip",
+       "sounds.tail": "Default__TrVehicleWeapon_BeowulfGunner.m_FireTail",
+       "sounds.flight": "Default__TrProj_BeowulfGunner.AmbientSound",
+       "sounds.impact": "Default__TrProj_BeowulfGunner.ImpactSound",
+       "sounds.explosion": "Default__TrProj_BeowulfGunner.ExplosionSound",
+       "multipliers.m_fMinDamagePct": "Default__TrDmgType_BeowulfGunner.m_fMinDamagePct",
+       "multipliers.NodeDamageScaling": "Default__TrDmgType_BeowulfGunner.NodeDamageScaling",
+       "multipliers.VehicleDamageScaling": "Default__TrDmgType_BeowulfGunner.VehicleDamageScaling",
+       "multipliers.VehicleMomentumScaling": "Default__TrDmgType_BeowulfGunner.VehicleMomentumScaling",
+       "multipliers.m_fDamageMultiplierAgainstArmor": "Default__TrDmgType_Bullet.m_fDamageMultiplierAgainstArmor",
+       "multipliers.m_fDamageMultiplierAgainstGenerators": "Default__TrDmgType_Bullet.m_fDamageMultiplierAgainstGenerators",
+       "multipliers.m_fDamageMultiplierAgainstShrike": "Default__TrDmgType_Bullet.m_fDamageMultiplierAgainstShrike",
+       "multipliers.m_fDamageMultiplierAgainstBeowulf": "Default__TrDmgType_Bullet.m_fDamageMultiplierAgainstBeowulf",
+       "multipliers.m_fDamageMultiplierAgainstGravCycle": "Default__TrDmgType_Bullet.m_fDamageMultiplierAgainstGravCycle",
+       "multipliers.m_fDamageMultiplierAgainstBaseTurrets": "Default__TrDmgType_Bullet.m_fDamageMultiplierAgainstBaseTurrets",
+       "multipliers.m_fDamageMultiplierAgainstBaseSensors": "Default__TrDmgType_Bullet.m_fDamageMultiplierAgainstBaseSensors",
+       "multipliers.m_fDamageMultiplierAgainstNonArmoredObjectives": "Default__TrDmgType_Base.m_fDamageMultiplierAgainstNonArmoredObjectives",
+       "offset": "Default__TrVehicle_Beowulf.Seats[1].WeaponEffects[0].Offset",
+       "scale": "Default__TrVehicle_Beowulf.Seats[1].WeaponEffects[0].Scale3D"
+      },
+      "fade_in_s": 0.10000000149011612,
+      "speed": 21000.0,
+      "max_speed": 218000.0,
+      "gravity": 0.0,
+      "inheritance": 0.0,
+      "lifetime_s": 1.0,
+      "check_radius": 25.0,
+      "damage": 85.0,
+      "damage_type": "TrDmgType_BeowulfGunner",
+      "flight": "WEP_Chaingun_3p.Effects.P_Tracer",
+      "explosion": "WEP_Chaingun_3p.Effects.P_Impact",
+      "decal_source": "FX_Impacts.Decals.MIT_FX_Bullet_Sniper",
+      "decal_width": 30.0,
+      "decal_height": 30.0,
+      "fade_out_s": 0.10000000149011612,
+      "direct_multiplier": 1.0,
+      "terminal_velocity": 3500.0,
+      "radius": 0.0,
+      "decal_seconds": 24.0,
+      "physics": "PHYS_Projectile",
+      "sounds": {
+       "fire": "AUD_VEH_Beowulf.Passenger_Fire.A_CUE_VEH_Beowulf_Passenger_Fire",
+       "reload": "AUD_VEH_Beowulf.reload.A_CUE_VEH_Beowulf_Gunner_Reload_1",
+       "flyby": "AUD_PC_BulletImpact.Bullet_FlyBy.A_CUE_PC_BulletFlyBy",
+       "tail": "AUD_VEH_Beowulf.Passenger_Fire.A_CUE_VEH_Beowulf_Passenger_FireTail",
+       "flight": "AUD_PC_BulletImpact.Bullet_FlyBy.A_CUE_UNIVERSAL_BulletFlyBy_Projectile_LP",
+       "impact": "AUD_PC_BulletImpact.Terrain.A_CUE_PC_BulletImpact_Dirt",
+       "explosion": "AUD_PC_BulletImpact.Terrain.A_CUE_PC_BulletImpact_Dirt"
+      },
+      "multipliers": {
+       "m_fMinDamagePct": 0.75,
+       "NodeDamageScaling": 0.800000011920929,
+       "VehicleDamageScaling": 0.699999988079071,
+       "VehicleMomentumScaling": 2.0,
+       "m_fDamageMultiplierAgainstArmor": 0.5,
+       "m_fDamageMultiplierAgainstGenerators": 1.0,
+       "m_fDamageMultiplierAgainstShrike": 0.5,
+       "m_fDamageMultiplierAgainstBeowulf": 0.5,
+       "m_fDamageMultiplierAgainstGravCycle": 0.5,
+       "m_fDamageMultiplierAgainstBaseTurrets": 1.0,
+       "m_fDamageMultiplierAgainstBaseSensors": 1.0,
+       "m_fDamageMultiplierAgainstNonArmoredObjectives": 1.0
+      },
+      "decal": {
+       "material": "/Game/Community/AssetPacks/TA/VEH/Decals/M_Decal6_e110297ce023bece.M_Decal6_e110297ce023bece",
+       "source": "FX_Impacts.Decals.MIT_FX_Bullet_Sniper",
+       "seconds": 24.0,
+       "size": [
+        288.0,
+        28.799999999999997,
+        28.799999999999997
+       ]
+      },
+      "offset": [
+       -35.0,
+       -3.0,
+       0.0
+      ],
+      "scale": [
+       3.0,
+       6.0,
+       6.0
+      ],
+      "sockets": [
+       "WSO_Emit02"
+      ],
+      "gun_sockets": [
+       "GunnerGun"
+      ],
+      "source": "Default__TrVehicle_Beowulf.Seats[1].GunClass"
+     }
+    },
+    "sockets": [
+     {
+      "name": "PilotGun",
+      "bone": "turretAim",
+      "location": [
+       -216.2601,
+       -0.749,
+       6.0
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "VEH_Beowulf.Models.SKL_VEH_Beowulf.SkeletalMeshSocket_0 SocketName=PilotGun BoneName=turretAim"
+     },
+     {
+      "name": "GunnerGun",
+      "bone": "turretTopRotate",
+      "location": [
+       -52.766,
+       0.0,
+       13.25
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "VEH_Beowulf.Models.SKL_VEH_Beowulf.SkeletalMeshSocket_4 SocketName=GunnerGun BoneName=turretTopRotate"
+     },
+     {
+      "name": "WSO_Emit02",
+      "bone": "turretTopRotate",
+      "location": [
+       -73.3599,
+       -0.2536,
+       13.5
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "VEH_Beowulf.Models.SKL_VEH_Beowulf.SkeletalMeshSocket_11 SocketName=WSO_Emit02 BoneName=turretTopRotate"
+     },
+     {
+      "name": "WSO_Emit01",
+      "bone": "turretAim",
+      "location": [
+       -215.6126,
+       0.0,
+       -4.9078
+      ],
+      "rotation": [
+       0.0,
+       180.0,
+       0.0
+      ],
+      "source": "VEH_Beowulf.Models.SKL_VEH_Beowulf.SkeletalMeshSocket_12 SocketName=WSO_Emit01 BoneName=turretAim"
+     }
+    ],
+    "effects": {
+     "VEH_Beowulf.Effects.P_Main_MuzzleFlash": {
+      "one_shot": true,
+      "duration_s": 1.3,
+      "start_parameter": "Effect start",
+      "units_per_metre": 52.083333333333336,
+      "key": "veh_beowulf.effects.p_main_muzzleflash",
+      "layers": [
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_0.SM_TAEffect6_98dd23a482_0",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_0.M_TAEffect22_98dd23a482_0"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_1.SM_TAEffect6_98dd23a482_1",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_1.M_TAEffect22_98dd23a482_1"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_2.SM_TAEffect6_98dd23a482_2",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_2.M_TAEffect22_98dd23a482_2"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_3.SM_TAEffect6_98dd23a482_3",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_3.M_TAEffect22_98dd23a482_3"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_4.SM_TAEffect6_98dd23a482_4",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_4.M_TAEffect22_98dd23a482_4"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_5.SM_TAEffect6_98dd23a482_5",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_5.M_TAEffect22_98dd23a482_5"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_98dd23a482_6.SM_TAMesh13_98dd23a482_6",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_98dd23a482_6.M_TAMesh13_98dd23a482_6"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_7.SM_TAEffect6_98dd23a482_7",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_7.M_TAEffect22_98dd23a482_7"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_98dd23a482_8.SM_TAEffect6_98dd23a482_8",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_98dd23a482_8.M_TAEffect22_98dd23a482_8"
+       }
+      ],
+      "left_out": [
+       {
+        "emitter": "ParticleSpriteEmitter_0",
+        "reason": "Drawn from its texture and the particle's colour, not its material graph: Its material instance sets its own static switch values, which are not read yet."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_0",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_0",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_1",
+        "reason": "ParticleModuleSizeMultiplyLife: A sprite with its own height grows by its width's curve."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_10",
+        "reason": "ParticleModuleSpawn.ParticleBurstMethod: Bursts spread over the frame are not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_10",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_10",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_11",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_11",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_11",
+        "reason": "ParticleModuleAcceleration: An acceleration drawn from a range is read at its middle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_14",
+        "reason": "It only bends the picture behind it (Distortion wired, no colour: TA's heat distortion); UE5's Refraction input does not carry it yet."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_15",
+        "reason": "Drawn from its texture and the particle's colour, not its material graph: Its material instance sets its own static switch values, which are not read yet."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_15",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_15",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_7",
+        "reason": "Its mesh, or the mesh's material, could not be read."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_8",
+        "reason": "Drawn from its texture and the particle's colour, not its material graph: Its material instance sets its own static switch values, which are not read yet."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_8",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_8",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_9",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_9",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       }
+      ],
+      "source": "VEH_Beowulf.Effects.P_Main_MuzzleFlash"
+     },
+     "VEH_Beowulf.Effects.P_Gunner_MuzzleFlash": {
+      "one_shot": true,
+      "duration_s": 2.2,
+      "start_parameter": "Effect start",
+      "units_per_metre": 52.083333333333336,
+      "key": "veh_beowulf.effects.p_gunner_muzzleflash",
+      "layers": [
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_dfc1ec8166_0.SM_TAEffect6_dfc1ec8166_0",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_dfc1ec8166_0.M_TAEffect22_dfc1ec8166_0"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_dfc1ec8166_1.SM_TAMesh13_dfc1ec8166_1",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_dfc1ec8166_1.M_TAMesh13_dfc1ec8166_1"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_dfc1ec8166_2.SM_TAEffect6_dfc1ec8166_2",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_dfc1ec8166_2.M_TAEffect22_dfc1ec8166_2"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_dfc1ec8166_3.SM_TAEffect6_dfc1ec8166_3",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_dfc1ec8166_3.M_TAEffect22_dfc1ec8166_3"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_dfc1ec8166_4.SM_TAEffect6_dfc1ec8166_4",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_dfc1ec8166_4.M_TAEffect22_dfc1ec8166_4"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_dfc1ec8166_5.SM_TAEffect6_dfc1ec8166_5",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_dfc1ec8166_5.M_TAEffect22_dfc1ec8166_5"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_dfc1ec8166_6.SM_TAMesh13_dfc1ec8166_6",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_dfc1ec8166_6.M_TAMesh13_dfc1ec8166_6"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_dfc1ec8166_7.SM_TAEffect6_dfc1ec8166_7",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_dfc1ec8166_7.M_TAEffect22_dfc1ec8166_7"
+       }
+      ],
+      "left_out": [
+       {
+        "emitter": "ParticleModuleLocationEmitter_0",
+        "reason": "It has no single full-detail level."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_0",
+        "reason": "Drawn as a flat sprite of its mesh, not as the mesh: Its opaque material is lit, and a particle's mesh is drawn unlit."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_0",
+        "reason": "ParticleModuleCollision: Particles do not collide here."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_2",
+        "reason": "Drawn as a flat sprite of its mesh, not as the mesh: Its opaque material is lit, and a particle's mesh is drawn unlit."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_2",
+        "reason": "ParticleModuleCollision: Particles do not collide here."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_24",
+        "reason": "ParticleModuleRequired.burstlist is not in the effect catalogue: it is not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_24",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_24",
+        "reason": "ParticleModuleOrientationAxisLock: The lock is not converted: the sprite faces the camera."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_25",
+        "reason": "ParticleModuleRequired.burstlist is not in the effect catalogue: it is not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_25",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_33",
+        "reason": "ParticleModuleSize: One draw sizes all three axes together; UE3 draws each axis apart."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_36",
+        "reason": "ParticleModuleRequired.burstlist is not in the effect catalogue: it is not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_36",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       }
+      ],
+      "source": "VEH_Beowulf.Effects.P_Gunner_MuzzleFlash"
+     }
+    }
+   },
+   "gameplay": {
+    "skeleton": [
+     {
+      "name": "Root",
+      "parent": null,
+      "location": [
+       0.0,
+       24.7909,
+       66.4399
+      ],
+      "rotation": [
+       0.0,
+       90.0,
+       0.0
+      ],
+      "source": "SKL_VEH_Beowulf.RefSkeleton.Root"
+     },
+     {
+      "name": "turretRotate",
+      "parent": "Root",
+      "location": [
+       -171.5058,
+       0.0,
+       71.5508
+      ],
+      "rotation": [
+       0.0,
+       -90.0,
+       0.0
+      ],
+      "source": "SKL_VEH_Beowulf.RefSkeleton.turretRotate"
+     },
+     {
+      "name": "turretAim",
+      "parent": "turretRotate",
+      "location": [
+       0.0,
+       26.5144,
+       51.2626
+      ],
+      "rotation": [
+       2.7,
+       -90.0,
+       0.0
+      ],
+      "source": "SKL_VEH_Beowulf.RefSkeleton.turretAim"
+     },
+     {
+      "name": "turretTopPivot",
+      "parent": "turretRotate",
+      "location": [
+       -65.9671,
+       -5.2262,
+       41.4569
+      ],
+      "rotation": [
+       0.0,
+       -90.0,
+       0.0
+      ],
+      "source": "SKL_VEH_Beowulf.RefSkeleton.turretTopPivot"
+     },
+     {
+      "name": "turretTopRotate",
+      "parent": "turretTopPivot",
+      "location": [
+       -5.9975,
+       0.1757,
+       19.5847
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "SKL_VEH_Beowulf.RefSkeleton.turretTopRotate"
+     }
+    ]
+   }
+  },
+  "scout_flier": {
+   "model": {
+    "mesh": "/Game/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike",
+    "weapons": {
+     "driver": {
+      "fire_mode": "EWFT_Projectile",
+      "refire_s": 0.125,
+      "burst": 3,
+      "ammo": 9,
+      "cost": 1,
+      "carried": 10000,
+      "reload_s": 4.0,
+      "low_ammo": 2,
+      "projectile": "TrProj_ShrikePilot",
+      "muzzle": "VEH_Shrike.Effects.P_MuzzleFlash",
+      "state": "WeaponBurstShotFiring",
+      "ammo_indicator": true,
+      "weapon_class": "TrVehicleWeapon_ShrikePilot",
+      "sources": {
+       "fire_mode": "Default__TrVehicleWeapon_ShrikePilot.WeaponFireTypes",
+       "refire_s": "Default__TrVehicleWeapon_ShrikePilot.FireInterval",
+       "burst": "Default__TrVehicleWeapon_ShrikePilot.m_nBurstShotCount",
+       "ammo": "Default__TrVehicleWeapon_ShrikePilot.MaxAmmoCount",
+       "cost": "Default__TrVehicleWeapon_ShrikePilot.ShotCost",
+       "carried": "Default__TrVehicleWeapon_ShrikePilot.m_nCarriedAmmo",
+       "reload_s": "Default__TrVehicleWeapon_ShrikePilot.m_fReloadTime",
+       "low_ammo": "Default__TrVehicleWeapon_ShrikePilot.m_nLowAmmoWarning",
+       "projectile": "Default__TrVehicleWeapon_ShrikePilot.WeaponProjectiles",
+       "muzzle": "Default__TrVehicleWeapon_ShrikePilot.MuzzleFlashPSCTemplate",
+       "state": "Default__TrVehicleWeapon_BurstShot.FiringStatesArray",
+       "ammo_indicator": "Default__TrVehicleWeapon.m_bShowAmmoIndicator",
+       "speed": "Default__TrProj_ShrikePilot.Speed",
+       "max_speed": "Default__TrProj_ShrikePilot.MaxSpeed",
+       "lifetime_s": "Default__TrProj_ShrikePilot.LifeSpan",
+       "check_radius": "Default__TrProj_ShrikePilot.CheckRadius",
+       "damage": "Default__TrProj_ShrikePilot.Damage",
+       "radius": "Default__TrProj_ShrikePilot.DamageRadius",
+       "momentum": "Default__TrProj_ShrikePilot.MomentumTransfer",
+       "direct_multiplier": "Default__TrProj_ShrikePilot.m_fDirectHitMultiplier",
+       "damage_type": "Default__TrProj_ShrikePilot.MyDamageType",
+       "flight": "Default__TrProj_ShrikePilot.ProjFlightTemplate",
+       "explosion": "Default__TrProj_ShrikePilot.ProjExplosionTemplate",
+       "decal_source": "Default__TrProj_ShrikePilot.ExplosionDecal",
+       "decal_width": "Default__TrProj_ShrikePilot.DecalWidth",
+       "decal_height": "Default__TrProj_ShrikePilot.DecalHeight",
+       "fade_in_s": "Default__TrProjectile.m_fAmbientSoundFadeIn",
+       "fade_out_s": "Default__TrProjectile.m_fAmbientSoundFadeOut",
+       "inheritance": "Default__TrProjectile.m_fProjInheritVelocityPct",
+       "terminal_velocity": "Default__UTProjectile.TerminalVelocity",
+       "gravity": "Default__UTProjectile.CustomGravityScaling",
+       "decal_seconds": "Default__UTProjectile.DurationOfDecal",
+       "physics": "Default__Projectile.Physics",
+       "sounds.fire": "Default__TrVehicleWeapon_ShrikePilot.WeaponFireSnd",
+       "sounds.reload": "Default__TrVehicleWeapon_ShrikePilot.m_ReloadAmmoSoundCue",
+       "sounds.flight": "Default__TrProj_ShrikePilot.AmbientSound",
+       "sounds.explosion": "Default__TrProj_ShrikePilot.ExplosionSound",
+       "multipliers.m_fMinDamagePct": "Default__TrDmgType_ShrikePilot.m_fMinDamagePct",
+       "multipliers.m_fDamageMultiplierAgainstArmor": "Default__TrDmgType_ShrikePilot.m_fDamageMultiplierAgainstArmor",
+       "multipliers.m_fDamageMultiplierAgainstGenerators": "Default__TrDmgType_ShrikePilot.m_fDamageMultiplierAgainstGenerators",
+       "multipliers.m_fDamageMultiplierAgainstShrike": "Default__TrDmgType_ShrikePilot.m_fDamageMultiplierAgainstShrike",
+       "multipliers.m_fDamageMultiplierAgainstBeowulf": "Default__TrDmgType_ShrikePilot.m_fDamageMultiplierAgainstBeowulf",
+       "multipliers.m_fDamageMultiplierAgainstGravCycle": "Default__TrDmgType_ShrikePilot.m_fDamageMultiplierAgainstGravCycle",
+       "multipliers.m_fDamageMultiplierAgainstBaseTurrets": "Default__TrDmgType_ShrikePilot.m_fDamageMultiplierAgainstBaseTurrets",
+       "multipliers.m_fDamageMultiplierAgainstBaseSensors": "Default__TrDmgType_ShrikePilot.m_fDamageMultiplierAgainstBaseSensors",
+       "multipliers.NodeDamageScaling": "Default__TrDmgType_ShrikePilot.NodeDamageScaling",
+       "multipliers.VehicleDamageScaling": "Default__TrDmgType_ShrikePilot.VehicleDamageScaling",
+       "multipliers.VehicleMomentumScaling": "Default__TrDmgType_ShrikePilot.VehicleMomentumScaling",
+       "multipliers.m_fDamageMultiplierAgainstNonArmoredObjectives": "Default__TrDmgType_Base.m_fDamageMultiplierAgainstNonArmoredObjectives",
+       "offset": "Default__TrVehicle_Shrike.Seats[0].WeaponEffects[0].Offset",
+       "scale": "Default__TrVehicle_Shrike.Seats[0].WeaponEffects[0].Scale3D"
+      },
+      "speed": 18000.0,
+      "max_speed": 18000.0,
+      "lifetime_s": 10.0,
+      "check_radius": 25.0,
+      "damage": 160.0,
+      "radius": 200.0,
+      "momentum": 2500.0,
+      "direct_multiplier": 1.25,
+      "damage_type": "TrDmgType_ShrikePilot",
+      "flight": "VEH_Shrike.Effects.P_Proj_Trail",
+      "explosion": "VEH_Shrike.Effects.P_Explosion",
+      "decal_source": "FX_Impacts.Decals.MIT_FX_Explosion_Spinfusor",
+      "decal_width": 256.0,
+      "decal_height": 256.0,
+      "fade_in_s": 0.5,
+      "fade_out_s": 0.10000000149011612,
+      "inheritance": 0.20000000298023224,
+      "terminal_velocity": 3500.0,
+      "gravity": 1.0,
+      "decal_seconds": 24.0,
+      "physics": "PHYS_Projectile",
+      "sounds": {
+       "fire": "AUD_VEH_Shrike.Fire.A_CUE_VEH_Shrike_3P_Fire_1",
+       "reload": "AUD_VEH_Shrike.reload.A_CUE_VEH_Shrike_Reload_1",
+       "flight": "AUD_VEH_Shrike.Projectile_LP.A_CUE_VEH_Shrike_Projectile_LP",
+       "explosion": "AUD_VEH_Shrike.Impact_Explosion.A_CUE_VEH_Shrike_ImpactExplosion"
+      },
+      "multipliers": {
+       "m_fMinDamagePct": 0.5,
+       "m_fDamageMultiplierAgainstArmor": 1.2999999523162842,
+       "m_fDamageMultiplierAgainstGenerators": 1.0,
+       "m_fDamageMultiplierAgainstShrike": 1.2999999523162842,
+       "m_fDamageMultiplierAgainstBeowulf": 1.2999999523162842,
+       "m_fDamageMultiplierAgainstGravCycle": 1.2999999523162842,
+       "m_fDamageMultiplierAgainstBaseTurrets": 1.7999999523162842,
+       "m_fDamageMultiplierAgainstBaseSensors": 1.7999999523162842,
+       "NodeDamageScaling": 0.800000011920929,
+       "VehicleDamageScaling": 0.699999988079071,
+       "VehicleMomentumScaling": 2.0,
+       "m_fDamageMultiplierAgainstNonArmoredObjectives": 1.0
+      },
+      "decal": {
+       "material": "/Game/Community/AssetPacks/TA/VEH/Decals/M_Decal6_1e5fc7f77fe0051c.M_Decal6_1e5fc7f77fe0051c",
+       "source": "FX_Impacts.Decals.MIT_FX_Explosion_Spinfusor",
+       "seconds": 24.0,
+       "size": [
+        288.0,
+        245.76,
+        245.76
+       ]
+      },
+      "offset": [
+       -35.0,
+       -3.0,
+       0.0
+      ],
+      "scale": [
+       3.0,
+       6.0,
+       6.0
+      ],
+      "sockets": [
+       "PilotGun01",
+       "PilotGun02"
+      ],
+      "gun_sockets": [
+       "PilotGun01",
+       "PilotGun02"
+      ],
+      "source": "Default__TrVehicle_Shrike.Seats[0].GunClass"
+     }
+    },
+    "sockets": [
+     {
+      "name": "PilotGun01",
+      "bone": "Root",
+      "location": [
+       5.5,
+       -75.5,
+       -41.0
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "VEH_Shrike.Models.SKL_VEH_Shrike.SkeletalMeshSocket_3 SocketName=PilotGun01 BoneName=Root"
+     },
+     {
+      "name": "PilotGun02",
+      "bone": "Root",
+      "location": [
+       5.5,
+       75.0,
+       -41.0
+      ],
+      "rotation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "source": "VEH_Shrike.Models.SKL_VEH_Shrike.SkeletalMeshSocket_4 SocketName=PilotGun02 BoneName=Root"
+     }
+    ],
+    "effects": {
+     "VEH_Shrike.Effects.P_MuzzleFlash": {
+      "one_shot": true,
+      "duration_s": 0.45,
+      "start_parameter": "Effect start",
+      "units_per_metre": 52.083333333333336,
+      "key": "veh_shrike.effects.p_muzzleflash",
+      "layers": [
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_7faaa04388_0.SM_TAEffect6_7faaa04388_0",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_7faaa04388_0.M_TAEffect22_7faaa04388_0"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAMesh13_7faaa04388_1.SM_TAMesh13_7faaa04388_1",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAMesh13_7faaa04388_1.M_TAMesh13_7faaa04388_1"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_7faaa04388_2.SM_TAEffect6_7faaa04388_2",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_7faaa04388_2.M_TAEffect22_7faaa04388_2"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_7faaa04388_3.SM_TAEffect6_7faaa04388_3",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_7faaa04388_3.M_TAEffect22_7faaa04388_3"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_7faaa04388_4.SM_TAEffect6_7faaa04388_4",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_7faaa04388_4.M_TAEffect22_7faaa04388_4"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_7faaa04388_5.SM_TAEffect6_7faaa04388_5",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_7faaa04388_5.M_TAEffect22_7faaa04388_5"
+       },
+       {
+        "mesh": "/Game/Community/AssetPacks/TA/VEH/Effects/SM_TAEffect6_7faaa04388_6.SM_TAEffect6_7faaa04388_6",
+        "material": "/Game/Community/AssetPacks/TA/VEH/Effects/M_TAEffect22_7faaa04388_6.M_TAEffect22_7faaa04388_6"
+       }
+      ],
+      "left_out": [
+       {
+        "emitter": "ParticleSpriteEmitter_1",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_1",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_12",
+        "reason": "ParticleModuleSpawn.bprocessburstlist is not in the effect catalogue: it is not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_13",
+        "reason": "ParticleModuleRequired.burstlist is not in the effect catalogue: it is not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_13",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_14",
+        "reason": "ParticleModuleRequired.burstlist is not in the effect catalogue: it is not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_14",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_14",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_3",
+        "reason": "Its mesh, or the mesh's material, could not be read."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_5",
+        "reason": "ParticleModuleSpawn.ParticleBurstMethod: Bursts spread over the frame are not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_5",
+        "reason": "ParticleModuleSizeMultiplyLife: A sprite with its own height grows by its width's curve."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_7",
+        "reason": "Drawn from its texture and the particle's colour, not its material graph: Its material instance sets its own static switch values, which are not read yet."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_7",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_7",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_8",
+        "reason": "ParticleModuleSpawn.ParticleBurstMethod: Bursts spread over the frame are not converted."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_8",
+        "reason": "ParticleModuleRotationRate.StartRotationRate: A sprite's spin over its life is not converted; it only starts at a random angle."
+       },
+       {
+        "emitter": "ParticleSpriteEmitter_8",
+        "reason": "ParticleModuleRotation.StartRotation: Every sprite starts at an angle drawn from the whole turn, not from this range."
+       }
+      ],
+      "source": "VEH_Shrike.Effects.P_MuzzleFlash"
+     }
+    }
+   },
+   "gameplay": {
+    "skeleton": [
+     {
+      "name": "Root",
+      "parent": null,
+      "location": [
+       0.0,
+       -5.6188,
+       51.0463
+      ],
+      "rotation": [
+       0.0,
+       90.0,
+       0.0
+      ],
+      "source": "SKL_VEH_Shrike.RefSkeleton.Root"
+     }
+    ]
+   }
+  }
+ }
+}

@@ -598,7 +598,7 @@ def _fire_rows(look, root):
     return rows[:MAX_FIRE_ROWS]
 
 
-def _part(row, looks, root, turn_ids):
+def _part(row, looks, root, turn_ids, model=None):
     if not isinstance(row, dict) or row.get('parent') != 'role':
         return None  # Parts mounted on parts wait for a pack that has them.
     ident, socket, child = row.get('id'), row.get('parent_socket'), row.get('child_socket')
@@ -620,6 +620,12 @@ def _part(row, looks, root, turn_ids):
            'rotation': [float(value) for value in rotation], 'mesh': mesh, 'kind': kind}
     if child is not None:
         out['child_socket'] = child
+    # FIX(pack-socket-place) #1016: a mount the pack lists as a socket row carries it; turret_anim uses it when the
+    # name is not a bone of the model.
+    # Depends on: _socket_find; turret_anim mount_part.
+    parent_row, _ = _socket_find(model, socket)
+    if parent_row:
+        out['parent_row'] = parent_row
     if group is not None:
         out['swap_group'] = group
     speeds = {}
@@ -649,7 +655,7 @@ def turret_turns(entry, asset_root):
         root = asset_root.rstrip('/') + '/'
         parts = []
         for row in (gameplay.get('parts') or [])[:MAX_PARTS]:
-            part = _part(row, model.get('parts'), root, {turn['id'] for turn in turns})
+            part = _part(row, model.get('parts'), root, {turn['id'] for turn in turns}, model)
             if part is not None:
                 parts.append(part)
         out = {'turns': turns, 'parts': parts}
@@ -914,7 +920,7 @@ def _turret_aim(entry, model, asset_root):
         turn_ids = {r['id'] for r in gameplay.get('turns') or []}
         parts = []
         for raw in (gameplay.get('parts') or [])[:MAX_PARTS]:
-            part = _part(raw, model.get('parts'), asset_root.rstrip('/') + '/', turn_ids)
+            part = _part(raw, model.get('parts'), asset_root.rstrip('/') + '/', turn_ids, model)
             if part is None:
                 continue
             if part['kind'] == 'skeletal':
@@ -1195,7 +1201,7 @@ def _weapon_effect(effect, root, moving):
     return row
 
 
-def _weapon_art(model, root):
+def _weapon_art(model, root, emit=None, role=None):
     """Return optional cosmetics only. Never copy gameplay values, arbitrary keys or unverified paths to Lua."""
     out = {}
     if not isinstance(model, dict) or not isinstance(root, str):
@@ -1220,13 +1226,25 @@ def _weapon_art(model, root):
                 if effect:
                     art[event] = effect
         if 'muzzle' in art:
-            sockets = weapon.get('sockets')
-            offset, scale = weapon.get('offset', [0, 0, 0]), weapon.get('scale', [1, 1, 1])
+            # FIX(pack-socket-place) #1016: the muzzle flash is the gun class's own particle template, played where
+            # the shot leaves: the seat's GunSocket, as the pack's socket row (vehicle_anim place()). TA attaches
+            # it with no offset, turn or scale (TrVehicleWeapon.AttachMuzzleFlash); the seat's WeaponEffects
+            # socket, Offset and Scale3D belong to a power-up overlay mesh (UTVehicle.ApplyWeaponEffects) and are
+            # not used: with them the TA-VEH .004 flash sat 35 source units behind the shot's start. TA's own
+            # MuzzleFlashSocket is not in the pack yet (Tribes3MapTool#840; docs/GAME_PRESETS.md in the backend).
+            # Depends on: the Map Tool writing gun_sockets from Seats[n].GunSocket and its rows in model.sockets.
+            sockets = weapon.get('gun_sockets')
             if (isinstance(sockets, list) and 1 <= len(sockets) <= 8
-                    and all(isinstance(s, str) and re.fullmatch('[a-zA-Z0-9_]{1,128}', s) for s in sockets)
-                    and apc.vector(offset, 3, 10000) and apc.vector(scale, 3, 100) and min(scale) > 0):
-                art.update(sockets=sockets, offset=offset, scale=scale)
+                    and all(isinstance(s, str) and re.fullmatch('[a-zA-Z0-9_]{1,128}', s) for s in sockets)):
+                found = [_socket_find(model, s) for s in sockets]
+                bad = next(((s, why) for s, (_, why) in zip(sockets, found) if why), None)
+                if bad:
+                    _dropped(emit, role, weapon.get('muzzle'), *bad)
+                    del art['muzzle']
+                else:
+                    art['sockets'] = [row for row, _ in found]
             else:
+                _dropped(emit, role, weapon.get('muzzle'), 'gun_sockets', 'no_gun_socket')
                 del art['muzzle']
         decal = weapon.get('decal')
         if isinstance(decal, dict):
@@ -1260,23 +1278,43 @@ def _weapon_art(model, root):
 # so asking the mesh for FX_Spawner always failed. A cue carries its socket row; the client places it from the bone.
 # Depends on: Map Tool socket_rows (UE3 RelativeLocation in bone space, rotation pitch/yaw/roll degrees) and
 # vehicle_anim placing the cue from the bone's live transform. A cue whose socket the pack does not list is left out.
-def _note_socket(model, name):
-    """{name, bone, location, rotation (XYZW)} of the pack's own socket row for a cue, or None."""
-    rows = model.get('sockets')
+# FIX(pack-socket-place) T3FrontEndClient#1016: one lookup for every pack socket (pad cue, gun flash, turret part),
+# with a named reason when the pack does not list the socket usably, so a dropped cue is reported, never silent.
+# Depends on: Map Tool socket_rows; vehicle_anim.lua place()/relative() using the projected row.
+def _socket_find(model, name):
+    """({name, bone, location, rotation (XYZW)}, None) for the pack's own socket row, or (None, reason)."""
+    rows = model.get('sockets') if isinstance(model, dict) else None
     if not isinstance(rows, list) or len(rows) > 64:
-        return None
+        return None, 'no_socket_rows'
+    if not isinstance(name, str):
+        return None, 'no_name'
     found = [row for row in rows if isinstance(row, dict) and isinstance(row.get('name'), str)
              and row['name'].casefold() == name.casefold()]
-    row = found[0] if len(found) == 1 else None
-    if (row is None or not isinstance(row.get('bone'), str) or not re.fullmatch('[A-Za-z0-9_]{1,128}', row['bone'])
-            or not apc.vector(row.get('location')) or not apc.vector(row.get('rotation'), limit=360)):
-        return None
+    if len(found) != 1:
+        return None, 'ambiguous' if found else 'no_row'
+    row = found[0]
+    if not isinstance(row.get('bone'), str) or not re.fullmatch('[A-Za-z0-9_]{1,128}', row['bone']):
+        return None, 'bad_bone'
+    if not apc.vector(row.get('location')):
+        return None, 'bad_offset'
+    if not apc.vector(row.get('rotation'), limit=360):
+        return None, 'bad_turn'
     turn = apc._rotator_quat([float(n) for n in row['rotation']])
     return dict(name=name, bone=row['bone'], location=[float(n) for n in row['location']],
-                rotation=[round(n, 9) for n in turn])
+                rotation=[round(n, 9) for n in turn]), None
 
 
-def _pad_notifies(spec, document):
+def _note_socket(model, name):
+    """{name, bone, location, rotation (XYZW)} of the pack's own socket row for a cue, or None."""
+    return _socket_find(model, name)[0]
+
+
+def _dropped(emit, role, cue, socket, reason):
+    if emit:
+        emit(f'ASSET_PACK_CUE_DROPPED|role={role}|cue={cue}|socket={socket}|reason={reason}')
+
+
+def _pad_notifies(spec, document, emit=None):
     model = document['roles']['vehicle_pad']['model']
     effects = model.get('effects')
     if not isinstance(effects, dict) or not spec.get('animation'):
@@ -1297,6 +1335,8 @@ def _pad_notifies(spec, document):
                 continue
             effect = notify_effect(effects.get(source), document.get('asset_root'))
             place = _note_socket(model, socket)
+            if effect and not place:
+                _dropped(emit, 'vehicle_pad', source, socket, _socket_find(model, socket)[1])
             if effect and place and len(clip.get('effects', ())) < 8:
                 clip.setdefault('effects', []).append(dict(time=at, socket=place, attach=note['attach'], effect=effect))
 
@@ -1374,14 +1414,14 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
                 if isinstance(model, dict) and model.get('weapons'):
                     version = staged.get(row['pack']) if staged is not None else installed_model(workspace, row['pack'])
                     if version == document['version']:
-                        art = _weapon_art(model, document.get('asset_root'))
+                        art = _weapon_art(model, document.get('asset_root'), emit, role)
                         if art:
                             row['weapons'] = art
             if role == 'vehicle_pad':
                 pack = next(item for item in announcement['packs'] if item['id'] == row['pack'])
                 installed = staged.get(pack['id']) if staged is not None else installed_model(workspace, pack['id'])
                 if installed == pack['version']:
-                    _pad_notifies(gameplay['vehicles']['scenery'][role], documents[pack['id']])
+                    _pad_notifies(gameplay['vehicles']['scenery'][role], documents[pack['id']], emit)
             emit(f'ASSET_PACK_ROLE|id={row["pack"]}|role={role}|look=station_fleet')
             if role in apc.VEHICLE_SEATS:
                 continue

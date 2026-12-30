@@ -423,10 +423,21 @@ return function(env)
    assert(c:SetStaticMesh(mesh)~=false,'part_set_mesh')
   end
   -- A bone of the model, or a socket the mesh defines (the Map Tool may export a mount either way).
-  assert(item.ref[part.parent_socket] or item.pose:DoesSocketExist(FName(part.parent_socket)),
-         'part_socket='..part.parent_socket)
-  assert(c:K2_AttachToComponent(item.pose,FName(part.parent_socket),2,2,2,false),'part_attach')
-  local q,pos=quat(part.rotation),part.location
+  -- FIX(pack-socket-place) T3FrontEndClient#1016: a pack socket is the pack's row on a bone, never a socket in the
+  -- cooked mesh. The part attaches to that bone, with the row's offset and turn folded in by the shared relative().
+  -- Depends on: asset_packs._part projecting parent_row from model.sockets; client.lua passing pack_socket
+  -- (vehicle_anim.lua socketsOnly); item.ref holding the model's own bones.
+  local at,q,pos=part.parent_socket,quat(part.rotation),part.location
+  local row=not item.ref[at] and part.parent_row
+  if row then
+   assert(env.pack_socket,'part_socket_helper')
+   assert(item.ref[row.bone],'part_socket_bone='..row.bone)
+   at=row.bone
+   pos,q=env.pack_socket.relative(row,pos,q)
+  else
+   assert(item.ref[at] or item.pose:DoesSocketExist(FName(at)),'part_socket='..at)
+  end
+  assert(c:K2_AttachToComponent(item.pose,FName(at),2,2,2,false),'part_attach')
   if part.child_socket then
    local s=c:GetSocketTransform(FName(part.child_socket),RTS_COMPONENT)
    q=mul(q,conj(s.Rotation))

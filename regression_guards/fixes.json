@@ -9726,6 +9726,43 @@
       "in_game": "pending: order a vehicle on a TA map on GS01 and look for the blue ball at the pad; no EFFECT_UNAVAILABLE line"
     },
     {
+      "id": "pack-socket-place",
+      "issues": [
+        1016,
+        "T3BackEndServer#1255"
+      ],
+      "summary": "One helper places every pack socket: vehicle_anim.lua place() puts the pack's model.sockets row (bone, offset in bone space, turn) on the bone's live world transform, the offset scaled by the bone's world scale and turned by the bone; relative() gives the same row in the bone's space for a turret part attached to it. The pad cue, the vehicle gun flash and turret part mounts use it, because the cooked meshes carry no sockets. The flash is the gun class's own particle template and sits on the seat's GunSocket row, where the shot leaves, without the WeaponEffects socket, offset or scale, which TA applies only to a power-up overlay mesh (TA-VEH .004: 35 source units behind the muzzle). A cue or flash dropped at projection is reported (ASSET_PACK_CUE_DROPPED with its reason); a flash that can't be placed in the match says why once per role (VEHICLE_MUZZLE_UNAVAILABLE).",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua",
+        "runtime-fixes/vehicle_anim.lua",
+        "runtime-fixes/vehicle_shot.lua",
+        "runtime-fixes/vehicle_nozzles.lua",
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "Map Tool meshes imported at import_uniform_scale 1 (source units), the client scaling the component, so a bone's world Scale3D carries source-to-cm.",
+        "Map Tool vehicle_weapons writing gun_sockets from Seats[n].GunSocket and socket_rows writing their rows.",
+        "vehicle_mounts.lua's muzzle rows folding the same GunSocket rows (TA-VEH 2026.12.29.004 digest).",
+        "GetBoneIndex returning -1 for a bone the mesh lacks; GetSocketTransform accepting a bone name."
+      ],
+      "guards": [
+        "test_pack_socket_place.PackSocketPlaceTest.test_the_flash_sits_where_the_shot_leaves",
+        "test_pack_socket_place.PackSocketPlaceTest.test_real_rows_carry_their_bone_offset_and_turn",
+        "test_pack_socket_place.PackSocketPlaceTest.test_the_offset_follows_the_bone_scale_and_turn",
+        "test_pack_socket_place.PackSocketPlaceTest.test_a_missing_bone_is_named",
+        "test_pack_socket_place.PackSocketPlaceTest.test_a_cue_dropped_at_projection_is_reported",
+        "test_pack_socket_place.PackSocketPlaceTest.test_socket_lookup_names_each_reason",
+        "test_pack_socket_place.PackSocketPlaceTest.test_a_turret_part_mounts_on_a_pack_socket_row",
+        "test_pack_socket_place.PackSocketPlaceTest.test_a_turret_mount_with_neither_row_nor_socket_is_named",
+        "test_pack_socket_place.PackSocketPlaceTest.test_guards_fail_without_the_fix",
+        "test_vehicle_weapon_layers.WeaponLayers.test_muzzle_tracks_socket_and_ribbon_stays_in_world",
+        "test_vehicle_weapon_layers.WeaponLayers.test_unplaceable_flash_says_why_once_per_role",
+        "test_vehicle_weapon_layers.WeaponLayers.test_a_mesh_place_cannot_read_is_reported"
+      ],
+      "in_game": "pending: fire the Grav Cycle, Shrike and Beowulf (both seats) on a TA map on GS01; the flash at each barrel's tip, no VEHICLE_MUZZLE_UNAVAILABLE or ASSET_PACK_CUE_DROPPED line"
+    },
+    {
       "id": "vehicle-weapon-cues",
       "issues": [
         674
