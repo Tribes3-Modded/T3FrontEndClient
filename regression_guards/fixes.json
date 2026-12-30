@@ -9958,6 +9958,44 @@
         "test_turret_states.TurretStateTests.test_guard_the_look_ends_when_no_projectile_arrives"
       ],
       "in_game": "Pending: as turret-shot-lead."
+    },
+    {
+      "id": "match-rotation-wait",
+      "issues": [
+        833
+      ],
+      "summary": "Following the host to its next map, the engine shuts the old match world's net driver down and keeps that world running for about a second while it connects. The match is stopped there, and its fresh runtime waits for a world with a net driver (the next match world) instead of restarting in the old one.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "The engine's network browse shutting the old world's net driver down before the next map loads; every client match world having a net driver.",
+        "current_world_address reading the viewport's world; an unreadable viewport restarts as before."
+      ],
+      "guards": [
+        "test_match_world_stop.MatchWorldStopTests.test_following_the_host_to_its_next_map_restarts_the_match_once_in_the_new_world",
+        "test_match_world_stop.MatchWorldStopTests.test_the_same_map_again_at_the_same_address_or_a_shut_net_driver_counts_as_left"
+      ],
+      "in_game": "Pending: a map rotation on GameServer01 shows one RETAIL_MATCH_WORLD_CHANGED and no RETAIL_MATCH_WORLD_KEPT in menu-events.txt, with turrets, vehicles, music, markers and HUD on the next map."
+    },
+    {
+      "id": "match-join-progress",
+      "issues": [
+        833
+      ],
+      "summary": "A join is PLAYING only in the match's own world, so connecting and loading the match map count against the Starter's join limit. Home now writes CONNECTING when it starts connecting, and the Starter then allows 240 seconds from the request instead of 90; a join that never connects or never loads still ends. On the reference PC a Katabatic join took about 1.9 seconds from travel to the match world.",
+      "code": [
+        "lua/phoenix_retail_menu.lua",
+        "phoenix_retail_start.py"
+      ],
+      "depends_on": [
+        "The retail home writing CONNECTING to the match state file once, when it starts connecting; the Starter's travel loop reading it."
+      ],
+      "guards": [
+        "test_match_world_stop.MatchWorldStopTests.test_home_says_once_that_it_is_connecting_before_the_match_world",
+        "test_unreal_starter.UnrealStarter.test_a_join_that_is_loading_the_match_map_gets_longer_but_a_stuck_one_still_ends"
+      ],
+      "in_game": "Pending: joins on GameServer01 reach the match as before; menu-events.txt shows RETAIL_MATCH_CONNECTING before RETAIL_MATCH_ENTERED."
     }
   ],
   "replaced": [
