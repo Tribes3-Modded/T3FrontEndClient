@@ -154,7 +154,19 @@ return function(env)
     local most=math.rad(row.limit.max_angle)
     state.angle=math.max(-most,math.min(most,state.angle))
    end
-   turn_subtree(row.bone,axis_quat(k,state.angle*row.strength),b.p)
+   -- FIX(turret-aim-off-when-down) T3FrontEndClient#1002: a destroyed or unpowered turret shows its state clip.
+   -- TA's turret switches its look-at controls off whenever it has no target, and losing power or being destroyed
+   -- clears the target. A control blends out over its BlendOutTime and back in over its BlendInTime.
+   -- Depends on: tick setting item.aiming from objective_state (objective-state-reading); state_pose giving the
+   -- clip's pose as item.base; a nil item.aiming (a mounted part) leaving the control on.
+   local on=item.aiming~=false and 1 or 0
+   local time=on==1 and row.blend_in or row.blend_out
+   local weight=state.weight or 1
+   if type(time)=='number' and time>0 then
+    weight=on>weight and math.min(on,weight+dt/time) or math.max(on,weight-dt/time)
+   else weight=on end
+   state.weight=weight
+   turn_subtree(row.bone,axis_quat(k,state.angle*row.strength*weight),b.p)
   end
   -- FIX(turret-recoil-rest) #640
   -- Depends on: apply writing the solved pose once when a kick expires, even outside the aim tree.
@@ -633,7 +645,7 @@ return function(env)
    item.sampler:SetPosition(item.position,false)
   end
  end
- local function state_pose(item,dt)
+ local function state_pose(item,dt,down,power)
   local spec=item.spec.poses
   if spec.deploy then return deploy_pose(item,spec.deploy,dt) end
   -- A single temporary sampler is released after checking the three single-frame clips.
@@ -652,8 +664,8 @@ return function(env)
   release_sampler(item)
   -- FIX(turret-state-reading) #1002: the state comes from client.lua's objective_state, the reading its mesh
   -- states use, so a turret at health 0 or below folds even when its downed flag doesn't reach this client.
-  -- Depends on: objective-state-reading (client.lua) passing objective_state in env.
-  local down,power=env.objective_state(item.owner)
+  -- Depends on: objective-state-reading (client.lua) passing objective_state in env; tick reading it once a frame
+  -- and passing down and power here, the same reading that switches aim off (turret-aim-off-when-down).
   if not down and type(power)~='boolean' then return end
   local state=down and 'destroyed' or power and 'powered' or 'unpowered'
   if state~=item.state then
@@ -722,8 +734,18 @@ return function(env)
       end
       report(item,'ASSET_PACK_TURRET_AIM')
      end
+     -- One objective reading a frame: the state clip and the aim switch both take it (turret-aim-off-when-down).
+     local readState,down,power=pcall(function() return env.objective_state(item.owner) end)
+     if not readState then
+      if not item.stateUnread then
+       item.stateUnread=true
+       report(item,'ASSET_PACK_TURRET_STATE_UNREAD','|reason='..tostring(down):gsub('[\r\n|]',' '):sub(1,120))
+      end
+      down,power=nil,nil
+     end
+     item.aiming=not (down or power==false)
      if item.spec.poses and not item.statesFailed then
-      local read,reason=pcall(state_pose,item,dt)
+      local read,reason=pcall(state_pose,item,dt,down,power)
       if not read then
        release_sampler(item)
        if item.base then item.base,item.resetBase=nil,true end
