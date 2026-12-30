@@ -7365,6 +7365,7 @@
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_finish_only_unregisters_hooks_still_owned_after_service_retirement",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_failed_service_retirement_still_gets_cleanup",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_join_runs_only_the_current_match_callbacks",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_projectile_notifications_skip_background_and_unknown_threads",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_runs_the_flag_handoff_and_lead_frames",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_blends_a_shot_from_its_begin_play_hook",

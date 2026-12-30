@@ -1385,6 +1385,11 @@ local function install_match_runtime(match)
             match.projectileNotify[#match.projectileNotify+1] = callback
             if projectileNotifyHooked then return end
             NotifyOnNewObject(class, function(...)
+                -- Package loading can construct a projectile default object off the game thread.
+                if IsInGameThread then
+                    local ok, inGame = pcall(IsInGameThread)
+                    if not ok or not inGame then return end
+                end
                 local current = retailMatch
                 for _, handler in ipairs(current and current.projectileNotify or {}) do
                     if retailMatch ~= current or current.returning or current.worldGone then
