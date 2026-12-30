@@ -17,6 +17,8 @@ Client changes reach players only through reviewed, explained commits and verifi
 
 ## Issues
 
+- [ ] #1024 Run trusted Starter checks in five isolated Windows workers
+
 - [ ] #121 Starter r95 regression: features from unmerged branches missing (skins, Phoenix artwork, map queue, lobby codes, Steam lookup, retail import, armor viewer)
 - [ ] #159 Bake the Phoenix Rising icon set into the Starter, host and Map Tool builds
 - [ ] #579 Fix registry and guard tests so confirmed fixes can't be silently undone
@@ -79,4 +81,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-28: Refs #867. Refresh the local Starter selector on test after #983. Guard the shipped hidden-window configuration and select direct and indirect client Lua readers. The follow-up includes wildcard Lua readers and their importers after a simulated client edit missed the component argument check. Pending independent review and PR checks.
 - 2026-12-28: Refs Tribes3-Modded/T3BackEndServer#1339. Moving guard tests between modules in the same order no longer counts as new coverage or makes another fix look stale. Both new tests failed before this change. No workflow or runtime change.
 - 2026-12-29: Review of pull requests into test (Tribes3-Modded/T3BackEndServer#1415, copied from T3BackEndServer pull request 1414, dev/aoakeley): a T3-Mod-Admins member may self-review and merge their own once checks pass; a T3-Mod-Devs member still needs a review from somebody other than the author; promotions unchanged. Shared sections copied from the backend. Rules and docs only; not gameplay.
-- 2026-12-30: #1024 uses the dedicated Windows runner for trusted changes into test. Five isolated workers verify all discovered tests and retain Stable recovery. Other changes keep the hosted Windows checks. No release or gameplay changes.
+- 2026-12-30: #1024 on dev/t24085 uses the dedicated Windows runner for trusted changes into test. Five isolated workers verify all discovered tests and retain Stable recovery. Other changes keep the hosted Windows checks. No release or gameplay changes.
