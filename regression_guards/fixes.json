@@ -9733,6 +9733,7 @@
         "UGameViewportClient's reflected World property following the engine's current world through every map load (null between worlds); FindFirstOf finding the one game viewport.",
         "The match's world read at entry must be the player's own world (pc:GetWorld()); otherwise the check is left off and RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE is logged.",
         "homeKey recorded when the match is requested: the home world reports a client net mode while connecting.",
+        "A world is the match's only with the same address and identity: full name plus its net driver's full name (UWorld's reflected NetDriver, cleared when the engine shuts the driver down at the start of teardown), since a new world can reuse a freed world's address, even for the same map.",
         "Anything but the match's own world counts as left, an unreadable viewport included; a still-in answer is reused only within one os.clock tick (wall-clock milliseconds in the game's C runtime).",
         "Shipped code registering only hooks the shipped UE4SS runtime switches on (regression_guards/ue4ss_shipped_hooks.json, a recorded copy of the pinned runtime's settings); ExecuteInGameThread running from the engine-tick hook.",
         "UE4SS RegisterLoadMapPreHook, where a runtime enables HookLoadMap, calling the stop on the game thread inside UEngine::LoadMap; it must return nothing.",
@@ -9756,6 +9757,8 @@
         "test_match_world_stop.MatchWorldStopTests.test_rotation_found_by_the_world_check_brings_one_fresh_runtime",
         "test_match_world_stop.MatchWorldStopTests.test_world_check_reads_the_viewport_once_a_millisecond_and_never_keeps_left",
         "test_match_world_stop.MatchWorldStopTests.test_an_unreadable_viewport_or_a_half_loaded_world_counts_as_left",
+        "test_match_world_stop.MatchWorldStopTests.test_a_new_world_made_at_the_match_worlds_freed_address_counts_as_left",
+        "test_match_world_stop.MatchWorldStopTests.test_the_same_map_again_at_the_same_address_or_a_shut_net_driver_counts_as_left",
         "test_ue4ss_shipped_hooks.ShippedHookTests.test_shipped_code_registers_no_hook_the_shipped_runtime_switches_off",
         "test_ue4ss_shipped_hooks.ShippedHookTests.test_hooked_functions_are_native",
         "test_ue4ss_shipped_hooks.ShippedHookTests.test_game_thread_callbacks_run_from_a_hook_that_is_on"

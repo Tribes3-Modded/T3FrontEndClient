@@ -277,7 +277,12 @@ end
     VIEWPORT = r'''
 VIEWPORT = {}
 function FindFirstOf(name) if name == "GameViewportClient" then return VIEWPORT end end
-function world(address) return {GetAddress=function() return address end} end
+function world(address, name, driver)
+    name = name or ("World /Game/Maps/Map" .. address)
+    driver = driver or ("IpNetDriver /Engine/Transient.IpNetDriver_" .. address)
+    return {GetAddress=function() return address end, GetFullName=function() return name end,
+            NetDriver={GetFullName=function() return driver end}}
+end
 function player(w) return {GetWorld=function() return w end} end
 '''
 
@@ -310,6 +315,44 @@ function player(w) return {GetWorld=function() return w end} end
         self.assertEqual(g.reads, 2)
         self.assertTrue(any(line.startswith('RETAIL_MATCH_WORLD_STOP|before|reason=world_left')
                             for line in self.lines(lua)))
+
+    def test_a_new_world_made_at_the_match_worlds_freed_address_counts_as_left(self):
+        # The engine frees the match world before it makes home, and home can be made at the same address.
+        lua = self.viewport_lua()
+        lua.execute(f'''
+            VIEWPORT.World = world(1)
+            request_match("{self.FIRST}", "home@1")
+            MATCH = world(2, "World /Game/Maps/Community/Match/Match_P.Match_P"); VIEWPORT.World = MATCH
+            poll(false, player(MATCH), "match@2")
+            nativeHooks["/Script/Fixture.Fixture:Tick"].pre("context")
+        ''')
+        self.assertEqual(self.ran(lua), {'hook_pre': 1})
+        lua.execute('ran = {}; VIEWPORT.World = world(2, "World /Game/Maps/Community/Home/Home_P.Home_P"); '
+                    'fire_everything()')
+        self.assertEqual(self.ran(lua), {})
+        self.assertTrue(any(line.startswith('RETAIL_MATCH_WORLD_STOP|before|reason=world_left')
+                            for line in self.lines(lua)))
+        self.assertEqual(lua.execute('return current().worldName'),
+                         'World /Game/Maps/Community/Match/Match_P.Match_P|IpNetDriver /Engine/Transient.IpNetDriver_2')
+
+    def test_the_same_map_again_at_the_same_address_or_a_shut_net_driver_counts_as_left(self):
+        name = 'World /Game/Maps/Community/Match/Match_P.Match_P'
+        for leave in (f'VIEWPORT.World = world(2, "{name}", "IpNetDriver /Engine/Transient.IpNetDriver_9")',
+                      'MATCH.NetDriver = nil'):  # the teardown shuts the driver down before the actors go
+            with self.subTest(leave=leave):
+                lua = self.viewport_lua()
+                lua.execute(f'''
+                    VIEWPORT.World = world(1)
+                    request_match("{self.FIRST}", "home@1")
+                    MATCH = world(2, "{name}"); VIEWPORT.World = MATCH
+                    poll(false, player(MATCH), "match@2")
+                    {leave}
+                    fire_everything()
+                ''')
+                self.assertEqual(self.ran(lua), {})
+        # The rotation's fresh runtime comes from the menu even though the world key, name@address, is unchanged.
+        lua.execute('poll(false, player(VIEWPORT.World), "match@2"); fire_everything()')
+        self.assertIn('RETAIL_MATCH_WORLD_CHANGED', self.lines(lua))
 
     def test_an_unreadable_viewport_or_a_half_loaded_world_counts_as_left(self):
         for leave in (# the viewport is gone and none can be found

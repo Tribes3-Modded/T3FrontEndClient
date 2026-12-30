@@ -1241,7 +1241,8 @@ end
 
 -- FIX(match-world-stop) #833: the current world, read from the game viewport. The viewport is made once per game
 -- process and its World follows the engine's current world through every map load (null while one is between
--- worlds), so this never reads a freed world. 0 means no world; nil means it cannot be read.
+-- worlds), so this never reads a freed world. 0 means no world; nil means it cannot be read. The world itself is
+-- returned too, so its name can be read: it is the current, live world.
 -- Depends on: UGameViewportClient's reflected World property.
 local viewportClient
 local function current_world_address()
@@ -1251,20 +1252,34 @@ local function current_world_address()
     end
     local world = viewportClient.World
     if not valid(world) then return 0 end
-    return world:GetAddress()
+    return world:GetAddress(), world
 end
 
--- The match's own world, read when it enters it. The viewport's world must be the player's: if it cannot be read or
--- disagrees, the check is left off for this match and the menu says so.
-local function match_world_address(pc)
-    local address = current_world_address()
+-- Who a world is beyond its address, which a later world can reuse once the engine frees this one: its full name and
+-- its net driver's. A client match world has its own net driver, named with a number no other object in this game
+-- process gets, so the same map loaded again at the same address is still another world. The engine also shuts that
+-- driver down first when it tears the world down, before the world's actors go.
+-- Depends on: UWorld's reflected NetDriver property, cleared by the engine's net driver shutdown.
+local function world_identity(world)
+    local driver = world.NetDriver
+    return world:GetFullName() .. "|" .. (valid(driver) and driver:GetFullName() or "none")
+end
+
+-- The match's own world, read when it enters it: its address and identity. The viewport's world must be the
+-- player's: if it cannot be read or disagrees, the check is left off for this match and the menu says so.
+local function match_world(pc)
+    local address, current = current_world_address()
     local ok, world = pcall(function() return pc:GetWorld() end)
-    if address and address ~= 0 and ok and valid(world) and world:GetAddress() == address then return address end
+    if address and address ~= 0 and ok and valid(world) and world:GetAddress() == address then
+        local named, name = pcall(world_identity, current)
+        if named and type(name) == "string" and name ~= "" then return address, name end
+    end
     report("RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE")
 end
 
--- Anything but the match's own world counts as left: no world (0), a new or half-loaded one, and a viewport that
--- cannot be read any more (nil), since it could be read when the match entered.
+-- Anything but the match's own world counts as left: no world (0), a new or half-loaded one, a world at the same
+-- address with another identity (a freed world's address can be reused), the match world once its net driver is
+-- shut down, and a viewport that cannot be read any more (nil), since it could be read when the match entered.
 -- Movement hooks can run hundreds of times a frame, so a "still in" answer is reused within one tick of os.clock
 -- (one millisecond) and read again after it. "Left" is never reused. A map load takes far longer than that between
 -- the viewport letting go of the old world and the engine freeing it.
@@ -1274,8 +1289,8 @@ local function world_left(match)
     if not match.worldAddress then return false end
     local at = now()
     if inWorld == match.worldAddress and inWorldAt == at then return false end
-    local address = current_world_address()
-    if address ~= match.worldAddress then
+    local address, world = current_world_address()
+    if address ~= match.worldAddress or world_identity(world) ~= match.worldName then
         inWorld = nil
         return true
     end
@@ -1533,8 +1548,8 @@ local function restart_match_world(worldKey, pc)
     report_dropped(old)
     -- A failed load can leave the old world in place: say so, since its roll effect was not cleaned up.
     if worldKey and worldKey == old.worldKey then report("RETAIL_MATCH_WORLD_KEPT") end
-    local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage,
-                   worldAddress=match_world_address(pc)}
+    local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage}
+    match.worldAddress, match.worldName = match_world(pc)
     retailMatch = match
     local ok, why = pcall(install_match_runtime, match)
     if not ok then
@@ -1573,7 +1588,7 @@ local function check_retail_match(pc, standalone, worldKey)
             -- Depends on: homeKey recorded when the match is requested.
             retailMatch.connected = true
             retailMatch.worldKey = worldKey
-            retailMatch.worldAddress = match_world_address(pc)
+            retailMatch.worldAddress, retailMatch.worldName = match_world(pc)
             write_match_state(retailMatch, "PLAYING")
             report("RETAIL_MATCH_ENTERED")
         elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
