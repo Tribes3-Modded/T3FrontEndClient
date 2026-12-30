@@ -39,9 +39,9 @@ class ClientPreparationTest(unittest.TestCase):
  def tearDown(self):self.tmp.cleanup()
  def inventory(self,root):
   return {'files':[{'path':p.relative_to(root).as_posix(),'bytes':p.stat().st_size,'sha256':digest(p)}for p in sorted(root.rglob('*'))if p.is_file()]}
- def prepare(self,**kwargs):
+ def prepare(self,emit=lambda _:None,**kwargs):
   return stage(self.package,self.source,self.workspace,self.package_manifest,self.original,self.source_ids,'fixture verified bytes',
-               catalog=self.catalog,emit=lambda _:None,
+               catalog=self.catalog,emit=emit,
                cache_factory=lambda p:BulkStageCache(p,filesystem_loader=lambda _:None,emit=lambda _:None),patches=((4,'e8621439ff'),),**kwargs)
  def claim(self,descriptor,**kwargs):
   return consume(self.package,self.source,self.workspace,descriptor['path'],descriptor['sha256'],
@@ -93,6 +93,80 @@ class ClientPreparationTest(unittest.TestCase):
   record=self.claim(self.prepare(asset_pack_models=([(row,path),(row,path)],{'TA-BASE':'2026.12.19.002'})))
   self.assertEqual(record['asset_pack_models'],{})
   self.assertFalse((Path(record['run'])/'game/Topaz/Content/Community/AssetPacks').exists())
+ # T3BackEndServer#1424: a path too long for Windows in this game folder.
+ def cached_rows(self,files,place):
+  rows=[]
+  for name,raw in files:
+   row={'path':name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+   path=place(row['sha256']);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw);rows.append((row,path))
+  return rows
+ def too_long(self):
+  # 197 characters: a store path still under the downloader's 240, but longer than Windows allows once placed
+  # under any game folder (the fixture's is over 62 characters).
+  return 'Deep_'+'d'*95+'/Long_'+'x'*84+'.uasset'
+ def test_a_sound_pack_that_cannot_be_placed_is_left_out_and_the_join_goes_on(self):
+  # Guard for sound-pack-never-blocks-join (#1424): the whole pack, its pack.json too, is left out with one line.
+  from sound_packs import SoundPackCache
+  cache=SoundPackCache(self.workspace,'test')
+  rows=self.cached_rows((('sound-packs/T2-ENV/pack.json',b'{"pack":"T2-ENV"}'),
+                         ('content/Community/SoundPacks/T2/ENV/SW_a.uasset',b'cooked-sound'),
+                         ('sound-packs/TA-ENV/pack.json',b'{"pack":"TA-ENV"}'),
+                         ('content/Community/SoundPacks/TA/ENV/SW_short.uasset',b'ta-short'),
+                         ('content/Community/SoundPacks/TA/ENV/'+self.too_long(),b'ta-long')),cache.file)
+  lines=[]
+  record=self.claim(self.prepare(emit=lines.append,sound_packs=rows,path_limit=259));run=Path(record['run'])
+  sounds=run/'game/Topaz/Content/Community/SoundPacks'
+  self.assertEqual((sounds/'T2/ENV/SW_a.uasset').read_bytes(),b'cooked-sound')
+  self.assertFalse((sounds/'TA').exists())
+  self.assertFalse((run/'sound-packs/TA-ENV').exists())
+  self.assertEqual([row['path'] for row in record['sound_packs']],['sound-packs/T2-ENV/pack.json'])
+  self.assertTrue(any(line.startswith('SOUND_PACK_NOT_STAGED|id=TA-ENV|reason=path_too_long|') for line in lines),lines)
+ def test_a_bad_cached_pack_never_blocks_a_join_for_its_own_map_or_another(self):
+  # Guard for sound-pack-never-blocks-join and sound-packs-only-the-maps-set (#1424): the bad TA-ENV is already in
+  # the cache, as on a Starter that downloaded it before it was unlisted.
+  import test_sound_packs as fixtures
+  from sound_packs import SoundPackCache, SoundPackSync
+  store=fixtures.FakeStore()
+  for pack in ('T2-ENV','TA-ENV'):
+   store.pack(pack,extra_files={'TA-ENV':{'content/Community/SoundPacks/TA/ENV/'+self.too_long():b'long'}}.get(pack))
+  cache=SoundPackCache(self.workspace,'test')
+  for sound_set in ('T2','TA'):
+   SoundPackSync(fixtures.STORE,cache,opener=store.open,emit=lambda _:None,workers=1).sync(sound_set)
+  objectives={}
+  for sound_set in ('T2','TA'):
+   raw=('return {sound_set="'+sound_set+'"}').encode()
+   path=self.workspace/('objectives-'+sound_set+'.lua');path.write_bytes(raw)
+   objectives[sound_set]=[({'path':'lua/Map/objectives.lua','bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()},None,path)]
+  with patch('sound_packs.index_channel',return_value='test'),redirect_stdout(io.StringIO()):
+   self.assertEqual(client_entry.map_sound_sets(self.package,objectives['T2']),('T2',))
+   t2=client_entry.installed_sound_packs(self.workspace,{'files':[]},client_entry.map_sound_sets(self.package,objectives['T2']))
+   ta=client_entry.installed_sound_packs(self.workspace,{'files':[]},client_entry.map_sound_sets(self.package,objectives['TA']))
+   none=client_entry.installed_sound_packs(self.workspace,{'files':[]},client_entry.map_sound_sets(self.package,None))
+  self.assertTrue(t2 and all('/TA/' not in row['path'] and 'TA-' not in row['path'] for row,_ in t2))
+  self.assertEqual(none,[])
+  record=self.claim(self.prepare(sound_packs=t2,path_limit=259))
+  self.assertEqual([row['path'] for row in record['sound_packs']],['sound-packs/T2-ENV/pack.json'])
+  lines=[]
+  record=self.claim(self.prepare(emit=lines.append,sound_packs=ta,path_limit=259))
+  self.assertEqual(record.get('sound_packs',[]),[])
+  self.assertIn('SOUND_PACK_NOT_STAGED|id=TA-ENV|reason=path_too_long',' '.join(lines))
+ def test_an_asset_pack_model_with_a_too_long_path_draws_retail(self):
+  # Guard for asset-pack-model-path-limit (#1424).
+  import asset_packs
+  rows=self.cached_rows((('content/Community/AssetPacks/TA/BASE/'+self.too_long(),b'mesh'),),
+                        lambda sha:asset_packs.model_content_file(self.workspace,sha))
+  lines=[]
+  record=self.claim(self.prepare(emit=lines.append,asset_pack_models=(rows,{'TA-BASE':'2026.12.19.002'}),path_limit=259))
+  self.assertEqual(record['asset_pack_models'],{})
+  self.assertFalse((Path(record['run'])/'game/Topaz/Content/Community/AssetPacks').exists())
+  self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_NOT_STAGED|id=TA-BASE|reason=path_too_long|') for line in lines))
+ def test_a_map_file_too_long_stops_before_copying_and_names_the_file(self):
+  # Guard for map-path-limit-plain-error (#1424): a plain error naming the file, before anything is copied. A
+  # tiny limit stands in for a long one: the fixture can't write a real over-long file on every Windows.
+  with self.assertRaisesRegex(ValueError,r'too long for Windows in this game folder \(\d+ characters, limit 20\): \S+'):
+   self.prepare(path_limit=20)
+  self.assertFalse(any(self.workspace.rglob('map.uasset')))
+  self.assertFalse(any(self.workspace.rglob(EXECUTABLE.name)))
  def copy_join_runtime(self):
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'

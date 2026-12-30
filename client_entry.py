@@ -955,11 +955,36 @@ def apply_weapon_loadout(template, choice):
     return template
 
 
-def installed_sound_packs(workspace, package):
-    """Verified sound packs the Starter downloaded for its channel (T3BackEndServer#117); none on any problem."""
+# FIX(sound-packs-only-the-maps-set) T3BackEndServer#1424: only the sound set the session's map asks for is placed.
+# A downloaded pack of another set (TA-ENV once fetched for a TA map) is never copied for a T2 or retail map, so it
+# can't stop that join. No map, no downloaded sounds: retail.
+# Depends on: sound_packs.requested_set reading the map's objectives as map_sync does before the download; map_overlay
+# rows (item, bundled, download) with lua/<id>/objectives.lua checked against their sha256.
+def map_sound_sets(root, map_overlay):
+    """The source sound sets the session's maps ask for (sound_packs.requested_set), sorted; () without a map."""
+    import hashlib
+    from sound_packs import requested_set
+    sets = set()
+    for item, bundled, download in map_overlay or ():
+        if not re.fullmatch(r'lua/[^/]+/objectives\.lua', item.get('path', '')):
+            continue
+        try:
+            raw = (Path(root) / bundled if bundled is not None else Path(download)).read_bytes()
+        except (OSError, TypeError):
+            continue
+        if hashlib.sha256(raw).hexdigest() == item.get('sha256') and (found := requested_set(raw)):
+            sets.add(found)
+    return tuple(sorted(sets))
+
+
+def installed_sound_packs(workspace, package, sound_sets=()):
+    """Verified sound packs the Starter downloaded for its channel (T3BackEndServer#117), of these sets only; none on
+    any problem."""
+    if not sound_sets:
+        return []
     try:
         from sound_packs import SoundPackCache, index_channel, stage_rows
-        rows, versions = stage_rows(SoundPackCache(workspace, index_channel(ROOT)),
+        rows, versions = stage_rows(SoundPackCache(workspace, index_channel(ROOT)), sound_sets,
                                     bundled={row['path'] for row in package['files']})
     except Exception as exc:  # noqa: BLE001 - a pack problem only means retail T3 sounds
         print(f'Installed sound packs unavailable. {exc}', flush=True)
@@ -2084,7 +2109,9 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
                              custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
                              session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
-                             sound_packs=installed_sound_packs(workspace, package), additive=additive,
+                             sound_packs=installed_sound_packs(workspace, package,
+                                                               map_sound_sets(ROOT, map_overlay)),
+                             additive=additive,
                              asset_pack_models=asset_pack_models,
                              # FIX(menu-stale-community-files) #663
                              # Depends on: RetailSession.between_matches, true only with no match running.
