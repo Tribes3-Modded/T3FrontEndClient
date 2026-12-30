@@ -121,7 +121,7 @@ function S.shot(s, start, velocity, opts)
   p.lookups=0
   p.K2_GetComponentsByClass=function(self,c) assert(c==class('/Script/Engine.PrimitiveComponent')); self.lookups=self.lookups+1; return self.list end
   p.K2_SetActorLocation=function() error('actor moved') end
-  s.service.begin_play({get=function() return p end})
+  s.service.launch(p)
   return p
 end
 function S.frame(s, p, dt, gravity)
@@ -255,21 +255,23 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
         lua.compile(re.sub(r'@@[A-Z0-9_]+@@', '"fixture"', client))
         lua.execute("""
             local installer = ...
+            local pending
+            function ExecuteInGameThreadAfterFrames(n,f) assert(n==1); pending=f end
             local hooks, made, retired = 0, 0, 0
-            function RegisterBeginPlayPostHook(fn) hooks = hooks + 1; HOOK = fn end
+            function NotifyOnNewObject(class,fn) assert(class=='/Script/Valhalla.ValProjectile') hooks = hooks + 1; HOOK = fn end
             local function valid(o) return o ~= nil end
             local function noop() end
             local signature, scope, report = noop, noop, function(l) assert(not l:find('UNAVAILABLE'), l) end
             local seen = {}
             local projectileLaunchVisualFactory = function(env)
                 made = made + 1
-                return {begin_play = function(ctx) seen[#seen+1] = {made, env.controller()} end,
+                return {launch = function(ctx) seen[#seen+1] = {made, env.controller()} end,
                         retire = function() retired = retired + 1; return true end}
             end
             local ensure = load(installer .. ' return ensure_projectile_launch_visual', 'installer', 't',
                 setmetatable({valid=valid, signature=signature, scope=scope, report=report,
                     projectileLaunchVisualFactory=projectileLaunchVisualFactory,
-                    RegisterBeginPlayPostHook=RegisterBeginPlayPostHook, tostring=tostring, pcall=pcall},
+                    NotifyOnNewObject=NotifyOnNewObject, tostring=tostring, pcall=pcall},
                     {__index=_G}))()
             local function world(name) return {GetAddress=function(self) return self end, full=name,
                 GetFullName=function(self) return self.full end} end
@@ -277,11 +279,12 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
             local gs = {GetWorld=function() return CURRENT end}
             CURRENT = w1
             ensure(gs, 'pc1'); ensure(gs, 'pc1'); ensure(gs, 'pc2')
-            HOOK({})
+            HOOK({}); assert(#seen==0); pending()
             assert(made == 1 and hooks == 1 and seen[1][2] == 'pc2')
+            HOOK({})
             CURRENT = w2
             ensure(gs, 'pc3')
-            HOOK({})
+            pending(); assert(#seen==1); HOOK({}); pending()
             assert(made == 2 and retired == 1 and hooks == 1, 'one hook, one service per world')
             assert(seen[2][1] == 2 and seen[2][2] == 'pc3')
         """, installer)
@@ -738,11 +741,11 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
             local function noop() end
             local factory = function(env)
                 made = made + 1
-                return {begin_play = noop, retire = function() retired = retired + 1; return true end}
+                return {launch = noop, retire = function() retired = retired + 1; return true end}
             end
             local ensure = load(installer .. ' return ensure_projectile_launch_visual', 'installer', 't',
                 setmetatable({valid=function(o) return o ~= nil end, signature=noop, scope=noop, report=noop,
-                    projectileLaunchVisualFactory=factory, RegisterBeginPlayPostHook=noop, tostring=tostring,
+                    projectileLaunchVisualFactory=factory, NotifyOnNewObject=noop, tostring=tostring,
                     pcall=pcall}, {__index=_G}))()
             local w = {full='World /Game/A.A', GetAddress=function() return 'slot' end,
                 GetFullName=function(self) return self.full end}

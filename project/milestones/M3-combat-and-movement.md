@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-29
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -64,3 +64,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-29: Refs #45. Load hidden-window setup before testing the launcher camera option. Offline checks only. Branch dev/t24085.
 - 2026-12-29: Refs #551 and T3BackEndServer#740. Reconcile changed native projectile categories against saved values on the regular player tick. Offline Lua checks only. Native caller attribution and paired match verification pending. Branch dev/t24085.
 - 2026-12-29: Refs #1007. Found while fixing #833: the shipped runtime settings switch the begin-play hook off, so the shot launch picture's begin-play handler never runs (no PROJECTILE_LAUNCH_VISUAL lines in a Dec 29 test match). Filed for after the Wednesday release; a guard now fails on shipped code that registers a hook the recorded settings switch off.
+- 2026-12-30: #1007 and duplicate #1008 on dev/t24085. Use one projectile creation notification per retail process and check the shot on the next match frame. Offline tests cover two joins and a world change before delivery. In-game launch logs remain pending.

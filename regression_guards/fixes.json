@@ -7068,15 +7068,18 @@
         549,
         740,
         1174,
-        957
+        957,
+        1007,
+        1008
       ],
-      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them (another player's shot at their third-person gun's muzzle, else their eye), with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent. Other players' shots are shown up to 8 m from the real path at launch (plus the shooter's own uninherited motion since the shot), about half that at the midpoint and 0 by 0.25 s; a larger gap stays native. Parts are looked up at most three times per shot.",
+      "summary": "T3BackEndServer#740 and #1174: a player's shot (mesh and trail) starts at the shooter as this game shows them (another player's shot at their third-person gun's muzzle, else their eye), with the shooter's motion the shot did not inherit, and eases onto the real flight path before the first surface on it. Display only: the root, its collision, flight and hits are untouched and nothing is sent. Other players' shots are shown up to 8 m from the real path at launch (plus the shooter's own uninherited motion since the shot), about half that at the midpoint and 0 by 0.25 s; a larger gap stays native. Parts are looked up at most three times per shot. The shipped runtime disables begin-play. A projectile creation notification schedules the first visual frame.",
       "code": [
         "runtime-fixes/projectile_launch_visual.lua",
-        "lua/client.lua"
+        "lua/client.lua",
+        "lua/phoenix_retail_menu.lua"
       ],
       "depends_on": [
-        "RegisterBeginPlayPostHook reaching every ValProjectile on the client, with the shooter as Instigator.",
+        "NotifyOnNewObject for /Script/Valhalla.ValProjectile with the instigator and root ready by the next match-owned game frame.",
         "The own shot shown as its predicted copy (the replicated own copy stays hidden), as recorded for the Heavy Bolt.",
         "ValCharacter:GetGunMesh3P and the gun mesh's MuzzleSocket (the socket the weapons' own muzzle effects use) being posed on the shooter as shown; otherwise the eye is used and logged as from=eye.",
         "GetGunMesh3P, SceneComponent:DoesSocketExist (InSocketName at 0, bool at 8) and GetSocketLocation (InSocketName at 0, vector at 8) passing signature(); a layout that does not match keeps others at the eye, counted as undeclared in the PROJECTILE_LAUNCH_VISUAL_MUZZLE line (after 32 other players' shots and at map end).",
@@ -7101,7 +7104,8 @@
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_new_world_at_the_old_address_gets_a_new_service",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_the_world_guard_fails_when_the_world_is_kept_by_address_only",
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_the_trace_ignore_list_has_no_empty_slot",
-        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_the_ignore_list_guard_fails_with_the_old_list"
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_the_ignore_list_guard_fails_with_the_old_list",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_shipped_code_registers_no_hook_the_shipped_runtime_switches_off"
       ],
       "in_game": "pending: on GameServer01, Spinfusor and a gravity weapon fired forward, left, right, back, up and down, standing and at speed, seen by the shooter and by a near and a far player; read the PROJECTILE_LAUNCH_VISUAL lines (nativeMoved=0, from=muzzle for other players)."
     },
@@ -7327,13 +7331,13 @@
       "issues": [
         833
       ],
-      "summary": "In the retail home, a match's per-frame callbacks and begin-play handlers run only while that match is current, like its timers and hooks, so a finished match's callbacks never touch the next match's actors with the old world. One failing begin-play handler is reported once per match and doesn't stop the others.",
+      "summary": "In the retail home, a match's per-frame callbacks and projectile creation handlers run only while that match is current, like its timers and hooks, so a finished match's callbacks never touch the next match's actors with the old world. One failing projectile creation handler is reported once per match and doesn't stop the others.",
       "code": [
         "lua/phoenix_retail_menu.lua"
       ],
       "depends_on": [
         "Accepted cancellation stops callbacks before travel home. Each match owns its key handlers and remaining hooks.",
-        "client.lua calls ExecuteInGameThreadAfterFrames and RegisterBeginPlayPostHook by global name in the match env"
+        "client.lua calls ExecuteInGameThreadAfterFrames and NotifyOnNewObject by global name in the match env"
       ],
       "guards": [
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_cancel_stops_callbacks_before_home_travel_and_rejoin_starts_fresh",
@@ -9090,7 +9094,7 @@
       "issues": [
         1300
       ],
-      "summary": "T3BackEndServer#1300: an unknown field in sounds.json leaves out only its row (a nested block or sound kind included); a trigger naming a skipped emitter is skipped too and unknown top-level keys are ignored, so a newer Map Tool's file never silences a whole map. The Starter names the left-out rows once (MAP_SOUNDS_UNKNOWN_ROWS) and plays the rest. strict=True (the Map Tool, tests) refuses unknown fields; every other bad value still refuses the file.",
+      "summary": "T3BackEndServer#1300: an unknown field in sounds.json leaves out only its row (a nested block or sound kind included); a trigger naming a skipped emitter is skipped too and unknown top-level keys are ignored, so a newer Map Tool's file never silences a whole map. The Starter names the left-out rows once (MAP_SOUNDS_UNKNOWN_ROWS) and plays the rest. strict=True (the Map Tool, tests) refuses unknown fields; out-of-range numbers follow map-sounds-number-bounds. Other bad values still refuse the file.",
       "code": [
         "map_sounds.py",
         "client_entry.py"
@@ -9899,7 +9903,8 @@
       "id": "vehicle-pad-socket-data",
       "issues": [
         "T3BackEndServer#1255",
-        258
+        258,
+        1005
       ],
       "summary": "A pad cue's socket is the pack's model.sockets row (bone and offset in that bone's space), not a socket on the cooked mesh, which the Map Tool never writes. The cue is placed from the bone's live world transform plus the row's offset and turn. Each failed condition reports its own reason instead of one effect_socket.",
       "code": [
@@ -9953,7 +9958,8 @@
         "test_pack_socket_place.PackSocketPlaceTest.test_guards_fail_without_the_fix",
         "test_vehicle_weapon_layers.WeaponLayers.test_muzzle_tracks_socket_and_ribbon_stays_in_world",
         "test_vehicle_weapon_layers.WeaponLayers.test_unplaceable_flash_says_why_once_per_role",
-        "test_vehicle_weapon_layers.WeaponLayers.test_a_mesh_place_cannot_read_is_reported"
+        "test_vehicle_weapon_layers.WeaponLayers.test_a_mesh_place_cannot_read_is_reported",
+        "test_pack_socket_place.PackSocketPlaceTest.test_grav_cycle_loop_ends_after_one_firing_interval"
       ],
       "in_game": "pending: fire the Grav Cycle, Shrike and Beowulf (both seats) on a TA map on GS01; the flash at each barrel's tip, no VEHICLE_MUZZLE_UNAVAILABLE or ASSET_PACK_CUE_DROPPED line"
     },
@@ -9982,7 +9988,7 @@
       "issues": [
         833
       ],
-      "summary": "Leaving a match stops all of that match's code when the engine starts loading the next map, before the old world is torn down: timers, hooks, frame calls, key and begin-play handlers and the other UE4SS schedulers. Clean-up after that only forgets, never touches the gone world. The shipped UE4SS runtime never calls the map-load hook (HookLoadMap = 0), so once a match is in its world every callback first reads the current world from the game viewport and stops the match when it is not the match's world; the menu writes WORLD_LOADED first in each new world and stops it there too. While connecting, the home world already reports a client net mode, so a match counts as in its world only outside home. A match that loads another match world gets one fresh runtime there. The crash's exact call is inferred, not proven.",
+      "summary": "Leaving a match stops all of that match's code when the engine starts loading the next map, before the old world is torn down: timers, hooks, frame calls, key and projectile creation handlers and the other UE4SS schedulers. Clean-up after that only forgets, never touches the gone world. The shipped UE4SS runtime never calls the map-load hook (HookLoadMap = 0), so once a match is in its world every callback first reads the current world from the game viewport and stops the match when it is not the match's world; the menu writes WORLD_LOADED first in each new world and stops it there too. While connecting, the home world already reports a client net mode, so a match counts as in its world only outside home. A match that loads another match world gets one fresh runtime there. The crash's exact call is inferred, not proven.",
       "code": [
         "lua/phoenix_retail_menu.lua"
       ],
@@ -10332,6 +10338,26 @@
         "test_ci_parallel.ParallelTests.test_every_id_must_start_once_and_report_one_outcome"
       ],
       "in_game": "Developer checks only. No game behavior changes."
+    },
+    {
+      "id": "map-sounds-number-bounds",
+      "issues": [
+        1023
+      ],
+      "summary": "Allow TA volume multipliers through 64. A finite number outside its bounds skips only the row and dependent triggers. Wrong shapes and types still refuse the file.",
+      "code": [
+        "map_sounds.py"
+      ],
+      "depends_on": [
+        "Both sides pin the same map_sounds.py and collect skipped rows. Writers use strict validation."
+      ],
+      "guards": [
+        "test_map_sounds.SoundRangeTests.test_guard_engine_and_nested_volume_limits",
+        "test_map_sounds.SoundRangeTests.test_guard_bad_number_skips_its_row_and_dependents",
+        "test_map_sounds.SoundRangeTests.test_guard_other_number_limits_still_apply",
+        "test_map_sound_player.MapSoundRowsTests.test_guard_engine_levels_survive_staging_and_the_bad_row_is_named"
+      ],
+      "in_game": "Pending Arx Novena ship engines and ambient sound check on a paired build."
     }
   ],
   "replaced": [
