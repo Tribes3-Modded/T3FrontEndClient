@@ -340,10 +340,10 @@ end
 
 
 def presses(role, ride, count):
-    """The actions for count presses of fire, each released: the Grav Cycle's driver and the Shrike's pilot also let
-    go (backend #926, #927)."""
+    """The actions for count presses of fire, each released: the Grav Cycle's driver, the Shrike's pilot and the
+    Beowulf's gunner ('gunner') also let go (backend #926, #927, #1450)."""
     fire, stop = f'VEHICLE_ACTION|fire|{ride}', f'VEHICLE_ACTION|stop|{ride}'
-    if role not in ('grav_cycle', 'scout_flier'):
+    if role not in ('grav_cycle', 'scout_flier', 'gunner'):
         return [fire] * count
     return [fire, stop] * (count - 1) + [fire]
 
@@ -2888,8 +2888,9 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_fire_interval_is_visible_without_queuing_a_second_click(self):
         # The Grav Cycle's driver and the Shrike's pilot hold fire instead (test_held_fire_presses_renews_and_releases_the_
-        # grav_cycle_trigger, test_guard_the_shrike_pilot_holds_fire_too).
-        for role, passenger in (('assault_tank', False), ('assault_tank', True)):
+        # grav_cycle_trigger, test_guard_the_shrike_pilot_holds_fire_too), and so does the Beowulf's gunner since its
+        # chaingun (beowulf-gunner-gun, test_vehicle_gunner_hold.py): only the Beowulf's driver clicks.
+        for role, passenger in (('assault_tank', False),):
             with self.subTest(role=role, passenger=passenger):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
@@ -3067,7 +3068,8 @@ class VehicleClientTests(unittest.TestCase):
                     assert(not visible[4].pawn.input and not pc.rotation)
                     tick({G=true,LeftMouseButton=true},2)
                 """)
-                shots = ['VEHICLE_ACTION|fire|4'] if role == 'assault_tank' else []
+                # The Beowulf gunner's chaingun is held: the press, then its release (beowulf-gunner-gun).
+                shots = ['VEHICLE_ACTION|fire|4', 'VEHICLE_ACTION|stop|4'] if role == 'assault_tank' else []
                 self.assertEqual(self.actions(), shots + ['VEHICLE_ACTION|exit|4'])
 
     def test_fire_needs_fresh_hull_confirmation_and_does_not_follow_replacement(self):
@@ -3360,14 +3362,16 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_guard_the_grav_cycle_driver_and_the_shrike_pilot_hold_fire(self):
         """FIX(scout-flier-gun) T3BackEndServer#927: vehicle_mounts.lua holds() names the drivers' seats whose gun
-        fires on the host's clock while held: the Grav Cycle's and the Shrike's, never a passenger's or the Beowulf's."""
-        self.assertEqual(self.held_seats(), ['grav_cycle', 'scout_flier'])
+        fires on the host's clock while held: the Grav Cycle's and the Shrike's, never the Beowulf driver's or a Grav
+        Cycle passenger's. The Beowulf's gunner seat holds too since its chaingun (beowulf-gunner-gun: 'assault_tank+')."""
+        self.assertEqual(self.held_seats(), ['grav_cycle', 'scout_flier', 'assault_tank+'])
 
     def test_undo_proof_the_held_seat_guard_fails_without_the_shrikes_mark(self):
         source = (RUNTIME / 'vehicle_mounts.lua').read_text('utf-8')
         old = '{-75,-.1188,10.0463},sight=true,held=true}'
         self.assertEqual(source.count(old), 1)
-        self.assertEqual(self.held_seats(source.replace(old, '{-75,-.1188,10.0463},sight=true}')), ['grav_cycle'])
+        self.assertEqual(self.held_seats(source.replace(old, '{-75,-.1188,10.0463},sight=true}')),
+                         ['grav_cycle', 'assault_tank+'])
 
     def test_guard_only_a_seat_aiming_elsewhere_gets_the_mark(self):
         """FIX(vehicle-sight) T3BackEndServer#1205: the Grav Cycle's driver sees only the game's crosshair (its shots go
