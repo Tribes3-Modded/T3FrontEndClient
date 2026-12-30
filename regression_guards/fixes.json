@@ -9746,6 +9746,23 @@
         "test_match_world_stop.MatchWorldStopTests.test_match_code_reaches_callbacks_only_through_the_gated_env"
       ],
       "in_game": "Pending: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. Check RETAIL_MATCH_WORLD_STOP_READY and the before/after lines in menu-events.txt."
+    },
+    {
+      "id": "turret-state-mesh",
+      "issues": [
+        1002
+      ],
+      "summary": "A turret's state animation sampler takes its mesh from the checked model component, not from the poseable copy, which has no GetSkeletalMeshAsset in UE 5.3. Reading the copy skipped every base turret's state animation.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "UE 5.3 having GetSkeletalMeshAsset on a skeletal mesh component only; copy_pose reading the same asset from the model component."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_state_sampler_takes_the_mesh_from_the_model_not_the_poseable_copy"
+      ],
+      "in_game": "Pending: a TA base turret's raise, fold and broken poses in a match on a test server, and no ASSET_PACK_TURRET_STATE_SKIPPED line."
     }
   ],
   "replaced": [

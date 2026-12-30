@@ -508,7 +508,9 @@ return function(env)
    c:SetVisibility(false,false)
    c:SetCollisionEnabled(0)
    c.VisibilityBasedAnimTickOption=0
-   c:SetSkinnedAssetAndUpdate(item.pose:GetSkeletalMeshAsset(),true)
+   -- FIX(turret-state-mesh) #1002: the sampler takes the mesh from the checked model component, as copy_pose does.
+   -- Depends on: UE 5.3 having GetSkeletalMeshAsset on a skeletal mesh component only, not on the poseable copy.
+   c:SetSkinnedAssetAndUpdate(item.source:GetSkeletalMeshAsset(),true)
    c:SetAnimationMode(1,true)
   end
   local sequence=env.load_asset(clip.asset)
