@@ -7,6 +7,42 @@
 -- FIX(vehicle-pack-notifies) #258, T3BackEndServer#1255
 -- Depends on: asset_packs.notify_effect checking layer paths and duration. Only the material
 -- rotates and scales particles. The mesh stays upright at unit size, even on a tilted socket.
+-- FIX(pack-socket-place) T3FrontEndClient#1016, T3BackEndServer#1255: one place for every pack socket. A pack socket
+-- is the pack's row {bone, location, rotation XYZW}, never a socket on the cooked mesh (the Map Tool writes none).
+-- Its world transform is the bone's live world transform with the row's offset scaled and turned by the bone and the
+-- row's turn after the bone's (UE's SocketLocal * BoneWorld). Returns the transform, or nil and a named reason.
+-- Depends on: Map Tool meshes imported at import_uniform_scale 1 (source units) with the source-to-cm factor on the
+-- component, so the bone's world Scale3D carries it; GetBoneIndex returning -1 for a bone the mesh lacks;
+-- GetSocketTransform accepting a bone name.
+local function qmul(a,b)
+ return {X=a.W*b.X+a.X*b.W+a.Y*b.Z-a.Z*b.Y,Y=a.W*b.Y-a.X*b.Z+a.Y*b.W+a.Z*b.X,
+         Z=a.W*b.Z+a.X*b.Y-a.Y*b.X+a.Z*b.W,W=a.W*b.W-a.X*b.X-a.Y*b.Y-a.Z*b.Z}
+end
+local function qrot(q,v)
+ local tx,ty,tz=2*(q.Y*v[3]-q.Z*v[2]),2*(q.Z*v[1]-q.X*v[3]),2*(q.X*v[2]-q.Y*v[1])
+ return v[1]+q.W*tx+(q.Y*tz-q.Z*ty),v[2]+q.W*ty+(q.Z*tx-q.X*tz),v[3]+q.W*tz+(q.X*ty-q.Y*tx)
+end
+local function place(c,row)
+ if type(row)~='table' or type(row.bone)~='string' or type(row.location)~='table' or type(row.rotation)~='table' then
+  return nil,'socket_row'
+ end
+ local bone=FName(row.bone)
+ if c:GetBoneIndex(bone)<0 then return nil,'bone='..row.bone end
+ local t=c:GetSocketTransform(bone,0)
+ local q,s=t.Rotation,t.Scale3D or {X=1,Y=1,Z=1}
+ if type(q.W)~='number' then return nil,'bone_rotation' end
+ local l,r=row.location,row.rotation
+ local x,y,z=qrot(q,{l[1]*s.X,l[2]*s.Y,l[3]*s.Z})
+ return {Translation={X=t.Translation.X+x,Y=t.Translation.Y+y,Z=t.Translation.Z+z},
+         Rotation=qmul(q,{X=r[1],Y=r[2],Z=r[3],W=r[4]})}
+end
+-- The same row relative to its bone: for a component attached to that bone (turret_anim's mounted parts).
+local function relative(row,pos,q)
+ local r=row.rotation
+ local turn={X=r[1],Y=r[2],Z=r[3],W=r[4]}
+ local x,y,z=qrot(turn,pos)
+ return {row.location[1]+x,row.location[2]+y,row.location[3]+z},qmul(turn,q)
+end
 local function effectPlayer(env)
  local valid,world=env.valid,env.world
  local live,count,closed={},0,false
@@ -119,13 +155,14 @@ local function effectPlayer(env)
    end
   end
  end
- return {play=play,stop=stop,tick=tick,close=function()
+ return {play=play,stop=stop,tick=tick,place=place,relative=relative,close=function()
   closed=true
   for r in pairs(live) do stop(r) end
  end}
 end
 
 return function(env)
+ if env.socketsOnly then return {place=place,relative=relative} end
  local effects=effectPlayer(env)
  if env.effectsOnly then return effects end
  local valid,rows=env.valid,env.rows
@@ -626,35 +663,19 @@ return function(env)
    and item.owner:GetFullName()==item.ownerName
  end
  -- FIX(vehicle-pad-socket-data) T3BackEndServer#1255: the cue's socket is the pack's row, not a socket on the cooked
- -- mesh (the Map Tool writes none, so DoesSocketExist('FX_Spawner') failed on every order). The cue is placed from
- -- its bone's live world transform and the row's offset in that bone's space. Each failed condition has its own reason.
- -- Depends on: asset_packs._note_socket projecting {bone, location, rotation XYZW}; GetSocketTransform accepting a
- -- bone name; GetBoneIndex returning -1 for a bone the mesh lacks.
- local function qmul(a,b)
-  return {X=a.W*b.X+a.X*b.W+a.Y*b.Z-a.Z*b.Y,Y=a.W*b.Y-a.X*b.Z+a.Y*b.W+a.Z*b.X,
-          Z=a.W*b.Z+a.X*b.Y-a.Y*b.X+a.Z*b.W,W=a.W*b.W-a.X*b.X-a.Y*b.Y-a.Z*b.Z}
- end
- local function qrot(q,v)
-  local tx,ty,tz=2*(q.Y*v[3]-q.Z*v[2]),2*(q.Z*v[1]-q.X*v[3]),2*(q.X*v[2]-q.Y*v[1])
-  return v[1]+q.W*tx+(q.Y*tz-q.Z*ty),v[2]+q.W*ty+(q.Z*tx-q.X*tz),v[3]+q.W*tz+(q.X*ty-q.Y*tx)
- end
+ -- mesh (the Map Tool writes none, so DoesSocketExist('FX_Spawner') failed on every order). The cue is placed by
+ -- place() above from its bone's live world transform and the row's offset. Each failed condition has its own reason.
+ -- Depends on: asset_packs._note_socket projecting {bone, location, rotation XYZW}; place() (pack-socket-place).
  local function notify(item,note,now)
   local row=note.socket
-  local bone=FName(row.bone)
-  local turn={X=row.rotation[1],Y=row.rotation[2],Z=row.rotation[3],W=row.rotation[4]}
   local function frame()
    assert(not item.dead,'effect_dead')
    assert(kept(item),'effect_model_replaced')
    local c=item.pose or item.source
    assert(valid(c),'effect_component')
    assert(same(c:GetOwner(),item.owner),'effect_owner')
-   assert(c:GetBoneIndex(bone)>=0,'effect_bone='..row.bone)
-   local t=c:GetSocketTransform(bone,0)
-   local q,s=t.Rotation,t.Scale3D or {X=1,Y=1,Z=1}
-   assert(type(q.W)=='number','effect_bone_rotation')
-   local l=row.location
-   local x,y,z=qrot(q,{l[1]*s.X,l[2]*s.Y,l[3]*s.Z})
-   return {Translation={X=t.Translation.X+x,Y=t.Translation.Y+y,Z=t.Translation.Z+z},Rotation=qmul(q,turn)}
+   local t,why=place(c,row)
+   return assert(t,why and 'effect_'..why)
   end
   local t=frame()
   local r=effects.play(note.effect,item.owner,t.Translation,t.Rotation,scenery[item.role].scale,now)

@@ -301,9 +301,12 @@ local asset_pack_runtime=function(env)
  local function turret_aim()
   if not turrets then
    local ok,start=pcall(function() return assert(loadfile(directory()..'turret_anim.lua'))() end)
+   -- FIX(pack-socket-place) #1016: the shared pack-socket helper for parts mounted on a pack socket row.
+   -- Depends on: vehicle_anim.lua's socketsOnly entry; without it such a part stays off with part_socket_helper.
+   local found,sockets=pcall(function() return assert(loadfile(directory()..'vehicle_anim.lua'))()({socketsOnly=true}) end)
    if ok then
     ok,start=pcall(start,{valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
-                          rotate=module().rotate,load_asset=env.load_asset,
+                          rotate=module().rotate,load_asset=env.load_asset,pack_socket=found and sockets or nil,
                           objective_state=objective_state,find_projectiles=find_projectiles})
    end
    if not ok then

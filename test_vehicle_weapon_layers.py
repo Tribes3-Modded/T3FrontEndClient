@@ -30,10 +30,13 @@ def model():
                    ribbon=effect('ribbon', loop=True, strip='ribbon'), beam=effect('beam', strip='beam'))
     decal = dict(material=ROOT + '/Decals/M_Mark.M_Mark', size=[15, 30, 30], seconds=4)
     driver = dict(muzzle='flash', flight='flight', tracer='ribbon', explosion='cloud', decal=decal,
-                  offset=[-10, 0, 0], scale=[3, 6, 6], sockets=['Left', 'Right'], refire_s=.1,
+                  offset=[-10, 0, 0], scale=[3, 6, 6], sockets=['Left', 'Right'], gun_sockets=['Left', 'Right'], refire_s=.1,
                   sounds=dict(fire='Sound.A', flight='Sound.B', reload='Sound.C'), damage=999)
     gunner = dict(tracer='beam', impact='cloud')
-    return dict(weapons={'driver': driver, 'gunner:1': gunner}, effects=effects)
+    # As the Map Tool writes them: the gun sockets are rows on bones, not sockets in the cooked mesh (#1016).
+    sockets = [dict(name='Left', bone='GunL', location=[0.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0]),
+               dict(name='Right', bone='GunR', location=[-10.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0])]
+    return dict(weapons={'driver': driver, 'gunner:1': gunner}, effects=effects, sockets=sockets)
 
 
 FAKE = """
@@ -42,10 +45,11 @@ function init()
  local root=a.RootComponent
  function root:GetOwner()return a end
  function root:IsVisible()return true end
- function root:DoesSocketExist(k)return k=='Right' end
+ -- As the cooked mesh: bones, no sockets (#1016). Only the right gun's bone is on this fake.
+ function root:GetBoneIndex(k)return k=='GunR' and 2 or -1 end
  gunX=200
  function root:GetSocketTransform(k,space)
-  assert(k=='Right' and space==0)
+  assert(k=='GunR' and space==0)
   return {Translation={X=gunX,Y=15,Z=2},Scale3D={X=2,Y=2,Z=2},Rotation={X=0,Y=0,Z=1,W=0}}
  end
  local old,mesh,mark=StaticFindObject,object(),object()
@@ -117,7 +121,7 @@ class WeaponLayers(unittest.TestCase):
     def test_bad_optional_art_is_not_loaded(self):
         data = model()
         source = data['weapons']['driver']
-        source.update(sockets=['../wrong'], sounds={'fire': 'bad/name'}, decal=dict(source['decal'], seconds=True))
+        source.update(gun_sockets=['../wrong'], sounds={'fire': 'bad/name'}, decal=dict(source['decal'], seconds=True))
         data['effects']['ribbon']['layers'][0]['strip']['rate'] = float('nan')
         data['effects']['flight']['layers'][0]['mesh'] = ROOT + '/Effects/SM_X.SM_Z'
         data['effects']['cloud'] = effect('other', loop=True)
@@ -146,7 +150,7 @@ class WeaponLayers(unittest.TestCase):
              return setmetatable({},{__index=function(_,k)
               return function(row,p,seat,weapon,key,time)
                if k=='shot' or k=='impact' or k=='flight' or k=='endFlight' or k=='reload' then
-                assert(weapon and key=='6|1')
+                assert(weapon and (key=='6|1' or key=='6|2'))
                 heard[k]=(heard[k] or 0)+1
                end
               end
@@ -168,11 +172,11 @@ class WeaponLayers(unittest.TestCase):
             receipt(launch);receipt(launch)
             assert(#art==2 and #trails==0 and heard.shot==1 and heard.flight==1)
             local flash,bolt=art[1],art[2]
-            assert(flash.mesh:match('flash') and math.abs(flash.at.X-219.2)<.001)
-            assert(flash.mid['Effect axis scale'].G==6 and flash.mid['Effect rotation'].B==1)
+            assert(flash.mesh:match('flash') and math.abs(flash.at.X-220)<.001)
+            assert(flash.mid['Effect axis scale']==nil and flash.mid['Effect rotation'].B==1)
             assert(bolt.mesh:match('flight') and bolt.at.X==100)
             gunX=500;tick({},.06)
-            assert(math.abs(flash.at.X-519.2)<.001 and bolt.at.X>100)
+            assert(math.abs(flash.at.X-520)<.001 and bolt.at.X>100)
             local strip=art[3]
             assert(strip.mesh:match('ribbon') and strip.at.X==100)
             assert(strip.mid['Effect segment'].R==bolt.at.X-100 and strip.bounds>1)
@@ -181,6 +185,23 @@ class WeaponLayers(unittest.TestCase):
             receipt('X|6|1');receipt();tick()
             assert(heard.endFlight==1 and not heard.impact and #art==4)
             for _,c in ipairs(art) do assert(c.dead) end
+        """)
+
+    def test_unplaceable_flash_says_why_once_per_role(self):
+        # FIX(pack-socket-place) guard: the left gun's bone is not on this mesh. Its shots still fly, without a
+        # flash, and the reason is logged once for the role, not once per shot.
+        self.scene("""
+            receipt('L|6|1|0|1|100|0|0|1000|0|0|4000|0');receipt('L|6|2|0|1|100|0|0|1000|0|0|4000|0')
+            local said=0
+            for i=#events,1,-1 do
+             if events[i]:find('VEHICLE_MUZZLE_UNAVAILABLE',1,true) then
+              assert(events[i]:find('|reason=bone=GunL',1,true),events[i])
+              said=said+1
+              table.remove(events,i)
+             end
+            end
+            assert(said==1,said)
+            for _,c in ipairs(art) do assert(not c.mesh:match('flash')) end
         """)
 
     def test_gunner_beam_then_single_hit(self):

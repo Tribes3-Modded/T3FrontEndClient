@@ -122,26 +122,41 @@ return function(env,view)
  -- FIX(vehicle-weapon-layers) #674
  -- Depends on: asset_packs projecting only installed weapons. The existing shot parser owns the timing,
  -- gun, seat, trajectory, effects lifetime and contact decision for every viewer.
- local function converted(shot,effect,pos,q,now)
-  if not effect or #effect.layers==0 or not localOwner(owners[shot.team]) then return end
+ local function effects()
   if not player then
    player=assert(loadfile(env.directory..'vehicle_anim.lua'))()({
     effectsOnly=true,world=world,valid=valid,load=env.load,report=env.report})
   end
-  return player.play(effect,owners[shot.team],pos,q,shot.scale,now)
+  return player
+ end
+ local function converted(shot,effect,pos,q,now)
+  if not effect or #effect.layers==0 or not localOwner(owners[shot.team]) then return end
+  return effects().play(effect,owners[shot.team],pos,q,shot.scale,now)
  end
  local function orientation(d)
   return {Yaw=math.deg(math.atan(d.Y,d.X)),Pitch=math.deg(math.atan(d.Z,math.sqrt(d.X*d.X+d.Y*d.Y))),Roll=0}
  end
+ -- FIX(pack-socket-place) #1016: the flash sits on the seat's GunSocket, where the shot leaves: the pack's row {bone,
+ -- location, rotation} placed on the shown mesh by vehicle_anim's place(), as the pad's cue is. A flash that can't be
+ -- placed says why, once per role. The bone's world scale carries source units to cm (no extra offset or scale).
+ -- Depends on: asset_packs._weapon_art projecting gun_sockets rows; vehicle_nozzles' shotMesh().
+ local told={}
  local function gun(shot)
   local w=shot.weapon
   local socket=w.sockets[#w.sockets==1 and 1 or shot.barrel]
-  if not socket or not view.shotSocket or view.shotSource(shot.id)~=shot.row then return end
-  local t=view.shotSocket(shot.row,socket)
-  if not t or view.shotSource(shot.id)~=shot.row then return end
-  local q=t.Rotation
-  local d=env.shapes.rotate(q,w.offset)
-  t.Translation=add(t.Translation,{X=d[1],Y=d[2],Z=d[3]},shot.scale)
+  if not socket or not view.shotMesh or view.shotSource(shot.id)~=shot.row then return end
+  local c,why=view.shotMesh(shot.row)
+  local t
+  if c then t,why=effects().place(c,socket) end
+  if not t then
+   local key=tostring(shot.row.role)..'|'..tostring(why)
+   if why and not told[key] then
+    told[key]=true
+    pcall(env.report,'VEHICLE_MUZZLE_UNAVAILABLE|role='..tostring(shot.row.role)..'|reason='..tostring(why))
+   end
+   return
+  end
+  if view.shotSource(shot.id)~=shot.row then return end
   return t
  end
  local function followGun(shot)
@@ -150,7 +165,7 @@ return function(env,view)
   local t=gun(shot)
   if not t then return end
   local effect={layers=w.muzzle.layers,units_per_metre=w.muzzle.units_per_metre,
-                start_parameter=w.muzzle.start_parameter,duration_s=w.muzzle.duration_s,axes=w.scale}
+                start_parameter=w.muzzle.start_parameter,duration_s=w.muzzle.duration_s}
   local flash=converted(shot,effect,t.Translation,t.Rotation,shot.t0)
   if flash then
    flash.follow=function() return assert(gun(shot)) end

@@ -319,9 +319,9 @@ class VehicleEffectsTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.check_real_projection(old)
         module = anim.MODULE.read_text(encoding='utf-8')
-        undone = module.replace("""   assert(c:GetBoneIndex(bone)>=0,'effect_bone='..row.bone)
-   local t=c:GetSocketTransform(bone,0)""", """   assert(c:DoesSocketExist(FName(row.name)),'effect_socket')
-   local t=c:GetSocketTransform(FName(row.name),0)""")
+        undone = module.replace(""" local bone=FName(row.bone)
+ if c:GetBoneIndex(bone)<0 then return nil,'bone='..row.bone end""", """ local bone=FName(row.name)
+ if not c:DoesSocketExist(bone) then return nil,'socket' end""")
         self.assertNotEqual(undone, module)
         with self.assertRaises(AssertionError):
             self.check_real_play(undone)
