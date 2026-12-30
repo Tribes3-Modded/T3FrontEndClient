@@ -58,11 +58,11 @@ def bundled_boundary_launcher(raw, root):
               b'summary as boundary_summary, with_mode')
     # FIX(gameplay-field) T3BackEndServer#992
     # Depends on: desktop_launcher.py importing these lines exactly as written here.
-    gameplay = (b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_unused, '
+    gameplay = (b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, '
                 b'supported_gameplay')
     # FIX(lobby-choices-kept) #826
     # Depends on: desktop_launcher.py importing this line exactly as written here.
-    choices = (b'from boundary_controls import KEPT_ANOTHER, MISSING_SWITCHES, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, '
+    choices = (b'from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, '
                b'plan_choices, same_choice, saved_choices, send_choices')
     if raw.count(marker) != 1 or raw.count(gameplay) != 1 or raw.count(choices) != 1:
         raise ValueError('Missing canonical launcher boundary import.')

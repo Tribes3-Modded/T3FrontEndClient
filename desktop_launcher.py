@@ -38,8 +38,8 @@ from community_transport import (
 from match_start_line import start_line
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_unused, supported_gameplay
-from boundary_controls import KEPT_ANOTHER, MISSING_SWITCHES, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
+from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
+from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
@@ -3800,9 +3800,9 @@ class Desktop:
         edits = {**applied, **rules, **{'gameplay.' + key: value for key, value in gameplay.items()}}
         self.forget_told(edits)
         rows, values, entries = gameplay_rows(self.caps), lobby_values(room, self.caps), []
-        # An accepted edit can lose its switch in the reply. Use the same reason and notice key as on restore.
+        # An accepted edit can lose its switch in the reply. Only a setting the server doesn't have is named, as on restore.
         missing = {name: value for name, value in edits.items() if name not in values}
-        _, unused = plan_choices(missing, values, rows, room=room, flags=room_has_flags(room),
+        _, unused = plan_choices(missing, values, rows, flags=room_has_flags(room),
                                  rules=self.caps.get('matchRulesEnabled') is True)
         for name, value in edits.items():
             log_choice('chosen', name, value)
@@ -3826,32 +3826,7 @@ class Desktop:
                 saved[key] = limits
         saved.update(applied, version=1)
         self.write_lobby_preferences(self.lobby_rules_path, saved)
-        self.show_choices_notice(entries + self.inactive_gameplay(room, self.chosen_for(room), values))
-
-    # FIX(lobby-choices-kept) #826: some visible settings are echoed even while their effects are disabled.
-    # Depends on: waiting for the final confirmed room, including switches restored after the gameplay request.
-    def inactive_gameplay(self, room, chosen, values):
-        rows, overrides = lobby_gameplay(room, self.caps)
-        entries, active = [], set()
-        for row in rows:
-            name = 'gameplay.' + row['key']
-            if not row.get('applies') or name not in chosen or name not in values or not same_choice(chosen[name], values[name]):
-                continue
-            if not supported_gameplay({row['key']: chosen[name]}, [row])[0]:
-                continue
-            reason = gameplay_unused(row, room, overrides, rows)
-            if not reason:
-                active.add(name)
-                continue
-            reason = reason[0].upper() + reason[1:].rstrip('.') + '.'
-            seen = (name, json.dumps(chosen[name], sort_keys=True), '', reason)
-            if seen not in self.choices_told:
-                self.choices_told.append(seen)
-                entries.append((row['label'], choice_text(name, chosen[name], rows), 'Not used here', reason))
-        self.forget_told(active)
-        if entries:
-            self.keep_told()
-        return entries
+        self.show_choices_notice(entries)
 
     def keep_told(self):
         # Cover the full catalog plus ordinary lobby controls while bounding history across hosts.
@@ -3891,12 +3866,6 @@ class Desktop:
             return  # poll asks again
         lobby, caps = self.lobby, self.caps
         rows, current, chosen = gameplay_rows(caps), lobby_values(room, caps), self.chosen_for(room)
-        # FIX(lobby-choices-kept) #826: a retained choice can work again without a request after rejoining.
-        # Depends on: checking visible values before the shared lobby filter limits what we may send.
-        saved = chosen
-        conditional = MISSING_SWITCHES.keys() | {'gameplay.' + row['key'] for row in rows if row.get('offered')}
-        matching = {name for name in conditional & chosen.keys() & current.keys()
-                    if same_choice(chosen[name], current[name])}
         if due['previous'] is not None and room['code'] != self.choices_code and len(room['players']) > 1:
             # Another player may have set this lobby up: only put back what was in force before the change.
             then, before = self.chosen_for(due['previous']), lobby_values(due['previous'], caps)
@@ -3911,10 +3880,8 @@ class Desktop:
             if due['previous'] is None or room['code'] == self.choices_code or len(room['players']) == 1:
                 self.settings_wait = room['code']
             chosen = {name: value for name, value in chosen.items() if not name.startswith('gameplay.')}
-        todo, unused = plan_choices(chosen, current, rows, room=room, flags=room_has_flags(room),
+        todo, unused = plan_choices(chosen, current, rows, flags=room_has_flags(room),
                                     rules=caps.get('matchRulesEnabled') is True)
-        applied = {'gameplay.' + row['key'] for row in rows if row.get('applies')}
-        self.forget_told(matching - unused.keys() - applied)
 
         def told(name, value, now, reason):
             return choice_label(name, rows), choice_text(name, value, rows), now, reason
@@ -3931,7 +3898,7 @@ class Desktop:
             self.keep_told()
         if not todo:
             self.choices_due = None
-            self.show_choices_notice(unavailable + self.inactive_gameplay(room, saved, current))
+            self.show_choices_notice(unavailable)
             return
 
         def work():
@@ -3948,8 +3915,10 @@ class Desktop:
             for name, value in todo.items():
                 if name in values and same_choice(values[name], value):
                     log_choice('restored', name, value)
-                    self.forget_told({name}, replies=name in applied or name not in conditional)
+                    self.forget_told({name}, replies=True)
                     continue
+                if name not in values and name not in refused:
+                    continue  # The reply no longer has the setting: the map or mode has no use for it now (#1034).
                 reason = refused.get(name, KEPT_ANOTHER)
                 lost = lost or reason == NOT_CONFIRMED
                 log_choice('not confirmed' if reason == NOT_CONFIRMED else 'refused', name, value)
@@ -3968,15 +3937,18 @@ class Desktop:
             if answers:  # Only now does the player see them.
                 self.choices_told += answers
                 self.keep_told()
-            self.show_choices_notice(unavailable + entries + self.inactive_gameplay(confirmed, saved, values))
+            self.show_choices_notice(unavailable + entries)
 
         if self.run_async(work, done):
             self.choices_due = None
             for name, value in todo.items():
                 log_choice('sent', name, value)
 
+    # FIX(lobby-notice-real-problems) #1034: every row is a problem with the server's answer, never a map or mode at work.
+    # Depends on: plan_choices naming only what the server can't take, and done skipping a setting the reply no longer has.
     def show_choices_notice(self, entries):
-        """Name each choice that isn't in use, in one window; an open one is replaced and keeps its lines."""
+        """Name each choice the server refused, didn't confirm or doesn't have, in one window; an open one is replaced and keeps
+        its lines."""
         if not entries or self.closing:
             return
         notice = self.choices_notice

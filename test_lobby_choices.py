@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -14,7 +15,7 @@ from unittest.mock import Mock, patch
 from boundary_controls import GameplayDialog, KEPT_ANOTHER, NOT_CONFIRMED, choice_text, plan_choices, saved_choices, send_choices
 from community_maps import options
 from community_transport import CommunityClient, CommunityConnectionError, CommunityError, DEFAULT_LOBBY_RULES, DEFAULT_MATCH_LIMITS
-from desktop_launcher import LOBBY_LOCK_RULES_ENABLED, lobby_values
+from desktop_launcher import Desktop, LOBBY_LOCK_RULES_ENABLED, lobby_values
 import test_desktop_launcher
 from test_desktop_launcher import FakeLobby
 
@@ -112,26 +113,59 @@ class HostLobby(FakeLobby):
 class LogicTests(unittest.TestCase):
     ROWS = [HANDLING, EMPTY]
 
-    def test_every_missing_choice_has_its_own_reason(self):
+    def test_guard_only_what_the_server_cannot_take_has_a_reason(self):
         chosen = {'boundary': {'mode': 'block'}, 'weather': False, 'fallDamage': True, 'gameplay.gone': 3, 'old_rule': 1,
-                  'gameplay.vehicle_empty_seconds': 9999, 'stationVehicles': False, 'waitForAllPlayers': False}
+                  'gameplay.vehicle_empty_seconds': 9999, 'gameplay.vehicle_handling': 'full', 'stationVehicles': True,
+                  'flagIndicators': True, 'retailCapturePoint': True, 'waitForAllPlayers': False}
         todo, unused = plan_choices(chosen, {'gameplay.vehicle_empty_seconds': 60}, self.ROWS, flags=False)
         self.assertEqual(todo, {})
-        self.assertEqual(unused.keys(), chosen.keys() - {'stationVehicles', 'waitForAllPlayers'})
-        self.assertIn('no flags', unused['boundary'])
-        self.assertIn('no weather', unused['weather'])
+        # The map or mode has no use for the others: vehicles, flags, outposts, boundary, weather and a hidden setting.
+        self.assertEqual(unused.keys(), {'fallDamage', 'gameplay.gone', 'old_rule', 'gameplay.vehicle_empty_seconds'})
         self.assertIn('any more', unused['gameplay.vehicle_empty_seconds'])
         self.assertIn('This Starter', unused['old_rule'])
         self.assertIn('This server', unused['gameplay.gone'])
+        self.assertIn('This server', plan_choices(chosen, {}, self.ROWS)[1]['boundary'])  # flags, but no boundary changes
 
-    def test_missing_switches_only_warn_for_enabled_choices(self):
+    def test_guard_switches_are_named_only_on_a_server_without_lobby_rules(self):
         for name in ('flagIndicators', 'retailCapturePoint', 'stationVehicles'):
             with self.subTest(name=name):
-                self.assertEqual(plan_choices({name: False}, {}, [], flags=False), ({}, {}))
+                for value in (False, True):
+                    self.assertEqual(plan_choices({name: value}, {}, [], flags=False), ({}, {}))
                 self.assertEqual(plan_choices({name: True}, {name: False}, []), ({name: True}, {}))
-                self.assertIn(name, plan_choices({name: True}, {}, [], flags=False)[1])
+                self.assertEqual(plan_choices({name: False}, {}, [], rules=False), ({}, {}))
         self.assertEqual(plan_choices({}, {}, [], flags=False), ({}, {}))
         self.assertIn('server', plan_choices({'retailCapturePoint': True}, {}, [], rules=False)[1].get('retailCapturePoint', ''))
+
+    def headless(self, room, saved, folder):
+        """What the Starter's choice code needs, without a window. show_choices_notice records each request for one."""
+        app = Mock(spec=Desktop, room=room, caps={**CAPS, 'gameplaySettings': [HANDLING, EMPTY, self.TIED]}, choices_told=[],
+                   damaged_settings=[], pending_map=None, pending_mode_change=None, closing=False, busy=False,
+                   background_busy=False, queued_action=None, lobby=Mock(), choices_code=room['code'],
+                   lobby_rules_path=Path(folder) / 'rules.json', lobby_access_path=Path(folder) / 'access.json',
+                   choices_due={'code': room['code'], 'event': 'map', 'previous': None, 'tries': 0, 'at': 0})
+        app.lobby_rules_path.write_text(json.dumps({'version': 1, **saved}), encoding='utf-8')
+        for name in ('chosen_for', 'forget_told', 'inactive_gameplay'):
+            if hasattr(Desktop, name):
+                setattr(app, name, getattr(Desktop, name).__get__(app))
+        return app
+
+    TIED = dict(EMPTY, key='tied', label='Tied', applies=[['stationVehicles', [True], 'vehicle stations are off']])
+
+    def test_guard_the_starter_asks_for_a_window_only_for_a_problem(self):
+        fits = {'stationVehicles': True, 'weather': False, 'gameplay': {'tied': 15}}
+        for problem in ({}, {'gone': 3}):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as folder:
+                lobby = HostLobby()
+                room = lobby.create('One')
+                lobby.enter_mode('tdm')
+                room = {**copy.deepcopy(lobby.room), 'gameplay': {'tied': 15}, 'weatherDefault': None}
+                app = self.headless(room, {**fits, 'gameplay': {**fits['gameplay'], **problem}}, folder)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    Desktop.flush_lobby_choices(app)
+                    Desktop.remember_lobby_edit(app, room, 'rules', {'stationVehicles': True}, {**room, 'stationVehicles': False})
+                rows = [entry for call in app.show_choices_notice.call_args_list for entry in call.args[0]]
+                self.assertEqual([entry[0] for entry in rows], list(problem))
+                app.run_async.assert_not_called()
 
     def test_guard_one_refusal_costs_one_setting(self):
         room, taken = {'gameplay': {'other': 1}}, {}
@@ -328,24 +362,35 @@ class LobbyTests(unittest.TestCase):
         self.assertEqual(back.room.get('gameplay'), alternate)
         self.assertEqual(back.lobby_rules_path.read_bytes(), saved)
 
-    def test_guard_visible_choice_explains_when_it_stops_applying(self):
+    def test_guard_a_choice_that_stops_applying_opens_no_window(self):
         row = dict(EMPTY, applies=[['stationVehicles', [True], 'vehicle stations are off']])
         app = self.start(HostLobby(gameplaySettings=[row]))
         self.choose(app, 'gameplay.vehicle_empty_seconds', 15)
-        self.assertEqual(self.told(app), [])
         self.choose(app, 'stationVehicles', False)
-        expected = [('Empty vehicle stays', '15 s', 'Not used here', 'Vehicle stations are off.')]
-        self.assertEqual(self.told(app), expected)
-        self.close_notice(app)
         self.change_mode(app, 'tdm')
-        self.assertEqual(self.told(app), [])
         self.change_mode(app, 'ctf')
         self.choose(app, 'stationVehicles', True)
-        self.assertEqual(self.told(app), [])
-        self.change_mode(app, 'tdm')
-        self.assertCountEqual(self.told(app), expected + [
-            ('Vehicle stations', 'On', 'Not used here', 'This map or mode has no vehicle stations.')])
+        app.lobby.stations = {'Drydock'}
+        self.change_map(app, 'Katabatic')
+        self.assertNotIn('stationVehicles', app.room)
+        self.change_map(app, 'Drydock')
+        self.assertTrue(app.room['stationVehicles'])
+        self.assertEqual(app.room['gameplay'], {'vehicle_empty_seconds': 15})
+        self.assertIsNone(app.choices_notice)
         self.assertEqual(json.loads(app.lobby_rules_path.read_bytes())['gameplay'], {'vehicle_empty_seconds': 15})
+
+    def test_guard_a_refusal_is_listed_without_what_does_not_apply(self):
+        first = self.start(HostLobby())
+        self.choose_all(first)
+        self.choose(first, 'stationVehicles', True)
+        lobby = HostLobby(refuse=('botCount',))
+        lobby.stations = set()
+        app = self.start(lobby)
+        self.assertEqual(self.told(app), [('Bots', '4', 'Off', 'Refused: botCount.')])
+        self.assertTrue(app.choices_notice.window.winfo_viewable())
+        self.close_notice(app)
+        self.change_mode(app, 'tdm')
+        self.assertIsNone(app.choices_notice)
 
     def test_guard_a_host_edit_cannot_replace_the_requested_value(self):
         app = self.start(HostLobby())
@@ -384,8 +429,7 @@ class LobbyTests(unittest.TestCase):
                 self.quiet(app)
                 self.assertEqual(app.room['gameplay'], {'vehicle_empty_seconds': 15})
                 self.assertIs(app.room['stationVehicles'], not refused)
-                expected = [('Vehicle stations', 'On', 'Off', 'Refused: stationVehicles.'),
-                            ('Empty vehicle stays', '15 s', 'Not used here', 'Vehicle stations are off.')]
+                expected = [('Vehicle stations', 'On', 'Off', 'Refused: stationVehicles.')]
                 self.assertCountEqual(self.told(app), expected if refused else [])
 
     def test_guard_renamed_and_restricted_choices_return_unchanged(self):
@@ -455,34 +499,28 @@ class LobbyTests(unittest.TestCase):
                'applies': [['inventoryStations', [True], 'this map has no inventory stations']]}
         return StationLobby(gameplaySettings=[row])
 
-    def test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again(self):
+    def test_guard_a_hidden_gameplay_choice_comes_back_without_a_window(self):
         app = self.start(self.station_lobby())
         row = app.caps['gameplaySettings'][0]
         self.choose(app, 'gameplay.' + row['key'], 0)
         saved = app.lobby_rules_path.read_bytes()
-        notice = [(row['label'], 'None', 'Not used here', 'This map has no inventory stations.')]
         self.change_map(app, 'Katabatic')
         self.assertEqual(app.room['gameplay'], {row['key']: 0})  # The host still echoes the hidden choice.
-        self.assertEqual(self.told(app), notice)
-        self.close_notice(app)
         self.change_mode(app, 'tdm')
-        self.assertEqual(self.told(app), [])
         self.change_map(app, 'Drydock')
         self.assertIn(row['label'] + ': None', app.gameplay_text.get())
-        self.assertEqual(self.told(app), [])
         self.change_map(app, 'Katabatic')
-        self.assertEqual(self.told(app), notice)
+        self.assertIsNone(app.choices_notice)
         self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
         # A new room on a map without stations has no echo. Wait until its map offers the setting again.
         other = self.station_lobby()
         other.inventory_maps = {'Katabatic'}
         again = self.start(other)
         self.assertNotIn('gameplay', again.room)
-        self.assertEqual(self.told(again), [])
         self.change_map(again, 'Katabatic')
         self.assertEqual(again.room['gameplay'], {row['key']: 0})
         self.change_map(again, 'Drydock')
-        self.assertEqual(self.told(again), notice)
+        self.assertIsNone(again.choices_notice)
 
     def rejoin_shared_lobby(self, *, leader):
         first = self.start(self.station_lobby())
@@ -490,9 +528,6 @@ class LobbyTests(unittest.TestCase):
         self.choose(first, 'gameplay.inventory_station_lockout_s', 0)
         saved = first.lobby_rules_path.read_bytes()
         self.change_map(first, 'Katabatic')
-        notice = self.told(first)
-        self.assertEqual(len(notice), 1)
-        self.close_notice(first)
         self.change_mode(first, 'tdm')
         self.assertEqual(self.told(first), [])
 
@@ -518,10 +553,10 @@ class LobbyTests(unittest.TestCase):
         self.assertFalse(app.fall_damage.get())
         self.assertEqual(self.told(app), [])
         self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
-        return app, notice, saved
+        return app, saved
 
-    def test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked(self):
-        app, notice, saved = self.rejoin_shared_lobby(leader=True)
+    def test_guard_rejoin_keeps_a_hidden_choice_without_a_window(self):
+        app, saved = self.rejoin_shared_lobby(leader=True)
         self.change_map(app, 'Drydock')
         self.assertEqual(lobby_values(app.room, app.caps)['gameplay.inventory_station_lockout_s'], 0)
         self.assertEqual(self.told(app), [])
@@ -530,10 +565,10 @@ class LobbyTests(unittest.TestCase):
         self.assertFalse(app.lobby.room['rules']['fallDamage'])
         self.assertEqual(app.lobby.room['gameplay'], {'inventory_station_lockout_s': 0})
         self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
-        self.assertEqual(self.told(app), notice)
+        self.assertEqual(self.told(app), [])
 
     def test_rejoining_as_a_guest_leaves_the_lobby_and_saved_choices_alone(self):
-        app, _, _ = self.rejoin_shared_lobby(leader=False)
+        app, _ = self.rejoin_shared_lobby(leader=False)
         self.assertEqual(app.fall_toggle.cget('state'), 'disabled')
         self.assertEqual(app.room['gameplay'], {'inventory_station_lockout_s': 30})
         self.assertFalse(any(call[0] == 'rules' for call in app.lobby.calls))
@@ -566,7 +601,7 @@ class LobbyTests(unittest.TestCase):
         kept = json.loads(app.lobby_rules_path.read_bytes())
         self.assertEqual(kept, {**json.loads(saved), 'gameplay': {'vehicle_handling': 'simple', 'vehicle_empty_seconds': 15}})
 
-    def test_guard_omitted_station_reply_explains_the_edit_immediately(self):
+    def test_guard_an_edit_the_reply_drops_stays_saved_without_a_window(self):
         lobby = HostLobby()
         app = self.start(lobby)
         self.choose(app, 'stationVehicles', False)
@@ -582,52 +617,29 @@ class LobbyTests(unittest.TestCase):
         lobby.action = omit_switch
         app.call_action('rules', stationVehicles=True)
         self.wait_for_mutator_response(app, lambda: 'stationVehicles' not in app.room)
-        expected = [('Vehicle stations', 'On', 'Not used here', 'This map or mode has no vehicle stations.')]
         self.assertIs(json.loads(app.lobby_rules_path.read_bytes())['stationVehicles'], True)
-        self.assertEqual(self.told(app), expected)
-        self.close_notice(app)
         self.change_mode(app, 'tdm')
-        self.assertEqual(self.told(app), [])
         self.change_mode(app, 'ctf')
         self.assertIs(app.room['stationVehicles'], True)
-        self.change_mode(app, 'tdm')
-        self.assertEqual(self.told(app), expected)
+        self.assertIsNone(app.choices_notice)
 
-    def test_guard_enabled_switches_are_named_once_until_they_work_again(self):
+    def test_guard_switches_and_boundary_come_back_without_a_window(self):
         app = self.start(HostLobby())
         for name in ('flagIndicators', 'retailCapturePoint', 'stationVehicles'):
             self.choose(app, name, False)
             self.choose(app, name, True)
+        self.choose(app, 'boundary', {'mode': 'block'})
         saved = app.lobby_rules_path.read_bytes()
-        expected = [
-            ('Flag indicators', 'On', 'Not used here', 'This match mode has no flags.'),
-            ('Outposts', 'On', 'Not used here', 'This map or mode has no outposts.'),
-            ('Vehicle stations', 'On', 'Not used here', 'This map or mode has no vehicle stations.')]
         self.change_mode(app, 'tdm')
-        self.assertCountEqual(self.told(app), expected)
-        self.close_notice(app)
         self.change_map(app, 'Katabatic')
-        self.assertEqual(self.told(app), [])
-        # Restore one switch by request and the other two directly from the host snapshot.
+        # Restore some by request and the others directly from the host snapshot.
         app.lobby.room['rules']['retailCapturePoint'] = False
         self.change_mode(app, 'ctf')
         self.assertTrue(app.room['rules']['retailCapturePoint'])
-        self.assertEqual(self.told(app), [])
-        self.change_mode(app, 'tdm')
-        self.assertCountEqual(self.told(app), expected)
-        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
-
-    def test_a_mode_without_flags_names_the_boundary_once(self):
-        app = self.start(HostLobby())
-        self.choose(app, 'boundary', {'mode': 'block'})
-        self.change_mode(app, 'tdm')
-        self.assertEqual([(entry[0], entry[1]) for entry in self.told(app)], [('Boundary', 'Block players and flag')])
-        app.choices_notice.window.destroy()
-        app.choices_notice = None
-        self.change_map(app, 'Katabatic')
-        self.assertEqual(self.told(app), [])
-        self.change_mode(app, 'ctf')
         self.assertEqual(app.room['boundary'], {'mode': 'block'})
+        self.change_mode(app, 'tdm')
+        self.assertIsNone(app.choices_notice)
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
 
     def close_notice(self, app):
         app.choices_notice.window.destroy()

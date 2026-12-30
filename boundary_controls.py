@@ -513,7 +513,7 @@ class GameplayDialog:
 
 
 # What a player chose for their lobbies (#826). Every choice is kept until the player changes it, whatever this server, map or
-# mode takes, and is put back wherever it works. A choice that can't be used is named in a window, never dropped silently.
+# mode takes, and is put back wherever it works. A window names only a choice the server refused, didn't confirm or doesn't have.
 # FIX(lobby-choices-kept) #826
 # Depends on: desktop_launcher.lobby_values naming every setting a room takes, and every lobby control sending its change
 # through Desktop.call_action, which saves it.
@@ -523,12 +523,9 @@ CHOICE_LABELS = {
     'teamBalanceLimit': 'Max team size difference', 'waitForAllPlayers': 'Wait for all players to load',
     'speedCaps': 'Speed caps', 'stationVehicles': 'Vehicle stations', 'allowSpectators': 'Allow spectators',
     'blueSide': 'Blue team side'}
-# FIX(lobby-choices-kept) #826: an explicit On is lost when a map or mode drops the switch.
-# Depends on: lobby_values omitting unsupported switches, including ones that normally default to On.
-MISSING_SWITCHES = {
-    'flagIndicators': 'This match mode has no flags.',
-    'retailCapturePoint': 'This map or mode has no outposts.',
-    'stationVehicles': 'This map or mode has no vehicle stations.'}
+# FIX(lobby-notice-real-problems) #1034: a map or mode without one of these is no news to the player.
+# Depends on: lobby_values omitting a switch the map or mode doesn't have, including ones that normally default to On.
+MAP_SWITCHES = ('flagIndicators', 'retailCapturePoint', 'stationVehicles')
 # For the remaining settings, a missing choice equal to its default changes nothing.
 CHOICE_DEFAULTS = {
     **DEFAULT_LOBBY_RULES, 'weather': None, 'boundary': None, 'matchLimits': DEFAULT_MATCH_LIMITS, 'teamBalanceLimit': 1,
@@ -614,8 +611,12 @@ def _choice_fits(name, value, rows):
     return True
 
 
-def plan_choices(chosen, current, rows, *, flags=True, rules=True, room=None):
-    """Split the choices for a room whose settings are ``current`` into ({name: value} to send, {name: why not}).
+# FIX(lobby-notice-real-problems) #1034: only a choice this server can't take gets a reason. One that the map or mode has no use
+# for stays saved and is left out of both answers.
+# Depends on: ``current`` (desktop_launcher.lobby_values) leaving out what the map or mode doesn't have, and ``rows`` being the
+# server's full list, so a row that is missing there is missing on the server.
+def plan_choices(chosen, current, rows, *, flags=True, rules=True):
+    """Split the choices for a room whose settings are ``current`` into ({name: value} to send, {name: why the server can't}).
 
     ``flags``: the mode is played with flags. ``rules``: the server takes lobby rules at all."""
     todo, unused = {}, {}
@@ -625,29 +626,20 @@ def plan_choices(chosen, current, rows, *, flags=True, rules=True, room=None):
                 unused[name] = 'This server does not take this value any more.'
             elif not _same(value, current[name]):
                 todo[name] = value
-        elif name in MISSING_SWITCHES:
-            if value is not False:  # An unavailable feature is already off.
-                unused[name] = ('This server does not have this setting.' if not rules and name != 'stationVehicles'
-                                else MISSING_SWITCHES[name])
+        elif name in MAP_SWITCHES:
+            if value is not False and not rules and name != 'stationVehicles':  # An unavailable feature is already off.
+                unused[name] = 'This server does not have this setting.'
         elif name in CHOICE_DEFAULTS and _same(value, CHOICE_DEFAULTS[name]):
             continue
         elif name.startswith(GAMEPLAY):
-            row = _choice_row(name, rows)
-            if row is None or room is None:
+            if _choice_row(name, rows) is None:
                 unused[name] = 'This server does not have this setting.'
-            else:
-                choices = room.get('gameplay')
-                reason = gameplay_unused(row, room, choices if isinstance(choices, dict) else {}, rows)
-                unused[name] = (reason[0].upper() + reason[1:].rstrip('.') + '.' if reason
-                                else 'This map or mode does not offer this setting.')
         elif name not in CHOICE_LABELS:
             unused[name] = 'This Starter does not have this setting.'
         elif name == 'boundary':
-            unused[name] = ('This server does not take boundary changes on this map.' if flags
-                            else 'This match mode has no flags, so it has no boundary rules.')
-        elif name == 'weather':
-            unused[name] = 'This map has no weather to change.'
-        else:
+            if flags:
+                unused[name] = 'This server does not take boundary changes.'
+        elif name != 'weather':
             unused[name] = 'This server does not have this setting.'
     return todo, unused
 
