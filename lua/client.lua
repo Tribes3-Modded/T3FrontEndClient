@@ -971,8 +971,8 @@ local asset_pack_runtime=function(env)
    end
   end
  end
- local function await_pose(component,actor,retail,id,role,model,gameplay,parts)
-  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0,parts=parts,
+ local function await_pose(component,actor,retail,id,role,model,gameplay,parts,team)
+  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0,team=team,parts=parts,
                      gameplay=gameplay}
  end
  -- FIX(turret-starting-parts) T3BackEndServer#1189: a turret's starting parts (its layout entry's parts = {barrel = ...})
@@ -1044,6 +1044,26 @@ local asset_pack_runtime=function(env)
  local function observe_stations(gs,pc,row)
   if not valid(pc) or not pc:IsLocalPlayerController() or not valid(pc.PlayerState) then return end
   viewer={gs=remember(gs),pc=remember(pc),ps=remember(pc.PlayerState),row=row}
+ end
+ -- FIX(base-turret-idle-pose) #1012
+ -- Depends on: ClientMessage delivery on this connection, the local controller and the checked pack world.
+ local function turretTarget(pc,text)
+  local current=viewer
+  if not current or not turrets or not turrets.target or not matches(current.pc,pc) then return end
+  local bound
+  turrets.target(text,function(map,pawn)
+   bound=bound or remember(pawn)
+   if not matches(bound,pawn) or not valid(current.pc.o) or not valid(current.gs.o) or not valid(current.ps.o) then return end
+   if not viewer or stopped or failed or descriptors[map]~=current.row or viewer.row~=current.row
+      or not matches(current.pc,viewer.pc.o) or not matches(current.ps,pc.PlayerState)
+      or not matches(current.gs,viewer.gs.o) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
+   local gs=viewer.gs.o
+   if gs:HasAuthority() then return end
+   for _,actor in ipairs({pc,pc.PlayerState,gs,pawn}) do
+    if not valid(actor) or not valid(actor:GetWorld()) or tostring(actor:GetWorld():GetAddress())~=world then return end
+   end
+   return gs:GetServerWorldTimeSeconds()
+  end)
  end
  -- FIX(generator-panel-events) #641
  -- Depends on: a measured pack response, the current controller and a complete T3GeneratorPanelsV1 snapshot.
@@ -1152,7 +1172,7 @@ local asset_pack_runtime=function(env)
       -- FIX(turret-mounted-recoil) #785
       -- Depends on: turret_choice resolving the checked swap group on this placement.
       turret_aim().bind(item.id,item.component,item.owner,item.model.aim,item.role,
-                        item.model.aim.parts and turret_choice(item))
+                        item.model.aim.parts and turret_choice(item),item.team)
      -- FIX(turret-pack-turns) #661 (Tribes3MapTool#430): a turret model without TA's model.aim turns from the pack's
      -- gameplay.turns, with the part its layout entry starts it with (parts = {barrel = ...}), as the host kept it.
      -- Depends on: asset_packs._model giving turns only without aim; turret_anim.lua bind_turns; an older
@@ -1204,7 +1224,7 @@ local asset_pack_runtime=function(env)
   local drawn,missing,retail,kind=draw_model(row,owner,roleName,placement,model,hide_retail,team)
   if drawn then
    if kind=='skeletal' then
-    await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay,parts)
+    await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay,parts,team)
     if roleName=='inventory_station' then
      local look=team_look(model,team)
      local shown=look and look.mesh and look or model
@@ -1414,7 +1434,7 @@ local asset_pack_runtime=function(env)
    end
    objectiveState=gs
    check_pose()
-   if next(stations) or (objectives and row.asset_pack_gameplay.roles.generator
+   if turrets or next(stations) or (objectives and row.asset_pack_gameplay.roles.generator
                           and row.asset_pack_gameplay.roles.generator.panel_response) then
     viewer=nil
     pcall(observe_stations,gs,pc,row)
@@ -1773,7 +1793,7 @@ local asset_pack_runtime=function(env)
  end
  return {check=check,tick=tick,reset=reset,vehicles=optIn,crewHull=crewHull,crewHealth=crewHealth,
          vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleBoard=vehicleBoard,vehicleShape=vehicleShape,stationReply=stationReply,
-         station_radar=station_radar,inventoryVisit=inventoryVisit,generatorPanels=generatorPanels,
+         station_radar=station_radar,inventoryVisit=inventoryVisit,generatorPanels=generatorPanels,turretTarget=turretTarget,
          inventoryMap=function(gs)
           local row=valid(gs) and map_row(gs)
           local roles=row and row.asset_pack_gameplay and row.asset_pack_gameplay.roles
@@ -6643,7 +6663,7 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
-                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1' or tag=='t3inventoryvisitv1' or tag=='t3generatorpanelsv1'
+                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1' or tag=='t3inventoryvisitv1' or tag=='t3generatorpanelsv1' or tag=='t3turretaimv1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' or tag=='t3inheritancev1' then
        local receive=env.crewHealth
@@ -6669,6 +6689,9 @@ return function(env)
        -- FIX(generator-panel-events) #641
        -- Depends on: the optional, server-only visual notice reaching players and spectators.
        if tag=='t3generatorpanelsv1' then receive=env.generatorPanels end
+       -- FIX(base-turret-idle-pose) #1012
+       -- Depends on: the Starter's checked pack viewer accepting this visual-only message.
+       if tag=='t3turretaimv1' then receive=env.turretTarget end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end
@@ -6758,7 +6781,7 @@ end
 end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
  inheritanceReceipt=function(pc,text) receiveInheritance(pc,text) end,
  forceFieldRules=receive_force_field_rules,
- lightningStrike=lightning_client.receive,inventoryVisit=assetPacks.inventoryVisit,generatorPanels=assetPacks.generatorPanels,
+ lightningStrike=lightning_client.receive,inventoryVisit=assetPacks.inventoryVisit,generatorPanels=assetPacks.generatorPanels,turretTarget=assetPacks.turretTarget,
  crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
  vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,vehicleBoard=assetPacks.vehicleBoard,
  stationReply=assetPacks.stationReply})

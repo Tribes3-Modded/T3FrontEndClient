@@ -294,8 +294,39 @@ return function(env)
  end
  -- A checked turret model: a poseable copy carries the pack's controls on top of the reference pose.
  local mount_controls
- local function bind(id,source,owner,spec,role,choice)
-  local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
+ -- FIX(base-turret-idle-pose) #1012
+ -- Depends on: the host's final lock bit, a unique checked TA placement and the same local viewer.
+ -- A missing or expired record leaves legacy aim on. Silence and rotation never imply idle.
+ local function fresh(item,record)
+  local now=record.clock(record.map,item.owner)
+  if not now or now-record.at<-.25 or now-record.at>=2 then return false end
+  local team=item.owner:GetTeamId()
+  if team~=1 and team~=2 then team=item.owner.PlayerState.r_TeamId end
+  return team==item.team
+ end
+ local function target(text,clock)
+  if type(text)~='string' or #text>256 then return end
+  local map,epoch,id,team,seq,ms,bit=text:match(
+   '^([%w_%-]+)|([1-9]%d*)|([%w_:%-]+)|([12])|([1-9]%d*)|(%d+)|([01])$')
+  if not map or #epoch>10 or #seq>10 or #ms>11 then return end
+  local found
+  for _,item in ipairs(items) do
+   if not item.dead and item.id==id and item.role=='base_turret' and not item.turns then
+    if found then return end
+    found=item
+   end
+  end
+  if not found or found.team~=tonumber(team) then return end
+  local notice={map=map,epoch=tonumber(epoch),seq=tonumber(seq),at=tonumber(ms)/1000,clock=clock,idle=bit=='0'}
+  local old=found.notice
+  if old and (notice.epoch<old.epoch or (notice.epoch==old.epoch and notice.seq<=old.seq)) then return end
+  if fresh(found,notice) and not found.dead then
+   if not notice.idle then notice.clock=nil end
+   found.notice=notice
+  end
+ end
+ local function bind(id,source,owner,spec,role,choice,team)
+  local item={team=team,id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
   local ok,why=pcall(function()
    assert(type(spec)=='table' and type(spec.look_at)=='table' and #spec.look_at>0,'aim_spec')
    -- FIX(turret-part-bone-scope) #661: a mounted bone can share a name with a body bone.
@@ -779,6 +810,12 @@ return function(env)
       down,power=nil,nil
      end
      item.aiming=not (down or power==false)
+     local notice=item.notice
+     if notice and notice.idle and notice.clock then
+      local ok,current=pcall(fresh,item,notice)
+      if not ok or not current then notice.clock=nil
+      else item.aiming=false end
+     end
      if item.spec.poses and not item.statesFailed then
       local read,reason=pcall(state_pose,item,dt,down,power)
       if not read then
@@ -931,7 +968,7 @@ return function(env)
  end
  -- FIX(turret-pose-clock) #640
  -- Depends on: bind adding checked models and stop clearing all bindings on travel.
- return {bind=bind,bind_turns=bind_turns,set_alternate=set_alternate,tick=tick,fired=fired,stop=stop,active=function() return #items>0 end,
+ return {target=target,bind=bind,bind_turns=bind_turns,set_alternate=set_alternate,tick=tick,fired=fired,stop=stop,active=function() return #items>0 end,
          aim_direction=aim_direction,turn_toward=turn_toward,solve=solve,solve_turns=solve_turns,step_turn=step_turn,
          chosen_parts=chosen_parts,fire_part=fire_part}
 end
