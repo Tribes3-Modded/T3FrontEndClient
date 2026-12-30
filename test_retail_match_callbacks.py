@@ -161,7 +161,8 @@ def shot_runtime():
 
 def bridge(exchange):
     keys = MENU[MENU.index('local keyHandlers = {}'):MENU.index('\n\n', MENU.index('local keyHandlers = {}'))]
-    runtime = MENU[MENU.index('local function install_match_runtime'):MENU.index('local function tick()', MENU.index('local function check_retail_match'))]
+    start = MENU.index('-- FIX(match-world-stop) #833: what outlives')
+    runtime = MENU[start:MENU.index('local function tick()', MENU.index('local function check_retail_match'))]
     return (f'local EXCHANGE = {exchange!r}\n'
             'local retailMatch, networkWorld, departure\n'
             'local function report(line) reports[#reports+1] = line end\n'
@@ -173,7 +174,8 @@ function join(id)
     retailMatch.connected = true
 end
 function leave() finish_retail_match("RETURNED") end
-function poll(standalone, pc) check_retail_match(pc or {}, standalone) end
+function poll(standalone, pc, key) check_retail_match(pc or {}, standalone, key) end
+function stop(reason) stop_match_world(reason) end
 ''')
 
 

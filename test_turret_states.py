@@ -253,6 +253,26 @@ class TurretStateTests(unittest.TestCase):
             power.r_bGeneratorPowered=false;anim.tick(1);assert(p.Tip.Translation.Z==10)
         """)
 
+    def test_state_sampler_takes_the_mesh_from_the_model_not_the_poseable_copy(self):
+        # T3FrontEndClient#1002: in UE 5.3 a poseable mesh component has no GetSkeletalMeshAsset, so reading the mesh
+        # from the copy skipped every base turret's state animation.
+        self.lua.execute("""
+            local mesh={name='model mesh'}
+            function source:GetSkeletalMeshAsset() return mesh end
+            local add=owner.AddComponentByClass
+            function owner:AddComponentByClass(class)
+             local c=add(self,class)
+             if class.path=='/Script/Engine.PoseableMeshComponent' then c.GetSkeletalMeshAsset=nil end
+             function c:SetSkinnedAssetAndUpdate(m) self.mesh=m end
+             return c
+            end
+            anim.bind('s',source,owner,spec,'base_turret')
+            for i=1,10 do anim.tick(.1) end
+            for _,line in ipairs(events) do assert(not line:find('ASSET_PACK_TURRET_STATE_SKIPPED',1,true),line) end
+            assert(added[2].mesh==mesh and added[2].destroyed)
+            assert(added[1].Tip.Translation.Z==10)
+        """)
+
     def test_bad_animation_is_discarded_without_disabling_aim(self):
         self.lua.execute("""
             bad=true;anim.bind('b',source,owner,spec,'base_turret')

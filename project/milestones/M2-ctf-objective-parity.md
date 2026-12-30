@@ -46,6 +46,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #715 Objective bars trail the target when the view moves (updated once a second)
 - [ ] #753 TA force fields: owners see a field they can pass, rolled fields colour-matched; lobby force field rules (T3BackEndServer#995)
 - [ ] #986 Keep Tab and Results labels in sync when only score fills update
+- [ ] #1002 Base turrets skip their state animation: the mesh is read from the wrong component
 
 ## Progress log
 
@@ -144,3 +145,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-29: #640, #661 and T3BackEndServer#880 on dev/t24085. Sample a checked deploy sequence once at sentry binding. Keep live aim and recoil over the pose, respect the allowed rotation frame and ease the kick. Offline fixtures only. New packs and match checks pending.
 - 2026-12-29: Refs #876 on dev/t24085. Use a 64 by 4 station bar based on the CTF HUD accents and follow its team colours. Offline checks cover both views, HUD replacement and fallback colours. Compare with a generator in play before confirming a visual match.
 - 2026-12-29: Refs #876 on dev/t24085. Use the fleet rule scale for station aim and fallback height. Offline tests cover the 384 m reach on metre geometry and unchanged pack units without a separate rule scale.
+- 2026-12-29: #1002 turret state animation reads its mesh from the model component, not the poseable copy (wip/833-leave-stop, own commit). Guard test passes; in-game state poses not checked.
