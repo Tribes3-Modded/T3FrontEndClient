@@ -1,14 +1,17 @@
--- A lobby's player movement limits (T3BackEndServer#1494): the jets' top speed, whether jets brake a faster player, and
--- the fastest fall. Shared byte for byte by the host (runtime-fixes/movement_limits.lua) and the Starter
+-- A lobby's player movement limits (T3BackEndServer#1494): the jets' top speed, whether jets brake a faster player,
+-- the fastest fall, the ski top speed, a flag carrier's top speed and a flag carrier's extra air drag. Shared byte for byte by the host (runtime-fixes/movement_limits.lua) and the Starter
 -- (T3FrontEndClient runtime-fixes/movement_limits.lua); shared-contracts.json pins this copy. Both sides read the same
 -- 'player' rules from the match (gameplay_settings.py), so the owning client predicts with the host's values.
 --
 -- A rule of -1 or a missing rule leaves the game's own values alone: nothing is written. km/h rules: 0 is no limit, any
 -- other value is that limit. jet_brake: 'off' turns the jets' braking above their top speed off; 'on' is the game's.
+-- flag_air_drag: 'off' removes a flag carrier's extra air resistance; 'on' is the game's.
 -- The fields are on the player's ValCharacterMovementComponent (class defaults read in the #1494 probe, Dec 30):
 -- MaxJetpackSpeed (Light 8960 cm/s = 322.6 km/h), BrakingDecelerationJetpacking 250 and
 -- JetpackBrakingDecelerationWithFlag 85, FallingZTerminalVelocity -8000 (downward speed only) and
--- TerminalVelocityOverride 18000. Each original value is saved and written back when the match's rules end.
+-- TerminalVelocityOverride 18000, MaxSkiSpeed 6200 (223 km/h), MaxMoveSpeedWhileHoldingFlag 5700 (205 km/h; the game
+-- slows a faster carrier by FlagDecelRateWhenFasterThanMaxSpeed, left alone) and AirResistanceWithFlag 0.010
+-- (Medium 0.015, Heavy 0.020; unit not decoded, so only on or off). Each original value is saved and written back when the match's rules end.
 -- The fields are 32-bit floats: what the game stores after a write (8333.333 for 300 km/h) is kept and compared,
 -- never the Lua number written, so a field is rewritten only when the game changed it, and restored at the end.
 --
@@ -30,6 +33,15 @@ local NATIVE={
   {property='BrakingDecelerationJetpacking',value=function() return 0 end},
   {property='JetpackBrakingDecelerationWithFlag',value=function() return 0 end},
  },
+ ski_speed_limit_kmh={
+  {property='MaxSkiSpeed',value=function(kmh) return kmh==0 and NO_LIMIT_CM_S or cm_s(kmh) end},
+ },
+ flag_speed_limit_kmh={
+  {property='MaxMoveSpeedWhileHoldingFlag',value=function(kmh) return kmh==0 and NO_LIMIT_CM_S or cm_s(kmh) end},
+ },
+ flag_air_drag={
+  {property='AirResistanceWithFlag',value=function() return 0 end},
+ },
  fall_speed_limit_kmh={
   -- Negative: the limit on downward speed. The override is the next limit above it, so it never stays below.
   {property='FallingZTerminalVelocity',value=function(kmh) return kmh==0 and -NO_LIMIT_CM_S or -cm_s(kmh) end},
@@ -39,8 +51,11 @@ local NATIVE={
   end},
  },
 }
-local ORDER={'jet_speed_limit_kmh','jet_brake','fall_speed_limit_kmh'}
-local LIMITS={jet_speed_limit_kmh=true,fall_speed_limit_kmh=true}
+local ORDER={'jet_speed_limit_kmh','jet_brake','fall_speed_limit_kmh','ski_speed_limit_kmh','flag_speed_limit_kmh',
+ 'flag_air_drag'}
+local LIMITS={jet_speed_limit_kmh=true,fall_speed_limit_kmh=true,ski_speed_limit_kmh=true,flag_speed_limit_kmh=true}
+-- Choices that change the game only when 'off'.
+local TOGGLES={jet_brake=true,flag_air_drag=true}
 
 return function(env)
  local valid,report=env.valid,env.report
@@ -49,7 +64,7 @@ return function(env)
  for _,name in ipairs(ORDER) do
   local value=rules[name]
   if (LIMITS[name] and type(value)=='number' and value==math.floor(value) and value>=0 and value<=1000)
-   or (name=='jet_brake' and value=='off') then
+   or (TOGGLES[name] and value=='off') then
    active[#active+1]={name=name,value=value,fields=NATIVE[name]}
   end
  end
@@ -108,10 +123,11 @@ return function(env)
  local function sample(movement,pawn)
   local v=movement.Velocity
   local h=math.sqrt(v.X*v.X+v.Y*v.Y)
-  report(('MOVEMENT_LIMITS_SAMPLE|kmh=%.0f|horizontal_kmh=%.0f|vertical_kmh=%.0f|jet=%s|MaxJetpackSpeed=%s|FallingZTerminalVelocity=%s|BrakingDecelerationJetpacking=%s|authority=%s')
+  report(('MOVEMENT_LIMITS_SAMPLE|kmh=%.0f|horizontal_kmh=%.0f|vertical_kmh=%.0f|jet=%s|MaxJetpackSpeed=%s|FallingZTerminalVelocity=%s|BrakingDecelerationJetpacking=%s|ski=%s|MaxSkiSpeed=%s|MaxMoveSpeedWhileHoldingFlag=%s|AirResistanceWithFlag=%s|authority=%s')
    :format(math.sqrt(h*h+v.Z*v.Z)*0.036,h*0.036,v.Z*0.036,tostring(movement.bIsJetpackActive),
     tostring(movement.MaxJetpackSpeed),tostring(movement.FallingZTerminalVelocity),
-    tostring(movement.BrakingDecelerationJetpacking),tostring(pawn:HasAuthority())))
+    tostring(movement.BrakingDecelerationJetpacking),tostring(movement.bWantsToSki),tostring(movement.MaxSkiSpeed),
+    tostring(movement.MaxMoveSpeedWhileHoldingFlag),tostring(movement.AirResistanceWithFlag),tostring(pawn:HasAuthority())))
  end
 
  -- pawns(): the pawns this side moves itself (the host: every player's; the Starter: its own). live(): keep going.
