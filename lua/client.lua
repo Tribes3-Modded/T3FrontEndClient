@@ -219,6 +219,29 @@ local asset_pack_runtime=function(env)
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local turrets,turretClock,turretHooked,turretTimer
+ -- FIX(objective-state-reading) #1002: one reading of an objective's state, for its mesh (state_of) and for a
+ -- turret's pose (turret_anim.lua). A turret dies at health 0 or below while its downed flag may not reach this
+ -- client, so health counts as well. Health is read only once the actor's maximum has arrived, so a turret
+ -- whose health hasn't replicated yet never reads as destroyed.
+ -- Depends on: GetHealth and GetHealthMax replicating together; TopPoweredComponent r_bOwnerDowned and
+ -- r_bGeneratorPowered on the actor's own PoweredComp.
+ -- Returns destroyed (true or nil), then the component's power (a boolean or nil) and the component.
+ local function objective_state(actor)
+  local ok,health=pcall(function() return actor:GetHealth() end)
+  if ok and type(health)=='number' and health<=0 then
+   local known,most=pcall(function() return actor:GetHealthMax() end)
+   if not known or type(most)~='number' or most>0 then return true end
+  end
+  local comp
+  pcall(function() comp=actor.PoweredComp end)
+  if not valid(comp) then return nil end
+  local owned,owner=pcall(function() return comp:GetOwner() end)
+  if not owned or not valid(owner) or owner:GetAddress()~=actor:GetAddress() then return nil end
+  if comp.r_bOwnerDowned==true then return true end
+  local power=comp.r_bGeneratorPowered
+  if type(power)~='boolean' then power=nil end
+  return nil,power,comp
+ end
  local sentries={}
  local objectives,objectiveClock,objectiveState
  local bars
@@ -275,7 +298,8 @@ local asset_pack_runtime=function(env)
    local ok,start=pcall(function() return assert(loadfile(directory()..'turret_anim.lua'))() end)
    if ok then
     ok,start=pcall(start,{valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
-                          rotate=module().rotate,load_asset=env.load_asset})
+                          rotate=module().rotate,load_asset=env.load_asset,
+                          objective_state=objective_state})
    end
    if not ok then
     report('ASSET_PACK_TURRET_ANIM|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
@@ -746,13 +770,10 @@ local asset_pack_runtime=function(env)
   end
   local powered
   if valid(actor) and item.role~='inventory_station' then
-   local ok,hp=pcall(function() return actor:GetHealth() end)
-   if ok and type(hp)=='number' and hp<=0 then return 'destroyed' end
-   local comp
-   pcall(function() comp=actor.PoweredComp end)
-   if valid(comp) then
-    if comp.r_bOwnerDowned==true then return 'destroyed' end
-    powered=comp.r_bGeneratorPowered
+   -- As objective-state-reading: the same reading the turret's pose uses.
+   local down,power,comp=objective_state(actor)
+   if down then return 'destroyed' end
+   if comp then powered=power
    elseif item.role=='generator' and actor:IsOnline()==false then return 'destroyed' end
   end
   if powered==nil and (item.team==1 or item.team==2) then powered=team_powered(item.team) end

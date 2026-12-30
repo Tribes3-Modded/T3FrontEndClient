@@ -1,0 +1,24 @@
+{
+  "about": "The hook switches of the UE4SS runtime settings shipped with the game client (runtime/ue4ss/UE4SS-settings.ini, [Hooks] and the game-thread method in [General]). The settings file is a pinned release input, not part of this repository: update this copy whenever the pinned runtime changes. A hook switched off here is never called in the game, even though registering it raises no error.",
+  "recorded_from": "test release 2026.12.29.002, identical to the pinned client runtime input",
+  "recorded": "2026-12-29",
+  "general": {
+    "DefaultExecuteInGameThreadMethod": "EngineTick"
+  },
+  "hooks": {
+    "HookProcessInternal": 0,
+    "HookProcessLocalScriptFunction": 0,
+    "HookInitGameState": 0,
+    "HookLoadMap": 0,
+    "HookCallFunctionByNameWithArguments": 0,
+    "HookBeginPlay": 0,
+    "HookEndPlay": 0,
+    "HookLocalPlayerExec": 0,
+    "HookAActorTick": 0,
+    "HookEngineTick": 1,
+    "HookGameViewportClientTick": 0,
+    "HookUObjectProcessEvent": 0,
+    "HookProcessConsoleExec": 0,
+    "HookUStructLink": 0
+  }
+}

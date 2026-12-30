@@ -9725,12 +9725,18 @@
       "issues": [
         833
       ],
-      "summary": "Leaving a match stops all of that match's code when the engine starts loading the next map, before the old world is torn down: timers, hooks, frame calls, key and begin-play handlers and the other UE4SS schedulers. Clean-up after that only forgets, never touches the gone world. A missing map-load hook falls back to a late stop when the menu sees the new world, and says so. A match that loads another match world gets one fresh runtime there. The crash's call is inferred, not proven.",
+      "summary": "Leaving a match stops all of that match's code when the engine starts loading the next map, before the old world is torn down: timers, hooks, frame calls, key and begin-play handlers and the other UE4SS schedulers. Clean-up after that only forgets, never touches the gone world. The shipped UE4SS runtime never calls the map-load hook (HookLoadMap = 0), so once a match is in its world every callback first reads the current world from the game viewport and stops the match when it is not the match's world; the menu writes WORLD_LOADED first in each new world and stops it there too. While connecting, the home world already reports a client net mode, so a match counts as in its world only outside home. A match that loads another match world gets one fresh runtime there. The crash's exact call is inferred, not proven.",
       "code": [
         "lua/phoenix_retail_menu.lua"
       ],
       "depends_on": [
-        "UE4SS RegisterLoadMapPreHook calling the stop on the game thread inside UEngine::LoadMap, before the old world's teardown; it must return nothing.",
+        "UGameViewportClient's reflected World property following the engine's current world through every map load (null between worlds); FindFirstOf finding the one game viewport.",
+        "The match's world read at entry must be the player's own world (pc:GetWorld()); otherwise the check is left off and RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE is logged.",
+        "homeKey recorded when the match is requested: the home world reports a client net mode while connecting.",
+        "A world is the match's only with the same address and identity: full name plus its net driver's full name (UWorld's reflected NetDriver, cleared when the engine shuts the driver down at the start of teardown), since a new world can reuse a freed world's address, even for the same map.",
+        "Anything but the match's own world counts as left, an unreadable viewport included; a still-in answer is reused only within one os.clock tick (wall-clock milliseconds in the game's C runtime).",
+        "Shipped code registering only hooks the shipped UE4SS runtime switches on (regression_guards/ue4ss_shipped_hooks.json, a recorded copy of the pinned runtime's settings); ExecuteInGameThread running from the engine-tick hook.",
+        "UE4SS RegisterLoadMapPreHook, where a runtime enables HookLoadMap, calling the stop on the game thread inside UEngine::LoadMap; it must return nothing.",
         "Match runtimes and their modules reach every callback API through the env install_match_runtime gives them (env.loadfile).",
         "A match that has not reached its world (connected) keeps running through the load that takes it there."
       ],
@@ -9744,9 +9750,20 @@
         "test_match_world_stop.MatchWorldStopTests.test_wrappers_keep_handles_return_values_and_both_hook_callbacks",
         "test_match_world_stop.MatchWorldStopTests.test_cancelled_match_with_its_world_alive_keeps_its_clean_up",
         "test_match_world_stop.MatchWorldStopTests.test_match_code_reaches_callbacks_only_through_the_gated_env",
-        "test_match_world_stop.MatchWorldStopTests.test_home_timers_live_through_every_map_load"
+        "test_match_world_stop.MatchWorldStopTests.test_home_timers_live_through_every_map_load",
+        "test_match_world_stop.MatchWorldStopTests.test_leaving_stops_the_match_from_the_world_check_without_the_map_load_hook",
+        "test_match_world_stop.MatchWorldStopTests.test_world_check_left_off_when_the_viewport_cannot_say",
+        "test_match_world_stop.MatchWorldStopTests.test_first_line_in_a_new_world_comes_before_any_menu_call_and_stops_the_match",
+        "test_match_world_stop.MatchWorldStopTests.test_rotation_found_by_the_world_check_brings_one_fresh_runtime",
+        "test_match_world_stop.MatchWorldStopTests.test_world_check_reads_the_viewport_once_a_millisecond_and_never_keeps_left",
+        "test_match_world_stop.MatchWorldStopTests.test_an_unreadable_viewport_or_a_half_loaded_world_counts_as_left",
+        "test_match_world_stop.MatchWorldStopTests.test_a_new_world_made_at_the_match_worlds_freed_address_counts_as_left",
+        "test_match_world_stop.MatchWorldStopTests.test_the_same_map_again_at_the_same_address_or_a_shut_net_driver_counts_as_left",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_shipped_code_registers_no_hook_the_shipped_runtime_switches_off",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_hooked_functions_are_native",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_game_thread_callbacks_run_from_a_hook_that_is_on"
       ],
-      "in_game": "Pending: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. Check RETAIL_MATCH_WORLD_STOP_READY and the before/after lines in menu-events.txt."
+      "in_game": "Failed on test .002 (Dec 29): the map-load hook never ran, as the runtime has it off. Pending again: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. menu-events.txt must show RETAIL_MATCH_ENTERED after the match's WORLD line, then on each leave RETAIL_MATCH_WORLD_STOP|before|reason=world_left and WORLD_LOADED, and no RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE."
     },
     {
       "id": "turret-state-mesh",
@@ -9857,6 +9874,43 @@
         "test_client_preparation.ClientPreparationTest.test_a_map_file_too_long_stops_before_copying_and_names_the_file"
       ],
       "in_game": "pending: the upload check keeps such maps off the index; seen only with a long Windows user name."
+    },
+    {
+      "id": "objective-state-reading",
+      "issues": [
+        1002
+      ],
+      "summary": "One reading of an objective's state for its mesh states and a turret's pose: destroyed at health 0 or below (once its maximum health has arrived) or when downed, else its component's power. A turret whose health hasn't replicated yet never reads as destroyed.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "GetHealth and GetHealthMax replicating together; TopPoweredComponent r_bOwnerDowned and r_bGeneratorPowered on the actor's own PoweredComp."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_health_not_yet_replicated_never_folds",
+        "test_turret_states.TurretStateTests.test_guard_the_pose_and_the_mesh_share_one_reading"
+      ],
+      "in_game": "Pending: a TA base turret folds when destroyed and rises when repaired, in a match on a test server."
+    },
+    {
+      "id": "turret-state-reading",
+      "issues": [
+        1002
+      ],
+      "summary": "A turret's state pose takes its state from client.lua's objective_state, so a turret at health 0 or below folds when its downed flag doesn't reach the client. Each change logs ASSET_PACK_TURRET_STATE.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "objective-state-reading (client.lua) passing objective_state in the turret_anim env."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_health_at_zero_folds_with_the_downed_flag_still_false",
+        "test_turret_states.TurretStateTests.test_guard_downed_alone_still_folds_and_unpowered_keeps_its_own_pose",
+        "test_turret_states.TurretStateTests.test_guard_the_pose_and_the_mesh_share_one_reading"
+      ],
+      "in_game": "Pending: a destroyed TA base turret folds in a match on a test server, with an ASSET_PACK_TURRET_STATE|state=destroyed line."
     }
   ],
   "replaced": [
