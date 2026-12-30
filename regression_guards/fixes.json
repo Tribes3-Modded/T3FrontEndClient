@@ -6778,7 +6778,7 @@
         826,
         243
       ],
-      "summary": "A player's lobby settings stay until the player changes them: they come back in a new lobby, on another map or mode, after a restart and on a host with defaults of its own. A choice that can't be used is named in a window and stays saved.",
+      "summary": "A player's lobby settings stay until the player changes them: they come back in a new lobby, on another map or mode, after a restart and on a host with defaults of its own. A choice that can't be used stays saved; which ones a window names is lobby-notice-real-problems.",
       "code": [
         "desktop_launcher.py",
         "boundary_controls.py",
@@ -6794,18 +6794,18 @@
         "test_lobby_choices.LogicTests.test_guard_one_refusal_costs_one_setting",
         "test_lobby_choices.LobbyTests.test_guard_every_choice_survives_restart_map_and_mode_on_a_host_with_its_own_defaults",
         "test_lobby_choices.LobbyTests.test_guard_catalog_survives_restart_map_mode_and_server_changes",
-        "test_lobby_choices.LobbyTests.test_guard_visible_choice_explains_when_it_stops_applying",
+        "test_lobby_choices.LobbyTests.test_guard_a_choice_that_stops_applying_opens_no_window",
         "test_lobby_choices.LobbyTests.test_guard_access_keeps_the_request_when_the_server_echoes_the_old_value",
         "test_lobby_choices.LobbyTests.test_guard_a_host_edit_cannot_replace_the_requested_value",
         "test_lobby_choices.LobbyTests.test_guard_station_eligibility_uses_the_final_reply",
         "test_lobby_choices.LobbyTests.test_guard_renamed_and_restricted_choices_return_unchanged",
         "test_lobby_choices.LobbyTests.test_guard_a_host_default_reaches_only_settings_never_chosen",
         "test_lobby_choices.LobbyTests.test_guard_an_explicit_default_survives_an_unchanged_reply",
-        "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again",
-        "test_lobby_choices.LobbyTests.test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked",
-        "test_lobby_choices.LogicTests.test_missing_switches_only_warn_for_enabled_choices",
-        "test_lobby_choices.LobbyTests.test_guard_omitted_station_reply_explains_the_edit_immediately",
-        "test_lobby_choices.LobbyTests.test_guard_enabled_switches_are_named_once_until_they_work_again",
+        "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_comes_back_without_a_window",
+        "test_lobby_choices.LobbyTests.test_guard_rejoin_keeps_a_hidden_choice_without_a_window",
+        "test_lobby_choices.LogicTests.test_guard_switches_are_named_only_on_a_server_without_lobby_rules",
+        "test_lobby_choices.LobbyTests.test_guard_an_edit_the_reply_drops_stays_saved_without_a_window",
+        "test_lobby_choices.LobbyTests.test_guard_switches_and_boundary_come_back_without_a_window",
         "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved",
         "test_desktop_launcher.DesktopTest.test_fullscreen_remembers_applies_and_resets_mutators_after_restart"
       ],
@@ -10401,6 +10401,36 @@
         "test_map_sound_player.MapSoundRowsTests.test_guard_engine_levels_survive_staging_and_the_bad_row_is_named"
       ],
       "in_game": "Pending Arx Novena ship engines and ambient sound check on a paired build."
+    },
+    {
+      "id": "lobby-notice-real-problems",
+      "issues": [
+        1034
+      ],
+      "summary": "The window about lobby settings opens only for a choice the server refused, didn't confirm, kept another value for or doesn't have, and lists only those rows (DeadManWalking, Dec 30). A saved choice that the map or mode has no use for, or that depends on a setting that is off, opens no window. It stays saved and comes back where it fits.",
+      "code": [
+        "boundary_controls.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "desktop_launcher.lobby_values leaving out what the map or mode doesn't have.",
+        "The host sending its full settings list, so a missing row means the server lacks that setting.",
+        "plan_choices, send_choices and remember_lobby_edit being the only sources of the window's rows, with the damaged saved file and a loaded rule set."
+      ],
+      "guards": [
+        "test_lobby_choices.LogicTests.test_guard_only_what_the_server_cannot_take_has_a_reason",
+        "test_lobby_choices.LogicTests.test_guard_the_starter_asks_for_a_window_only_for_a_problem",
+        "test_lobby_choices.LobbyTests.test_guard_a_choice_that_stops_applying_opens_no_window",
+        "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_comes_back_without_a_window",
+        "test_lobby_choices.LobbyTests.test_guard_rejoin_keeps_a_hidden_choice_without_a_window",
+        "test_lobby_choices.LogicTests.test_guard_switches_are_named_only_on_a_server_without_lobby_rules",
+        "test_lobby_choices.LobbyTests.test_guard_an_edit_the_reply_drops_stays_saved_without_a_window",
+        "test_lobby_choices.LobbyTests.test_guard_switches_and_boundary_come_back_without_a_window",
+        "test_lobby_choices.LobbyTests.test_guard_a_refusal_is_listed_without_what_does_not_apply",
+        "test_lobby_choices.LobbyTests.test_guard_station_eligibility_uses_the_final_reply",
+        "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved"
+      ],
+      "in_game": "Pending: with vehicles on and a vehicle setting changed, switch between maps with and without vehicle stations and between modes. No window opens, and the choices are back on the map with vehicles."
     }
   ],
   "replaced": [
@@ -10411,6 +10441,27 @@
       ],
       "issue": "T3FrontEndClient#780",
       "reason": "DeadManWalking chose the game's own objective bar (Dec 25). Ours is no longer drawn for the generator, base turret and sensor, so there is nothing left to step aside: the on-screen check of the game's bar is removed. It never worked in the game: UserWidget.GetWidgetFromName is not callable from UE4SS, so every read failed and both bars showed on GS01 (test .003)."
+    },
+    {
+      "fix": "lobby-choices-kept",
+      "dropped": [
+        "test_lobby_choices.LobbyTests.test_guard_visible_choice_explains_when_it_stops_applying",
+        "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_is_named_once_until_it_works_again",
+        "test_lobby_choices.LobbyTests.test_guard_rejoin_names_a_hidden_choice_again_only_after_it_worked",
+        "test_lobby_choices.LogicTests.test_missing_switches_only_warn_for_enabled_choices",
+        "test_lobby_choices.LobbyTests.test_guard_omitted_station_reply_explains_the_edit_immediately",
+        "test_lobby_choices.LobbyTests.test_guard_enabled_switches_are_named_once_until_they_work_again"
+      ],
+      "by": [
+        "test_lobby_choices.LobbyTests.test_guard_a_choice_that_stops_applying_opens_no_window",
+        "test_lobby_choices.LobbyTests.test_guard_a_hidden_gameplay_choice_comes_back_without_a_window",
+        "test_lobby_choices.LobbyTests.test_guard_rejoin_keeps_a_hidden_choice_without_a_window",
+        "test_lobby_choices.LogicTests.test_guard_switches_are_named_only_on_a_server_without_lobby_rules",
+        "test_lobby_choices.LobbyTests.test_guard_an_edit_the_reply_drops_stays_saved_without_a_window",
+        "test_lobby_choices.LobbyTests.test_guard_switches_and_boundary_come_back_without_a_window"
+      ],
+      "issue": "T3FrontEndClient#1034",
+      "reason": "The old guards wanted a window for a choice that a map or mode has no use for. DeadManWalking found that confusing for players (Dec 30). The new guards check the same situations: the choice stays saved, comes back, and opens no window."
     }
   ]
 }

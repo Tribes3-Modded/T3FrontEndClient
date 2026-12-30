@@ -96,6 +96,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #933 Show why a match couldn't start
 - [ ] #934 Starting a match: long waits with no sign of what is happening
 - [ ] #929 In-game menu does not start when the server lacks the menu's home map
+- [ ] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
 
 ## Progress log
 
@@ -332,3 +333,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-29: Refs #833. Review must-fix: the world check matches a world by address and identity (full name plus its net driver's name), since a new world can reuse a freed world's address, even for the same map; the net driver is shut down at the start of teardown, so the gate also closes inside the map load. 2 new guards, 2 undo proofs caught. Not verified in game.
 - 2026-12-29: Refs #833. From the PR 1009 review: on a map rotation the old world runs about a second without its net driver while the client connects, so the menu now waits for a world with a net driver before restarting the match code (no restart in the old world). Home writes CONNECTING when it starts connecting, and the Starter allows 240 s instead of 90 for that join to load the match map (Katabatic joins took about 1.9 s from travel to the match world on the reference PC). 4 guards, 4 undo proofs. Not verified in game.
 - 2026-12-30: #1032. Show full role names when joining or changing preferences, the assigned seat during voting and host loading progress with T3BackEndServer #1488. The 14-player game check is pending.
+- 2026-12-30: Refs #1034 on dev/aoakeley. The window about lobby settings opens only when the server refused a choice, didn't confirm it or doesn't have the setting, and lists only those. A choice the map or mode has no use for stays saved, comes back where it fits and opens no window. Tests without a window and undo checks pass here; the window tests run in CI. Player check pending.
