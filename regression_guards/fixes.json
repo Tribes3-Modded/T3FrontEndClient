@@ -9757,7 +9757,8 @@
         "test_pack_socket_place.PackSocketPlaceTest.test_a_turret_mount_with_neither_row_nor_socket_is_named",
         "test_pack_socket_place.PackSocketPlaceTest.test_guards_fail_without_the_fix",
         "test_vehicle_weapon_layers.WeaponLayers.test_muzzle_tracks_socket_and_ribbon_stays_in_world",
-        "test_vehicle_weapon_layers.WeaponLayers.test_unplaceable_flash_says_why_once_per_role"
+        "test_vehicle_weapon_layers.WeaponLayers.test_unplaceable_flash_says_why_once_per_role",
+        "test_vehicle_weapon_layers.WeaponLayers.test_a_mesh_place_cannot_read_is_reported"
       ],
       "in_game": "pending: fire the Grav Cycle, Shrike and Beowulf (both seats) on a TA map on GS01; the flash at each barrel's tip, no VEHICLE_MUZZLE_UNAVAILABLE or ASSET_PACK_CUE_DROPPED line"
     },

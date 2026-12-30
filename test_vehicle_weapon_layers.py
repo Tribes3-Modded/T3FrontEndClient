@@ -187,15 +187,14 @@ class WeaponLayers(unittest.TestCase):
             for _,c in ipairs(art) do assert(c.dead) end
         """)
 
-    def test_unplaceable_flash_says_why_once_per_role(self):
-        # FIX(pack-socket-place) guard: the left gun's bone is not on this mesh. Its shots still fly, without a
-        # flash, and the reason is logged once for the role, not once per shot.
-        self.scene("""
+    def unplaceable(self, setup, reason):
+        self.scene(setup + """
             receipt('L|6|1|0|1|100|0|0|1000|0|0|4000|0');receipt('L|6|2|0|1|100|0|0|1000|0|0|4000|0')
             local said=0
             for i=#events,1,-1 do
              if events[i]:find('VEHICLE_MUZZLE_UNAVAILABLE',1,true) then
-              assert(events[i]:find('|reason=bone=GunL',1,true),events[i])
+              assert(events[i]:find('|reason=""" + reason + """|mesh=SkeletalMesh /Game/Retail/SK_Bike.SK_Bike',1,true),
+                     events[i])
               said=said+1
               table.remove(events,i)
              end
@@ -203,6 +202,27 @@ class WeaponLayers(unittest.TestCase):
             assert(said==1,said)
             for _,c in ipairs(art) do assert(not c.mesh:match('flash')) end
         """)
+
+    def test_unplaceable_flash_says_why_once_per_role(self):
+        # FIX(pack-socket-place) guard: the left gun's bone is not on this mesh. Its shots still fly, without a
+        # flash, and the reason is logged once for the role, not once per shot, with the mesh it looked on.
+        self.unplaceable("""
+            local root=visible[6].actor.RootComponent
+            function root:GetSkeletalMeshAsset()
+             return {GetFullName=function() return 'SkeletalMesh /Game/Retail/SK_Bike.SK_Bike' end}
+            end
+        """, 'bone=GunL')
+
+    def test_a_mesh_place_cannot_read_is_reported(self):
+        # FIX(pack-socket-place) guard (review of #1016): a mesh without bone lookups throws in place(); that is
+        # logged as place_error, not swallowed.
+        self.unplaceable("""
+            local root=visible[6].actor.RootComponent
+            root.GetBoneIndex=nil
+            function root:GetSkeletalMeshAsset()
+             return {GetFullName=function() return 'SkeletalMesh /Game/Retail/SK_Bike.SK_Bike' end}
+            end
+        """, 'place_error')
 
     def test_gunner_beam_then_single_hit(self):
         self.scene("""

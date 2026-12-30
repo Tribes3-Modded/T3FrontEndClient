@@ -147,12 +147,18 @@ return function(env,view)
   if not socket or not view.shotMesh or view.shotSource(shot.id)~=shot.row then return end
   local c,why=view.shotMesh(shot.row)
   local t
-  if c then t,why=effects().place(c,socket) end
+  if c then
+   local ok,placed,reason=pcall(effects().place,c,socket)
+   if ok then t,why=placed,reason else why='place_error' end
+  end
   if not t then
    local key=tostring(shot.row.role)..'|'..tostring(why)
    if why and not told[key] then
     told[key]=true
-    pcall(env.report,'VEHICLE_MUZZLE_UNAVAILABLE|role='..tostring(shot.row.role)..'|reason='..tostring(why))
+    -- The mesh the bone was looked for on: a retail mesh here means the pack model was not shown yet.
+    local named,mesh=pcall(function() return c:GetSkeletalMeshAsset():GetFullName() end)
+    mesh=named and type(mesh)=='string' and '|mesh='..mesh:gsub('[\r\n|]',' '):sub(1,160) or ''
+    pcall(env.report,'VEHICLE_MUZZLE_UNAVAILABLE|role='..tostring(shot.row.role)..'|reason='..tostring(why)..mesh)
    end
    return
   end
