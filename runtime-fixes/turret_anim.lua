@@ -78,6 +78,51 @@ return function(env)
   while a<-math.pi do a=a+2*math.pi end
   return a
  end
+ -- FIX(turret-shot-lead) T3BackEndServer#1439: the barrel points along the turret's led shot, not at its target.
+ -- The host's turret ability adds the lead only when it fires, and the pawn's yaw and view pitch follow the target.
+ -- After each fire cue the turret looks for its own new projectile (matched by Instigator, never by distance) for
+ -- up to LEAD_WAIT, during engine ticks only. The projectile gives the led direction. Its offset from the view,
+ -- divided by the view's turning rate, gives how many seconds ahead the turret leads. Between shots the barrel aims
+ -- that far ahead of the view's current turning: nothing for a standing target, the side the target moves to when
+ -- it crosses, and back to the view once the turret stops turning (target lost). The look-at controls' own speed
+ -- and limits still apply.
+ -- Depends on: the fire cue reaching fired() (it drives recoil in game); env.find_projectiles listing the world's
+ -- projectiles (no begin-play hook: the shipped UE4SS settings turn HookBeginPlay off); the projectile's Instigator
+ -- being the turret pawn; its velocity, else its rotation, being the shot's direction (unproven in a match, #1439).
+ -- The lead never turns the barrel more than LEAD_ANGLE off the view, and fades out over LEAD_FADE once the turret
+ -- has gone LEAD_HOLD without firing, so a turret that only turns doesn't keep an old lead.
+ local LEAD_FILTER,LEAD_MAX,LEAD_MIN_RATE=.25,2,math.rad(2)
+ local leadWarned,find_shots
+ local LEAD_ANGLE,LEAD_HOLD,LEAD_FADE,LEAD_WAIT=math.rad(30),1,1,.5
+ local function view_angles(owner)
+  local pitch=owner.RemoteViewPitch*360/256
+  if pitch>180 then pitch=pitch-360 end
+  return math.rad(owner:K2_GetActorRotation().Yaw),math.rad(pitch)
+ end
+ -- The view's turning rate, smoothed, and the led yaw and pitch for this frame.
+ local function led_view(item,dt)
+  local yaw,pitch=view_angles(item.owner)
+  local lead=item.lead
+  if not lead then
+   lead={ahead=0,yawRate=0,pitchRate=0,yaw=yaw,pitch=pitch,seen={},seenOrder={}}
+   item.lead=lead
+  elseif dt>0 then
+   local k=math.min(1,dt/LEAD_FILTER)
+   lead.yawRate=lead.yawRate+(wrap(yaw-lead.yaw)/dt-lead.yawRate)*k
+   lead.pitchRate=lead.pitchRate+((pitch-lead.pitch)/dt-lead.pitchRate)*k
+   lead.yaw,lead.pitch=yaw,pitch
+  end
+  lead.since=(lead.since or 0)+dt
+  local weight=math.max(0,math.min(1,1-(lead.since-LEAD_HOLD)/LEAD_FADE))
+  if weight==0 then lead.reported=nil end
+  local dy,dp=lead.ahead*lead.yawRate*weight,lead.ahead*lead.pitchRate*weight
+  local angle=math.sqrt(dy*dy+dp*dp)
+  if angle>LEAD_ANGLE then dy,dp=dy*LEAD_ANGLE/angle,dp*LEAD_ANGLE/angle end
+  return yaw+dy,pitch+dp
+ end
+ local function led_direction(world_rotation,yaw,pitch)
+  return rotate(conj(world_rotation),{math.cos(pitch)*math.cos(yaw),math.cos(pitch)*math.sin(yaw),math.sin(pitch)})
+ end
  -- The pose for this frame: every look_at row in order, then every playing recoil row, from the reference pose.
  -- Returns {bone name: {rotation, translation}} in component space (source units).
  local function solve(item,d,dt)
@@ -647,6 +692,8 @@ return function(env)
   apply(child,solve(child,nil,dt))
  end
  local function tick(dt)
+  local looked,why=pcall(find_shots,dt)
+  if not looked and not leadWarned then leadWarned=true;env.report('ASSET_PACK_TURRET_LEAD_SKIPPED|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
   for index=#items,1,-1 do
    local item=items[index]
    if item.dead then
@@ -685,7 +732,9 @@ return function(env)
      if item.needsActor then
       item.actorFrame=mul(conj(item.frame),quat({rotation.Pitch,rotation.Yaw,rotation.Roll}))
      end
-     local d=aim_direction(item.frame,rotation.Yaw,item.owner.RemoteViewPitch)
+     local d
+     if item.turns then d=aim_direction(item.frame,rotation.Yaw,item.owner.RemoteViewPitch)
+     else d=led_direction(item.frame,led_view(item,dt)) end
      apply(item,item.turns and solve_turns(item,d,dt) or solve(item,d,dt))
      if item.mounted then
       for _,child in ipairs(item.mounted) do
@@ -718,6 +767,13 @@ return function(env)
    return
   end
   kick(item)
+  -- As turret-shot-lead: the cue starts the short look for this shot's projectile.
+  -- The shot left along the view the turret had at its cue, not when its projectile turns up here.
+  if item.lead then
+   local lead=item.lead
+   lead.wait,lead.since=LEAD_WAIT,0
+   lead.cueYaw,lead.cuePitch,lead.cueYawRate,lead.cuePitchRate=lead.yaw,lead.pitch,lead.yawRate,lead.pitchRate
+  end
   if item.mounted then
    local now=env.clock and env.clock() or os.clock()
    for _,child in ipairs(item.mounted) do
@@ -727,6 +783,55 @@ return function(env)
             ..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
     end
     if child.pose then kick(child) end
+   end
+  end
+ end
+ -- As turret-shot-lead: learn the lead from one projectile of this turret.
+ local function learn(item,actor)
+  local pawn=item.owner
+  local v=actor:GetVelocity()
+  local x,y,z=v.X,v.Y,v.Z
+  if x*x+y*y+z*z<1 then
+   local r=actor:K2_GetActorRotation()
+   local f=rotate(quat({r.Pitch,r.Yaw,r.Roll}),{1,0,0})
+   x,y,z=f[1],f[2],f[3]
+  end
+  local yaw,pitch=math.atan(y,x),math.atan(z,math.sqrt(x*x+y*y))
+  local lead=item.lead
+  local dy,dp=wrap(yaw-lead.cueYaw),pitch-lead.cuePitch
+  local wy,wp=lead.cueYawRate,lead.cuePitchRate
+  local rate=wy*wy+wp*wp
+  if rate<LEAD_MIN_RATE^2 then return end
+  lead.ahead=math.max(0,math.min(LEAD_MAX,(dy*wy+dp*wp)/rate))
+  if not lead.reported then
+   lead.reported=true
+   report(item,'ASSET_PACK_TURRET_LEAD',string.format('|ahead=%.3f',lead.ahead))
+  end
+ end
+ -- As turret-shot-lead: while any turret waits for its shot, one look at the world's projectiles per tick.
+ find_shots=function(dt)
+  local waiting=false
+  for _,item in ipairs(items) do
+   local lead=item.lead
+   if lead and lead.wait then
+    lead.wait=lead.wait-dt
+    if lead.wait<=0 then lead.wait=nil else waiting=true end
+   end
+  end
+  if not waiting or not env.find_projectiles then return end
+  for _,actor in ipairs(env.find_projectiles()) do
+   local pawn=valid(actor) and actor.Instigator
+   local item=valid(pawn) and byOwner[tostring(pawn:GetAddress())]
+   local lead=item and not item.dead and same(item.owner,pawn) and item.lead
+   if lead and lead.wait then
+    local key=tostring(actor:GetAddress())
+    if not lead.seen[key] then
+     lead.seen[key]=true
+     lead.seenOrder[#lead.seenOrder+1]=key
+     if #lead.seenOrder>16 then lead.seen[table.remove(lead.seenOrder,1)]=nil end
+     lead.wait=nil
+     learn(item,actor)
+    end
    end
   end
  end
