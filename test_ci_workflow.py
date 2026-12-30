@@ -28,6 +28,20 @@ class CancelSupersededRuns(unittest.TestCase):
         self.assertIsNotNone(match, 'checks.yml has no top-level concurrency block')
         return match.group(1)
 
+    def test_dev_pushes_are_checked_by_the_pr_only(self):
+        # Keep PR updates, shared-branch pushes, tags and manual checks.
+        triggers = self.text.split('\non:\n', 1)[1].split('\npermissions:', 1)[0]
+        lines = [line.rstrip() for line in triggers.splitlines()
+                 if line.strip() and not line.lstrip().startswith('#')]
+        self.assertEqual(lines, [
+            '  push:',
+            "    branches-ignore: ['dev/**']",
+            "    tags: ['**']",
+            '  pull_request:',
+            '    types: [opened, synchronize, reopened, edited, labeled, unlabeled]',
+            '  workflow_dispatch:',
+        ])
+
     def test_a_pull_request_run_is_grouped_per_pull_request(self):
         self.assertIn('group: checks-${{ github.event.pull_request.number || github.ref }}', self.block())
 
@@ -46,8 +60,7 @@ class DedicatedChecks(unittest.TestCase):
             ((github.event_name == 'pull_request' && github.base_ref == 'test' &&
               github.event.pull_request.head.repo.full_name == github.repository &&
               github.event.pull_request.user.login == 'T24085' && github.head_ref == 'dev/t24085') ||
-             (github.event_name == 'push' && github.ref == 'refs/heads/dev/t24085') ||
-           (github.event_name == 'push' && github.ref == 'refs/heads/test' &&
+             (github.event_name == 'push' && github.ref == 'refs/heads/test' &&
               startsWith(github.event.head_commit.message, 'Merge pull request #') &&
               contains(github.event.head_commit.message, ' from Tribes3-Modded/dev/t24085'))) &&
             't24085-bench-win-1229' || 'windows-latest' }}'''
