@@ -357,7 +357,8 @@ function player(w) return {GetWorld=function() return w end} end
     def test_an_unreadable_viewport_or_a_half_loaded_world_counts_as_left(self):
         for leave in (# the viewport is gone and none can be found
                       'function FindFirstOf() end; local real = valid; valid = function(o) return o ~= VIEWPORT and real(o) end',
-                      'VIEWPORT.World = nil', 'VIEWPORT.World = world(7)'):
+                      'VIEWPORT.World = nil', 'VIEWPORT.World = world(7)',
+                      'MATCH.GetFullName = function() error("unreadable") end'):  # its identity cannot be read
             with self.subTest(leave=leave):
                 lua = self.viewport_lua()
                 lua.execute(f'''

@@ -1290,7 +1290,10 @@ local function world_left(match)
     local at = now()
     if inWorld == match.worldAddress and inWorldAt == at then return false end
     local address, world = current_world_address()
-    if address ~= match.worldAddress or world_identity(world) ~= match.worldName then
+    -- A world whose identity cannot be read counts as left too, like one that cannot be found.
+    local named, identity = false, nil
+    if address == match.worldAddress then named, identity = pcall(world_identity, world) end
+    if address ~= match.worldAddress or not named or identity ~= match.worldName then
         inWorld = nil
         return true
     end
