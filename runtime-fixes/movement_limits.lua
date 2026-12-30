@@ -27,7 +27,6 @@
 -- Depends on: the retail field names above on ValCharacterMovementComponent, gameplay_settings.py's 'player' group
 -- reaching both sides unchanged, and speed_caps.lua clamping after this, so a lobby cap still wins.
 local POLL_MS=25
-local SAMPLE_POLLS=80 -- one MOVEMENT_LIMITS_SAMPLE line every 2 s while a rule is active
 local NO_LIMIT_CM_S=1e9
 
 local function cm_s(kmh) return kmh/0.036 end
@@ -143,39 +142,21 @@ return function(env)
   return count
  end
 
- local function sample(movement,pawn)
-  local v=movement.Velocity
-  local h=math.sqrt(v.X*v.X+v.Y*v.Y)
-  report(('MOVEMENT_LIMITS_SAMPLE|kmh=%.0f|horizontal_kmh=%.0f|vertical_kmh=%.0f|jet=%s|MaxJetpackSpeed=%s|FallingZTerminalVelocity=%s|BrakingDecelerationJetpacking=%s|ski=%s|MaxSkiSpeed=%s|MaxMoveSpeedWhileHoldingFlag=%s|AirResistanceWithFlag=%s|authority=%s')
-   :format(math.sqrt(h*h+v.Z*v.Z)*0.036,h*0.036,v.Z*0.036,tostring(movement.bIsJetpackActive),
-    tostring(movement.MaxJetpackSpeed),tostring(movement.FallingZTerminalVelocity),
-    tostring(movement.BrakingDecelerationJetpacking),tostring(movement.bWantsToSki),tostring(movement.MaxSkiSpeed),
-    tostring(movement.MaxMoveSpeedWhileHoldingFlag),tostring(movement.AirResistanceWithFlag),tostring(pawn:HasAuthority())))
- end
-
  -- pawns(): the pawns this side moves itself (the host: every player's; the Starter: its own). live(): keep going.
  local running=false
  local function start(pawns,live)
   if running or not any then return end
   running=true
-  local polls=0
   local function poll()
    local ok,again=pcall(function()
     if not live() then return false end
     if env.scope then env.scope() end
-    polls=polls+1
-    local fastest,fastest_pawn,top=nil,nil,-1
     for _,pawn in ipairs(pawns()) do
      local done,movement=pcall(apply,pawn)
      if not done then
       if not warned then warned=true;report('MOVEMENT_LIMIT_ERROR|'..tostring(movement):sub(1,250)) end
-     elseif movement and polls%SAMPLE_POLLS==0 then
-      local v=movement.Velocity
-      local speed=v.X*v.X+v.Y*v.Y+v.Z*v.Z
-      if speed>top then fastest,fastest_pawn,top=movement,pawn,speed end
      end
     end
-    if fastest then pcall(sample,fastest,fastest_pawn) end
     return true
    end)
    if ok and again then ExecuteInGameThreadWithDelay(POLL_MS,poll)
