@@ -10271,6 +10271,26 @@
         "test_unreal_starter.UnrealStarter.test_a_join_that_is_loading_the_match_map_gets_longer_but_a_stuck_one_still_ends"
       ],
       "in_game": "Pending: joins on GameServer01 reach the match as before; menu-events.txt shows RETAIL_MATCH_CONNECTING before RETAIL_MATCH_ENTERED."
+    },
+    {
+      "id": "dedicated-source-checks",
+      "issues": [
+        1024
+      ],
+      "summary": "Run trusted source checks on a dedicated runner and share parsing within a registry check.",
+      "code": [
+        "tools/check_fix_registry.py",
+        "tools/ci_parallel.py"
+      ],
+      "depends_on": [
+        "Full guard validation, isolated workers and the same event restrictions on runner selection."
+      ],
+      "guards": [
+        "test_ci_workflow.DedicatedChecks.test_trusted_changes_only",
+        "test_fix_registry.CheckerTest.test_registry_cache_is_per_check",
+        "test_ci_parallel.ParallelTests.test_every_id_must_start_once_and_report_one_outcome"
+      ],
+      "in_game": "Developer checks only. No game behavior changes."
     }
   ],
   "replaced": [
