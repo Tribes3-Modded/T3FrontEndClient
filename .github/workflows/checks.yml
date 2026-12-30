@@ -69,7 +69,9 @@ jobs:
         if: runner.name != 't24085-experimental'
       - name: Run the full suite in isolated workers
         if: runner.name == 't24085-experimental'
-        run: python tools/ci_parallel.py --workers 5
+        # Long published audio paths need a short, private parent on Windows.
+        shell: pwsh
+        run: python tools/ci_parallel.py --workers 5 --temp-root "$env:USERPROFILE"
   commit-messages:
     # Every commit added by a push or pull request must explain what changed and why.
     # The registry coverage check reads the pull request (description, labels, head) from the API.
