@@ -9733,6 +9733,8 @@
         "UGameViewportClient's reflected World property following the engine's current world through every map load (null between worlds); FindFirstOf finding the one game viewport.",
         "The match's world read at entry must be the player's own world (pc:GetWorld()); otherwise the check is left off and RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE is logged.",
         "homeKey recorded when the match is requested: the home world reports a client net mode while connecting.",
+        "Anything but the match's own world counts as left, an unreadable viewport included; a still-in answer is reused only within one os.clock tick (wall-clock milliseconds in the game's C runtime).",
+        "Shipped code registering only hooks the shipped UE4SS runtime switches on (regression_guards/ue4ss_shipped_hooks.json, a recorded copy of the pinned runtime's settings); ExecuteInGameThread running from the engine-tick hook.",
         "UE4SS RegisterLoadMapPreHook, where a runtime enables HookLoadMap, calling the stop on the game thread inside UEngine::LoadMap; it must return nothing.",
         "Match runtimes and their modules reach every callback API through the env install_match_runtime gives them (env.loadfile).",
         "A match that has not reached its world (connected) keeps running through the load that takes it there."
@@ -9751,7 +9753,12 @@
         "test_match_world_stop.MatchWorldStopTests.test_leaving_stops_the_match_from_the_world_check_without_the_map_load_hook",
         "test_match_world_stop.MatchWorldStopTests.test_world_check_left_off_when_the_viewport_cannot_say",
         "test_match_world_stop.MatchWorldStopTests.test_first_line_in_a_new_world_comes_before_any_menu_call_and_stops_the_match",
-        "test_match_world_stop.MatchWorldStopTests.test_rotation_found_by_the_world_check_brings_one_fresh_runtime"
+        "test_match_world_stop.MatchWorldStopTests.test_rotation_found_by_the_world_check_brings_one_fresh_runtime",
+        "test_match_world_stop.MatchWorldStopTests.test_world_check_reads_the_viewport_once_a_millisecond_and_never_keeps_left",
+        "test_match_world_stop.MatchWorldStopTests.test_an_unreadable_viewport_or_a_half_loaded_world_counts_as_left",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_shipped_code_registers_no_hook_the_shipped_runtime_switches_off",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_hooked_functions_are_native",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_game_thread_callbacks_run_from_a_hook_that_is_on"
       ],
       "in_game": "Failed on test .002 (Dec 29): the map-load hook never ran, as the runtime has it off. Pending again: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. menu-events.txt must show RETAIL_MATCH_ENTERED after the match's WORLD line, then on each leave RETAIL_MATCH_WORLD_STOP|before|reason=world_left and WORLD_LOADED, and no RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE."
     },

@@ -80,7 +80,7 @@ def registration():
 class MatchWorldStopTests(unittest.TestCase):
     FIRST, SECOND = 'a' * 32, 'b' * 32
 
-    def lua(self, script=EVERY_KIND, *, hook=True):
+    def lua(self, script=EVERY_KIND, *, hook=True, clock=None):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for match in (self.FIRST, self.SECOND):
@@ -93,6 +93,8 @@ class MatchWorldStopTests(unittest.TestCase):
                     'function read() end\nfunction open_menu() end\nfunction valid(o) return o ~= nil end\n')
         if hook:
             lua.execute('function RegisterLoadMapPreHook(fn) stopHooks[#stopHooks+1] = fn end')
+        if clock:
+            lua.execute(clock)  # before the bridge, which keeps os.clock as it finds it
         lua.execute(bridge(Path(folder.name).as_posix()) + '\n' + registration() + r'''
 function start_match(id)
     retailMatch = {id=id, started=0}
@@ -279,10 +281,51 @@ function world(address) return {GetAddress=function() return address end} end
 function player(w) return {GetWorld=function() return w end} end
 '''
 
-    def viewport_lua(self):
-        lua = self.lua(hook=False)  # as shipped: the UE4SS runtime never calls the map-load hook
+    # Each read of the clock is a new millisecond, so every callback reads the viewport.
+    TICKING = 'local t = 0; os.clock = function() t = t + 1; return t end'
+
+    def viewport_lua(self, clock=TICKING):
+        lua = self.lua(hook=False, clock=clock)  # as shipped: the UE4SS runtime never calls the map-load hook
         lua.execute(self.VIEWPORT)
         return lua
+
+    def test_world_check_reads_the_viewport_once_a_millisecond_and_never_keeps_left(self):
+        lua = self.viewport_lua(clock='CLOCK = 1; os.clock = function() return CLOCK end')
+        lua.execute(f'''
+            reads = 0
+            VIEWPORT.World = world(1)
+            request_match("{self.FIRST}", "home@1")
+            MATCH = world(2); VIEWPORT.World = MATCH
+            poll(false, player(MATCH), "match@2")
+            setmetatable(VIEWPORT, {{__index=function(_, key) if key == "World" then reads = reads + 1; return CURRENT end end}})
+            CURRENT = MATCH; VIEWPORT.World = nil
+            for _ = 1, 50 do nativeHooks["/Script/Fixture.Fixture:Tick"].pre("context") end
+        ''')
+        g = lua.globals()
+        self.assertEqual(self.ran(lua), {'hook_pre': 50})
+        self.assertEqual(g.reads, 1)
+        # The next millisecond reads again and sees the leave; a "left" answer is never reused.
+        lua.execute('CURRENT = world(3); CLOCK = 2; nativeHooks["/Script/Fixture.Fixture:Tick"].pre("context")')
+        self.assertEqual(self.ran(lua), {'hook_pre': 50})
+        self.assertEqual(g.reads, 2)
+        self.assertTrue(any(line.startswith('RETAIL_MATCH_WORLD_STOP|before|reason=world_left')
+                            for line in self.lines(lua)))
+
+    def test_an_unreadable_viewport_or_a_half_loaded_world_counts_as_left(self):
+        for leave in (# the viewport is gone and none can be found
+                      'function FindFirstOf() end; local real = valid; valid = function(o) return o ~= VIEWPORT and real(o) end',
+                      'VIEWPORT.World = nil', 'VIEWPORT.World = world(7)'):
+            with self.subTest(leave=leave):
+                lua = self.viewport_lua()
+                lua.execute(f'''
+                    VIEWPORT.World = world(1)
+                    request_match("{self.FIRST}", "home@1")
+                    MATCH = world(2); VIEWPORT.World = MATCH
+                    poll(false, player(MATCH), "match@2")
+                    {leave}
+                    fire_everything()
+                ''')
+                self.assertEqual(self.ran(lua), {})
 
     def test_leaving_stops_the_match_from_the_world_check_without_the_map_load_hook(self):
         # The order of the crash: join from home, leave, the engine loads home and runs queued match callbacks in

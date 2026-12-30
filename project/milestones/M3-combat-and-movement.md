@@ -26,6 +26,7 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - [ ] #541 Inheritance dialog shows game defaults as 0/0 and hides unsaved changes
 - [ ] #551 Game resends default projectile inheritance around team assignment (follows Tribes3-Modded/T3BackEndServer#740)
 - [ ] #957 Shot start visual and native name list: four small follow-ups
+- [ ] #1007 Begin-play handlers never run: the runtime has that hook off (shot launch picture inactive)
 
 ## Progress log
 
@@ -62,3 +63,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-29: Refs #45. Draft on-foot post-process roll after tonemapping with the spectator chord. Requires both optional Phoenix material files. Shader cook, marker alignment and rendered checks remain open. Branch dev/t24085.
 - 2026-12-29: Refs #45. Load hidden-window setup before testing the launcher camera option. Offline checks only. Branch dev/t24085.
 - 2026-12-29: Refs #551 and T3BackEndServer#740. Reconcile changed native projectile categories against saved values on the regular player tick. Offline Lua checks only. Native caller attribution and paired match verification pending. Branch dev/t24085.
+- 2026-12-29: Refs #1007. Found while fixing #833: the shipped runtime settings switch the begin-play hook off, so the shot launch picture's begin-play handler never runs (no PROJECTILE_LAUNCH_VISUAL lines in a Dec 29 test match). Filed for after the Wednesday release; a guard now fails on shipped code that registers a hook the recorded settings switch off.

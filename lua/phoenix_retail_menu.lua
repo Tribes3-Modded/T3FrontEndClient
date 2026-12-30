@@ -1263,10 +1263,24 @@ local function match_world_address(pc)
     report("RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE")
 end
 
+-- Anything but the match's own world counts as left: no world (0), a new or half-loaded one, and a viewport that
+-- cannot be read any more (nil), since it could be read when the match entered.
+-- Movement hooks can run hundreds of times a frame, so a "still in" answer is reused within one tick of os.clock
+-- (one millisecond) and read again after it. "Left" is never reused. A map load takes far longer than that between
+-- the viewport letting go of the old world and the engine freeing it.
+local now = os.clock
+local inWorld, inWorldAt
 local function world_left(match)
     if not match.worldAddress then return false end
+    local at = now()
+    if inWorld == match.worldAddress and inWorldAt == at then return false end
     local address = current_world_address()
-    return address ~= nil and address ~= match.worldAddress
+    if address ~= match.worldAddress then
+        inWorld = nil
+        return true
+    end
+    inWorld, inWorldAt = address, at
+    return false
 end
 
 -- FIX(match-world-stop) #833: called by the gate's world check, the map-load hook or the menu tick.
