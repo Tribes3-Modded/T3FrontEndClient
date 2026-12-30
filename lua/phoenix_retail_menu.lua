@@ -1286,6 +1286,7 @@ local function install_match_runtime(match)
         return ExecuteInGameThreadWithDelay(delay, owned(callback, "timer"))
     end
     -- The other schedulers UE4SS offers. Match code uses none today; a module that starts to is gated all the same.
+    -- The gate is checked when a callback starts: one already running off the game thread is not stopped by it.
     if NotifyOnNewObject then
         env.NotifyOnNewObject = function(class, callback)
             return NotifyOnNewObject(class, owned(callback, "new_object", true))
@@ -1479,6 +1480,8 @@ local function restart_match_world(worldKey)
     retailMatch = nil
     if old.cleanup then old.cleanup() end
     report_dropped(old)
+    -- A failed load can leave the old world in place: say so, since its roll effect was not cleaned up.
+    if worldKey and worldKey == old.worldKey then report("RETAIL_MATCH_WORLD_KEPT") end
     local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage}
     retailMatch = match
     local ok, why = pcall(install_match_runtime, match)
