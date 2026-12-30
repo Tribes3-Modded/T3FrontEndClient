@@ -386,7 +386,7 @@ local function FindAllOf() return {pc} end
 local joined,externalTravel,SPECTATOR_ROLE=true,true,'player'
 local assetPacks={vehicles=function() return false end,reset=noop}
 local scoreBars,nativeSpectatorPresentation={},false
-local observe_lift_zones,observe_launchers,apply_saved_sound_settings=noop,noop,noop
+local observe_lift_zones,observe_launchers,observe_movement_limits,apply_saved_sound_settings=noop,noop,noop,noop
 local lightning_client={observe=noop}
 local configure_geometry,configure_community_lighting,configure_stock_clouds=noop,noop,noop
 local keep_view_settings=noop
