@@ -346,6 +346,12 @@ return function(env,world,view,probe)
  -- Depends on: restoreEyes() setting s.home once, from IsThirdPerson, before the first phase; every switch, stop,
  -- owed view and check below reading the home view from s.home, never a fixed first person.
  local THIRD_CM=100
+ -- FIX(vehicle-exit-view-third-chest) T3BackEndServer#1377: the chest is below the eyes; a third-person camera that a
+ -- wall or the hull pulled in is near them too, but behind them and not below. Only a camera both nearer than THIRD_CM
+ -- and more than CHEST_CM below the eyes is the chest (60 cm below them); a pulled-in boom gets no extra cycle.
+ -- Depends on: eyeReadings() returning how far the camera is below the eyes (drop) beside the distance.
+ local CHEST_CM=30
+ local function chest(cm,drop) return type(cm)=='number' and cm<THIRD_CM and type(drop)=='number' and drop>CHEST_CM end
  local function holds(s) return s.home~=true end
  local function switched(s) return s.home==true and 'first_person' or 'third_person' end
  local function probe(errs,name,fn)
@@ -385,7 +391,12 @@ return function(env,world,view,probe)
    return env.report('VEHICLE_EXIT_VIEW_OWED|expired')
   end
   local p=possessed(pc)
-  if not (p and p.bInitialized and same(pc:GetViewTarget(),p) and same(pc.AcknowledgedPawn,p)) then return end
+  -- FIX(vehicle-exit-view-owed-infantry) T3BackEndServer#1377: an owed view is paid only onto the infantry body. A
+  -- ride's pawn reads its missing bInitialized as a truthy UE4SS TrivialObject (third-person-ski-vehicle-pawn), so a
+  -- boarding within OWED_S was taken for the body and got the switch.
+  -- Depends on: env.infantry naming the player's infantry pawn; payOwed() waiting, not paying, until it is possessed.
+  if not (p and p.bInitialized==true and env.infantry(p) and same(pc:GetViewTarget(),p)
+     and same(pc.AcknowledgedPawn,p)) then return end
   owed=nil
   local want=o.want==true
   if pc:IsThirdPerson()~=(not want) then
@@ -425,7 +436,8 @@ return function(env,world,view,probe)
   -- Depends on: view.onFoot() reading it only on foot, in first person, while busy() says nothing of ours is at work.
   local foot=view.onFoot and view.onFoot()
   if type(foot)~='boolean' then foot=nil end
-  return cm,noSee,foot
+  local drop=lens and eyes and probe(errs,'drop',function() return eyes.Z-lens.Z end)
+  return cm,noSee,foot,drop
  end
  local function restoreEyes(pc,p,now,observe)
   local s=returning
@@ -486,7 +498,7 @@ return function(env,world,view,probe)
      if now==s.readyAt or s.reading then return end
      -- Camera and mesh reads can run game code. Recheck the live state after the probes.
      s.reading=true
-     local cm,noSee,foot=eyeReadings(pc,{p=body},{})
+     local cm,noSee,foot,drop=eyeReadings(pc,{p=body},{})
      s.reading=nil
      if returning~=s then return end
      local settled=bodyState(body)
@@ -498,7 +510,7 @@ return function(env,world,view,probe)
      if not settled then s.phase,s.ticks='late',0;return end
      -- Only skip a late retry. The .004 first cycle is mandatory even near the eyes.
      if s.home then
-      if type(cm)=='number' and cm>=THIRD_CM then return stop('restored') end
+      if type(cm)=='number' and not chest(cm,drop) then return stop('restored') end
      elseif cm==0 and foot~=nil and noSee==foot then return stop('restored') end
      s.latePending=nil
     end
@@ -587,16 +599,19 @@ return function(env,world,view,probe)
   -- vehicle-exit-view-settle: each probe on its own, so one that fails names itself and the rest still count.
   local errs={}
   local third=probe(errs,'third',function()return pc:IsThirdPerson() end)
-  local cm,noSee,foot=eyeReadings(pc,c,errs)
+  local cm,noSee,foot,drop=eyeReadings(pc,c,errs)
   c.values='third='..bit(third)..'|camera_cm='..tostring(cm or '?')..'|body_hidden='..bit(noSee)
     ..'|on_foot='..bit(foot)
+  -- vehicle-exit-view-third-chest: a third-person exit also says how far the camera sits below the eyes, so the line
+  -- shows how near the inferred limits (THIRD_CM, CHEST_CM) a real exit comes.
+  if s.home then c.values=c.values..'|drop_cm='..(type(drop)=='number' and tostring(math.floor(drop+.5)) or '?') end
   c.errs=errs
   if third==holds(s) then return stop(s.home and 'stopped|player_first' or 'stopped|player_third',c.values,errs) end
   -- vehicle-exit-view-own-body: the body is wrong only when it differs from this player's own on foot; unknown, only
   -- the camera counts. vehicle-exit-view-third: in third person only the camera counts, too near the eyes.
   local wrong
   if s.home then
-   wrong=type(cm)=='number' and cm<THIRD_CM
+   wrong=chest(cm,drop)
   else
    local body=foot~=nil and type(noSee)=='boolean' and noSee~=foot
    wrong=body or (type(cm)=='number' and cm>CAMERA_CM)

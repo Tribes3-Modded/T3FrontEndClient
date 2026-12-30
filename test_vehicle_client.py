@@ -1602,7 +1602,7 @@ class VehicleClientTests(unittest.TestCase):
         function untilFirst(n) for _=1,n or 20 do if not third then return end;tick() end end
     """
     THIRD_RESTORED = ('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=1|camera_cm=303|body_hidden=1'
-                      '|on_foot=1')
+                      '|on_foot=1|drop_cm=-40')
 
     def third_run(self, script):
         run = self.start()
@@ -1667,7 +1667,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(changes==8 and third==true)
         """)
         self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=1|camera_cm=60'
-                                 '|body_hidden=1|on_foot=1'])
+                                 '|body_hidden=1|on_foot=1|drop_cm=60'])
 
     def test_guard_exit_view_leaves_a_third_person_player_who_chose_first_person(self):
         lines = self.third_run("""
@@ -1679,7 +1679,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(changes==2 and third==false,'acted after the player chose first person')
         """)
         self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|player_first|cycles=1|settle_ticks=3|third=0'
-                                 '|camera_cm=0|body_hidden=1|on_foot=1'])
+                                 '|camera_cm=0|body_hidden=1|on_foot=1|drop_cm=0'])
 
     def test_guard_exit_view_gives_third_person_back_after_a_death_in_first_person(self):
         lines = self.third_run("""
@@ -1699,10 +1699,66 @@ class VehicleClientTests(unittest.TestCase):
         self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|dead|cycles=1|settle_ticks=0'])
         self.assertIn('VEHICLE_EXIT_VIEW_OWED|third_person|third=1', list(self.lua.globals().events.values()))
 
+    def test_guard_exit_view_leaves_a_pulled_in_third_person_camera(self):
+        """FIX(vehicle-exit-view-third-chest) T3BackEndServer#1377: a wall or the hull pulls the boom in to 50 cm behind
+        the eyes, level with them. That is a working view, not the chest: one cycle, no more."""
+        lines = self.third_run("""
+            boom={X=eyes.X-50,Y=eyes.Y,Z=eyes.Z}
+            rideInThird();exitInThird()
+            for _=1,40 do tick() end
+            assert(third==true and changes==2,'extra cycles for a pulled-in boom: '..changes)
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=1|camera_cm=50'
+                                 '|body_hidden=1|on_foot=1|drop_cm=0'])
+
+    def test_guard_exit_view_never_pays_an_owed_view_onto_a_ride_pawn(self):
+        """FIX(vehicle-exit-view-owed-infantry) T3BackEndServer#1377: third person owed after a death is not paid onto a
+        ride's pawn, whose missing bInitialized reads as a truthy TrivialObject; it waits for the infantry body."""
+        self.third_run("""
+            rideInThird();exitInThird()
+            untilFirst()
+            unsettle()
+            for _=1,6 do tick() end
+            ps.r_bDead=true
+            for _=1,5 do tick() end
+            ps.r_bDead=false
+            local ride=object()
+            ride.bInitialized=setmetatable({},{})
+            ride.Controller,ride.PlayerState=pc,ps
+            function ride:HasAuthority() return false end
+            pc.Pawn=ride;pc.target=ride;pc.AcknowledgedPawn=ride
+            for _=1,5 do tick() end
+            assert(third==false and changes==1,'owed view paid onto a ride pawn')
+            possess(p);pc.target=p;pc.AcknowledgedPawn=p;ps.PawnPrivate=p;settle();tick()
+            assert(third==true and changes==2,'owed view not paid onto the body')
+        """)
+        self.assertIn('VEHICLE_EXIT_VIEW_OWED|third_person|third=1', list(self.lua.globals().events.values()))
+
+    def test_exit_view_follow_up_guards_fail_without_their_fixes(self):
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf-8')
+        chest = " local function chest(cm,drop) return type(cm)=='number' and cm<THIRD_CM and type(drop)=='number' and drop>CHEST_CM end\n"
+        infantry = "  if not (p and p.bInitialized==true and env.infantry(p) and same(pc:GetViewTarget(),p)\n"
+        for text in (chest, infantry):
+            self.assertEqual(source.count(text), 1)
+        real = Path.read_text
+        # Distance alone, as in 9ec7097; the owed view on any initialized-looking pawn, as before.
+        for undo, guard in (((chest, " local function chest(cm,drop) return type(cm)=='number' and cm<THIRD_CM end\n"),
+                             'test_guard_exit_view_leaves_a_pulled_in_third_person_camera'),
+                            ((infantry, "  if not (p and p.bInitialized and same(pc:GetViewTarget(),p)\n"),
+                             'test_guard_exit_view_never_pays_an_owed_view_onto_a_ride_pawn')):
+            self.assertNotEqual(source.replace(*undo), source)
+            def without(path, *args, undo=undo, **kwargs):
+                text = real(path, *args, **kwargs)
+                return text.replace(*undo) if path.name == 'vehicle_view.lua' else text
+            with unittest.mock.patch.object(Path, 'read_text', without):
+                result = unittest.TestResult()
+                VehicleClientTests(guard).run(result)
+            self.assertTrue(result.failures or result.errors, guard + ' passed without its fix')
+
     def test_exit_view_third_guards_fail_without_the_fix(self):
         source = (RUNTIME / 'vehicle_view.lua').read_text('utf-8')
         start = "  s.home,s.phase,s.since,s.ticks=home,'first',now,0\n"
-        check = "   wrong=type(cm)=='number' and cm<THIRD_CM\n"
+        check = "   wrong=chest(cm,drop)\n"
         for text in (start, check):
             self.assertEqual(source.count(text), 1)
         real = Path.read_text
