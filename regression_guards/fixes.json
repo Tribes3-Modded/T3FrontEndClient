@@ -2703,6 +2703,24 @@
       "in_game": "not gameplay: source validation only, with no change to installed files or legacy release handling"
     },
     {
+      "id": "host-map-inventory-headroom",
+      "issues": [
+        "T3BackEndServer#1466"
+      ],
+      "summary": "The shared merged map inventory limit is 262,144 files, the same as the host's, so map ZIPs of the full TA conversions are accepted.",
+      "code": [
+        "verified_file_cache.py"
+      ],
+      "depends_on": [
+        "verified_file_cache.py staying byte for byte the same in T3BackEndServer (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_host_inventory_limit.MergedInventoryLimitTest.test_the_limit_has_the_headroom_the_full_ta_conversions_need",
+        "test_host_inventory_limit.MergedInventoryLimitTest.test_the_file_matches_the_host_copy"
+      ],
+      "in_game": "pending: a Starter joins GameServer01 after it installs the full TA maps."
+    },
+    {
       "id": "host-turret-copies",
       "issues": [
         607
@@ -10300,24 +10318,6 @@
         "test_unreal_starter.UnrealStarter.test_a_join_that_is_loading_the_match_map_gets_longer_but_a_stuck_one_still_ends"
       ],
       "in_game": "Pending: joins on GameServer01 reach the match as before; menu-events.txt shows RETAIL_MATCH_CONNECTING before RETAIL_MATCH_ENTERED."
-    },
-    {
-      "id": "host-map-inventory-headroom",
-      "issues": [
-        "T3BackEndServer#1466"
-      ],
-      "summary": "The shared merged map inventory limit is 262,144 files, the same as the host's, so map ZIPs of the full TA conversions are accepted.",
-      "code": [
-        "verified_file_cache.py"
-      ],
-      "depends_on": [
-        "verified_file_cache.py staying byte for byte the same in T3BackEndServer (shared-contracts.json)."
-      ],
-      "guards": [
-        "test_host_inventory_limit.MergedInventoryLimitTest.test_the_limit_has_the_headroom_the_full_ta_conversions_need",
-        "test_host_inventory_limit.MergedInventoryLimitTest.test_the_file_matches_the_host_copy"
-      ],
-      "in_game": "pending: a Starter joins GameServer01 after it installs the full TA maps."
     },
     {
       "id": "dedicated-source-checks",
