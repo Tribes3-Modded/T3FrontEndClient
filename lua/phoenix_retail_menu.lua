@@ -1206,8 +1206,12 @@ end
 -- down, so no match code touches that world's objects afterwards: not even an "is it valid" check, which reads the
 -- object's own memory. A dropped callback is logged once by the part that registered it; the last one that ran is
 -- named in the stop line, so a crash after it points at code that still ran.
--- Depends on: RegisterLoadMapPreHook calling stop_match_world before the old world's teardown (the menu tick's
--- world change check is the late fallback); match runtimes reaching the callback APIs only through env.
+-- The shipped UE4SS runtime has its map-load hook switched off (HookLoadMap = 0), so the stop that works is the
+-- gate's own world check: once a match is in its world, every callback first reads the current world from the game
+-- viewport, which outlives every map, and stops the match when it is not the match's world any more.
+-- Depends on: the game viewport's World property following the engine's current world; match runtimes reaching the
+-- callback APIs only through env. The map-load hook and the menu tick's world change check are extra, earlier or
+-- later stops.
 local function callback_part(callback)
     local info = debug and debug.getinfo and debug.getinfo(callback, "S")
     if not info then return "?" end
@@ -1235,6 +1239,54 @@ local function note_dropped(match, part)
     end
 end
 
+-- FIX(match-world-stop) #833: the current world, read from the game viewport. The viewport is made once per game
+-- process and its World follows the engine's current world through every map load (null while one is between
+-- worlds), so this never reads a freed world. 0 means no world; nil means it cannot be read.
+-- Depends on: UGameViewportClient's reflected World property.
+local viewportClient
+local function current_world_address()
+    if not valid(viewportClient) then
+        viewportClient = FindFirstOf and FindFirstOf("GameViewportClient")
+        if not valid(viewportClient) then return nil end
+    end
+    local world = viewportClient.World
+    if not valid(world) then return 0 end
+    return world:GetAddress()
+end
+
+-- The match's own world, read when it enters it. The viewport's world must be the player's: if it cannot be read or
+-- disagrees, the check is left off for this match and the menu says so.
+local function match_world_address(pc)
+    local address = current_world_address()
+    local ok, world = pcall(function() return pc:GetWorld() end)
+    if address and address ~= 0 and ok and valid(world) and world:GetAddress() == address then return address end
+    report("RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE")
+end
+
+local function world_left(match)
+    if not match.worldAddress then return false end
+    local address = current_world_address()
+    return address ~= nil and address ~= match.worldAddress
+end
+
+-- FIX(match-world-stop) #833: called by the gate's world check, the map-load hook or the menu tick.
+-- Only flags and log lines: it must never call into the engine or raise into the map load.
+-- Depends on: owned() checking match.worldGone; a match that has not reached its world yet (connected) keeps running
+-- through the load that takes it there.
+local function stop_match_world(reason)
+    local match = retailMatch
+    if not match or not match.connected or match.worldGone then return end
+    local thread = "?"
+    if IsInGameThread then
+        local ok, inGame = pcall(IsInGameThread)
+        if ok then thread = inGame and "game" or "other" end
+    end
+    report("RETAIL_MATCH_WORLD_STOP|before|reason=" .. reason .. "|last=" .. tostring(match.last or "none")
+           .. "|thread=" .. thread)
+    match.worldGone = reason
+    report("RETAIL_MATCH_WORLD_STOP|after|reason=" .. reason)
+end
+
 local function install_match_runtime(match)
     local env = setmetatable({}, {__index=_G})
     local hooks = {}
@@ -1244,8 +1296,11 @@ local function install_match_runtime(match)
         local part = callback_part(callback) .. " " .. kind
         return function(...)
             if retailMatch == match and not match.returning and not match.worldGone then
-                match.last = part
-                return callback(...)
+                if not world_left(match) then
+                    match.last = part
+                    return callback(...)
+                end
+                stop_match_world("world_left")
             end
             note_dropped(match, part)
             return stopped
@@ -1361,24 +1416,6 @@ local function install_match_runtime(match)
     assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
 end
 
--- FIX(match-world-stop) #833: called when the engine starts loading a map (or, late, when the menu sees a new world).
--- Only flags and log lines: it must never call into the engine or raise into the map load.
--- Depends on: owned() checking match.worldGone; a match that has not reached its world yet (connected) keeps running
--- through the load that takes it there.
-local function stop_match_world(reason)
-    local match = retailMatch
-    if not match or not match.connected or match.worldGone then return end
-    local thread = "?"
-    if IsInGameThread then
-        local ok, inGame = pcall(IsInGameThread)
-        if ok then thread = inGame and "game" or "other" end
-    end
-    report("RETAIL_MATCH_WORLD_STOP|before|reason=" .. reason .. "|last=" .. tostring(match.last or "none")
-           .. "|thread=" .. thread)
-    match.worldGone = reason
-    report("RETAIL_MATCH_WORLD_STOP|after|reason=" .. reason)
-end
-
 local function finish_retail_match(state)
     local match = retailMatch
     retailMatch, networkWorld, departure = nil, false, nil
@@ -1475,14 +1512,15 @@ end
 
 -- A match that loads another match world without going home gets a fresh runtime there, exactly once. The
 -- Starter still sees one match: its state stays PLAYING.
-local function restart_match_world(worldKey)
+local function restart_match_world(worldKey, pc)
     local old = retailMatch
     retailMatch = nil
     if old.cleanup then old.cleanup() end
     report_dropped(old)
     -- A failed load can leave the old world in place: say so, since its roll effect was not cleaned up.
     if worldKey and worldKey == old.worldKey then report("RETAIL_MATCH_WORLD_KEPT") end
-    local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage}
+    local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage,
+                   worldAddress=match_world_address(pc)}
     retailMatch = match
     local ok, why = pcall(install_match_runtime, match)
     if not ok then
@@ -1505,7 +1543,7 @@ local function check_retail_match(pc, standalone, worldKey)
         elseif retailMatch.returning then
             return
         elseif retailMatch.worldGone then
-            restart_match_world(worldKey)
+            restart_match_world(worldKey, pc)
             return
         elseif read("match-cancel.txt") == retailMatch.id .. "\n" then
             -- #833, #981: stop match work before travel, including the pause and hint polls below.
@@ -1515,9 +1553,13 @@ local function check_retail_match(pc, standalone, worldKey)
             if retailMatch.pausePage == "roster" then pendingPage = "match" end
             open_menu(pc)
             return
-        elseif not standalone and not retailMatch.connected then
+        elseif not standalone and not retailMatch.connected and worldKey ~= retailMatch.homeKey then
+            -- FIX(match-world-stop) #833: while the client connects, the home world it leaves from already reports a
+            -- client net mode. The match is in its world only once the world is not home.
+            -- Depends on: homeKey recorded when the match is requested.
             retailMatch.connected = true
             retailMatch.worldKey = worldKey
+            retailMatch.worldAddress = match_world_address(pc)
             write_match_state(retailMatch, "PLAYING")
             report("RETAIL_MATCH_ENTERED")
         elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
@@ -1538,7 +1580,7 @@ local function check_retail_match(pc, standalone, worldKey)
     if not id or #id ~= 32 or id == lastRetailMatch then return end
     restore_display(pc)
     lastRetailMatch = id
-    retailMatch = {id=id, started=os.time()}
+    retailMatch = {id=id, started=os.time(), homeKey=worldKey}
     local ok, error = pcall(install_match_runtime, retailMatch)
     if not ok then
         report("RETAIL_MATCH_SETUP_ERROR|" .. tostring(error))
@@ -1558,6 +1600,19 @@ local function check_retail_match(pc, standalone, worldKey)
     gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
 end
 
+-- FIX(match-world-stop) #833: the first line in each new world is written before the menu calls anything on that
+-- world's objects, and a match that has left its world is stopped here too. A crash with this line and no WORLD
+-- line after it is in the menu's first calls; without it, it is before the menu ran in that world.
+-- Depends on: current_world_address reading only the game viewport.
+local seenWorld
+local function note_world_loaded()
+    local address = current_world_address()
+    if address == nil or address == seenWorld then return end
+    seenWorld = address
+    report(address == 0 and "WORLD_LOADED|none" or "WORLD_LOADED")
+    if retailMatch and not retailMatch.worldGone and world_left(retailMatch) then stop_match_world("world_left") end
+end
+
 local function tick()
     publish_panel_page()
     system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
@@ -1565,6 +1620,7 @@ local function tick()
     widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     layout = layout or StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
     if not (valid(system) and valid(gameplay) and valid(widgets) and valid(layout)) then return end
+    note_world_loaded()
     local pc
     for _, controller in ipairs(FindAllOf("PlayerController") or {}) do
         if valid(controller) and controller:IsLocalPlayerController() then
@@ -1814,7 +1870,8 @@ local function schedule()
     end)
 end
 
--- FIX(match-world-stop) #833: the map-load stop is registered once per game process, before any match.
+-- FIX(match-world-stop) #833: the map-load stop is registered once per game process, before any match. It runs only
+-- in a UE4SS runtime with HookLoadMap on; the shipped one has it off, and the gate's world check does the stop.
 -- Depends on: UE4SS calling it on the game thread inside UEngine::LoadMap, before the old world's teardown.
 if RegisterLoadMapPreHook then
     local ok, why = pcall(RegisterLoadMapPreHook, function()

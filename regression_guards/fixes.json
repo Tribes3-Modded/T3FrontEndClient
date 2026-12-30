@@ -9725,12 +9725,15 @@
       "issues": [
         833
       ],
-      "summary": "Leaving a match stops all of that match's code when the engine starts loading the next map, before the old world is torn down: timers, hooks, frame calls, key and begin-play handlers and the other UE4SS schedulers. Clean-up after that only forgets, never touches the gone world. A missing map-load hook falls back to a late stop when the menu sees the new world, and says so. A match that loads another match world gets one fresh runtime there. The crash's call is inferred, not proven.",
+      "summary": "Leaving a match stops all of that match's code when the engine starts loading the next map, before the old world is torn down: timers, hooks, frame calls, key and begin-play handlers and the other UE4SS schedulers. Clean-up after that only forgets, never touches the gone world. The shipped UE4SS runtime never calls the map-load hook (HookLoadMap = 0), so once a match is in its world every callback first reads the current world from the game viewport and stops the match when it is not the match's world; the menu writes WORLD_LOADED first in each new world and stops it there too. While connecting, the home world already reports a client net mode, so a match counts as in its world only outside home. A match that loads another match world gets one fresh runtime there. The crash's exact call is inferred, not proven.",
       "code": [
         "lua/phoenix_retail_menu.lua"
       ],
       "depends_on": [
-        "UE4SS RegisterLoadMapPreHook calling the stop on the game thread inside UEngine::LoadMap, before the old world's teardown; it must return nothing.",
+        "UGameViewportClient's reflected World property following the engine's current world through every map load (null between worlds); FindFirstOf finding the one game viewport.",
+        "The match's world read at entry must be the player's own world (pc:GetWorld()); otherwise the check is left off and RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE is logged.",
+        "homeKey recorded when the match is requested: the home world reports a client net mode while connecting.",
+        "UE4SS RegisterLoadMapPreHook, where a runtime enables HookLoadMap, calling the stop on the game thread inside UEngine::LoadMap; it must return nothing.",
         "Match runtimes and their modules reach every callback API through the env install_match_runtime gives them (env.loadfile).",
         "A match that has not reached its world (connected) keeps running through the load that takes it there."
       ],
@@ -9744,9 +9747,13 @@
         "test_match_world_stop.MatchWorldStopTests.test_wrappers_keep_handles_return_values_and_both_hook_callbacks",
         "test_match_world_stop.MatchWorldStopTests.test_cancelled_match_with_its_world_alive_keeps_its_clean_up",
         "test_match_world_stop.MatchWorldStopTests.test_match_code_reaches_callbacks_only_through_the_gated_env",
-        "test_match_world_stop.MatchWorldStopTests.test_home_timers_live_through_every_map_load"
+        "test_match_world_stop.MatchWorldStopTests.test_home_timers_live_through_every_map_load",
+        "test_match_world_stop.MatchWorldStopTests.test_leaving_stops_the_match_from_the_world_check_without_the_map_load_hook",
+        "test_match_world_stop.MatchWorldStopTests.test_world_check_left_off_when_the_viewport_cannot_say",
+        "test_match_world_stop.MatchWorldStopTests.test_first_line_in_a_new_world_comes_before_any_menu_call_and_stops_the_match",
+        "test_match_world_stop.MatchWorldStopTests.test_rotation_found_by_the_world_check_brings_one_fresh_runtime"
       ],
-      "in_game": "Pending: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. Check RETAIL_MATCH_WORLD_STOP_READY and the before/after lines in menu-events.txt."
+      "in_game": "Failed on test .002 (Dec 29): the map-load hook never ran, as the runtime has it off. Pending again: join, play a few minutes with turrets and a vehicle, leave; ten times in one game run without a crash. menu-events.txt must show RETAIL_MATCH_ENTERED after the match's WORLD line, then on each leave RETAIL_MATCH_WORLD_STOP|before|reason=world_left and WORLD_LOADED, and no RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE."
     },
     {
       "id": "turret-state-mesh",

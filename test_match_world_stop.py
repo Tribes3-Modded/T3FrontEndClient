@@ -1,7 +1,8 @@
 """Leaving a match stops all of its code before the engine tears its world down (#833).
 
-The retail home (phoenix_retail_menu.lua) closes a match runtime's gate when the engine starts loading a map, through
-the map-load hook. After that no timer, hook, frame call, key handler or begin-play handler of that match runs, and
+The retail home (phoenix_retail_menu.lua) closes a match runtime's gate as soon as the current world is not the
+match's world: the gate reads it from the game viewport before each callback (the shipped UE4SS runtime never calls
+the map-load hook). After that no timer, hook, frame call, key handler or begin-play handler of that match runs, and
 the clean-up at home only forgets what the match held. Each test runs the real bridge code with fake UE4SS calls.
 """
 from pathlib import Path
@@ -102,6 +103,11 @@ function join_world(id, key)
     check_retail_match({}, false, key)
 end
 function current() return retailMatch end
+function request_match(id, homeKey)
+    retailMatch = {id=id, started=0, homeKey=homeKey}
+    install_match_runtime(retailMatch)
+end
+function world_loaded() note_world_loaded() end
 function load_map()
     local results = {}
     for _, fn in ipairs(stopHooks) do results[#results+1] = select("#", fn("engine", "context", "url")) end
@@ -263,6 +269,105 @@ end
         self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS if kind not in ('timer', 'saved_timer',
                                                                                   'frame', 'delay', 'async')})
         self.assertFalse(any(line.startswith('RETAIL_MATCH_RETURNED') for line in self.lines(lua)[-3:]))
+
+    # The game viewport outlives every map; its World follows the engine's current world. A player controller
+    # reports the world it is in.
+    VIEWPORT = r'''
+VIEWPORT = {}
+function FindFirstOf(name) if name == "GameViewportClient" then return VIEWPORT end end
+function world(address) return {GetAddress=function() return address end} end
+function player(w) return {GetWorld=function() return w end} end
+'''
+
+    def viewport_lua(self):
+        lua = self.lua(hook=False)  # as shipped: the UE4SS runtime never calls the map-load hook
+        lua.execute(self.VIEWPORT)
+        return lua
+
+    def test_leaving_stops_the_match_from_the_world_check_without_the_map_load_hook(self):
+        # The order of the crash: join from home, leave, the engine loads home and runs queued match callbacks in
+        # the same frame, before the menu ticks there.
+        lua = self.viewport_lua()
+        lua.execute(f'''
+            HOME = world(1); VIEWPORT.World = HOME
+            request_match("{self.FIRST}", "home@1")
+            -- Connecting: the home world already reports a client net mode. This is not the match world.
+            poll(false, player(HOME), "home@1")
+        ''')
+        self.assertNotIn('RETAIL_MATCH_ENTERED', self.lines(lua))
+        tick = 'nativeHooks["/Script/Fixture.Fixture:Tick"].pre("context")'
+        lua.execute('MATCH = world(2); VIEWPORT.World = MATCH; ' + tick)
+        self.assertEqual(self.ran(lua), {'hook_pre': 1})
+        lua.execute('poll(false, player(MATCH), "match@2"); ' + tick)
+        self.assertIn('RETAIL_MATCH_ENTERED', self.lines(lua))
+        self.assertEqual(self.ran(lua), {'hook_pre': 2})
+        self.assertEqual(lua.execute('return current().worldAddress'), 2)
+        self.assertFalse(any(line.startswith(('RETAIL_MATCH_WORLD_STOP|', 'RETAIL_MATCH_WORLD_CHANGED',
+                                              'RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE', 'RETAIL_MATCH_CALLBACK_DROPPED'))
+                             for line in self.lines(lua)))
+        # Leave: between worlds, then home is up and the queued timers run in that frame. No menu tick yet.
+        lua.execute('ran = {}; VIEWPORT.World = nil; ' + tick + '; VIEWPORT.World = world(3); fire_everything()')
+        self.assertEqual(self.ran(lua), {})
+        lines = self.lines(lua)
+        stop = [line for line in lines if line.startswith('RETAIL_MATCH_WORLD_STOP|')]
+        self.assertEqual(len(stop), 2)
+        self.assertTrue(stop[0].startswith('RETAIL_MATCH_WORLD_STOP|before|reason=world_left|last=client.lua:'))
+        dropped = [line for line in lines if line.startswith('RETAIL_MATCH_CALLBACK_DROPPED|')]
+        self.assertTrue(dropped and all(line.endswith('|reason=world_left') for line in dropped))
+        lua.execute('poll(true, player(VIEWPORT.World), "home@3")')
+        self.assertIn('RETAIL_MATCH_RETURNED', self.lines(lua))
+        self.assertNotIn('RETAIL_MATCH_WORLD_CHANGED', self.lines(lua))
+
+    def test_world_check_left_off_when_the_viewport_cannot_say(self):
+        for setup in ('function FindFirstOf() end',                       # no viewport
+                      'VIEWPORT.World = world(9)'):                       # not the player\'s world
+            with self.subTest(setup=setup):
+                lua = self.viewport_lua()
+                lua.execute(f'''
+                    HOME = world(1); VIEWPORT.World = HOME
+                    request_match("{self.FIRST}", "home@1")
+                    MATCH = world(2); VIEWPORT.World = MATCH
+                    {setup}
+                    poll(false, player(MATCH), "match@2")
+                    VIEWPORT.World = world(5); fire_everything()
+                ''')
+                self.assertIn('RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE', self.lines(lua))
+                # The match keeps running; the menu tick's world change check is then the stop.
+                self.assertEqual(set(self.ran(lua)), set(KINDS))
+
+    def test_first_line_in_a_new_world_comes_before_any_menu_call_and_stops_the_match(self):
+        lua = self.viewport_lua()
+        lua.execute(f'''
+            HOME = world(1); VIEWPORT.World = HOME; world_loaded()
+            request_match("{self.FIRST}", "home@1")
+            MATCH = world(2); VIEWPORT.World = MATCH; world_loaded()
+            poll(false, player(MATCH), "match@2"); world_loaded()
+        ''')
+        self.assertEqual([line for line in self.lines(lua) if line.startswith('WORLD_LOADED')], ['WORLD_LOADED'] * 2)
+        lua.execute('VIEWPORT.World = nil; world_loaded()')
+        lines = self.lines(lua)
+        self.assertEqual(lines[-3], 'WORLD_LOADED|none')
+        self.assertTrue(lines[-2].startswith('RETAIL_MATCH_WORLD_STOP|before|reason=world_left'))
+        lua.execute('VIEWPORT.World = world(3); world_loaded()')
+        self.assertEqual(self.lines(lua)[-1], 'WORLD_LOADED')
+        lua.execute('fire_everything()')
+        self.assertEqual(self.ran(lua), {})
+
+    def test_rotation_found_by_the_world_check_brings_one_fresh_runtime(self):
+        lua = self.viewport_lua()
+        lua.execute(f'''
+            VIEWPORT.World = world(1)
+            request_match("{self.FIRST}", "home@1")
+            FIRST_MAP = world(2); VIEWPORT.World = FIRST_MAP
+            poll(false, player(FIRST_MAP), "map1@2")
+            SECOND_MAP = world(4); VIEWPORT.World = SECOND_MAP; ran = {{}}; fire_everything()
+        ''')
+        self.assertEqual(self.ran(lua), {})
+        lua.execute('poll(false, player(SECOND_MAP), "map2@4"); ran = {}; fire_everything()')
+        self.assertIn('RETAIL_MATCH_WORLD_CHANGED', self.lines(lua))
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+        self.assertEqual(dict(lua.globals().loads), {self.FIRST: 2})
+        self.assertEqual(lua.execute('return current().worldAddress'), 4)
 
     def test_match_code_reaches_callbacks_only_through_the_gated_env(self):
         # A match runtime and every module it loads resolve these names in the env the bridge gives them. Reaching
