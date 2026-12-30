@@ -893,6 +893,27 @@
       "in_game": "Pending T3BackEndServer#1377: on a test server, board a Grav Cycle in first person, press the third-person key during the ride, get off: first person (VEHICLE_EXIT_VIEW|restored ... third=0)."
     },
     {
+      "id": "vehicle-gun-falling-shell",
+      "issues": [
+        "T3BackEndServer#1449"
+      ],
+      "summary": "A launch record may carry a 13th number, the shot's fall in cm/s2 (the Beowulf's shell, TA's PHYS_Falling), and a 14th, its top speed in cm/s. The drawn shell then follows the host's fallen() path: a parabola until the top speed, then that speed with the heading turning toward straight down. The reach allows it, the landing time is the path's point nearest the end, and both shot gates admit 104 characters (the widest record is 100). A record without them is a straight shot; a fall of 0 or above 100000, or a limit of 0 or above 999999, is no record.",
+      "code": [
+        "runtime-fixes/vehicle_shot.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The host's vehicle_weapon.lua launched() appending the fall and the limit only when the fall is above 0, flying the shot by the same fallen() path, and sending no record past 104 characters (backend vehicle-gun-falling-shell)."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotFromGunTests.test_guard_a_falling_shell_is_drawn_on_the_hosts_fall",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_the_widest_falling_record_is_read",
+        "test_vehicle_shot.ShotFromGunTests.test_guard_a_limited_shell_is_drawn_on_tas_path",
+        "test_vehicle_shot.ShotFromGunTests.test_undo_proof_each_guard_fails_without_its_part"
+      ],
+      "in_game": "Pending T3BackEndServer#1449: on a test server, the Beowulf's shell is drawn dropping on its way and bursts where it hits."
+    },
+    {
       "id": "vehicle-exit-view-owed-infantry",
       "issues": [
         "T3BackEndServer#1377"

@@ -3765,7 +3765,7 @@ class VehicleClientTests(unittest.TestCase):
         run("""
             tick();assert(lastFrame==now)
             local message='1|1|0|0|1|3|5|8'
-            service.shot(object(),message);service.shot(pc,string.rep('1',89))
+            service.shot(object(),message);service.shot(pc,string.rep('1',105))
             service.shot(pc,nil);service.shot(pc,'');assert(not shots)
             service.shot(pc,message);assert(shots==1 and lastShot==message and shotTime==now)
             service.stop();service.shot(pc,message);assert(shots==1 and shotClosed)

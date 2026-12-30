@@ -776,6 +776,84 @@ class ShotFromGunTests(unittest.TestCase):
         assert(#lamps==before and lampAt(hitAt)==1,'a forgotten shot was drawn')
         """)
 
+    def test_guard_a_falling_shell_is_drawn_on_the_hosts_fall(self):
+        """FIX(vehicle-gun-falling-shell) T3BackEndServer#1449: a launch record with a 13th number, the fall (the
+        Beowulf's shell, 234 cm/s2 at 1 cm a unit), is drawn falling as the host flies it, and its impact lands where
+        the host ended it. A fall of 0 or past 100000 is no record."""
+        self.scene("""
+        ps.CompressedPing=0
+        local m=shown(8,0,1)
+        local s={X=math.floor(m.X),Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        local v={X=9000,Y=0,Z=0}
+        for _,bad in ipairs({L(8,1,0,1,s,v,8000,0)..'|0',L(8,1,0,1,s,v,8000,0)..'|100001'}) do service.shot(pc,bad) end
+        local first=#lamps
+        assert(first==0,'a bad fall was drawn')
+        service.shot(pc,L(8,1,0,1,s,v,8000,0)..'|234')
+        local glow=lamps[first+2]
+        assert(glow,'no flight light')
+        for i=1,20 do tick({},.05) end
+        assert(math.abs(glow.at.X-(s.X+9000))<2,'not a second on: '..glow.at.X)
+        assert(math.abs(glow.at.Z-(s.Z-117))<2,'not falling: '..glow.at.Z..' from '..s.Z)
+        local e={X=s.X+13500,Y=s.Y,Z=s.Z-263}
+        tick({},.45);service.shot(pc,E(8,1,s,e));for i=1,4 do tick({},.05) end
+        assert(lampAt(e,1)==1,'the falling shell did not land where the host ended it')
+        """)
+
+    def test_guard_a_limited_shell_is_drawn_on_tas_path(self):
+        """FIX(vehicle-gun-falling-shell) T3BackEndServer#1449: a record with a fall of 2000 and a limit of 9200 (a level
+        shot of 9000 reaches it after about 0.95 s) is drawn on TA's path: a run of 0.5 ms ticks that add the gravity
+        and then cut the speed back to the limit; and it lands where the host ended it."""
+        self.scene("""
+        ps.CompressedPing=0
+        local m=shown(8,0,1)
+        local s={X=math.floor(m.X),Y=math.floor(m.Y),Z=math.floor(m.Z)}
+        local run,p,v={},{X=s.X,Y=s.Y,Z=s.Z},{X=9000,Y=0,Z=0}
+        for i=1,6000 do
+         v.Z=v.Z-2000*.0005
+         local n=math.sqrt(v.X^2+v.Y^2+v.Z^2)
+         if n>9200 then v={X=v.X*9200/n,Y=v.Y*9200/n,Z=v.Z*9200/n} end
+         p={X=p.X+v.X*.0005,Y=p.Y+v.Y*.0005,Z=p.Z+v.Z*.0005}
+         run[i]=p
+        end
+        local function off(q)
+         local best=math.huge
+         for _,r in ipairs(run) do best=math.min(best,(r.X-q.X)^2+(r.Y-q.Y)^2+(r.Z-q.Z)^2) end
+         return math.sqrt(best)
+        end
+        local first=#lamps
+        service.shot(pc,L(8,1,0,1,s,{X=9000,Y=0,Z=0},8000,0)..'|2000|9200')
+        local glow=lamps[first+2]
+        assert(glow,'no flight light')
+        for i=1,40 do tick({},.05) end
+        assert(off(glow.at)<8,'not on TA path: '..off(glow.at))
+        local now,plain=run[4000],{X=s.X+18000,Y=s.Y,Z=s.Z-4000}
+        local function gap(a,b) return math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2) end
+        assert(gap(glow.at,now)<20,'not where TA has it after 2 s: '..gap(glow.at,now))
+        assert(gap(glow.at,plain)>250,'the limit made no difference: '..gap(glow.at,plain))
+        local e=run[5000]
+        e={X=math.floor(e.X),Y=math.floor(e.Y),Z=math.floor(e.Z)}
+        tick({},.45);service.shot(pc,E(8,1,s,e));for i=1,6 do tick({},.05) end
+        assert(lampAt(e,1)==1,'the limited shell did not land where the host ended it')
+        """)
+
+    def test_guard_the_widest_falling_record_is_read(self):
+        """FIX(vehicle-gun-falling-shell) T3BackEndServer#1449: the widest record parse() allows (8-digit numbers,
+        coordinates to 1,999,999, velocities to 999,999, life 60 s, age 10 s, fall 100,000, limit 999,999) is 100
+        characters; both length gates admit it, and the old cap of 88 would not."""
+        import re
+        widest = '|'.join(map(str, ['L', 99999999, 99999999, 1, 8, -1999999, -1999999, -1999999, -999999, -999999,
+                                    -999999, 60000, 10000, 100000, 999999]))
+        self.assertEqual(len(widest), 100)
+
+        gates = {'vehicle_shot.lua': (r"#text>(\d+) then return end", '#text>104 then', '#text>88 then'),
+                 'vehicle_client.lua': (r"#text>0 and #text<=(\d+) then", '#text<=104 then', '#text<=88 then')}
+        for name, (pattern, now, old) in gates.items():
+            with self.subTest(gate=name):
+                source = (RUNTIME / name).read_text('utf-8')
+                self.assertEqual(len(re.findall(pattern, source)), 1)
+                self.assertGreaterEqual(int(re.search(pattern, source).group(1)), len(widest))
+                self.assertLess(int(re.search(pattern, source.replace(now, old)).group(1)), len(widest))
+
     def test_undo_proof_each_guard_fails_without_its_part(self):
         from lupa.lua54 import LuaError
         shot = (RUNTIME / 'vehicle_shot.lua').read_text('utf-8')
@@ -793,7 +871,8 @@ class ShotFromGunTests(unittest.TestCase):
             ('test_guard_first_frame_at_the_shown_muzzle_for_every_seat_at_speed_and_ping', 'audio',
              "  if seat==1 and resolve('vehicle.'..row.role..'.gunner.fire') then", '  if false then'),
             ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
-             '   shot.reach=speed*shot.life+3\n', '   shot.reach=REACH\n'),
+             '   shot.reach=math.min(shot.limit or math.huge,speed+shot.fall*shot.life)*shot.life+3\n',
+             '   shot.reach=REACH\n'),
             ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
              '   if s then forget(s)\n', '   if s then return\n'),
             # The old rule back: an end record older than the newest one seen for its vehicle is dropped.
@@ -803,7 +882,17 @@ class ShotFromGunTests(unittest.TestCase):
              "  if s and kind=='end' and v[2]<(newest[v[1]] or 0) then return end\n"
              "  if kind=='end' then newest[v[1]]=math.max(newest[v[1]] or 0,v[2]) end\n"),
             ('test_guard_long_flights_and_out_of_order_ends_are_drawn', 'shot',
-             '  local expired=len(sub(e,add(shot.s,shot.v,shot.life)))<=2+shot.life\n', '  local expired=false\n'),
+             '  local expired=len(sub(e,pathAt(shot,shot.life)))<=2+shot.life\n', '  local expired=false\n'),
+            # vehicle-gun-falling-shell: a straight path; the 13-number record dropped.
+            ('test_guard_a_falling_shell_is_drawn_on_the_hosts_fall', 'shot',
+             '  if shot.fall>0 then return fallen(shot.s,shot.v,shot.fall,shot.limit,k) end\n', ''),
+            ('test_guard_a_limited_shell_is_drawn_on_tas_path', 'shot',
+             '  if L then tc=math.max(0,(v.Z+math.sqrt(math.max(0,L*L-h*h)))/g) end\n', ''),
+            ('test_guard_a_limited_shell_is_drawn_on_tas_path', 'shot',
+             'muzzle=muzzle,fall=v[13] or 0,limit=v[14]}', 'muzzle=muzzle,fall=v[13] or 0}'),
+            ('test_guard_a_falling_shell_is_drawn_on_the_hosts_fall', 'shot',
+             '   local v=integers(text,2,14) or integers(text,2,13) or integers(text,2,12)\n',
+             '   local v=integers(text,2,12)\n'),
             ('test_guard_old_and_new_records_together', 'shot',
              '  one.from=best and best.at or start\n', '  one.from=start\n'),
             # The light left on past the life; forgotten at the life instead of 2 s later; never forgotten.
