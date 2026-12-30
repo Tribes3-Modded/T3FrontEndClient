@@ -739,7 +739,9 @@ return function(env)
   end
  end
  local function shot(controller,text)
-  if localViewer(controller) and type(text)=='string' and #text>0 and #text<=88 then
+  -- FIX(vehicle-gun-falling-shell) T3BackEndServer#1449: 104 admits the widest 14-number launch record (100).
+  -- Depends on: the host sending no record past 104 (vehicle_weapon.lua announce()).
+  if localViewer(controller) and type(text)=='string' and #text>0 and #text<=104 then
    showShot(text,lastTick)
    pcall(sayAim,text)
   end

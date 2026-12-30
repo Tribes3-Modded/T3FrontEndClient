@@ -15,6 +15,14 @@
 --   ray for an instant shot. A flying shot with no end record by its life ended in the open (the host sends none
 --   then): its light goes out there, and it is kept 2 s longer for a hit record that arrives late.
 --   Lights by event kind (muzzle, flight, impact); none names a vehicle.
+-- FIX(vehicle-gun-falling-shell) T3BackEndServer#1449: a launch record may end in a 13th number, the shot's fall
+-- (cm/s^2, downward: the Beowulf's shell, TA's PHYS_Falling), and a 14th, its top speed (cm/s). The host's point is
+-- then on fallen()'s path, the one the host flies: a parabola until the top speed, then that speed with the heading
+-- turning toward straight down. The reach allows it, and the landing time is the point of the path nearest the end.
+-- A record without them is a straight shot, as before.
+-- Depends on: the host's vehicle_weapon.lua launched() appending the fall (and the limit) only when the fall is above
+-- 0, and flying the shot by the same fallen() (vehicle-gun-falling-shell there). The widest legal 14-number record
+-- is 100 characters, so a record may have 104 (88 held only the 12-number one).
 -- Depends on: the host's vehicle_weapon.lua sending these records (vehicle-shot-launch-record), with no end record for
 -- a shot that expires and at most 4 records per vehicle per host look; vehicle_client.lua
 -- passing a muzzle(row,seat,barrel) built on vehicle_mounts ray() and the aim records, and matching either a bound
@@ -300,13 +308,14 @@ return function(env,view)
  local function ids(v) return v[1]>=1 and v[1]<=99999999 and v[2]>=1 and v[2]<=99999999 end
  local function point(v,i) return math.abs(v[i])<=2000000 and math.abs(v[i+1])<=2000000 and math.abs(v[i+2])<=2000000 end
  local function parse(text)
-  if type(text)~='string' or #text>88 then return end
+  if type(text)~='string' or #text>104 then return end
   local kind=text:sub(1,2)
   if kind=='L|' then
-   local v=integers(text,2,12)
+   local v=integers(text,2,14) or integers(text,2,13) or integers(text,2,12)
    if not v or 'L|'..table.concat(v,'|')~=text or not ids(v) or (v[3]~=0 and v[3]~=1) or v[4]<1 or v[4]>8
       or not point(v,5) or math.abs(v[8])>999999 or math.abs(v[9])>999999 or math.abs(v[10])>999999
-      or v[11]<0 or v[11]>60000 or v[12]<0 or v[12]>10000 then return end
+      or v[11]<0 or v[11]>60000 or v[12]<0 or v[12]>10000 or (v[13] and (v[13]<1 or v[13]>100000))
+      or (v[14] and (v[14]<1 or v[14]>999999)) then return end
    return 'launch',v
   elseif kind=='X|' then
    local v=integers(text,2,2)
@@ -324,10 +333,31 @@ return function(env,view)
   end)
   return (ok and math.min(s,2) or .1)/2
  end
+ -- vehicle-gun-falling-shell: where a falling shot is k s after it left s at v (|v| at most L), as the host's
+ -- vehicle_weapon.lua fallen(): a parabola while its speed is under L; then the speed stays L and the heading turns
+ -- toward straight down, u (the tangent of half the angle from straight down) = u0*exp(-g*tau/L).
+ local function fallen(s,v,g,L,k)
+  local h=math.sqrt(v.X^2+v.Y^2)
+  local tc=math.huge
+  if L then tc=math.max(0,(v.Z+math.sqrt(math.max(0,L*L-h*h)))/g) end
+  if k<=tc then return {X=s.X+v.X*k,Y=s.Y+v.Y*k,Z=s.Z+v.Z*k-g*k*k/2} end
+  local a,tau=g/L,k-tc
+  local u0=(h/L)/(1+math.sqrt(math.max(0,L*L-h*h))/L)
+  local u=u0*math.exp(-a*tau)
+  local out=2*L/a*(math.atan(u0)-math.atan(u))
+  local dx,dy=0,0
+  if h>0 then dx,dy=v.X/h,v.Y/h end
+  return {X=s.X+v.X*tc+dx*out,Y=s.Y+v.Y*tc+dy*out,
+          Z=s.Z+v.Z*tc-g*tc*tc/2-L*tau+L/a*math.log((1+u0*u0)/(1+u*u))}
+ end
+ local function pathAt(shot,k)
+  if shot.fall>0 then return fallen(shot.s,shot.v,shot.fall,shot.limit,k) end
+  return add(shot.s,shot.v,k)
+ end
  -- The host's point of a flying shot at time t, never past its life.
  local function path(shot,t)
   if shot.life<=0 then return shot.s end
-  return add(shot.s,shot.v,math.min(shot.life,shot.a0+math.max(0,t-shot.t0)))
+  return pathAt(shot,math.min(shot.life,shot.a0+math.max(0,t-shot.t0)))
  end
  local function drawn(shot,t)
   if shot.ray then
@@ -415,11 +445,12 @@ return function(env,view)
   local row=vehicleRow(v[1],s)
   if not row or not admit(key,now) then return end
   local shot={key=key,id=v[1],n=v[2],row=row,team=row.team,seat=v[3],barrel=v[4],s=s,
-              v={X=v[8],Y=v[9],Z=v[10]},life=v[11]/1000,a0=v[12]/1000+oneWay(),t0=now,muzzle=muzzle}
+              v={X=v[8],Y=v[9],Z=v[10]},life=v[11]/1000,a0=v[12]/1000+oneWay(),t0=now,muzzle=muzzle,fall=v[13] or 0,limit=v[14]}
   shot.from=muzzleOf(shot) or s
   if shot.life>0 then
    local speed=len(shot.v)
-   shot.reach=speed*shot.life+3
+   -- No faster than its limit, nor than its launch speed plus its fall.
+   shot.reach=math.min(shot.limit or math.huge,speed+shot.fall*shot.life)*shot.life+3
    shot.gap=sub(shot.from,path(shot,now))
    -- As the shooter's own shot in projectile_launch_visual.lua: longer for a larger gap, done before the shot ends.
    shot.T=math.max(.05,math.min(.12+len(shot.gap)/4000,.8*(shot.life-shot.a0)))
@@ -449,10 +480,24 @@ return function(env,view)
    return
   end
   -- Ended in the open at its life: no impact. Taken out for room: none either.
-  local expired=len(sub(e,add(shot.s,shot.v,shot.life)))<=2+shot.life
+  local expired=len(sub(e,pathAt(shot,shot.life)))<=2+shot.life
   shot.hit=not expired
   local speed=len(shot.v)
   local k=speed>0 and len(sub(e,shot.s))/speed or 0
+  -- vehicle-gun-falling-shell: a falling shot's time is that of its path's point nearest the end (a coarse look along
+  -- its life, then narrowed down).
+  if shot.fall>0 then
+   local function gap(j) return len(sub(e,pathAt(shot,j))) end
+   local step=shot.life/40
+   local best,bestGap=0,gap(0)
+   for i=1,40 do local g=gap(i*step);if g<bestGap then best,bestGap=i*step,g end end
+   local lo,hi=math.max(0,best-step),math.min(shot.life,best+step)
+   for _=1,30 do
+    local m1,m2=lo+(hi-lo)/3,hi-(hi-lo)/3
+    if gap(m1)<gap(m2) then hi=m2 else lo=m1 end
+   end
+   k=(lo+hi)/2
+  end
   local left=k-shot.a0
   shot.T=math.min(shot.T,math.max(.05,.8*left))
   shot.land=shot.t0+math.max(left,shot.T)
