@@ -736,7 +736,13 @@ return function(env)
      end
      -- One objective reading a frame: the state clip and the aim switch both take it (turret-aim-off-when-down).
      local readState,down,power=pcall(function() return env.objective_state(item.owner) end)
-     if not readState then down,power=nil,nil end
+     if not readState then
+      if not item.stateUnread then
+       item.stateUnread=true
+       report(item,'ASSET_PACK_TURRET_STATE_UNREAD','|reason='..tostring(down):gsub('[\r\n|]',' '):sub(1,120))
+      end
+      down,power=nil,nil
+     end
      item.aiming=not (down or power==false)
      if item.spec.poses and not item.statesFailed then
       local read,reason=pcall(state_pose,item,dt,down,power)

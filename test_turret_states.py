@@ -382,6 +382,16 @@ class TurretStateTests(unittest.TestCase):
             assert(near(tip_yaw(),90),tip_yaw())
         """)
 
+    def test_a_failed_state_reading_keeps_aim_and_is_reported_once(self):
+        self.lua.execute(self.TURNED + """
+            function owner:GetAddress() error('reading failed') end
+            for i=1,20 do anim.tick(.1) end
+            assert(near(tip_yaw(),90),tip_yaw())
+            local n=0
+            for _,line in ipairs(events) do if line:find('ASSET_PACK_TURRET_STATE_UNREAD|id=f|',1,true) then n=n+1 end end
+            assert(n==1,n)
+        """)
+
     # T3BackEndServer#1439: the turret's model faced the player while its shot left at the led angle. The barrel
     # now aims along the lead its own projectiles show (turret-shot-lead). Each shot is the fire cue, then the
     # projectile turning up in the world a tick or two later, as replication can deliver it.
