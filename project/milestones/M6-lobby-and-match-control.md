@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-29
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1032 Ranked queue roles, assignments and loading progress
 - [ ] #351 Keep lobby and match visible through one game capture
 - [ ] #981 In-game public map vote has no visible entry point or key binding
 
@@ -330,3 +331,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-29: Refs #833, #1007. The world check counts an unreadable viewport as left and reads the viewport at most once a millisecond (movement hooks can run hundreds of times a frame); a still-in answer is reused only within that millisecond. New guard: shipped Lua may register only hooks the recorded shipped UE4SS settings switch on (regression_guards/ue4ss_shipped_hooks.json); the begin-play uses are known and tracked on #1007. 339 related tests pass; 6 more undo proofs caught. Not verified in game.
 - 2026-12-29: Refs #833. Review must-fix: the world check matches a world by address and identity (full name plus its net driver's name), since a new world can reuse a freed world's address, even for the same map; the net driver is shut down at the start of teardown, so the gate also closes inside the map load. 2 new guards, 2 undo proofs caught. Not verified in game.
 - 2026-12-29: Refs #833. From the PR 1009 review: on a map rotation the old world runs about a second without its net driver while the client connects, so the menu now waits for a world with a net driver before restarting the match code (no restart in the old world). Home writes CONNECTING when it starts connecting, and the Starter allows 240 s instead of 90 for that join to load the match map (Katabatic joins took about 1.9 s from travel to the match world on the reference PC). 4 guards, 4 undo proofs. Not verified in game.
+- 2026-12-30: #1032. Show full role names when joining or changing preferences, the assigned seat during voting and host loading progress with T3BackEndServer #1488. The 14-player game check is pending.

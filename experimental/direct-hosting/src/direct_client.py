@@ -2830,6 +2830,25 @@ def local_board_id(profile):
         return None
 
 
+# FIX(ranked-role-labels) #1032
+# Depends on: ranked host roleOptions, parallel queuedRoles and authenticated room.myRole.
+RANKED_ROLES = {
+    'Flex': 'Flex', 'Capper': 'Capper', 'MO': 'Medium Offense', 'HO': 'Heavy Offense',
+    'MD': 'Medium Defense', 'LD': 'Light Defense', 'HoF': 'Heavy on Flag',
+}
+
+
+def ranked_role(code):
+    return RANKED_ROLES.get(code) if isinstance(code, str) else None
+
+
+def ranked_roles(rows, count):
+    if isinstance(rows, list) and len(rows) == count and all(
+            ranked_role(code) for code in rows):
+        return tuple(RANKED_ROLES[code] for code in rows)
+    return ()
+
+
 class RankedPugPanel:
     """Launcher views for the current ranked room and its published statistics."""
 
@@ -2888,7 +2907,7 @@ class RankedPugPanel:
         self.role_row = tk.Frame(panel, bg=BG)
         desktop.label(self.role_row, 'Queue role', 11, color=MUTED).pack(side='left', padx=(0, 8))
         self.selected_role = tk.StringVar(value='Flex')
-        self.role_picker = ttk.Combobox(self.role_row, textvariable=self.selected_role, width=12, state='readonly')
+        self.role_picker = ttk.Combobox(self.role_row, textvariable=self.selected_role, width=19, state='readonly')
         self.role_picker.pack(side='left', padx=(0, 8))
         self.change_role = desktop.button(self.role_row, 'Update queued role', self.join_queue, False)
         self.change_role.pack(side='left')
@@ -2917,10 +2936,11 @@ class RankedPugPanel:
             names.pack(fill='both', expand=True, pady=(5, 0))
             self.teams[side] = names
 
-        self.queue_names = ()
+        self.queue_names = self.queue_roles = ()
         self.queue_card = tk.Frame(self.roster, bg=PANEL)
         self.queue_tree = self.career_tree(tk, ttk, self.queue_card, PANEL,
-                                           (('position', 'Position', 80), ('name', 'Queued player', 300)),
+                                           (('position', 'Position', 80), ('name', 'Queued player', 190),
+                                            ('role', 'Queue role', 170)),
                                            expand=True)
         self.queue_tree.column('position', stretch=False)
         self.queue_tree.configure(selectmode='none')
@@ -3782,7 +3802,12 @@ class RankedPugPanel:
             return
         data = {'name': name}
         if self.state.get('roleOptions'):
-            data['role'] = self.selected_role.get()
+            selected = self.selected_role.get()
+            code = next((key for key, label in RANKED_ROLES.items() if label == selected), None)
+            if not code or (code != 'Flex' and code not in self.state['roleOptions']):
+                self.status.set('Choose an available queue role.')
+                return
+            data['role'] = code
         self.action('join', **data)
 
     def vote(self, index):
@@ -3814,16 +3839,20 @@ class RankedPugPanel:
                 names = tuple(display_name(name) for name in rows)
             except ValueError:
                 pass  # Reject the whole optional list. Never stringify a player record.
-        if names == self.queue_names:
+        roles = ranked_roles(self.state.get('queuedRoles'), len(names))
+        if names == self.queue_names and roles == self.queue_roles:
             return  # Preserve scroll position across identical polls.
-        self.queue_names = names
+        self.queue_names, self.queue_roles = names, roles
+        columns = ('position', 'name')
+        self.queue_tree.configure(displaycolumns=columns + ('role',) if roles else columns)
         self.queue_tree.delete(*self.queue_tree.get_children())
         if names:
             for label in self.teams.values():
                 label.master.grid_remove()
             self.queue_card.grid(row=0, column=0, columnspan=2, sticky='nsew')
             for position, name in enumerate(names, 1):
-                self.queue_tree.insert('', 'end', values=(position, name))
+                values = (position, name, roles[position - 1]) if roles else (position, name)
+                self.queue_tree.insert('', 'end', values=values)
         else:
             self.queue_card.grid_remove()
             for label in self.teams.values():
@@ -3846,14 +3875,15 @@ class RankedPugPanel:
             self.discord_link.configure(text='Unlink Discord' if self.discord_linked else 'Link Discord',
                                         state='disabled' if busy else 'normal')
         self.join.configure(state='normal' if idle and not (room or queued or busy) else 'disabled')
-        roles = state.get('roleOptions')
+        offered = state.get('roleOptions')
+        roles = [code for code in RANKED_ROLES if code != 'Flex' and isinstance(offered, list) and code in offered]
         if roles and not room:
-            values = ('Flex', *roles)
+            values = ('Flex', *(RANKED_ROLES[code] for code in roles))
             if self.selected_role.get() not in values:
                 self.selected_role.set('Flex')
             self.role_picker.configure(values=values, state='readonly' if idle and not busy else 'disabled')
             self.change_role.configure(state='normal' if queued and idle and not busy else 'disabled')
-            self.role_row.pack(fill='x', pady=(0, 12))
+            self.role_row.pack(fill='x', pady=(0, 12), before=self.roster if self.roster.winfo_manager() else None)
         else:
             self.role_row.pack_forget()
         self.leave.configure(text='Withdraw from match' if room else 'Leave queue',
@@ -3862,11 +3892,13 @@ class RankedPugPanel:
         self.launch.configure(state='normal' if idle and room and room.get('game') else 'disabled')
         if room:
             phase = room['phase']
+            assignment = ranked_role(room.get('myRole'))
+            team = room['team'].title() + (f' · {assignment}' if assignment else '')
             self.roster.pack(fill='both', expand=True)
             for side, label in self.teams.items():
                 names = room[side]
-                assigned = room.get(side + 'Roles', ())
-                if len(assigned) == len(names):
+                assigned = ranked_roles(room.get(side + 'Roles'), len(names))
+                if assigned:
                     names = [f'{role} · {name}' for role, name in zip(assigned, names)]
                 label.configure(text='\n'.join(names))
             if phase == 'voting':
@@ -3880,15 +3912,23 @@ class RankedPugPanel:
                     picked = ' ✓' if room.get('myVote') == choice['id'] else ''
                     button.configure(text=f"{choice['label']}{picked}\n{choice['votes']} votes",
                                      state='normal' if not busy else 'disabled')
-                message = f"Vote for a map · {room['seconds']}s left · You’re on {room['team'].title()}"
+                message = f"Vote for a map · {room['seconds']}s left · You’re on {team}"
                 if room.get('progress'):
                     message += '\n' + room['progress']
             else:
                 self.ballot.pack_forget()
                 label = 'Match ready' if phase == 'checkin' else self.lobby.map_label(room['map']) or room['map']
-                message = f"{label} · You’re on {room['team'].title()}"
+                message = f"{label} · You’re on {team}"
                 if room.get('progress'):
                     message += '\n' + room['progress']
+                elif phase == 'loading' and room.get('game'):
+                    loading = room.get('loading')
+                    ready = loading.get('ready') if isinstance(loading, dict) else None
+                    message += '\nWaiting for all 14 players to join the game.'
+                    if type(ready) is int and 0 <= ready <= 14:
+                        message += f' {ready}/14 ready.'
+                elif phase == 'playing':
+                    message += '\nMatch in progress.'
                 elif phase == 'allocating':
                     message += '\nWaiting for a game slot.'
                 else:
@@ -3901,8 +3941,12 @@ class RankedPugPanel:
                 self.roster.pack_forget()
             balance = 'Teams balanced by μ' if state.get('muBalanced') else 'Random teams'
             message = f"{count}/14 queued · {balance} · CTF map vote"
+            if len(roles) == len(RANKED_ROLES) - 1:
+                message += '\nPer team, two Cappers and one of each other fixed role. Flex fills any opening.'
             if queued and roles:
-                message += f"\nQueued as {state.get('queuedRole') or 'Flex'}."
+                current = ranked_role(state.get('queuedRole') or 'Flex')
+                if current:
+                    message += f"\nQueued as {current}."
             if state.get('notice'):
                 message += '\n' + state['notice']
             if state.get('discordInvites') and not queued:
