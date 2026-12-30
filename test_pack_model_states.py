@@ -93,7 +93,7 @@ class ModelStatesTest(unittest.TestCase):
             [6]=function() assert(visual.mesh.path==root..'/Down.Down');owner.PoweredComp.r_bOwnerDowned=false end,
             [7]=function() assert(visual.mesh.path==root..'/Off.Off');owner.PoweredComp.r_bGeneratorPowered=true end,
             [8]=function() assert(visual.mesh.path==root..'/Live.Live' and changes==4) end
-        """, "g.PoweredComp={r_bGeneratorPowered=true,r_bOwnerDowned=false}")
+        """, "g.PoweredComp={r_bGeneratorPowered=true,r_bOwnerDowned=false,GetOwner=function() return g end}")
 
     def test_station_team_and_radar(self):
         self.simulate(self.drawn(), """
@@ -111,7 +111,7 @@ class ModelStatesTest(unittest.TestCase):
             [4]=function() owner.PoweredComp.r_bGeneratorPowered=false end,
             [5]=function() assert(visual.mesh.path==root..'/Off.Off');owner.hp=0 end,
             [6]=function() assert(visual.mesh.path==root..'/Live.Live') end
-        """, "g.PoweredComp={r_bGeneratorPowered=true,r_bOwnerDowned=false}")
+        """, "g.PoweredComp={r_bGeneratorPowered=true,r_bOwnerDowned=false,GetOwner=function() return g end}")
 
     def test_partial_state_write_recovers_after_transient_rollback_failure(self):
         for static in (False, True):

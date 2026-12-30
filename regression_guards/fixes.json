@@ -9874,6 +9874,43 @@
         "test_client_preparation.ClientPreparationTest.test_a_map_file_too_long_stops_before_copying_and_names_the_file"
       ],
       "in_game": "pending: the upload check keeps such maps off the index; seen only with a long Windows user name."
+    },
+    {
+      "id": "objective-state-reading",
+      "issues": [
+        1002
+      ],
+      "summary": "One reading of an objective's state for its mesh states and a turret's pose: destroyed at health 0 or below (once its maximum health has arrived) or when downed, else its component's power. A turret whose health hasn't replicated yet never reads as destroyed.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "GetHealth and GetHealthMax replicating together; TopPoweredComponent r_bOwnerDowned and r_bGeneratorPowered on the actor's own PoweredComp."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_health_not_yet_replicated_never_folds",
+        "test_turret_states.TurretStateTests.test_guard_the_pose_and_the_mesh_share_one_reading"
+      ],
+      "in_game": "Pending: a TA base turret folds when destroyed and rises when repaired, in a match on a test server."
+    },
+    {
+      "id": "turret-state-reading",
+      "issues": [
+        1002
+      ],
+      "summary": "A turret's state pose takes its state from client.lua's objective_state, so a turret at health 0 or below folds when its downed flag doesn't reach the client. Each change logs ASSET_PACK_TURRET_STATE.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "objective-state-reading (client.lua) passing objective_state in the turret_anim env."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_health_at_zero_folds_with_the_downed_flag_still_false",
+        "test_turret_states.TurretStateTests.test_guard_downed_alone_still_folds_and_unpowered_keeps_its_own_pose",
+        "test_turret_states.TurretStateTests.test_guard_the_pose_and_the_mesh_share_one_reading"
+      ],
+      "in_game": "Pending: a destroyed TA base turret folds in a match on a test server, with an ASSET_PACK_TURRET_STATE|state=destroyed line."
     }
   ],
   "replaced": [

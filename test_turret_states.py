@@ -29,6 +29,18 @@ def model(data):
     return asset_packs._model({'roles': {'base_turret': {'model': data}}}, 'base_turret', PACK_ROOT)
 
 
+def objective_state_source():
+    """client.lua's own objective_state (objective-state-reading), cut out by its first and last line."""
+    text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+    start = text.index(' local function objective_state(actor)\n')
+    end = text.index('\n end\n', start) + len('\n end\n')
+    return text[start:end]
+
+
+def objective_state(lua, valid):
+    return lua.execute('local valid=...\n' + objective_state_source() + ' return objective_state', valid)
+
+
 class TurretStateTests(unittest.TestCase):
     def setUp(self):
         lua = self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -67,10 +79,12 @@ class TurretStateTests(unittest.TestCase):
              return {path=path,GetFullName=function() return 'AnimSequence '..path end}
             end
         """)
-        env = lua.table_from({'valid': lua.eval('function(v) return v~=nil and not v.destroyed end'),
+        valid = lua.eval('function(v) return v~=nil and not v.destroyed end')
+        env = lua.table_from({'valid': valid,
                               'report': lua.eval('function(s) events[#events+1]=s end'),
                               'rotator_quat': shapes.rotator_quat, 'quat_mul': shapes.quat_mul,
-                              'rotate': shapes.rotate, 'load_asset': lua.globals().load})
+                              'rotate': shapes.rotate, 'load_asset': lua.globals().load,
+                              'objective_state': objective_state(lua, valid)})
         lua.globals().anim = lua.execute((ROOT / 'runtime-fixes/turret_anim.lua').read_text(encoding='utf-8'))(env)
         lua.globals().spec = lua.execute('return ' + asset_packs.apc.lua_value(model(turret())['aim']))
         turns = asset_packs.turret_turns(T2_TURRET, PACK_ROOT)
@@ -252,6 +266,57 @@ class TurretStateTests(unittest.TestCase):
             power.GetOwner=function() return source end
             power.r_bGeneratorPowered=false;anim.tick(1);assert(p.Tip.Translation.Z==10)
         """)
+
+    # T3FrontEndClient#1002: a base turret killed in a match never folded. Its health reached -1 while the downed
+    # flag the pose read did not reach the client. The pose now takes client.lua's objective_state.
+    def test_guard_health_at_zero_folds_with_the_downed_flag_still_false(self):
+        self.lua.execute("""
+            owner.health,owner.most=5000,5000
+            function owner:GetHealth() return self.health end
+            function owner:GetHealthMax() return self.most end
+            anim.bind('h',source,owner,spec,'base_turret')
+            for i=1,10 do anim.tick(.1) end
+            local p=added[1];assert(p.Tip.Translation.Z==10)
+            owner.health=-1;anim.tick(1);anim.tick(1)
+            assert(power.r_bOwnerDowned==false and p.Tip.Translation.Z==-10)
+            local seen
+            for _,line in ipairs(events) do if line:find('ASSET_PACK_TURRET_STATE|id=h|role=base_turret|state=destroyed',1,true) then seen=true end end
+            assert(seen)
+            owner.health=4000;anim.tick(1);anim.tick(1);assert(p.Tip.Translation.Z==10)
+        """)
+
+    def test_guard_downed_alone_still_folds_and_unpowered_keeps_its_own_pose(self):
+        self.lua.execute("""
+            anim.bind('d',source,owner,spec,'base_turret')
+            for i=1,10 do anim.tick(.1) end
+            local p=added[1]
+            power.r_bOwnerDowned=true;anim.tick(1);anim.tick(1);assert(p.Tip.Translation.Z==-10)
+            power.r_bOwnerDowned=false;power.r_bGeneratorPowered=false
+            anim.tick(1);anim.tick(1);assert(p.Tip.Translation.Z==0)
+        """)
+
+    def test_guard_health_not_yet_replicated_never_folds(self):
+        self.lua.execute("""
+            owner.health,owner.most=0,0
+            function owner:GetHealth() return self.health end
+            function owner:GetHealthMax() return self.most end
+            anim.bind('n',source,owner,spec,'base_turret')
+            for i=1,10 do anim.tick(.1) end
+            local p=added[1];assert(p.Tip.Translation.Z==10)
+            owner.health=nil;anim.tick(1);assert(p.Tip.Translation.Z==10)
+            owner.health,owner.most=5000,5000;anim.tick(1);assert(p.Tip.Translation.Z==10)
+        """)
+
+    def test_guard_the_pose_and_the_mesh_share_one_reading(self):
+        anim = (ROOT / 'runtime-fixes/turret_anim.lua').read_text(encoding='utf-8')
+        client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertIn('local down,power=env.objective_state(item.owner)', anim)
+        self.assertNotIn('r_bOwnerDowned', anim)
+        self.assertIn('objective_state=objective_state})', client)
+        state_of = client[client.index(' local function state_of(item)'):]
+        state_of = state_of[:state_of.index('\n end\n')]
+        self.assertIn('objective_state(actor)', state_of)
+        self.assertIn('health<=0', objective_state_source())
 
     def test_state_sampler_takes_the_mesh_from_the_model_not_the_poseable_copy(self):
         # T3FrontEndClient#1002: in UE 5.3 a poseable mesh component has no GetSkeletalMeshAsset, so reading the mesh

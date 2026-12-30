@@ -602,13 +602,15 @@ return function(env)
    end
   end
   release_sampler(item)
-  local comp=item.owner.PoweredComp
-  if not valid(comp) or not same(comp:GetOwner(),item.owner) then return end
-  local down,power=comp.r_bOwnerDowned,comp.r_bGeneratorPowered
-  if type(down)~='boolean' or type(power)~='boolean' then return end
+  -- FIX(turret-state-reading) #1002: the state comes from client.lua's objective_state, the reading its mesh
+  -- states use, so a turret at health 0 or below folds even when its downed flag doesn't reach this client.
+  -- Depends on: objective-state-reading (client.lua) passing objective_state in env.
+  local down,power=env.objective_state(item.owner)
+  if not down and type(power)~='boolean' then return end
   local state=down and 'destroyed' or power and 'powered' or 'unpowered'
   if state~=item.state then
    item.previous,item.state,item.elapsed=item.current,state,0
+   report(item,'ASSET_PACK_TURRET_STATE','|state='..state)
   elseif not item.previous then return end
   local duration=spec.clips[state].blend
   item.elapsed=item.elapsed+dt
