@@ -84,3 +84,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-30: #1024 on dev/t24085 uses the dedicated Windows runner for trusted changes into test. Five isolated workers verify all discovered tests and retain Stable recovery. Other changes keep the hosted Windows checks. No release or gameplay changes.
 - 2026-12-30: #1024 on dev/t24085. Check developer updates through pull requests only. Retain other branch pushes, tags and manual runs. Workflow tests cover the event filters and runner routing. No game changes.
 - 2026-12-30: #1024 routes commit explanations and source checks together on t24085-experimental for trusted dev/t24085 changes into test. Select Git Bash and Python 3.13 on Windows. Other contributors retain the hosted jobs.
+- 2026-12-30: #1024 on dev/t24085. Numbered experimental workers use the same local Python and parallel test setup as the first worker. Verify both job assignments on the PR and test push.

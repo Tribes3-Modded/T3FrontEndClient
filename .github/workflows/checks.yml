@@ -38,13 +38,13 @@ jobs:
       - name: Fetch the affected Stable profile for the recovery test
         run: git fetch --depth=1 --no-tags origin refs/tags/v2026.12.11.017:refs/tags/v2026.12.11.017
       - uses: actions/setup-python@v5
-        if: runner.name != 't24085-experimental'
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements-dev.txt
-        if: runner.name != 't24085-experimental'
+        if: runner.environment != 'self-hosted'
       - name: Prepare an isolated Python 3.13 environment
-        if: runner.name == 't24085-experimental'
+        if: runner.environment == 'self-hosted'
         shell: pwsh
         run: |
           $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
@@ -69,9 +69,9 @@ jobs:
       # Confirmed fixes keep their FIX comments, dependencies and guard tests (#579, AGENTS.md).
       - run: python tools/check_fix_registry.py
       - run: python -m unittest discover -s . -p "test_*.py" -v
-        if: runner.name != 't24085-experimental'
+        if: runner.environment != 'self-hosted'
       - name: Run the full suite in isolated workers
-        if: runner.name == 't24085-experimental'
+        if: runner.environment == 'self-hosted'
         # Long published audio paths need a short, private parent on Windows.
         shell: pwsh
         run: python tools/ci_parallel.py --workers 5 --temp-root "$env:USERPROFILE"
@@ -102,11 +102,11 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v5
-        if: runner.name != 't24085-experimental'
+        if: runner.environment != 'self-hosted'
         with:
           python-version: '3.13'
       - name: Select Python 3.13 and Git Bash on Windows
-        if: runner.name == 't24085-experimental'
+        if: runner.environment == 'self-hosted'
         shell: pwsh
         run: |
           $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
