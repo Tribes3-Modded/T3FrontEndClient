@@ -516,7 +516,8 @@ class TurretStateTests(unittest.TestCase):
             anim.fired(owner);local cue=owner.rotation
             for i=1,100 do owner.rotation=owner.rotation+10/500;anim.tick(1/500) end
             projectiles[#projectiles+1]=projectile(cue+5,owner)
-            for i=1,100 do owner.rotation=owner.rotation+10/500;anim.tick(1/500) end
+            -- The offset then eases in at its slew (turret-lead-smoothing).
+            for i=1,200 do owner.rotation=owner.rotation+10/500;anim.tick(1/500) end
             assert(leads()==1,leads())
             assert(math.abs(off()-5)<.2,off())
         """)
@@ -537,7 +538,8 @@ class TurretStateTests(unittest.TestCase):
     def test_guard_the_lead_angle_is_capped(self):
         self.lead("""
             turn(10,2);shoot(owner.rotation+19)
-            turn(90,.8);assert(off()<=30.01 and off()>25,off())
+            turn(90,.8);shoot(owner.rotation+19)
+            turn(90,.8);local o=(off()+180)%360-180;assert(o<=30.01 and o>25,o)
         """)
 
     def test_guard_a_turret_that_stops_firing_drops_its_lead(self):
@@ -546,6 +548,126 @@ class TurretStateTests(unittest.TestCase):
             turn(10,.8);assert(math.abs(off()-5)<.2,off())
             turn(10,1.5);assert(math.abs(off())<.01,off())
             shoot(owner.rotation+5);turn(10,.5);assert(leads()==2)
+        """)
+
+    # T3BackEndServer#1439, .003 match: the barrel pointed where it shot but was "jerky". A target crosses at 30
+    # degrees a second while the turret fires twice a second. The view reaches the client every frame, or in 10 Hz
+    # steps as replication can deliver it. Each shot's projectile turns up two frames after its cue, with the lead
+    # the host gave it. Phase one has no shots: the look-at following the view alone (TA's own interp speed). Phase
+    # two fires with leads that jump from shot to shot, as the match's estimates did.
+    CROSSING = """
+        spec.look_at[1].interp_speed=10
+        local fps,net,aheads,shoot_from=...
+        local list={}
+        for a in aheads:gmatch('[^,]+') do list[#list+1]=tonumber(a) end
+        owner.rotation=0
+        anim.bind('c',source,owner,spec,'base_turret')
+        for i=1,10 do anim.tick(.1) end
+        local pose=added[1]
+        local function yaw() return math.deg(2*math.atan(pose.DumTurn.Rotation.Z,pose.DumTurn.Rotation.W)) end
+        local function wrapd(a) return (a+180)%360-180 end
+        local dt,rate=1/fps,30
+        local time,target,since_net,shot,next_fire=0,0,0,0,shoot_from
+        local last,pending=yaw(),nil
+        local alone,led,off_at_fire=0,0,0
+        while time<shoot_from+6 do
+         time=time+dt
+         target=target+rate*dt
+         since_net=since_net+dt
+         if net==0 or since_net>=1/net-1e-9 then since_net=0;owner.rotation=target end
+         local fire_dir
+         if time>=next_fire then
+          next_fire=next_fire+.5
+          shot=shot+1
+          anim.fired(owner)
+          fire_dir=owner.rotation+list[(shot-1)%#list+1]*rate
+          pending={dir=fire_dir,frames=2,id=7000+shot}
+         end
+         anim.tick(dt)
+         local y=yaw()
+         local speed=math.abs(wrapd(y-last))/dt
+         last=y
+         if time>1 and time<shoot_from then alone=math.max(alone,speed) end
+         if time>shoot_from then led=math.max(led,speed) end
+         if fire_dir and time>shoot_from+3 then off_at_fire=math.max(off_at_fire,math.abs(wrapd(y-fire_dir))) end
+         if pending then
+          pending.frames=pending.frames-1
+          if pending.frames==0 then
+           local r,id=math.rad(pending.dir),pending.id
+           projectiles[#projectiles+1]={Instigator=owner,GetAddress=function() return id end,
+             GetVelocity=function() return {X=9000*math.cos(r),Y=9000*math.sin(r),Z=0} end}
+           pending=nil
+          end
+         end
+        end
+        return alone,led,off_at_fire
+    """
+
+    def crossing(self, fps, net, aheads):
+        self.setUp()
+        return self.lua.execute(self.CROSSING, fps, net, aheads, 4)
+
+    def test_guard_jumping_lead_estimates_never_turn_the_barrel_faster_than_aim_plus_the_lead_slew(self):
+        slew = 20  # LEAD_SLEW, degrees a second
+        for fps in (60, 500):
+            for net in (0, 10):
+                with self.subTest(fps=fps, net=net):
+                    alone, led, _ = self.crossing(fps, net, '.4,.7,.2,.6,0,.9')
+                    self.assertLessEqual(led, alone + slew + 1, (alone, led))
+
+    def test_guard_the_barrel_points_along_the_shot_when_it_fires(self):
+        for fps in (60, 500):
+            for net in (0, 10):
+                with self.subTest(fps=fps, net=net):
+                    _, _, off = self.crossing(fps, net, '.5')
+                    self.assertLessEqual(off, 6, off)
+
+    def test_an_old_shot_still_in_flight_is_never_read_as_the_new_one(self):
+        # A missed scan leaves an earlier projectile unseen; the next cue takes the youngest, this shot's.
+        self.lead("""
+            turn(10,2)
+            local old=projectile(owner.rotation-20,owner)
+            old.GetGameTimeSinceCreation=function() return 2 end
+            projectiles[#projectiles+1]=old
+            anim.fired(owner);anim.tick(0)
+            local new=projectile(owner.rotation+5,owner)
+            new.GetGameTimeSinceCreation=function() return .01 end
+            projectiles[#projectiles+1]=new
+            turn(10,.8);assert(math.abs(off()-5)<.2,off())
+        """)
+
+    def test_an_unreadable_age_never_beats_a_readable_younger_shot(self):
+        self.lead("""
+            turn(10,2)
+            local old=projectile(owner.rotation-20,owner)
+            old.GetGameTimeSinceCreation=function() error('no age') end
+            projectiles[#projectiles+1]=old
+            anim.fired(owner);anim.tick(0)
+            local new=projectile(owner.rotation+5,owner)
+            new.GetGameTimeSinceCreation=function() return .01 end
+            projectiles[#projectiles+1]=new
+            turn(10,.8);assert(math.abs(off()-5)<.2,off())
+        """)
+
+    def test_a_new_shot_at_a_reused_address_is_still_read(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5)
+            local first=projectiles[#projectiles]
+            first.GetFullName=function() return 'ValProjectile A' end
+            turn(10,.5)
+            anim.fired(owner);anim.tick(0)
+            local again=projectile(owner.rotation+10,owner)
+            again.GetAddress=first.GetAddress
+            again.GetFullName=function() return 'ValProjectile B' end
+            projectiles={again}
+            turn(10,.8);assert(off()>6,off())
+        """)
+
+    def test_a_slow_far_target_still_teaches_the_lead(self):
+        # About 4 degrees a second: a far target crossing slowly. Its first estimate is taken.
+        self.lead("""
+            turn(4,2);shoot(owner.rotation+8)
+            turn(4,.8);assert(math.abs(off()-8)<.5,off())
         """)
 
     def test_guard_no_begin_play_hook_and_projectiles_come_from_the_tick_look(self):
