@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-29
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -82,3 +82,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-28: Refs Tribes3-Modded/T3BackEndServer#1339. Moving guard tests between modules in the same order no longer counts as new coverage or makes another fix look stale. Both new tests failed before this change. No workflow or runtime change.
 - 2026-12-29: Review of pull requests into test (Tribes3-Modded/T3BackEndServer#1415, copied from T3BackEndServer pull request 1414, dev/aoakeley): a T3-Mod-Admins member may self-review and merge their own once checks pass; a T3-Mod-Devs member still needs a review from somebody other than the author; promotions unchanged. Shared sections copied from the backend. Rules and docs only; not gameplay.
 - 2026-12-30: #1024 on dev/t24085 uses the dedicated Windows runner for trusted changes into test. Five isolated workers verify all discovered tests and retain Stable recovery. Other changes keep the hosted Windows checks. No release or gameplay changes.
+- 2026-12-30: #1024 on dev/t24085. Check developer updates through pull requests only. Retain other branch pushes, tags and manual runs. Workflow tests cover the event filters and runner routing. No game changes.
