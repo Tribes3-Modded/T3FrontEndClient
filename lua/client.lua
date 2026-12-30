@@ -10492,8 +10492,13 @@ local thirdPersonSki=(function()
             return false
         end
         local pawn=pc.Pawn
+        -- FIX(third-person-ski-vehicle-pawn) T3BackEndServer#1377: a ride's pawn is a plain Engine.Character with
+        -- neither field: UE4SS reads its missing bInitialized as a TrivialObject, which is truthy, and calling its
+        -- missing IsAlive threw (GS01 test-v2026.12.30.003, boarding in third person), switching the ski pose off for
+        -- the rest of the match. Only true counts; anything else stops this poll cleanly and on foot it starts again.
+        -- Depends on: client_tick() calling thirdPersonSki() only while pawnReady (not driving, bInitialized==true).
         if not valid(pawn) or not same_object(pawn.Controller,pc)
-            or not same_object(pawn:GetWorld(),world) or not pawn.bInitialized or not pawn:IsAlive() then
+            or not same_object(pawn:GetWorld(),world) or pawn.bInitialized~=true or not pawn:IsAlive() then
             release()
             return false
         end

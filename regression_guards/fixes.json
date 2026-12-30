@@ -809,6 +809,48 @@
       "in_game": "Pending T3BackEndServer#1377: after a vehicle exit on a test server, the Starter events log has one VEHICLE_EXIT_VIEW line for it. late_restored with after_s means the view came right late; settle_timeout with late= means it never did."
     },
     {
+      "id": "vehicle-exit-view-third",
+      "issues": [
+        "T3BackEndServer#1377"
+      ],
+      "summary": "A player in third person when a ride ends gets the exit view repair mirrored and keeps third person: the body settles in third person with no switch, then one cycle (first person until the body has settled, then third person again) and the checks, which repeat the cycle while the camera is nearer the eyes than 100 cm. The player switching view during it ends it (player_first), a death owes third person back (VEHICLE_EXIT_VIEW_OWED|third_person), and a view the game can't say is skipped (view_unknown). Before, every exit in third person was skipped and the third-person camera stayed in the chest.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "restoreEyes() setting s.home once, from TopPlayerController.IsThirdPerson, before the first phase; every switch, stop, owed view and check reading the home view from s.home.",
+        "vehicle-exit-view-settle's cycle repairing the native camera once the body has settled, in third person as in first (GS01 test-v2026.12.30.003 showed the chest in third person after a skip)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_a_third_person_player_a_working_third_person_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_third_person_key_during_a_bike_and_a_tank_ride",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_settles_in_third_person_without_a_switch",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_repeats_while_the_third_person_camera_stays_in_the_chest",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_leaves_a_third_person_player_who_chose_first_person",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_third_person_back_after_a_death_in_first_person",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_third_guards_fail_without_the_fix"
+      ],
+      "in_game": "Pending T3BackEndServer#1377: get off a vehicle in third person on a test server; the view is a working third-person camera and the Starter events log says VEHICLE_EXIT_VIEW|restored|...|third=1."
+    },
+    {
+      "id": "third-person-ski-vehicle-pawn",
+      "issues": [
+        "T3BackEndServer#1377"
+      ],
+      "summary": "The third-person ski pose poll counts a pawn as ready only when bInitialized is true. A ride's pawn (a plain Engine.Character) reads its missing bInitialized as a truthy UE4SS TrivialObject, and calling its missing IsAlive threw THIRD_PERSON_SKI_ERROR at a boarding in third person, which switched the ski pose off for the rest of the match. The poll now stops cleanly there and starts again on foot.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "client_tick() calling thirdPersonSki() only while pawnReady (not driving, bInitialized==true), so a stopped poll starts again on foot."
+      ],
+      "guards": [
+        "test_third_person_ski.ThirdPersonSkiTest.test_guard_a_ride_pawn_stops_the_poll_without_an_error",
+        "test_third_person_ski.ThirdPersonSkiTest.test_guard_fails_without_the_fix"
+      ],
+      "in_game": "Pending T3BackEndServer#1377: board a vehicle in third person on a test server; no THIRD_PERSON_SKI_ERROR line, and the ski pose shows in third person after the ride."
+    },
+    {
       "id": "tagged-water-layout",
       "issues": [
         738

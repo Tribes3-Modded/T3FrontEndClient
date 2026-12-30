@@ -1092,7 +1092,9 @@ class VehicleClientTests(unittest.TestCase):
                     pc.PlayerCameraManager=lensAt(mode=='wrong' and 2 or 62)
                     function pc:IsThirdPerson()return third end
                     function pc:ToggleThirdPerson()changes=changes+1;third=not third
-                     if not third then pc.PlayerCameraManager=lensAt(62) end
+                     if not third then pc.PlayerCameraManager=lensAt(62)
+                     -- vehicle-exit-view-third: the third-person camera on its boom, 300 cm behind the body.
+                     else pc.PlayerCameraManager={GetCameraLocation=function() return {X=p.pos.X-300,Y=p.pos.Y,Z=p.pos.Z+62} end} end
                     end
                     local car=vehicle(13,'scout_flier');possess(car);tick();tick()
                     pc.Pawn=nil;tick();assert(camera.dead)
@@ -1101,7 +1103,8 @@ class VehicleClientTests(unittest.TestCase):
                     if mode=='death' then ps.r_bDead=true end
                     if mode=='external' then pc.target=object() end
                     for _=1,25 do tick() end
-                    assert(changes==((mode=='normal' or mode=='wrong') and 2 or 0) and third==(mode=='third'),'switches: '..changes)
+                    -- vehicle-exit-view-third: a player in third person gets the same one refresh and keeps third person.
+                    assert(changes==((mode=='normal' or mode=='wrong' or mode=='third') and 2 or 0) and third==(mode=='third'),'switches: '..changes)
                 """)
 
     # FIX(vehicle-exit-view-settle) #1107, FIX(vehicle-exit-view-no-flash) #749, T3FrontEndClient#813: the body settled
@@ -1149,7 +1152,8 @@ class VehicleClientTests(unittest.TestCase):
     def test_exit_view_reports_each_skip_once(self):
         # FIX(vehicle-exit-view) #749: a skipped or failed restore says why, once per exit.
         cases = {
-            'third': ('third=true', 'skipped|third_person'),
+            # vehicle-exit-view-third: third person is no reason to skip; a view the game can't say is.
+            'unknown': ('third=nil', 'skipped|view_unknown'),
             'death': ('ps.r_bDead=true', 'skipped|dead'),
             'external': ('pc.target=object()', 'skipped|other_view'),
             'cursor': ('pc.bShowMouseCursor=true', 'skipped|timeout|cursor'),
@@ -1229,7 +1233,8 @@ class VehicleClientTests(unittest.TestCase):
                 self.assertTrue(self.lua.eval('pc.target==p and third==false'))
 
     def test_guard_exit_view_preserves_other_views_when_vehicles_stop_before_the_first_infantry_tick(self):
-        for state in ('third=true', 'ps.r_bDead=true', 'pc.target=object()'):
+        # vehicle-exit-view-third (#1377): third person is the player's own view, repaired, not another view left alone.
+        for state in ('ps.r_bDead=true', 'pc.target=object()'):
             with self.subTest(state=state):
                 changes, lines = self.stopped_exit(f"""
                     possess(p);{state}
@@ -1259,8 +1264,9 @@ class VehicleClientTests(unittest.TestCase):
                                  (0, 2, [self.RESTORED]))
 
     def test_guard_exit_view_abandons_a_pending_target_on_loss_of_control(self):
+        # vehicle-exit-view-third (#1377): third person is the player's own view, repaired, not another view left alone.
         for loss in ('pc.target=object()', 'ps.r_bDead=true', 'ps.bOnlySpectator=true',
-                     'ps.r_TeamId=1', 'pc.PlayerState=object()', 'third=true'):
+                     'ps.r_TeamId=1', 'pc.PlayerState=object()'):
             with self.subTest(loss=loss):
                 lines = self.settle_run(f"""
                     possess(p);pc.target=nil;settle();lens=chest;service.stop()
@@ -1576,6 +1582,143 @@ class VehicleClientTests(unittest.TestCase):
         """)
         self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|dead|cycles=1|settle_ticks=0'])
         self.assertIn('VEHICLE_EXIT_VIEW_OWED|first_person|third=0', list(self.lua.globals().events.values()))
+
+    # FIX(vehicle-exit-view-third) T3BackEndServer#1377: the native third-person camera as the GS01
+    # test-v2026.12.30.003 log left it. The possession puts it in the chest; a switch over a settled body puts it back
+    # on the boom, 300 cm behind and 40 cm above the eyes (303 cm). The player turned third person on with the game's
+    # own key during the first ride, which our chase camera hides, and got off three times in it.
+    THIRD = SETTLE + """
+        boom={X=eyes.X-300,Y=eyes.Y,Z=eyes.Z+40}
+        function pc:ToggleThirdPerson()
+         changes=changes+1
+         local sameTick=lastToggle==now
+         lastToggle=now
+         third=not third
+         local good=settledNow() and not sameTick
+         if third then lens=good and boom or chest else lens=good and eyes or chest end
+        end
+        function rideInThird() third=true end
+        function exitInThird(unsettled) exitRide(unsettled);lens=chest end
+        function untilFirst(n) for _=1,n or 20 do if not third then return end;tick() end end
+    """
+    THIRD_RESTORED = ('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=1|camera_cm=303|body_hidden=1'
+                      '|on_foot=1')
+
+    def third_run(self, script):
+        run = self.start()
+        run(self.THIRD)
+        run(script)
+        return self.exit_view_lines()
+
+    def test_guard_exit_view_gives_a_third_person_player_a_working_third_person_view(self):
+        """FIX(vehicle-exit-view-third) T3BackEndServer#1377: three exits in third person, as in the log. Each one ends
+        in third person with the camera on the boom, after one cycle, and says so; none is a skip."""
+        lines = self.third_run("""
+            rideInThird()
+            for ride=1,3 do
+             if ride>1 then possess(car);tick();tick() end
+             exitInThird()
+             for _=1,40 do tick() end
+             assert(third==true and changes==2*ride,'ride '..ride..': switches '..changes)
+             assert(lens==boom,'ride '..ride..': camera not on the boom')
+            end
+        """)
+        self.assertEqual(lines, [self.THIRD_RESTORED] * 3)
+
+    def test_guard_exit_view_third_person_key_during_a_bike_and_a_tank_ride(self):
+        """FIX(vehicle-exit-view-third) T3BackEndServer#1377: the same log's Grav Cycle and Beowulf exits. The game's
+        own third-person key pressed during the ride changes nothing on screen (the chase camera is the view); after the
+        exit the view is a working third-person camera, for either vehicle."""
+        for n, role in ((21, 'grav_cycle'), (22, 'assault_tank')):
+            with self.subTest(role=role):
+                lines = self.third_run(f"""
+                    exitRide();for _=1,40 do tick() end
+                    assert(third==false and changes==2);changes=0
+                    car=vehicle({n},'{role}');possess(car);tick();tick()
+                    local view=pc.target
+                    for _=1,3 do tick() end
+                    third=true
+                    for _=1,5 do tick() end
+                    assert(changes==0 and pc.target==view,'acted on the key during the ride')
+                    exitInThird()
+                    for _=1,40 do tick() end
+                    assert(third==true and changes==2 and lens==boom)
+                """)
+                # The harness's first ride (a Shrike) ends on foot in first person, then the ride under test.
+                self.assertEqual(lines, [self.RESTORED, self.THIRD_RESTORED])
+
+    def test_guard_exit_view_settles_in_third_person_without_a_switch(self):
+        # vehicle-exit-view-no-flash, mirrored: no switch while the body is still on the hull.
+        lines = self.third_run("""
+            rideInThird();exitInThird(true)
+            for _=1,6 do tick() end
+            assert(third==true and changes==0,'switched while the body settles')
+            settle()
+            for _=1,25 do tick() end
+            assert(third==true and changes==2 and lens==boom)
+        """)
+        self.assertEqual(lines, [self.THIRD_RESTORED])
+
+    def test_guard_exit_view_repeats_while_the_third_person_camera_stays_in_the_chest(self):
+        lines = self.third_run("""
+            rideInThird();exitInThird()
+            function pc:ToggleThirdPerson() changes=changes+1;third=not third;lens=chest end
+            for _=1,80 do tick() end
+            assert(changes==8 and third==true)
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=1|camera_cm=60'
+                                 '|body_hidden=1|on_foot=1'])
+
+    def test_guard_exit_view_leaves_a_third_person_player_who_chose_first_person(self):
+        lines = self.third_run("""
+            rideInThird();exitInThird()
+            for _=1,15 do tick() end
+            assert(changes==2 and third==true)
+            third=false;lens=eyes
+            for _=1,20 do tick() end
+            assert(changes==2 and third==false,'acted after the player chose first person')
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|player_first|cycles=1|settle_ticks=3|third=0'
+                                 '|camera_cm=0|body_hidden=1|on_foot=1'])
+
+    def test_guard_exit_view_gives_third_person_back_after_a_death_in_first_person(self):
+        lines = self.third_run("""
+            rideInThird();exitInThird()
+            untilFirst()
+            unsettle()
+            for _=1,6 do tick() end
+            assert(third==false and changes==1)
+            ps.r_bDead=true
+            for _=1,5 do tick() end
+            assert(third==false and changes==1,'acted on a dead player')
+            ps.r_bDead=false;settle();tick()
+            assert(third==true and changes==2)
+            for _=1,10 do tick() end
+            assert(changes==2)
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|dead|cycles=1|settle_ticks=0'])
+        self.assertIn('VEHICLE_EXIT_VIEW_OWED|third_person|third=1', list(self.lua.globals().events.values()))
+
+    def test_exit_view_third_guards_fail_without_the_fix(self):
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf-8')
+        start = "  s.home,s.phase,s.since,s.ticks=home,'first',now,0\n"
+        check = "   wrong=type(cm)=='number' and cm<THIRD_CM\n"
+        for text in (start, check):
+            self.assertEqual(source.count(text), 1)
+        real = Path.read_text
+        # The skip as it was; a third-person check that never finds the chest.
+        for undo, guard in (((start, "  if home then returning=nil;return note(s,'skipped|third_person') end\n" + start),
+                             'test_guard_exit_view_gives_a_third_person_player_a_working_third_person_view'),
+                            ((check, "   wrong=false\n"),
+                             'test_guard_exit_view_repeats_while_the_third_person_camera_stays_in_the_chest')):
+            self.assertNotEqual(source.replace(*undo), source)
+            def without(path, *args, undo=undo, **kwargs):
+                text = real(path, *args, **kwargs)
+                return text.replace(*undo) if path.name == 'vehicle_view.lua' else text
+            with unittest.mock.patch.object(Path, 'read_text', without):
+                result = unittest.TestResult()
+                VehicleClientTests(guard).run(result)
+            self.assertTrue(result.failures or result.errors, guard + ' passed without its fix')
 
     def test_exit_view_goes_back_to_first_person_when_the_body_never_settles(self):
         # The body never settles and the view is wrong: the wait in first person ends after SETTLE_S, the cycle goes to
@@ -1905,7 +2048,8 @@ class VehicleClientTests(unittest.TestCase):
                      'now=now+1.1', 'now=now-.1'):
             with self.subTest(lost=lost):
                 self.assertEqual(self.stop_without_chase(lost + ';walk();service.stop()'), (0, []))
-        for state in ('third=true', 'pc.target=object()', 'ps.r_bDead=true', 'ps.r_TeamId=1', 'pc.ignoreLook=true'):
+        # vehicle-exit-view-third (#1377): third person is the player's own view, repaired, not another view left alone.
+        for state in ('pc.target=object()', 'ps.r_bDead=true', 'ps.r_TeamId=1', 'pc.ignoreLook=true'):
             with self.subTest(state=state):
                 count, lines = self.stop_without_chase('walk();' + state + ';mode,target=third,pc.target;service.stop()')
                 self.assertEqual(count, 0)
@@ -2063,7 +2207,8 @@ class VehicleClientTests(unittest.TestCase):
                     pc.target=object();tick(nil,0);pc.target=p
                 """ + self.DRAIN_EXIT)
                 self.assertEqual(self.lua.globals().changes, 0)
-        for changed in ('pc.target=object()', 'third=true'):
+        # vehicle-exit-view-third (#1377): third person is the player's own view, repaired, not another view left alone.
+        for changed in ('pc.target=object()',):
             with self.subTest(waiting=changed):
                 self.settle_run(f"""
                     possess(p);ps.PawnPrivate=p;pc.AcknowledgedPawn=car;settle();lens=chest;service.stop()
@@ -2219,7 +2364,7 @@ class VehicleClientTests(unittest.TestCase):
             ('vehicle_view.lua', "  local body=foot~=nil and type(noSee)=='boolean' and noSee~=foot\n",
              "  local body=noSee==false\n", 'test_guard_exit_view_replays_the_gs01_003_exit'),
             # The cycle straight away at the exit (before #749's no-flash).
-            ('vehicle_view.lua', "  s.phase,s.since,s.ticks='first',now,0\n", "  s.phase='third'\n",
+            ('vehicle_view.lua', "  s.home,s.phase,s.since,s.ticks=home,'first',now,0\n", "  s.home,s.phase=home,'third'\n",
              'test_guard_exit_view_settles_in_first_person_without_a_switch'),
             # The first cycle left to the check (GS01 .004, #813).
             ('vehicle_view.lua', "    s.phase,s.ticks='third',0\n    return\n   end\n   if s.phase=='third' then\n",

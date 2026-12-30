@@ -336,6 +336,18 @@ return function(env,world,view,probe)
  -- FIX(vehicle-exit-view-late-settle) T3BackEndServer#1377: the parked rider can stay attached past the first wait.
  -- Depends on: steady() keeping the same body on screen and bodyState() checking each consecutive tick.
  local HOLD_S,LATE_S=9,15
+ -- FIX(vehicle-exit-view-third) T3BackEndServer#1377: a player in third person when the ride ends gets the same repair,
+ -- mirrored, and keeps third person: the body settles in third person with no switch, then one cycle (first person
+ -- until the body has settled, then third person again) and the checks. A skip left the third-person camera in the
+ -- chest (GS01 test-v2026.12.30.003, Katabatic: three exits, each VEHICLE_EXIT_VIEW|skipped|third_person). s.home is the
+ -- view the player had when the body came back (true: third person); the cycle holds the other one. A check in third
+ -- person finds the view wrong while the camera is nearer the eyes than THIRD_CM (the chest is 60 cm below them).
+ -- The player switching view during it still ends it, and only what was switched here is ever switched back.
+ -- Depends on: restoreEyes() setting s.home once, from IsThirdPerson, before the first phase; every switch, stop,
+ -- owed view and check below reading the home view from s.home, never a fixed first person.
+ local THIRD_CM=100
+ local function holds(s) return s.home~=true end
+ local function switched(s) return s.home==true and 'first_person' or 'third_person' end
  local function probe(errs,name,fn)
   local ok,v=pcall(fn)
   if ok then return v end
@@ -375,9 +387,12 @@ return function(env,world,view,probe)
   local p=possessed(pc)
   if not (p and p.bInitialized and same(pc:GetViewTarget(),p) and same(pc.AcknowledgedPawn,p)) then return end
   owed=nil
-  if pc:IsThirdPerson()~=true then return env.report('VEHICLE_EXIT_VIEW_OWED|already_first') end
+  local want=o.want==true
+  if pc:IsThirdPerson()~=(not want) then
+   return env.report('VEHICLE_EXIT_VIEW_OWED|'..(want and 'already_third' or 'already_first'))
+  end
   pc:ToggleThirdPerson()
-  env.report('VEHICLE_EXIT_VIEW_OWED|first_person|third='..bit(pc:IsThirdPerson()))
+  env.report('VEHICLE_EXIT_VIEW_OWED|'..(want and 'third_person' or 'first_person')..'|third='..bit(pc:IsThirdPerson()))
  end
  local function cycleLine(s,outcome,values,errs)
   local line=outcome..'|cycles='..tostring(s.cycle or 0)..'|settle_ticks='..tostring(s.ticks or 0)
@@ -419,7 +434,7 @@ return function(env,world,view,probe)
    returning=nil
    if not s.cycle then return note(s,'skipped|'..why) end
    -- vehicle-exit-view-settle: we put the game in third person; the next live body gets first person back.
-   if s.phase=='settle' and (not observe or why=='dead') then owed={pc=pc,at=now} end
+   if s.phase=='settle' and (not observe or why=='dead') then owed={pc=pc,at=now,want=s.home==true} end
    sayCycle(s,'stopped|'..why)
   end
   if not same(pc,s.pc) then return skip('controller') end
@@ -432,7 +447,7 @@ return function(env,world,view,probe)
    local function stop(why,values,errs)
     returning=nil
     -- We put the game in third person: the player's next live body gets first person back.
-    if s.phase=='settle' and why=='changed' and not observe then owed={pc=pc,at=now} end
+    if s.phase=='settle' and why=='changed' and not observe then owed={pc=pc,at=now,want=s.home==true} end
     if not s.cycle then return note(s,'skipped|'..why) end
     return sayCycle(s,'stopped|'..why,values,errs)
    end
@@ -443,16 +458,16 @@ return function(env,world,view,probe)
    if observe then
     local third=pc:IsThirdPerson()
     if s.phase=='settle' then
-     if third~=true then return stop('left_third') end
-    elseif third~=false then return stop('third_person') end
+     if third~=holds(s) then return stop(s.home and 'left_first' or 'left_third') end
+    elseif third~=(s.home==true) then return stop(switched(s)) end
     if not ownsInput(pc,s,body) then return stop('input') end
     return
    end
    local late=s.phase=='late'
    if (late or s.phase=='third') and not ownsInput(pc,s,body) then return stop('changed') end
    if s.phase=='first' or late then
-    -- vehicle-exit-view-no-flash: settle in first person, no switch; then one cycle, on the next tick.
-    if pc:IsThirdPerson()~=false then return stop('third_person') end
+    -- vehicle-exit-view-no-flash: settle in the player's own view, no switch; then one cycle, on the next tick.
+    if pc:IsThirdPerson()~=(s.home==true) then return stop(switched(s)) end
     if late and (now<s.since or now-s.since>LATE_S) then return stop('late_timeout') end
     local ok=bodyState(body)
     s.ticks=ok and s.ticks+1 or 0
@@ -462,8 +477,8 @@ return function(env,world,view,probe)
     return
    end
    if s.phase=='third' then
-    -- vehicle-exit-view-settle: never act while the game is in third person on its own.
-    if pc:IsThirdPerson()~=false then return stop('third_person') end
+    -- vehicle-exit-view-settle: never act once the player has switched the view on their own.
+    if pc:IsThirdPerson()~=(s.home==true) then return stop(switched(s)) end
     local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
     if not valid(clock) or clock:IsGamePaused(world)~=false then return stop('paused') end
     if s.latePending then
@@ -478,26 +493,28 @@ return function(env,world,view,probe)
      local at=clock:GetTimeSeconds(world)
      if not (at>=now and at-s.since<=LATE_S) then return stop('late_timeout') end
      if not env.live() or clock:IsGamePaused(world)~=false or not same(steady(pc,s),body)
-        or not ownsInput(pc,s,body) or pc:IsThirdPerson()~=false then return stop('changed') end
+        or not ownsInput(pc,s,body) or pc:IsThirdPerson()~=(s.home==true) then return stop('changed') end
      -- A new attachment restarts the count, never the deadline.
      if not settled then s.phase,s.ticks='late',0;return end
      -- Only skip a late retry. The .004 first cycle is mandatory even near the eyes.
-     if cm==0 and foot~=nil and noSee==foot then return stop('restored') end
+     if s.home then
+      if type(cm)=='number' and cm>=THIRD_CM then return stop('restored') end
+     elseif cm==0 and foot~=nil and noSee==foot then return stop('restored') end
      s.latePending=nil
     end
     pc:ToggleThirdPerson()
-    if pc:IsThirdPerson()~=true then return stop('toggle_no_effect') end
+    if pc:IsThirdPerson()~=holds(s) then return stop('toggle_no_effect') end
     s.phase,s.since,s.ticks,s.cycle='settle',now,0,(s.cycle or 0)+1
     return
    end
-   if pc:IsThirdPerson()~=true then return stop('left_third') end
+   if pc:IsThirdPerson()~=holds(s) then return stop(s.home and 'left_first' or 'left_third') end
    local ok,values,errs=bodyState(body)
    if now<s.since or now-s.since>HOLD_S then
     -- Return control at the deadline. Watch once in first person for a late, stable detach.
     pc:ToggleThirdPerson()
     local third=pc:IsThirdPerson()
     values=values..'|third='..bit(third)
-    if now<s.since or third~=false or s.watched or s.cycle>=CYCLES then return stop('settle_timeout',values,errs) end
+    if now<s.since or third~=(s.home==true) or s.watched or s.cycle>=CYCLES then return stop('settle_timeout',values,errs) end
     -- vehicle-exit-view-late-log: the line waits for the watch's end, which writes it once (note()).
     s.timedOut=cycleLine(s,'stopped|settle_timeout',values,errs)
     s.phase,s.since,s.ticks,s.watched='late',now,0,true
@@ -506,7 +523,7 @@ return function(env,world,view,probe)
    s.ticks=ok and s.ticks+1 or 0
    if s.ticks<SETTLE_TICKS then return end
    pc:ToggleThirdPerson()
-   if pc:IsThirdPerson()~=false then return stop('toggle_no_effect') end
+   if pc:IsThirdPerson()~=(s.home==true) then return stop('toggle_no_effect') end
    returning=nil
    checking={s=s,pc=pc,p=body,at=now,next=now+CHECK_EVERY}
    return
@@ -515,8 +532,6 @@ return function(env,world,view,probe)
    -- A delayed acknowledgement can still arrive. Do not follow a different pawn or target.
    if s.body then
     if not same(p,s.body) then return skip('other_body') end
-    env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
-    if pc:IsThirdPerson()~=false then return skip('third_person') end
    end
    local target=pc:GetViewTarget()
    if valid(target) and not same(target,p) and not same(target,s.pawn) then return skip('other_view') end
@@ -547,9 +562,11 @@ return function(env,world,view,probe)
   if not s.ready then s.ready=true;return end
   env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
   env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
-  if pc:IsThirdPerson()~=false then returning=nil;return note(s,'skipped|third_person') end
-  -- vehicle-exit-view-no-flash: the body settles in first person; a cycle only if the check finds the view wrong.
-  s.phase,s.since,s.ticks='first',now,0
+  -- vehicle-exit-view-third: the view the player has now is the one they get back.
+  local home=pc:IsThirdPerson()
+  if type(home)~='boolean' then returning=nil;return note(s,'skipped|view_unknown') end
+  -- vehicle-exit-view-no-flash: the body settles in that view; a cycle only if the check finds the view wrong.
+  s.home,s.phase,s.since,s.ticks=home,'first',now,0
   return restoreEyes(pc,p,now)
  end
  local function checkEyes(pc,now,observe)
@@ -560,7 +577,9 @@ return function(env,world,view,probe)
   if not same(pc,c.pc) or not steady(pc,s) then return stop('stopped|changed',c.values,c.errs) end
   if observe then
    if not ownsInput(pc,s,c.p) then return stop('stopped|changed',c.values,c.errs) end
-   if pc:IsThirdPerson()~=false then return stop('stopped|player_third',c.values,c.errs) end
+   if pc:IsThirdPerson()~=(s.home==true) then
+    return stop(s.home and 'stopped|player_first' or 'stopped|player_third',c.values,c.errs)
+   end
    return
   end
   if now<c.next then return end
@@ -572,11 +591,17 @@ return function(env,world,view,probe)
   c.values='third='..bit(third)..'|camera_cm='..tostring(cm or '?')..'|body_hidden='..bit(noSee)
     ..'|on_foot='..bit(foot)
   c.errs=errs
-  if third==true then return stop('stopped|player_third',c.values,errs) end
+  if third==holds(s) then return stop(s.home and 'stopped|player_first' or 'stopped|player_third',c.values,errs) end
   -- vehicle-exit-view-own-body: the body is wrong only when it differs from this player's own on foot; unknown, only
-  -- the camera counts.
-  local body=foot~=nil and type(noSee)=='boolean' and noSee~=foot
-  if body or (type(cm)=='number' and cm>CAMERA_CM) then
+  -- the camera counts. vehicle-exit-view-third: in third person only the camera counts, too near the eyes.
+  local wrong
+  if s.home then
+   wrong=type(cm)=='number' and cm<THIRD_CM
+  else
+   local body=foot~=nil and type(noSee)=='boolean' and noSee~=foot
+   wrong=body or (type(cm)=='number' and cm>CAMERA_CM)
+  end
+  if wrong then
    if (s.cycle or 0)>=CYCLES then return stop('unrestored',c.values,errs) end
    checking=nil
    s.phase,s.ticks='third',0
@@ -762,7 +787,7 @@ return function(env,world,view,probe)
      -- Ignore elapsed samples, never a manual switch or a loss of control.
      if returning then restoreEyes(s.pc,possessed(s.pc),now,true)
      elseif checking then checkEyes(s.pc,now,true) end
-     if owed and here(owed.pc) and owed.pc:IsThirdPerson()==false then owed=nil end
+     if owed and here(owed.pc) and owed.pc:IsThirdPerson()==(owed.want==true) then owed=nil end
      stalls=stalls+1
      if stalls<120 then return end
      -- Only a forced hold may wait through a longer pause. Bound it by one hold's
@@ -772,7 +797,7 @@ return function(env,world,view,probe)
      -- At the bound, undo only our own switch, even if the game is still paused.
      returning,checking,owed=nil,nil,nil
      if held and same(steady(s.pc,s),s.body) and ownsInput(s.pc,s,s.body)
-        and s.pc:IsThirdPerson()==true then s.pc:ToggleThirdPerson() end
+        and s.pc:IsThirdPerson()==holds(s) then s.pc:ToggleThirdPerson() end
      if s then note(s,'skipped|clock_stalled') end
      return
     end
