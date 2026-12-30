@@ -52,9 +52,14 @@ class CancelSupersededRuns(unittest.TestCase):
 
 
 class DedicatedChecks(unittest.TestCase):
+    def test_numbered_workers_use_the_same_tools(self):
+        workflow = WORKFLOW.read_text(encoding='utf-8')
+        self.assertNotIn("runner.name == 't24085-experimental'", workflow)
+        self.assertNotIn("runner.name != 't24085-experimental'", workflow)
+        self.assertEqual(workflow.count("runner.environment == 'self-hosted'"), 3)
+        self.assertEqual(workflow.count("runner.environment != 'self-hosted'"), 4)
+
     def test_trusted_changes_only(self):
-        job = WORKFLOW.read_text(encoding='utf-8').split('  checks:\n', 1)[1].split('    timeout-minutes:', 1)[0]
-        policy = ' '.join(job.split('runs-on: >-', 1)[1].split())
         expected = '''${{ github.repository == 'Tribes3-Modded/T3FrontEndClient' &&
             github.actor == 'T24085' && github.triggering_actor == 'T24085' &&
             ((github.event_name == 'pull_request' && github.base_ref == 'test' &&
@@ -64,7 +69,25 @@ class DedicatedChecks(unittest.TestCase):
               startsWith(github.event.head_commit.message, 'Merge pull request #') &&
               contains(github.event.head_commit.message, ' from Tribes3-Modded/dev/t24085'))) &&
             't24085-bench-win-1229' || 'windows-latest' }}'''
-        self.assertEqual(policy, ' '.join(expected.split()))
+        workflow = WORKFLOW.read_text(encoding='utf-8')
+        for name, fallback in (('checks', 'windows-latest'), ('commit-messages', 'ubuntu-latest')):
+            with self.subTest(job=name):
+                job = workflow.split(f'  {name}:\n', 1)[1].split('    timeout-minutes:', 1)[0]
+                policy = ' '.join(job.split('runs-on: >-', 1)[1].split())
+                self.assertEqual(policy, ' '.join(expected.replace('windows-latest', fallback).split()))
+
+    def test_commit_checks_prepare_windows_tools_before_bash(self):
+        job = WORKFLOW.read_text(encoding='utf-8').split('  commit-messages:\n', 1)[1]
+        setup, checks = job.split('        shell: bash', 1)
+        self.assertIn("actions/setup-python@v5\n        if: runner.environment != 'self-hosted'", setup)
+        self.assertIn("if: runner.environment == 'self-hosted'\n        shell: pwsh", setup)
+        self.assertIn("sys.version_info[:2] != (3, 13)", setup)
+        self.assertIn(r'$gitBin\bash.exe', setup)
+        self.assertIn('GITHUB_PATH -Value @($gitBin, (Split-Path $python))', setup)
+        self.assertIn('fetch-depth: 0', setup)
+        for tool in ('check_commit_message', 'check_registry_coverage', 'check_fix_removal',
+                     'check_public_wording', 'project_milestones'):
+            self.assertIn(f'python tools/{tool}.py', checks)
 
 
 if __name__ == '__main__':

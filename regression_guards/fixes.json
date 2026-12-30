@@ -7365,6 +7365,7 @@
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_finish_only_unregisters_hooks_still_owned_after_service_retirement",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_failed_service_retirement_still_gets_cleanup",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_join_runs_only_the_current_match_callbacks",
+        "test_retail_match_callbacks.RetailMatchCallbackTests.test_projectile_notifications_skip_background_and_unknown_threads",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_runs_the_flag_handoff_and_lead_frames",
         "test_retail_match_callbacks.RetailMatchCallbackTests.test_second_match_blends_a_shot_from_its_begin_play_hook",
@@ -9898,7 +9899,8 @@
     {
       "id": "vehicle-pack-notifies",
       "issues": [
-        258
+        258,
+        1005
       ],
       "summary": "Play installed one-shot pad effects from the request clip at socket time, using material rotation and scale.",
       "code": [
@@ -9906,14 +9908,17 @@
         "runtime-fixes/vehicle_anim.lua"
       ],
       "depends_on": [
-        "Map Tool effect layers and socket notifies in the exact installed model. A skipped effect must leave pad animation intact."
+        "Map Tool effect layers and socket notifies in the exact installed model. A skipped effect must leave pad animation intact.",
+        "vehicle-pad-socket-data supplies the socket row from the pack. pack-socket-place uses the bone transform even without a mesh socket."
       ],
       "guards": [
         "test_vehicle_pack_effects.VehicleEffectsTest.test_notify_only_for_installed_layer_paths_and_finite_clip_time",
         "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_notify_material_clock_follow_and_expiry",
         "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_resume_does_not_replay_a_past_notify",
         "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_resume_uses_the_remaining_time_to_a_future_notify",
-        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_notify_cancel_and_partial_failure"
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pad_notify_cancel_and_partial_failure",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_real_pack_cue_plays_from_its_bone_on_a_mesh_without_sockets",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_guards_fail_without_the_socket_row_fix"
       ],
       "in_game": "Pending a full TA-BASE pack with converted pad layers. Verify placement, timing and removal on both teams."
     },

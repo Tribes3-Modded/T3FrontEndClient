@@ -194,6 +194,20 @@ class RetailMatchCallbackTests(unittest.TestCase):
         lua.execute(bridge(Path(folder.name).as_posix()))
         return lua
 
+    def test_projectile_notifications_skip_background_and_unknown_threads(self):
+        lua = self.lua_with_matches(SIMPLE)
+        lua.execute(f'join("{self.FIRST}")')
+        lua.execute("""
+            IsInGameThread = function() return false end
+            new_projectile({id="loading"})
+            IsInGameThread = function() error("thread unavailable") end
+            new_projectile({id="unknown"})
+            IsInGameThread = function() return true end
+            new_projectile({id="playing"})
+            run_timers()
+        """)
+        self.assertEqual(list(lua.globals().seen.values()), [f'{self.FIRST}:playing:{self.FIRST}'])
+
     def test_second_join_runs_only_the_current_match_callbacks(self):
         first, second = self.FIRST, self.SECOND
         lua = self.lua_with_matches(SIMPLE)

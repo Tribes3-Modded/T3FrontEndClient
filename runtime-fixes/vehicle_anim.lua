@@ -5,7 +5,8 @@
 -- Depends on: client.lua passing sceneryMeshes only after the #633 reference pose check; the scenery row's
 -- animation (asset_pack_contract._scenery_animation); the host's T3VehiclePadV1 and T3VehicleBoardV1.
 -- FIX(vehicle-pack-notifies) #258, T3BackEndServer#1255
--- Depends on: asset_packs.notify_effect checking layer paths and duration. Only the material
+-- Depends on: vehicle-pad-socket-data passing the pack socket row to pack-socket-place. The cooked
+-- mesh supplies the bone transform and needs no socket. asset_packs.notify_effect checks layer paths and duration. Only the material
 -- rotates and scales particles. The mesh stays upright at unit size, even on a tilted socket.
 -- FIX(pack-socket-place) T3FrontEndClient#1016, T3BackEndServer#1255: one place for every pack socket. A pack socket
 -- is the pack's row {bone, location, rotation XYZW}, never a socket on the cooked mesh (the Map Tool writes none).
