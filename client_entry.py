@@ -2229,6 +2229,13 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             launcher_runtime = ROOT / 'runtime-fixes/launchers.lua'
             template = template.replace('@@LAUNCHERS@@', json.dumps(launcher_runtime.as_posix(), ensure_ascii=False)
                                         if launcher_runtime.is_file() and not args.spectate else 'nil')
+        if '@@MOVEMENT_LIMITS@@' in template:
+            # FIX(player-movement-limits) T3BackEndServer#1494: the lobby's jet and fall limits on the player's own pawn.
+            # Depends on: the shared module shipping in runtime-fixes; a match that changes a limit refuses a Starter
+            # without it (CLIENT_RULES), so 'nil' here only means a spectator or a lobby on the game's own values.
+            limits_runtime = ROOT / 'runtime-fixes/movement_limits.lua'
+            template = template.replace('@@MOVEMENT_LIMITS@@', json.dumps(limits_runtime.as_posix(), ensure_ascii=False)
+                                        if limits_runtime.is_file() and not args.spectate else 'nil')
         if '@@LIGHTNING_CLIENT@@' in template:
             # T2 lightning storms (T3BackEndServer#1283); players and spectators alike.
             lightning_runtime = ROOT / 'runtime-fixes/lightning_client.lua'
@@ -2274,6 +2281,13 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if template.count(marker) != 1:
                 raise ValueError("Update the community client to play with this match's settings.")
             template = template.replace(marker, 'local clientRules=' + pack_lua(args.client_rules))
+            # FIX(player-movement-limits) T3BackEndServer#1494: the same match rules' 'player' group, for the jet and
+            # fall limits on the player's own pawn. Depends on: lua/client.lua keeping its one 'local playerRules=nil'.
+            if isinstance(args.client_rules.get('player'), dict):
+                marker = 'local playerRules=nil'
+                if template.count(marker) != 1:
+                    raise ValueError("Update the community client to play with this match's settings.")
+                template = template.replace(marker, 'local playerRules=' + pack_lua(args.client_rules['player']))
         if args.boundary_wall is not None:
             marker = 'local blockPerimeter=nil'
             assert template.count(marker) == 1, 'boundary wall switch missing'

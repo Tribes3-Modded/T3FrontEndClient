@@ -10431,6 +10431,29 @@
         "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved"
       ],
       "in_game": "Pending: with vehicles on and a vehicle setting changed, switch between maps with and without vehicle stations and between modes. No window opens, and the choices are back on the map with vehicles."
+    },
+    {
+      "id": "player-movement-limits",
+      "issues": [
+        1039
+      ],
+      "summary": "A lobby's jet max speed, jet braking and fall limit (T3's own, a number or none; braking on or off) are set on each player body's movement component by the host and by that player's Starter from the same match rules, so nothing is corrected back; the default writes nothing, turrets are never touched, and the originals come back when the match ends.",
+      "code": [
+        "runtime-fixes/movement_limits.lua",
+        "lua/client.lua",
+        "client_entry.py",
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The retail fields on ValCharacterMovementComponent read in the #1494 probe: MaxJetpackSpeed, BrakingDecelerationJetpacking, JetpackBrakingDecelerationWithFlag, FallingZTerminalVelocity, TerminalVelocityOverride.",
+        "The 'player' rules reaching the host and, through CLIENT_RULES, the owning Starter unchanged; speed_caps.lua still clamping after it."
+      ],
+      "guards": [
+        "test_movement_limits.StarterMovementLimits.test_guard_the_starter_knows_both_limits",
+        "test_movement_limits.StarterMovementLimits.test_guard_only_the_players_own_pawn_with_the_hosts_rules",
+    "test_movement_limits.StarterMovementLimits.test_guard_the_default_writes_nothing_in_the_starter"
+      ],
+      "in_game": "pending: on GS01, a capper jetting above 323 km/h and falling with each setting; MOVEMENT_LIMITS_SAMPLE lines on host and Starter show the speed held and no correction"
     }
   ],
   "replaced": [

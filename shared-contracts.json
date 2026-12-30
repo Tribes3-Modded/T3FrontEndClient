@@ -6,7 +6,7 @@
     "testdata/team_switch.json": "001ba26046273636410d205d96d0ea9f2ac6336fe88f32076c2b7a7b18ed8e1b",
     "community_maps.py": "239cc37ddfe02d964b2c3b880672e157ec6954675ed98b174c435c7bd99c9909",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
-    "community_transport.py": "744a7462dc8745c58d6adbcd0a365db27a64500a7c5a568c236b26fcff920d9a",
+    "community_transport.py": "bb35820e25963d3df18158325b608e1a014a860161fcd636aff2a88a687967e3",
     "compare_map_packages.py": "e1eab396128e872c9e030dd6cb53d1b8236c8a370a80e90a08bc9398836af52e",
     "map_catalog.py": "6e38203be5f274dcbbd75cd8a939cdf4d323f3066d6745a3bf8b55b15280c464",
     "player_names.py": "cd8667b6f015bcf12de9f9053e00bcc168d6e2b8bcbc8072bb60fe7ee2b18ea4",
@@ -47,7 +47,8 @@
     "runtime-fixes/vehicle_mounts.lua": "2faa92118b695bd8a5d73a11e89ad98d9b263986bbc813740290c5d2d8062f02",
     "map_sounds.py": "361a459dc1776fc86f369f4f141641ad5286d1b81a84e9c26d7983663d16fdf2",
     "testdata/map_sounds/TA.fixture.json": "020e129e28e74ede4875ab3ca13f053ab86b4ee769a44df9ccd357c2125c0999",
-    "testdata/map_sounds/T2.fixture.json": "a246e337279ea8761bd4379f30b0b043928a5f72f6bc49f370ca3fc45802e87a"
+    "testdata/map_sounds/T2.fixture.json": "a246e337279ea8761bd4379f30b0b043928a5f72f6bc49f370ca3fc45802e87a",
+    "runtime-fixes/movement_limits.lua": "9978ebe32cab4381b6d4a9104eefe15b845be3acee01af0ceed88598df6c98c0"
   },
   "map_runtime": {
     "lua/community_maps.lua": "f32fc291eaf7326abb88b6e911c70b744761f38af1cf195b04eec3fb08252e33",
