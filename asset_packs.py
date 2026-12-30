@@ -1255,6 +1255,27 @@ def _weapon_art(model, root):
     return out
 
 
+# FIX(vehicle-pad-socket-data) T3BackEndServer#1255: a pack socket is data, not a mesh socket. The Map Tool lists
+# TA's sockets in model.sockets (name, bone, offset in that bone's space) and never writes them into the cooked mesh,
+# so asking the mesh for FX_Spawner always failed. A cue carries its socket row; the client places it from the bone.
+# Depends on: Map Tool socket_rows (UE3 RelativeLocation in bone space, rotation pitch/yaw/roll degrees) and
+# vehicle_anim placing the cue from the bone's live transform. A cue whose socket the pack does not list is left out.
+def _note_socket(model, name):
+    """{name, bone, location, rotation (XYZW)} of the pack's own socket row for a cue, or None."""
+    rows = model.get('sockets')
+    if not isinstance(rows, list) or len(rows) > 64:
+        return None
+    found = [row for row in rows if isinstance(row, dict) and isinstance(row.get('name'), str)
+             and row['name'].casefold() == name.casefold()]
+    row = found[0] if len(found) == 1 else None
+    if (row is None or not isinstance(row.get('bone'), str) or not re.fullmatch('[A-Za-z0-9_]{1,128}', row['bone'])
+            or not apc.vector(row.get('location')) or not apc.vector(row.get('rotation'), limit=360)):
+        return None
+    turn = apc._rotator_quat([float(n) for n in row['rotation']])
+    return dict(name=name, bone=row['bone'], location=[float(n) for n in row['location']],
+                rotation=[round(n, 9) for n in turn])
+
+
 def _pad_notifies(spec, document):
     model = document['roles']['vehicle_pad']['model']
     effects = model.get('effects')
@@ -1275,8 +1296,9 @@ def _pad_notifies(spec, document):
                     or not apc.finite(at) or not 0 <= at <= clip['length']):
                 continue
             effect = notify_effect(effects.get(source), document.get('asset_root'))
-            if effect and len(clip.get('effects', ())) < 8:
-                clip.setdefault('effects', []).append(dict(time=at, socket=socket, attach=note['attach'], effect=effect))
+            place = _note_socket(model, socket)
+            if effect and place and len(clip.get('effects', ())) < 8:
+                clip.setdefault('effects', []).append(dict(time=at, socket=place, attach=note['attach'], effect=effect))
 
 
 def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=None):

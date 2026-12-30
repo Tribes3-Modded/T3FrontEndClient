@@ -1,4 +1,8 @@
 """Optional installed pack effects through the real pad animation and shot players."""
+import json
+import math
+from pathlib import Path
+import types
 import unittest
 
 import asset_packs
@@ -8,6 +12,36 @@ import test_vehicle_shot as shot
 
 
 ROOT = '/Game/Community/AssetPacks/TA/BASE'
+DATA = Path(__file__).resolve().parent / 'testdata/asset_packs'
+# The published TA-BASE 2026.12.29.004 pad: its cue, its socket row and its effect, verbatim (T3BackEndServer#1255).
+REAL_PAD = json.loads((DATA / 'ta-base-2026.12.29.004-vehicle-pad.json').read_text(encoding='utf-8'))
+REAL_FILES = {row['path'] for row in json.loads(
+    (DATA / 'ta-base-2026.12.29.004-manifest.json').read_text(encoding='utf-8'))['files']}
+IDENTITY = dict(name='FX_Spawner', bone='Root', location=[0.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0, 1.0])
+
+
+def lua(value):
+    """A Lua table constructor for JSON-shaped data."""
+    if isinstance(value, dict):
+        return '{' + ','.join(f'[{lua(k)}]={lua(v)}' for k, v in value.items()) + '}'
+    if isinstance(value, list):
+        return '{' + ','.join(lua(v) for v in value) + '}'
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, str):
+        return json.dumps(value)
+    return repr(float(value))
+
+
+def real_deploy_cues(packs=asset_packs, socket=None):
+    """The Deploy clip's projected cues from the real pad slice; ``socket`` replaces the pack's socket row."""
+    model = json.loads(json.dumps(REAL_PAD['model']))
+    if socket is not None:
+        model['sockets'] = [dict(model['sockets'][0], **socket)]
+    spec = dict(animation=dict(sequences=[{k: s[k] for k in ('name', 'asset', 'length', 'rate')}
+                                          for s in model['animation']['sequences']]))
+    packs._pad_notifies(spec, dict(asset_root=REAL_PAD['asset_root'], roles=dict(vehicle_pad=dict(model=model))))
+    return next(s for s in spec['animation']['sequences'] if s['name'] == 'Deploy').get('effects', [])
 
 
 def layer():
@@ -24,13 +58,21 @@ class VehicleEffectsTest(unittest.TestCase):
                    layers=[layer()] * 12)
         note = dict(kind='AnimNotify_PlayParticleEffect', time=1.5, effect='P', socket='FX_Spawner', attach=True)
         seq = dict(name='Deploy', asset='A', length=2, rate=1)
-        model = dict(effects={'P': row}, animation=dict(sequences=[dict(seq, notifies=[note])]))
+        socket = dict(name='FX_Spawner', bone='Root', location=[0.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0])
+        model = dict(effects={'P': row}, animation=dict(sequences=[dict(seq, notifies=[note])]), sockets=[socket])
         document = dict(asset_root=ROOT, roles=dict(vehicle_pad=dict(model=model)))
         spec = dict(animation=dict(sequences=[seq]))
         asset_packs._pad_notifies(spec, document)
-        self.assertEqual(seq.pop('effects'), [dict(time=1.5, effect=row, socket='FX_Spawner', attach=True)])
+        self.assertEqual(seq.pop('effects'), [dict(time=1.5, effect=row, socket=IDENTITY, attach=True)])
         for fault in (dict(time=2.1), dict(attach=1), dict(socket='../path'), dict(effect='wrong')):
             model['animation']['sequences'][0]['notifies'] = [dict(note, **fault)]
+            asset_packs._pad_notifies(spec, document)
+            self.assertNotIn('effects', seq)
+        model['animation']['sequences'][0]['notifies'] = [note]
+        # FIX(vehicle-pad-socket-data) guard: a cue whose socket the pack does not list, or lists badly, is left out.
+        for sockets in ([], [dict(socket, name='Other')], [socket, socket], [dict(socket, bone='../x')],
+                        [dict(socket, location=[0.0, float('nan'), 0.0])], [dict(socket, rotation=[0.0, 400.0, 0.0])]):
+            model['sockets'] = sockets
             asset_packs._pad_notifies(spec, document)
             self.assertNotIn('effects', seq)
         for fault in (dict(one_shot=False), dict(duration_s=0), dict(units_per_metre=float('nan')),
@@ -46,7 +88,7 @@ class VehicleEffectsTest(unittest.TestCase):
         pad.spins={}
         row={duration_s=3.15,units_per_metre=50,start_parameter='Effect start',
              layers={{mesh='SM',material='M'},{mesh='SM',material='M'}}}
-        note={time=1.5,attach=true,socket='FX_Spawner',effect=row}
+        note={time=1.5,attach=true,socket={name='FX_Spawner',bone='Root',location={0,0,0},rotation={0,0,0,1}},effect=row}
         pad.sequences[2].effects={note}
         assets.SM=object('StaticMesh SM')
         assets.M=object('Material M')
@@ -77,11 +119,12 @@ class VehicleEffectsTest(unittest.TestCase):
          return c
         end
         x=42
-        function padMesh:DoesSocketExist(n) return n=='FX_Spawner' end
+        -- As the cooked mesh: no sockets, only bones (T3BackEndServer#1255).
+        function padMesh:GetBoneIndex(n) return n=='Root' and 0 or -1 end
         local old=padMesh.GetSocketTransform
         function padMesh:GetSocketTransform(n,space)
          if space~=0 then return old(self,n,space) end
-         assert(n=='FX_Spawner')
+         assert(n=='Root')
          return {Translation={X=x,Y=0,Z=0},Rotation={X=0,Y=0,Z=.6,W=.8}}
         end
     """
@@ -125,7 +168,7 @@ class VehicleEffectsTest(unittest.TestCase):
         """, self.SETUP + """
             pad.triggers[1].resume=true
             note.time=0
-            pad.sequences[2].effects[2]={time=1.9,attach=false,socket='FX_Spawner',effect=row}
+            pad.sequences[2].effects[2]={time=1.9,attach=false,socket=note.socket,effect=row}
         """)
 
     def test_pad_notify_cancel_and_partial_failure(self):
@@ -137,6 +180,151 @@ class VehicleEffectsTest(unittest.TestCase):
             service.pad('pad1',3,false,now);step(1.51)
             assert(#fx==4 and fx[3].visible)
         """, self.SETUP)
+
+    # The real pad: the cooked mesh has bones and no sockets, and the pad spins, so the cue reads the poseable copy.
+    REAL_SETUP = """
+        env.world=object('World')
+        function padActor:GetWorld() return env.world end
+        env.rows.vehicles.scenery.vehicle_pad.scale=4
+        assets['/Script/Engine.StaticMeshComponent']=object('Class /Script/Engine.StaticMeshComponent')
+        for _,cue in ipairs(cues) do
+         for _,l in ipairs(cue.effect.layers) do
+          assets[l.mesh]=object('StaticMesh '..l.mesh);assets[l.material]=object('Material '..l.material)
+         end
+        end
+        pad.sequences[2].effects=cues
+        fx={}
+        bones={Root=0}
+        bone={Translation={X=1000,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=4,Y=4,Z=4}}
+        local add=padActor.AddComponentByClass
+        function padActor:AddComponentByClass(class,manual,t,defer)
+         if class~=assets['/Script/Engine.StaticMeshComponent'] then
+          local p=add(self,class,manual,t,defer)
+          function p:GetBoneIndex(n) return self.parent:GetBoneIndex(n) end
+          return p
+         end
+         local c=object('Layer')
+         function c:GetOwner() return padActor end
+         function c:SetVisibility(v) self.visible=v end
+         function c:SetMobility() end
+         function c:SetCastShadow() end
+         function c:SetGenerateOverlapEvents() end
+         function c:SetCollisionEnabled() end
+         function c:SetStaticMesh(m) self.mesh=m;return true end
+         function c:K2_SetWorldLocation(v) self.pos=v end
+         function c:K2_DestroyComponent() self.dead=true end
+         function c:CreateDynamicMaterialInstance(i,m)
+          self.mid=object('MID');self.mid.material=m
+          function self.mid:SetScalarParameterValue(name,v) self[name]=v end
+          function self.mid:SetVectorParameterValue(name,v) self[name]=v end
+          return self.mid
+         end
+         fx[#fx+1]=c
+         return c
+        end
+        function padMesh:GetBoneIndex(n) return bones[n] or -1 end
+        local old=padMesh.GetSocketTransform
+        function padMesh:GetSocketTransform(n,space)
+         if space~=0 then return old(self,n,space) end
+         assert(n=='Root');return bone
+        end
+    """
+    REAL_PLAY = """
+        ready();assert(padActor.added[1],'the pad has no spin copy')
+        service.pad('pad1',1,false,now)
+        step(1.49);early=#fx
+        step(.02);played=#fx
+        local f=fx[1]
+        if f then
+         at={f.pos.X,f.pos.Y,f.pos.Z}
+         local m=f.mid
+         turn={m['Effect rotation'].R,m['Effect rotation'].G,m['Effect rotation'].B,m['Effect rotation w']}
+         scale=m['Effect scale'];started=m['Effect start']==now
+         visible=f.visible
+        end
+        unavailable=table.concat(events,'\\n'):match('EFFECT_UNAVAILABLE[^\\n]*')
+    """
+
+    def play_real(self, cues, setup='', module=None):
+        """Globals after the real cues play on the real pad's shape; ``module`` replaces vehicle_anim's source."""
+        run = anim.LuaRuntime(unpack_returned_tuples=True)
+        run.execute(anim.FIXTURE)
+        run.execute('cues=' + lua(cues))
+        run.execute(self.REAL_SETUP + setup)
+        source = anim.MODULE.read_text(encoding='utf-8') if module is None else module
+        run.globals().service = run.execute(source)(run.globals().env)
+        run.execute(self.REAL_PLAY)
+        return run.globals()
+
+    def check_real_projection(self, packs):
+        cues = real_deploy_cues(packs)
+        self.assertEqual(len(cues), 1, 'the published Deploy cue was not projected')
+        cue = cues[0]
+        self.assertEqual((cue['time'], cue['attach'], cue['socket']), (1.5, True, IDENTITY))
+        return cue
+
+    def check_real_play(self, module=None):
+        g = self.play_real(real_deploy_cues(), module=module)
+        self.assertEqual(g.unavailable, None)
+        self.assertEqual((g.early, g.played), (0, 12))
+        self.assertEqual([g.at[i] for i in (1, 2, 3)], [1000, 0, 0])
+        self.assertEqual([g.turn[i] for i in (1, 2, 3, 4)], [0, 0, 0, 1])
+        self.assertTrue(g.started and g.visible)
+        self.assertAlmostEqual(g.scale, 4 * 52.083333333333336 / 100)
+
+    def test_real_pack_cue_carries_its_socket_row_and_installed_layers(self):
+        # FIX(vehicle-pad-socket-data) guard on the published TA-BASE 2026.12.29.004 pad (T3BackEndServer#1255).
+        self.assertEqual((REAL_PAD['pack'], REAL_PAD['version']), ('TA-BASE', '2026.12.29.004'))
+        cue = self.check_real_projection(asset_packs)
+        row = cue['effect']
+        self.assertEqual((row['start_parameter'], row['duration_s'], len(row['layers'])), ('Effect start', 3.15, 12))
+        def cooked(path):
+            folder, name = path.split('.')[0], path.split('.')[1]
+            self.assertTrue(folder.endswith('/' + name), path)
+            return 'content/' + folder[len('/Game/'):] + '.uasset'
+        for layer in row['layers']:
+            self.assertIn(cooked(layer['mesh']), REAL_FILES)
+            self.assertIn(cooked(layer['material']), REAL_FILES)
+        self.assertIn('content' + REAL_PAD['model']['mesh'][len('/Game'):] + '.uasset', REAL_FILES)
+
+    def test_real_pack_cue_plays_from_its_bone_on_a_mesh_without_sockets(self):
+        # FIX(vehicle-pad-socket-data) guard: no DoesSocketExist on the fake, as no socket in the cooked mesh.
+        self.check_real_play()
+
+    def test_socket_offset_and_turn_follow_the_bone(self):
+        # FIX(vehicle-pad-socket-data) guard: offset 10 along X turned 90 degrees, on a bone turned 90 at scale 2.
+        cues = real_deploy_cues(socket=dict(location=[10.0, 0.0, 0.0], rotation=[0.0, 90.0, 0.0]))
+        h = math.sqrt(.5)
+        g = self.play_real(cues, f"bone.Rotation={{X=0,Y=0,Z={h!r},W={h!r}}};bone.Scale3D={{X=2,Y=2,Z=2}}")
+        self.assertEqual(g.played, 12)
+        for have, want in zip([g.at[i] for i in (1, 2, 3)], (1000, 20, 0)):
+            self.assertAlmostEqual(have, want, places=6)
+        for have, want in zip([g.turn[i] for i in (1, 2, 3, 4)], (0, 0, 1, 0)):
+            self.assertAlmostEqual(abs(have), want, places=6)
+
+    def test_a_missing_bone_is_named(self):
+        # FIX(vehicle-pad-socket-data) guard: a bone the mesh lacks is named in the report, not a bare effect_socket.
+        g = self.play_real(real_deploy_cues(), 'bones={}')
+        self.assertEqual(g.played, 0)
+        self.assertIn('effect_bone=Root', g.unavailable)
+
+    def test_guards_fail_without_the_socket_row_fix(self):
+        # Undo proof for vehicle-pad-socket-data: each half put back as it was makes its guard fail.
+        source = Path(asset_packs.__file__).read_text(encoding='utf-8')
+        undone = source.replace('place = _note_socket(model, socket)', 'place = socket')
+        self.assertNotEqual(undone, source)
+        old = types.ModuleType('asset_packs_undone')
+        old.__file__ = asset_packs.__file__
+        exec(compile(undone, asset_packs.__file__, 'exec'), old.__dict__)
+        with self.assertRaises(AssertionError):
+            self.check_real_projection(old)
+        module = anim.MODULE.read_text(encoding='utf-8')
+        undone = module.replace("""   assert(c:GetBoneIndex(bone)>=0,'effect_bone='..row.bone)
+   local t=c:GetSocketTransform(bone,0)""", """   assert(c:DoesSocketExist(FName(row.name)),'effect_socket')
+   local t=c:GetSocketTransform(FName(row.name),0)""")
+        self.assertNotEqual(undone, module)
+        with self.assertRaises(AssertionError):
+            self.check_real_play(undone)
 
     def test_verified_one_shot_cues_only(self):
         # FIX(vehicle-weapon-cues) guard
