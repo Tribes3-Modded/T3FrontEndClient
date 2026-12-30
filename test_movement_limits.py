@@ -23,6 +23,9 @@ class StarterMovementLimits(unittest.TestCase):
         self.assertIn('player.jet_speed_limit_kmh', CLIENT_RULES)
         self.assertIn('player.fall_speed_limit_kmh', CLIENT_RULES)
         self.assertEqual(CLIENT_RULES['player.jet_brake'], ('on', 'off'))
+        self.assertIn('player.ski_speed_limit_kmh', CLIENT_RULES)
+        self.assertIn('player.flag_speed_limit_kmh', CLIENT_RULES)
+        self.assertEqual(CLIENT_RULES['player.flag_air_drag'], ('on', 'off'))
         self.assertEqual(CLIENT.count('local playerRules=nil'), 1)
         self.assertLess(CLIENT.index('local playerRules=nil'), CLIENT.index('local observe_movement_limits='))
         self.assertIn("template.replace(marker, 'local playerRules=' + pack_lua(args.client_rules['player']))", ENTRY)
@@ -72,7 +75,8 @@ class StarterMovementLimits(unittest.TestCase):
         lua = LuaRuntime()
         factory = lua.execute((Path(__file__).parent / 'runtime-fixes/movement_limits.lua').read_text(encoding='utf-8'))
         lua.execute('function ExecuteInGameThreadWithDelay() error("polled") end')
-        for rules in ('{}', "{jet_speed_limit_kmh=-1,fall_speed_limit_kmh=-1,jet_brake='on'}"):
+        for rules in ('{}', "{jet_speed_limit_kmh=-1,fall_speed_limit_kmh=-1,jet_brake='on',ski_speed_limit_kmh=-1,"
+                            "flag_speed_limit_kmh=-1,flag_air_drag='on'}"):
             service = factory(lua.eval('{valid=function(o) return o~=nil end,report=function() error("reported") end,rules=%s}' % rules))
             self.assertFalse(service.active)
             service.start(lua.eval('function() error("asked for pawns") end'), lua.eval('function() return true end'))
