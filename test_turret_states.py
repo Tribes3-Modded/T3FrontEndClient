@@ -404,7 +404,8 @@ class TurretStateTests(unittest.TestCase):
             local looks=0
             local find=find_projectiles_impl
             find_projectiles_impl=function() looks=looks+1;return find() end
-            turn(10,2);anim.fired(owner);turn(10,2)
+            turn(10,2);anim.fired(owner)
+            for i=1,60 do anim.tick(1/30) end
             assert(looks==3,looks)
             local before=looks;turn(10,1);assert(looks==before)
         """)
@@ -424,10 +425,35 @@ class TurretStateTests(unittest.TestCase):
             assert(looks-before<=1,looks-before)
         """)
 
+    def test_guard_the_look_lasts_as_long_at_500_fps(self):
+        # The user plays at up to 500 fps: three scans spaced 30, 100 and 250 ms after the cue, not three frames.
+        self.lead("""
+            local looks,at=0,{}
+            local find=find_projectiles_impl
+            local clock=0
+            find_projectiles_impl=function() looks=looks+1;at[#at+1]=clock;return find() end
+            turn(10,2);anim.fired(owner)
+            for i=1,500 do clock=clock+1/500;anim.tick(1/500) end
+            assert(looks==3,looks)
+            assert(math.abs(at[1]-.03)<.003 and math.abs(at[2]-.1)<.003 and math.abs(at[3]-.25)<.003,
+                   at[1]..' '..at[2]..' '..at[3])
+        """)
+
+    def test_guard_a_shot_replicated_200_ms_late_is_found_at_500_fps(self):
+        self.lead("""
+            for i=1,20 do owner.rotation=owner.rotation+1;anim.tick(.1) end
+            anim.fired(owner);local cue=owner.rotation
+            for i=1,100 do owner.rotation=owner.rotation+10/500;anim.tick(1/500) end
+            projectiles[#projectiles+1]=projectile(cue+5,owner)
+            for i=1,100 do owner.rotation=owner.rotation+10/500;anim.tick(1/500) end
+            assert(leads()==1,leads())
+            assert(math.abs(off()-5)<.2,off())
+        """)
+
     def test_guard_a_late_projectile_is_compared_with_the_view_at_its_cue(self):
         self.lead("""
             turn(10,2);anim.fired(owner);local cue=owner.rotation
-            turn(10,.3);projectiles[#projectiles+1]=projectile(cue+5,owner)
+            turn(10,.2);projectiles[#projectiles+1]=projectile(cue+5,owner)
             turn(10,.5);assert(math.abs(off()-5)<.2,off())
         """)
 

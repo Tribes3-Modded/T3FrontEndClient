@@ -9917,7 +9917,7 @@
       "issues": [
         "T3BackEndServer#1439"
       ],
-      "summary": "A TA turret's barrel aims along the lead its own projectiles show, not at its target. After each fire cue the turret looks for its own new projectile (by Instigator) on the 1st, 3rd and 6th engine tick after the cue, in one scan shared by all waiting turrets and at most six scans a second; its direction against the view at the cue, over the view's turning rate, gives the seconds the turret leads. The barrel leads the view's turning by that much, at most 30 degrees, fading out a second after the turret stops firing. A standing or lost target has no lead. The look-at speed and limits still apply.",
+      "summary": "A TA turret's barrel aims along the lead its own projectiles show, not at its target. After each fire cue the turret looks for its own new projectile (by Instigator) 30, 100 and 250 ms after the cue at any frame rate, in one scan shared by all waiting turrets and at most six scans a second; its direction against the view at the cue, over the view's turning rate, gives the seconds the turret leads. The barrel leads the view's turning by that much, at most 30 degrees, fading out a second after the turret stops firing. A standing or lost target has no lead. The look-at speed and limits still apply.",
       "code": [
         "runtime-fixes/turret_anim.lua"
       ],
@@ -9935,7 +9935,9 @@
         "test_turret_states.TurretStateTests.test_guard_a_late_projectile_is_compared_with_the_view_at_its_cue",
         "test_turret_states.TurretStateTests.test_guard_the_lead_angle_is_capped",
         "test_turret_states.TurretStateTests.test_guard_a_turret_that_stops_firing_drops_its_lead",
-        "test_turret_states.TurretStateTests.test_guard_scans_are_shared_and_capped_when_turrets_fire_at_once"
+        "test_turret_states.TurretStateTests.test_guard_scans_are_shared_and_capped_when_turrets_fire_at_once",
+        "test_turret_states.TurretStateTests.test_guard_the_look_lasts_as_long_at_500_fps",
+        "test_turret_states.TurretStateTests.test_guard_a_shot_replicated_200_ms_late_is_found_at_500_fps"
       ],
       "in_game": "Pending: a TA base turret's barrel lines up with its shots at a target moving across, in a match on a test server; one ASSET_PACK_TURRET_LEAD line per engagement."
     },
