@@ -166,7 +166,7 @@ class VehicleExitInputTest(unittest.TestCase):
         run(setup + INPUT)
         direct = source[source.index('local function client_tick(sys)'):source.index('    local gs=state();if not gs or gs:HasAuthority() then return suspend_match_services() end')]
         run(prepare + """
-            observe_launchers,observe_lift_zones,update_match_music,signature,apply_saved_sound_settings=noop,noop,noop,noop,noop
+            observe_launchers,observe_movement_limits,observe_lift_zones,update_match_music,signature,apply_saved_sound_settings=noop,noop,noop,noop,noop,noop
             lightning_client={observe=noop}
             DESTINATION='fixture'
             local name=FName

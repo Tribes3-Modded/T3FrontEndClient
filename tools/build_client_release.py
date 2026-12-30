@@ -128,6 +128,7 @@ RELEASE_FILES = {
     'runtime-fixes/projectile_inheritance.lua': 'runtime-fixes/projectile_inheritance.lua',
     'runtime-fixes/lift_zones.lua': 'runtime-fixes/lift_zones.lua',  # TA conduits (T3BackEndServer#376)
     'runtime-fixes/launchers.lua': 'runtime-fixes/launchers.lua',  # TA launchers (T3BackEndServer#883)
+    'runtime-fixes/movement_limits.lua': 'runtime-fixes/movement_limits.lua',  # jet and fall limits (#1494)
     'lua/radar_border.png': 'lua/radar_border.png',
     **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
        for name in ICONS},

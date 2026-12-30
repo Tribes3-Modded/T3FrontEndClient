@@ -30,7 +30,8 @@ VEHICLE_FILES = (
     *(f'runtime-fixes/vehicle_picker_{name}.png' for name in ('deck', 'focus', 'cycle', 'tank', 'shrike')),
 )
 ASSET_PACK_FILES = ('asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua')
-TA_MOVEMENT_FILES = ('runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua')
+# Player movement: TA conduits and launchers, and the lobby's jet and fall limits (T3BackEndServer#1494).
+TA_MOVEMENT_FILES = ('runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua', 'runtime-fixes/movement_limits.lua')
 ALLOWED = frozenset({
     'bulk_asset_cache.py', 'bulk_verification_receipts.py', 'client.py', 'client_bootstrap.py',
     'boundary_controls.py', 'match_start_line.py', 'client_preparation.py', 'community_game.py', 'community_transport.py', 'desktop_launcher.py',

@@ -530,6 +530,8 @@ class WeaponLoadoutTest(unittest.TestCase):
 
         source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf-8')
         block = source[source.index('local starterWeaponLoadout ='):source.index('local function client_tick(sys)')]
+        # client_entry.py fills this marker with the module's path; the block only needs it to compile.
+        block = block.replace('@@MOVEMENT_LIMITS@@', "'movement_limits.lua'")
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute('''
             FName = function(tag) return tag end

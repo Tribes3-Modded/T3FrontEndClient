@@ -271,6 +271,9 @@ CLIENT_RULES = {
     # Depends on: gameplay_settings.py marking vehicle_seat_switch 'always'; vehicle_client.lua sending seat words
     # on 'on' only.
     'vehicle.seat_switch': ('on', 'off'),
+    # FIX(player-movement-limits) T3BackEndServer#1494: the Starter sets the same jet and fall limits on its own pawn.
+    # Depends on: gameplay_settings.PLAYER_MOVEMENT_SETTINGS; client.lua starting movement_limits.lua with these.
+    'player.jet_speed_limit_kmh': (), 'player.fall_speed_limit_kmh': (), 'player.jet_brake': ('on', 'off'),
 }
 MAX_CLIENT_RULES = 256
 CLIENT_RULE_WORD = re.compile('[a-z][a-z0-9_]{0,31}')

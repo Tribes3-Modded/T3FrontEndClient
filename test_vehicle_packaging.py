@@ -20,7 +20,7 @@ from tools.build_starter_update import add_payload, source_payload, with_launche
 
 
 ROOT = Path(__file__).resolve().parent
-MOVEMENT = {'runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua'}
+MOVEMENT = {'runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua', 'runtime-fixes/movement_limits.lua'}
 EXPECTED = {'vehicle_actions.py', 'vehicle_assets.py'} | {
     f'runtime-fixes/vehicle_{name}.lua'
     for name in 'anim audio client controls debris driver fleet flight ground hold hover hud picker lights model motion mounts nozzles runtime scenery shot spawn station view'.split()

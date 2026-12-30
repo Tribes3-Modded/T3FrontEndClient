@@ -10322,6 +10322,32 @@ end
 local starterWeaponSkinChoice = nil -- Starter weapon skin
 local starterChampionSkinChoices = nil -- Starter champion weapon skins
 
+-- FIX(player-movement-limits) T3BackEndServer#1494: the lobby's jet and fall limits on this player's own pawn, from the
+-- same 'player' rules as the host, so the pawn is predicted with the host's values and never corrected back.
+-- Depends on: client_entry writing the module path and clientRules; runtime-fixes/movement_limits.lua.
+-- The match's 'player' rules (clientRules.player); nil: the game's own values. client_entry writes this line.
+local playerRules=nil
+local observe_movement_limits=(function()
+    local path,service,failed,owner=@@MOVEMENT_LIMITS@@,nil,false,nil
+    local function own()
+        local pc=owner
+        if not pc or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return {} end
+        local pawn=pc.Pawn
+        if valid(pawn) and same_object(pawn.Controller,pc) and not pawn:HasAuthority() then return {pawn} end
+        return {}
+    end
+    return function(pc,gs)
+        owner=valid(pc) and valid(gs) and not gs:HasAuthority() and pc or nil
+        local rules=playerRules
+        if failed or service or not owner or not path or type(rules)~='table' then return end
+        local ok,why=pcall(function()
+            service=assert(loadfile(path))()({valid=valid,scope=scope,report=report,rules=rules})
+            service.start(own,function() return not stopped end)
+        end)
+        if not ok then failed=true;report('MOVEMENT_LIMITS_UNAVAILABLE|'..tostring(why):sub(1,300)) end
+    end
+end)()
+
 -- FIX(lobby-speed-caps) #599 Mirror host km/h limits locally to reduce movement corrections.
 -- Depends on: verified per-match speedCaps, active gameplay phase and the owning pawn's movement.
 local predictSpeedCap=(function()
@@ -10598,6 +10624,7 @@ local function client_tick(sys)
         if not keepFleet then assetPacks.reset() end
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
+        observe_movement_limits(nil,nil)
         lightning_client.observe(nil,nil)
         configure_water(nil,nil)
         update_match_music(nil,nil)
@@ -10614,6 +10641,7 @@ local function client_tick(sys)
         if playerRoll then pcall(playerRoll) end
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
+        observe_movement_limits(nil,nil)
         lightning_client.observe(nil,nil)
         update_match_music(nil,nil)
         local modes=FindAllOf("TopGameMode_Topaz") or {};if #modes~=1 or not valid(modes[1]) then return end
@@ -10659,9 +10687,11 @@ local function client_tick(sys)
     if pawnReady then
         observe_lift_zones(pc,gs)
         observe_launchers(pc,gs)
+        observe_movement_limits(pc,gs)
     else
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
+        observe_movement_limits(nil,nil)
     end
     reconcile_score_bar('server_label',function()
         if same_object(world,gs:GetWorld()) then refresh_match_server_label(pc,world)
