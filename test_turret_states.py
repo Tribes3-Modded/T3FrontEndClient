@@ -375,6 +375,95 @@ class TurretStateTests(unittest.TestCase):
             assert(near(tip_yaw(),90),tip_yaw())
         """)
 
+    def test_guard_turret_signal_requires_current_viewer_and_actor(self):
+        client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        helpers = client[client.index(' local function remember(o)'):client.index(' local function bind_station(item)')]
+        route = client[client.index(' local function observe_stations'):client.index(' local function generatorPanels')]
+        self.lua.globals().dispatcher = self.lua.execute(
+            (ROOT / 'runtime-fixes/mission_boundary_warning.lua').read_text(encoding='utf-8'))
+        self.lua.execute(self.TURNED.replace("spec,'base_turret')", "spec,'base_turret',nil,1)") + """
+            local world,viewer,descriptors='1',nil,{B={}}
+            local function valid(o)return o~=nil end
+            local function obj(n)
+             return {name=tostring(n),GetFullName=function(s)return s.name end,GetAddress=function()return n end,
+                     IsLocalPlayerController=function()return true end,HasAuthority=function()return false end,
+                     GetWorld=function()return {GetAddress=function()return 1 end} end}
+            end
+            local pc,gs,pawn=obj(2),obj(3),obj(4)
+            pc.PlayerState=obj(5)
+            function gs:GetServerWorldTimeSeconds()return 10 end
+            local check
+            local turrets={target=function(text,clock)check=clock end}
+        """ + helpers + route + """
+            observe_stations(gs,pc,descriptors.B)
+            turretTarget(obj(7),'x');assert(not check)
+            turretTarget(pc,'x');assert(check('B',pawn)==10)
+            assert(not check('C',pawn))
+            pawn.name='replacement';assert(not check('B',pawn));pawn.name='4'
+            pc.PlayerState=obj(6);assert(not check('B',pawn))
+            viewer=nil;assert(not check('B',pawn))
+            turrets=anim
+            observe_stations(gs,pc,descriptors.B)
+            function owner:GetTeamId()return 1 end
+            function owner:GetFullName()return 'Turret' end
+            function owner:GetWorld()return gs:GetWorld() end
+            function pc:GetWorld()return gs:GetWorld() end
+            local w=gs:GetWorld()
+            function w:GetFullName()return 'World' end
+            function gs:GetWorld()return w end
+            function pc.PlayerState:GetWorld()return w end
+         function RegisterHook(path,pre,post) receive=post;return 1,2 end
+         function StaticFindObject(path)
+          return {GetFullName=function()return 'Function '..path end,
+           ForEachProperty=function(_,f)
+            for _,field in ipairs({{'S','StrProperty',0},{'Type','NameProperty',16},{'MsgLifeTime','FloatProperty',24}}) do
+             f({GetFullName=function()return field[2]..' '..path..':'..field[1] end,
+                GetOffset_Internal=function()return field[3] end})
+            end
+           end}
+         end
+            local refresh=dispatcher({valid=valid,scope=function()end,report=function()end,
+                                      turretTarget=turretTarget,boundary_warnings=false})
+            refresh(pc,pc.PlayerState,true)
+            local function deliver(tag)
+             receive({get=function()return pc end},{get=function()return 'B|1|f|1|1|10000|0' end},
+                     {get=function()return {ToString=function()return tag end} end})
+             for i=1,20 do anim.tick(.1) end
+            end
+            deliver('T3TurretAimV2');assert(near(tip_yaw(),90))
+            deliver('T3TurretAimV1');assert(near(tip_yaw(),0),tip_yaw())
+        """)
+
+    def test_guard_idle_notice_blends_without_moving_the_actor(self):
+        self.lua.execute(self.TURNED.replace("spec,'base_turret')", "spec,'base_turret',nil,1)") + """
+            local now,owned=5,true
+            function owner:GetTeamId()return 1 end
+            local function send(text)
+             anim.target(text,function(map,pawn)
+              if owned and map=='B' and pawn==owner then return now end
+             end)
+            end
+            local function check(angle)
+             for i=1,20 do anim.tick(.1) end
+             assert(owner.rotation==90 and near(tip_yaw(),angle),tip_yaw())
+            end
+            check(90)
+            send('B|1|f|1|1|5000|0')
+            anim.tick(.25)
+            assert(tip_yaw()>1 and tip_yaw()<89,tip_yaw())
+            check(0)
+            for _,bad in ipairs({'B|1|f|1|1|5000|1','B|1|f|2|2|5000|1','B|1|f|1|2|5000|1|x',
+                                 'B|1|f|1|2|1000|1','C|1|f|1|2|5000|1'}) do send(bad);check(0) end
+            send('B|1|f|1|2|5000|1');check(90)
+            owner.health=0;check(-60)
+            owner.health=5000;power.r_bGeneratorPowered=false;check(45)
+            power.r_bGeneratorPowered=true;check(90)
+            send('B|1|f|1|3|5000|0');check(0)
+            now=8;check(90)
+            send('B|1|f|1|4|8000|0');check(0)
+            owned=false;check(90)
+        """)
+
     def test_aim_without_a_readable_state_stays_on(self):
         self.lua.execute(self.TURNED + """
             owner.PoweredComp=nil

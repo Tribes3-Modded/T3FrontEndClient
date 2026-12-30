@@ -314,7 +314,7 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
-                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1' or tag=='t3inventoryvisitv1' or tag=='t3generatorpanelsv1'
+                   or tag=='t3lightningstrikev1' or tag=='t3forcefieldrulesv1' or tag=='t3inventoryvisitv1' or tag=='t3generatorpanelsv1' or tag=='t3turretaimv1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' or tag=='t3inheritancev1' then
        local receive=env.crewHealth
@@ -340,6 +340,9 @@ return function(env)
        -- FIX(generator-panel-events) #641
        -- Depends on: the optional, server-only visual notice reaching players and spectators.
        if tag=='t3generatorpanelsv1' then receive=env.generatorPanels end
+       -- FIX(base-turret-idle-pose) #1012
+       -- Depends on: the Starter's checked pack viewer accepting this visual-only message.
+       if tag=='t3turretaimv1' then receive=env.turretTarget end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end
