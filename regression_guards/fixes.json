@@ -4276,18 +4276,20 @@
     {
       "id": "ci-cancel-superseded",
       "issues": [
-        913
+        913,
+        1024
       ],
       "summary": "The source-check workflow cancels an older pull-request run when the same PR gets a newer push, edit or label (T3BackEndServer#913). Two shared home-ci runners serve five repositories, so stale runs queued and blocked other PRs.",
       "code": [
         ".github/workflows/checks.yml"
       ],
       "depends_on": [
-        "A top-level concurrency group per pull request number (github.ref for pushes) with cancel-in-progress only for pull_request events, so branch pushes are always checked in full."
+        "A top-level concurrency group per pull request number (github.ref for pushes) with cancel-in-progress only for pull_request events, so shared branch pushes are always checked in full. Developer branch updates run once through pull_request."
       ],
       "guards": [
         "test_ci_workflow.CancelSupersededRuns.test_a_pull_request_run_is_grouped_per_pull_request",
-        "test_ci_workflow.CancelSupersededRuns.test_only_pull_request_runs_are_cancelled"
+        "test_ci_workflow.CancelSupersededRuns.test_only_pull_request_runs_are_cancelled",
+        "test_ci_workflow.CancelSupersededRuns.test_dev_pushes_are_checked_by_the_pr_only"
       ],
       "in_game": "not applicable: CI configuration."
     },
@@ -8645,6 +8647,27 @@
       "in_game": "pending (T3BackEndServer#1231): on GS01, press G at a parked Grav Cycle from behind a wall: the reason shows in place of 'Boarding Grav Cycle'."
     },
     {
+      "id": "vehicle-board-reason-log",
+      "issues": [
+        1004
+      ],
+      "summary": "When the Starter shows the host's boarding refusal, it logs VEHICLE_BOARD_REASON with the vehicle ID and reason once per five seconds for that pair. Repeated notices still show the hint.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle-board-reason matching an active boarding request and a known reason. The vehicle tick supplies the clock and env.report writes the client log."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_only_the_displayed_board_reason_is_logged",
+        "test_vehicle_client.VehicleClientTests.test_guard_board_log_retries_do_not_extend_the_five_second_limit",
+        "test_vehicle_client.VehicleClientTests.test_guard_board_log_separates_reasons_and_vehicles",
+        "test_vehicle_client.VehicleClientTests.test_guard_board_log_forgets_a_previous_clock",
+        "test_vehicle_client.VehicleClientTests.test_guard_board_log_ignores_a_seat_change_in_the_same_vehicle"
+      ],
+      "in_game": "Pending. Try boarding from behind a wall twice within five seconds. Check both hints and one matching reason in the Starter log, then try again after five seconds."
+    },
+    {
       "id": "ta-music-cue-gains",
       "issues": [],
       "summary": "T3BackEndServer#657: a MUS pack's source music cues keep their own mix. The SoundCue's VolumeMultiplier is the event's gain, and a fixed-volume modulator under a looping wave (TA's flag cues, 1.1 to 1.5) is that choice's gain. Without it TA's flag cue (random over modulated loops) could not be read at all and every TA track played at the wrong level.",
@@ -10289,6 +10312,26 @@
         "test_host_inventory_limit.MergedInventoryLimitTest.test_the_file_matches_the_host_copy"
       ],
       "in_game": "pending: a Starter joins GameServer01 after it installs the full TA maps."
+    },
+    {
+      "id": "dedicated-source-checks",
+      "issues": [
+        1024
+      ],
+      "summary": "Run trusted source checks on a dedicated runner and share parsing within a registry check.",
+      "code": [
+        "tools/check_fix_registry.py",
+        "tools/ci_parallel.py"
+      ],
+      "depends_on": [
+        "Full guard validation, isolated workers and the same event restrictions on runner selection."
+      ],
+      "guards": [
+        "test_ci_workflow.DedicatedChecks.test_trusted_changes_only",
+        "test_fix_registry.CheckerTest.test_registry_cache_is_per_check",
+        "test_ci_parallel.ParallelTests.test_every_id_must_start_once_and_report_one_outcome"
+      ],
+      "in_game": "Developer checks only. No game behavior changes."
     }
   ],
   "replaced": [

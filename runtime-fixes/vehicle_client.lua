@@ -241,7 +241,8 @@ return function(env)
   prematch='Vehicle station locked    •    Opens when the match starts'
  }
  -- vehicle-board-reason: what the host's board|<id>|<word> says, in place of 'Boarding ...'.
- local boardReplies={
+ local boarding={reportUntil={}}
+ boarding.replies={
   riding='Already in a vehicle',
   body='Boarding unavailable right now',
   flag='Drop the flag before boarding',
@@ -635,11 +636,24 @@ return function(env)
   -- Depends on: vehicle_host.lua refuse() sending it to that player only; a board request keeping request.id.
   local refusedId,refusedWord=text:match('^board|([1-9]%d*)|([a-z]+)$')
   if refusedId then
-   if request and request.id and #refusedId<=8 and tonumber(refusedId)==request.id and boardReplies[refusedWord]
+   local boardReplies=boarding.replies
+   if request and request.id and not request.seat
+      and #refusedId<=8 and tonumber(refusedId)==request.id and boardReplies[refusedWord]
       and lastTick<request.untilTime and admitted() and same(request.state,pc.PlayerState)
       and same(request.pawn,pc.Pawn) then
     request=nil
     hint,waiting,due=boardReplies[refusedWord],lastTick+2,0
+    -- FIX(vehicle-board-reason-log) #1004: keep repeats off the log without delaying the hint.
+    -- Depends on: a matching board request above and the same five-second window as the host.
+    local mark=refusedId..'|'..refusedWord
+    local boardReports=boarding.reportUntil
+    for key,expires in pairs(boardReports) do
+     if lastTick>=expires then boardReports[key]=nil end
+    end
+    if not boardReports[mark] then
+     boardReports[mark]=lastTick+5
+     pcall(env.report,'VEHICLE_BOARD_REASON|'..mark)
+    end
    end
    return
   end
@@ -1596,7 +1610,7 @@ return function(env)
   if stillDriving(r,now) and env.fleet.pilot(pc,r.pawn,r.id,r.team,r.role) then return r end
  end
  local function tick(now)
-  if now<lastTick then serial={};padOrders={};aims={} end
+  if now<lastTick then serial={};padOrders={};aims={};boarding.reportUntil={} end
   for id,a in pairs(aims) do if wrecked[id] or now>=a.expires then aims[id]=nil end end
   local owner=valid(pc) and admitted()
   -- A short possession gap is normal. Drop the receipt on a new life,

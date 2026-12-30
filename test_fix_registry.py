@@ -15,6 +15,15 @@ class RepositoryRegistryTest(unittest.TestCase):
 
 
 class CheckerTest(unittest.TestCase):
+    def test_registry_cache_is_per_check(self):
+        from unittest.mock import patch
+        entry = dict(self.entry, guards=['test_sample.Sample.test_guard', 'test_sample.Sample.test_kept'])
+        with patch.object(registry.ast, 'parse', wraps=registry.ast.parse) as parse:
+            self.assertEqual(self.run_check(entry), ([], []))
+            self.assertEqual(parse.call_count, 1)
+        (self.root / 'test_sample.py').write_text('class Sample: pass', encoding='utf-8')
+        self.assertTrue(self.run_check(entry)[0])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

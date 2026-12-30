@@ -66,7 +66,7 @@ def comment_block(lines, index):
     return lines[start:end + 1]
 
 
-def test_exists(root, guard):
+def test_exists(root, guard, trees=None):
     parts = guard.split('.')
     if len(parts) != 3:
         return False
@@ -74,7 +74,11 @@ def test_exists(root, guard):
     path = root / f'{module}.py'
     if not path.is_file():
         return False
-    tree = ast.parse(path.read_text(encoding='utf-8'))
+    if trees is None:
+        trees = {}
+    if path not in trees:
+        trees[path] = ast.parse(path.read_text(encoding='utf-8'))
+    tree = trees[path]
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == cls:
             names = {item.name for item in node.body if isinstance(item, ast.FunctionDef)}
@@ -82,11 +86,13 @@ def test_exists(root, guard):
                 return True
             # Inherited tests (a subclass rerunning its base's tests) count too.
             for base in node.bases:
-                if isinstance(base, ast.Name) and test_exists(root, f'{module}.{base.id}.{method}'):
+                if isinstance(base, ast.Name) and test_exists(root, f'{module}.{base.id}.{method}', trees):
                     return True
     return False
 
 
+# FIX(dedicated-source-checks) #1024
+# Depends on: a fresh source index on each check so later edits are visible.
 def check(root=ROOT, files=None):
     errors, notes = [], []
     data = load(root)
@@ -94,6 +100,7 @@ def check(root=ROOT, files=None):
     if not isinstance(entries, list) or not entries:
         return ['regression_guards/fixes.json has no fixes list.'], notes
     known = set()
+    trees, sources = {}, {}
     for entry in entries:
         fix = entry.get('id', '')
         if not ID.match(fix) or fix in known:
@@ -108,8 +115,16 @@ def check(root=ROOT, files=None):
             if not path.is_file():
                 errors.append(f'{fix}: {name} does not exist.')
                 continue
-            lines = path.read_text(encoding='utf-8').splitlines()
-            hits = [i for i, line in enumerate(lines) if (m := MARKER.search(line)) and m.group(1) == fix]
+            if path not in sources:
+                lines = path.read_text(encoding='utf-8').splitlines()
+                refs = {}
+                for i, line in enumerate(lines):
+                    m = MARKER.search(line)
+                    if m:
+                        refs.setdefault(m.group(1), []).append(i)
+                sources[path] = (lines, refs)
+            lines, refs = sources[path]
+            hits = refs.get(fix, [])
             if not hits:
                 errors.append(f'{fix}: {name} has no FIX({fix}) comment. Was the fix removed or moved?')
             for i in hits:
@@ -126,7 +141,7 @@ def check(root=ROOT, files=None):
         if not guards and entry.get('gap'):
             notes.append(f'{fix}: no guard test yet ({entry["gap"]})')
         for guard in guards:
-            if not test_exists(root, guard):
+            if not test_exists(root, guard, trees):
                 errors.append(f'{fix}: guard test {guard} does not exist.')
     for name in files if files is not None else tracked_files(root):
         if name in SKIP_FILES or Path(name).suffix not in SCANNED_SUFFIXES:
