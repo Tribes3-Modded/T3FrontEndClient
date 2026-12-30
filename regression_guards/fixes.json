@@ -9898,7 +9898,7 @@
       "issues": [
         "T3BackEndServer#1439"
       ],
-      "summary": "The led barrel turns smoothly: the view's rate is measured once per new view, the lead offset moves at no more than 20 degrees a second, new estimates move the lead half way and none come from turns under 8 degrees a second, and a turret's look takes its youngest unseen projectile.",
+      "summary": "The led barrel turns smoothly: the view's rate is measured once per new view, the lead offset moves at no more than 20 degrees a second, new estimates move the lead up to half way (less below 8 degrees a second) and none come from turns under 2 degrees a second, a seen shot is keyed by address and name, and a turret's look takes its youngest unseen projectile.",
       "code": [
         "runtime-fixes/turret_anim.lua"
       ],
@@ -9908,7 +9908,10 @@
       "guards": [
         "test_turret_states.TurretStateTests.test_guard_jumping_lead_estimates_never_turn_the_barrel_faster_than_aim_plus_the_lead_slew",
         "test_turret_states.TurretStateTests.test_guard_the_barrel_points_along_the_shot_when_it_fires",
-        "test_turret_states.TurretStateTests.test_an_old_shot_still_in_flight_is_never_read_as_the_new_one"
+        "test_turret_states.TurretStateTests.test_an_old_shot_still_in_flight_is_never_read_as_the_new_one",
+        "test_turret_states.TurretStateTests.test_an_unreadable_age_never_beats_a_readable_younger_shot",
+        "test_turret_states.TurretStateTests.test_a_new_shot_at_a_reused_address_is_still_read",
+        "test_turret_states.TurretStateTests.test_a_slow_far_target_still_teaches_the_lead"
       ],
       "in_game": "Pending: a base turret turns smoothly onto its led shot in a match on a test server, at 60 and 500 fps."
     },

@@ -636,6 +636,40 @@ class TurretStateTests(unittest.TestCase):
             turn(10,.8);assert(math.abs(off()-5)<.2,off())
         """)
 
+    def test_an_unreadable_age_never_beats_a_readable_younger_shot(self):
+        self.lead("""
+            turn(10,2)
+            local old=projectile(owner.rotation-20,owner)
+            old.GetGameTimeSinceCreation=function() error('no age') end
+            projectiles[#projectiles+1]=old
+            anim.fired(owner);anim.tick(0)
+            local new=projectile(owner.rotation+5,owner)
+            new.GetGameTimeSinceCreation=function() return .01 end
+            projectiles[#projectiles+1]=new
+            turn(10,.8);assert(math.abs(off()-5)<.2,off())
+        """)
+
+    def test_a_new_shot_at_a_reused_address_is_still_read(self):
+        self.lead("""
+            turn(10,2);shoot(owner.rotation+5)
+            local first=projectiles[#projectiles]
+            first.GetFullName=function() return 'ValProjectile A' end
+            turn(10,.5)
+            anim.fired(owner);anim.tick(0)
+            local again=projectile(owner.rotation+10,owner)
+            again.GetAddress=first.GetAddress
+            again.GetFullName=function() return 'ValProjectile B' end
+            projectiles={again}
+            turn(10,.8);assert(off()>6,off())
+        """)
+
+    def test_a_slow_far_target_still_teaches_the_lead(self):
+        # About 4 degrees a second: a far target crossing slowly. Its first estimate is taken.
+        self.lead("""
+            turn(4,2);shoot(owner.rotation+8)
+            turn(4,.8);assert(math.abs(off()-8)<.5,off())
+        """)
+
     def test_guard_no_begin_play_hook_and_projectiles_come_from_the_tick_look(self):
         client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         anim = (ROOT / 'runtime-fixes/turret_anim.lua').read_text(encoding='utf-8')

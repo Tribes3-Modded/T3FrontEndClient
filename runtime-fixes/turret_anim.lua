@@ -96,13 +96,14 @@ return function(env)
  -- The view's rate is measured only when a new view arrives, over the time since the one before, so a view that
  -- replicates in steps gives a steady rate at any frame rate. The lead offset moves toward its target at no more
  -- than LEAD_SLEW, so a new estimate, a fade or a rate change never jumps the barrel. Each new estimate moves the
- -- lead LEAD_LEARN of the way, and no estimate comes from a turn slower than LEAD_MIN_RATE. A turret's look takes
+ -- lead up to LEAD_LEARN of the way, less for a turn slower than LEAD_FULL_RATE (its rate is noisier), and no
+ -- estimate comes from a turn slower than LEAD_MIN_RATE. A turret's look takes
  -- its youngest unseen projectile and sets the older ones aside, so a shot still in flight from before is never
  -- read as the new one.
  -- Depends on: turret-shot-lead (fire cue, projectile scan, cue-time view); AActor GetGameTimeSinceCreation on
  -- the projectile, else the list's last entry, to tell the youngest.
- local LEAD_FILTER,LEAD_MAX,LEAD_MIN_RATE=.25,2,math.rad(8)
- local LEAD_STILL,LEAD_SLEW,LEAD_LEARN=.25,math.rad(20),.5
+ local LEAD_FILTER,LEAD_MAX,LEAD_MIN_RATE=.25,2,math.rad(2)
+ local LEAD_STILL,LEAD_SLEW,LEAD_LEARN,LEAD_FULL_RATE=.25,math.rad(20),.5,math.rad(8)
  local leadWarned,find_shots,scan
  local LEAD_ANGLE,LEAD_HOLD,LEAD_FADE=math.rad(30),1,1
  local LEAD_SCAN,LEAD_SCANS_PER_SECOND={.03,.1,.25},6
@@ -852,7 +853,8 @@ return function(env)
   if rate<LEAD_MIN_RATE^2 then return end
   local ahead=math.max(0,math.min(LEAD_MAX,(dy*wy+dp*wp)/rate))
   -- As turret-lead-smoothing: the first estimate of an engagement is taken, later ones move it part way.
-  lead.ahead=lead.learned and lead.ahead+(ahead-lead.ahead)*LEAD_LEARN or ahead
+  local share=LEAD_LEARN*math.min(1,math.sqrt(rate)/LEAD_FULL_RATE)
+  lead.ahead=lead.learned and lead.ahead+(ahead-lead.ahead)*share or ahead
   lead.learned=true
   if not lead.reported then
    lead.reported=true
@@ -892,13 +894,16 @@ return function(env)
    local item=valid(pawn) and byOwner[tostring(pawn:GetAddress())]
    local lead=item and not item.dead and same(item.owner,pawn) and item.lead
    if lead and lead.wait then
-    local key=tostring(actor:GetAddress())
+    -- An address can be reused by a later actor: the key carries the actor's name too.
+    local named,name=pcall(function() return actor:GetFullName() end)
+    local key=tostring(actor:GetAddress())..'|'..(named and tostring(name) or '')
     if not lead.seen[key] then
      lead.seen[key]=true
      lead.seenOrder[#lead.seenOrder+1]=key
      if #lead.seenOrder>16 then lead.seen[table.remove(lead.seenOrder,1)]=nil end
      local read,age=pcall(function() return actor:GetGameTimeSinceCreation() end)
-     age=read and type(age)=='number' and age or -1
+     -- An unreadable age counts as oldest; with none readable, the last listed wins.
+     age=read and type(age)=='number' and age or math.huge
      local best=found[item]
      if not best or age<=best.age then found[item]={actor=actor,age=age} end
     end
