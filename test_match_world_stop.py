@@ -350,9 +350,54 @@ function player(w) return {GetWorld=function() return w end} end
                     fire_everything()
                 ''')
                 self.assertEqual(self.ran(lua), {})
-        # The rotation's fresh runtime comes from the menu even though the world key, name@address, is unchanged.
+        # With its net driver shut, the world is not the next match world: no fresh runtime in it.
         lua.execute('poll(false, player(VIEWPORT.World), "match@2"); fire_everything()')
-        self.assertIn('RETAIL_MATCH_WORLD_CHANGED', self.lines(lua))
+        self.assertNotIn('RETAIL_MATCH_WORLD_CHANGED', self.lines(lua))
+
+    def test_following_the_host_to_its_next_map_restarts_the_match_once_in_the_new_world(self):
+        # The engine shuts the old world's net driver down when it starts connecting to the host's next map and
+        # keeps the old world running for that second. The match stops there and restarts only in the next world.
+        lua = self.viewport_lua()
+        lua.execute(f'''
+            VIEWPORT.World = world(1)
+            request_match("{self.FIRST}", "home@1")
+            FIRST_MAP = world(2); VIEWPORT.World = FIRST_MAP
+            poll(false, player(FIRST_MAP), "map1@2")
+            FIRST_MAP.NetDriver = nil
+            ran = {{}}; fire_everything()
+            for _ = 1, 3 do poll(false, player(FIRST_MAP), "map1@2"); fire_everything() end
+        ''')
+        g = lua.globals()
+        self.assertEqual(self.ran(lua), {})
+        self.assertEqual(dict(g.loads), {self.FIRST: 1})
+        lines = self.lines(lua)
+        self.assertNotIn('RETAIL_MATCH_WORLD_CHANGED', lines)
+        self.assertNotIn('RETAIL_MATCH_WORLD_KEPT', lines)
+        lua.execute('SECOND_MAP = world(4); VIEWPORT.World = SECOND_MAP; poll(false, player(SECOND_MAP), "map2@4")\n'
+                    'ran = {}; fire_everything(); poll(false, player(SECOND_MAP), "map2@4")')
+        self.assertEqual(dict(g.loads), {self.FIRST: 2})
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+        self.assertEqual(self.lines(lua).count('RETAIL_MATCH_WORLD_CHANGED'), 1)
+        self.assertNotIn('RETAIL_MATCH_WORLD_KEPT', self.lines(lua))
+        # Between worlds (no world at all), the menu waits too.
+        lua.execute('VIEWPORT.World = nil; fire_everything(); poll(false, player(SECOND_MAP), "map2@4")')
+        self.assertEqual(dict(g.loads), {self.FIRST: 2})
+
+    def test_home_says_once_that_it_is_connecting_before_the_match_world(self):
+        lua = self.viewport_lua()
+        lua.execute(f'''
+            match_states = {{}}
+            HOME = world(1); VIEWPORT.World = HOME
+            request_match("{self.FIRST}", "home@1")
+            poll(false, player(HOME), "home@1"); poll(false, player(HOME), "home@1")
+            MATCH = world(2); VIEWPORT.World = MATCH
+            poll(false, player(MATCH), "match@2"); poll(false, player(MATCH), "match@2")
+        ''')
+        lines = self.lines(lua)
+        self.assertEqual(lines.count('RETAIL_MATCH_CONNECTING'), 1)
+        self.assertLess(lines.index('RETAIL_MATCH_CONNECTING'), lines.index('RETAIL_MATCH_ENTERED'))
+        states = lua.globals().match_states
+        self.assertEqual([states[i] for i in range(1, len(states) + 1)], ['CONNECTING', 'PLAYING'])
 
     def test_an_unreadable_viewport_or_a_half_loaded_world_counts_as_left(self):
         for leave in (# the viewport is gone and none can be found

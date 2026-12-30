@@ -1575,6 +1575,13 @@ local function check_retail_match(pc, standalone, worldKey)
         elseif retailMatch.returning then
             return
         elseif retailMatch.worldGone then
+            -- FIX(match-rotation-wait) #833: following the host to its next map, the engine shuts the old world's
+            -- net driver down and keeps that world running while it connects (about a second). The match is stopped
+            -- there; its fresh runtime waits for a world with a net driver, the next match world.
+            -- Depends on: the viewport's current world (current_world_address); an unreadable viewport restarts
+            -- as before.
+            local address, world = current_world_address()
+            if address == 0 or (world and not valid(world.NetDriver)) then return end
             restart_match_world(worldKey, pc)
             return
         elseif read("match-cancel.txt") == retailMatch.id .. "\n" then
@@ -1594,6 +1601,13 @@ local function check_retail_match(pc, standalone, worldKey)
             retailMatch.worldAddress, retailMatch.worldName = match_world(pc)
             write_match_state(retailMatch, "PLAYING")
             report("RETAIL_MATCH_ENTERED")
+        elseif not standalone and not retailMatch.connected and not retailMatch.connecting then
+            -- FIX(match-join-progress) #833: home is connecting to the match. The Starter gives a join that has
+            -- started connecting its own, longer time to load the match map.
+            -- Depends on: phoenix_retail_start.py reading CONNECTING from the match state file.
+            retailMatch.connecting = true
+            write_match_state(retailMatch, "CONNECTING")
+            report("RETAIL_MATCH_CONNECTING")
         elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
             finish_retail_match("FAILED")
         end

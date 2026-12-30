@@ -166,7 +166,7 @@ def bridge(exchange):
     return (f'local EXCHANGE = {exchange!r}\n'
             'local retailMatch, networkWorld, departure\n'
             'local function report(line) reports[#reports+1] = line end\n'
-            'local function write_match_state(_, _) end\n'
+            'local function write_match_state(_, state) if match_states then match_states[#match_states+1] = state end end\n'
             + keys + '\n' + runtime + r'''
 function join(id)
     retailMatch = {id=id, started=0}

@@ -163,6 +163,37 @@ class UnrealStarter(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'loopback admission proxy'):
             session.travel('192.0.2.1:19003', '', self.root)
 
+    def join_cancelled_at(self, phases):
+        """Seconds after the match request at which the Starter asks home to cancel, or None. phases(t) is the state."""
+        import phoenix_retail_start
+        exchange = self.root / f'exchange-{len(list(self.root.iterdir()))}'
+        exchange.mkdir()
+        session = RetailSession(self.root, self.root, exchange, 'owned command')
+        match_id = 'b' * 32
+        session.artifacts = self.root / match_id
+        now, cancelled = [0], []
+
+        def wait(_):
+            now[0] += 1
+            if phases(now[0]):
+                (exchange / f'match-{match_id}.txt').write_text(phases(now[0]) + '\n')
+            if (exchange / 'match-cancel.txt').exists() and not cancelled:
+                cancelled.append(now[0] - 1)
+            return bool(cancelled) or now[0] > 400
+
+        with (patch.object(phoenix_retail_start.time, 'monotonic', lambda: now[0]),
+              patch.object(session.stopped, 'wait', side_effect=wait)):
+            session.travel('127.0.0.1:19003', 'match runtime', self.root)
+        return cancelled[0] if cancelled else None
+
+    def test_a_join_that_is_loading_the_match_map_gets_longer_but_a_stuck_one_still_ends(self):
+        # Home never starts connecting: cancelled after 90 seconds, as before.
+        self.assertEqual(self.join_cancelled_at(lambda t: ''), 91)
+        # Connecting and loading the match map on a slow PC: not cancelled at 90, still ended if it never loads.
+        self.assertEqual(self.join_cancelled_at(lambda t: 'CONNECTING' if t > 5 else ''), 241)
+        # In the match world in time: never cancelled.
+        self.assertIsNone(self.join_cancelled_at(lambda t: 'CONNECTING' if t < 150 else 'PLAYING'))
+
     def test_incompatible_or_failed_fullscreen_menu_reports_the_failure(self):
         self.ready = False
         with self.assertRaisesRegex(OSError, 'does not support in-window'):

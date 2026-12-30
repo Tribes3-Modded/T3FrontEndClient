@@ -139,6 +139,8 @@ def window_commands(environ=None, *, size=screen_size, emit=print):
 RELAUNCH = 'relaunch.json'  # in the run folder: the menu closed its game to free a stale community file (#663)
 # One asset pack's folder in a game: it holds exactly one version of that pack (T3BackEndServer#919).
 PACK_FOLDER = re.compile(r'Topaz/Content/Community/AssetPacks/(?:T1|T2|TV|TA)/(?:BASE|VEH)/')
+JOIN_START_SECONDS = 90  # from the match request until home starts connecting to the match
+JOIN_LOAD_SECONDS = 240  # from the match request until the match world is up, once home is connecting
 CANCEL = 'cancel.json'  # in the run folder: closes the owned game (the Linux Starter uses it too, ubuntu_menu)
 
 
@@ -602,8 +604,13 @@ class RetailSession:
                     return 'stopped' if cancelling else 'finished'
                 if phase == b'FAILED':
                     raise RuntimeError('The retail game did not connect to the match. Try joining again.')
+                # FIX(match-join-progress) #833: a join counts as PLAYING only in the match's own world, so the time
+                # to connect and load the match map counts too. Once home is connecting, a slow first load gets its
+                # own, longer limit; a join that never connects or never loads still ends.
+                # Depends on: the retail home writing CONNECTING when it starts connecting.
+                limit = JOIN_LOAD_SECONDS if phase == b'CONNECTING' else JOIN_START_SECONDS
                 if cancelling is None and ((self.artifacts / 'stop.json').exists()
-                                           or phase != b'PLAYING' and time.monotonic() - started > 90):
+                                           or phase != b'PLAYING' and time.monotonic() - started > limit):
                     cancelling = time.monotonic()
                     atomic_bytes(cancel, (nonce + '\n').encode('ascii'))
                 if cancelling is not None and time.monotonic() - cancelling > 30:
