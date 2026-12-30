@@ -1007,6 +1007,83 @@ class VehicleClientTests(unittest.TestCase):
         just asked to board replaces 'Boarding ...' with its reason; any other vehicle's is ignored."""
         self.board_reason()
 
+    def board_log(self):
+        run = self.start('p.pos={X=15000,Y=0,Z=0}')
+        run("""
+            function park(id)
+             if car then car.pos.X=0 end
+             car=crewVehicle(id,'grav_cycle')
+             car.PlayerState,car.Controller=nil,nil
+            end
+            function ask(id,after)
+             local n=#actions
+             tick({},after-.25);tick({G=true},.25)
+             assert(actions[n+1]=='VEHICLE_ACTION|board|'..id,'missing board request')
+            end
+            park(42);tick({},.25);ask(42,.5)
+        """)
+        return run
+
+    def board_lines(self):
+        return [line for line in self.lua.globals().events.values() if line.startswith('VEHICLE_BOARD_REASON|')]
+
+    def test_guard_only_the_displayed_board_reason_is_logged(self):
+        """FIX(vehicle-board-reason-log) #1004: rejected notices and replies after the request are silent."""
+        run = self.board_log()
+        run("""
+            service.stationReply(object(),'board|42|path')
+            for _,t in ipairs({'board|43|path','board|42|later','board|42|path|x'}) do service.stationReply(pc,t) end
+        """)
+        self.assertEqual(self.board_lines(), [])
+        run("""
+            service.stationReply(pc,'board|42|path')
+            service.stationReply(pc,'board|42|team')
+            tick({},.25)
+            assert(label.text:find('Way to the vehicle is blocked',1,true),label.text)
+            ask(42,2);tick({},15);service.stationReply(pc,'board|42|taken')
+        """)
+        self.assertEqual(self.board_lines(), ['VEHICLE_BOARD_REASON|42|path'])
+
+    def test_guard_board_log_retries_do_not_extend_the_five_second_limit(self):
+        run = self.board_log()
+        run("""
+            service.stationReply(pc,'board|42|path')
+            ask(42,2.5);service.stationReply(pc,'board|42|path');tick({},.25)
+            assert(label.text:find('Way to the vehicle is blocked',1,true),label.text)
+        """)
+        self.assertEqual(self.board_lines(), ['VEHICLE_BOARD_REASON|42|path'])
+        run("ask(42,2.25);service.stationReply(pc,'board|42|path')")
+        self.assertEqual(self.board_lines(), ['VEHICLE_BOARD_REASON|42|path'] * 2)
+
+    def test_guard_board_log_separates_reasons_and_vehicles(self):
+        run = self.board_log()
+        run("""
+            service.stationReply(pc,'board|42|path')
+            ask(42,2);service.stationReply(pc,'board|42|team')
+            park(43);ask(43,2);service.stationReply(pc,'board|43|team')
+        """)
+        self.assertEqual(self.board_lines(), ['VEHICLE_BOARD_REASON|42|path', 'VEHICLE_BOARD_REASON|42|team',
+                                              'VEHICLE_BOARD_REASON|43|team'])
+
+    def test_guard_board_log_forgets_a_previous_clock(self):
+        run = self.board_log()
+        run("""
+            service.stationReply(pc,'board|42|path')
+            tick({},-.25);ask(42,3);service.stationReply(pc,'board|42|path')
+        """)
+        self.assertEqual(self.board_lines(), ['VEHICLE_BOARD_REASON|42|path'] * 2)
+
+    def test_guard_board_log_ignores_a_seat_change_in_the_same_vehicle(self):
+        run = self.start("env.vehicle_rules={seat_switch='on'}")
+        run("""
+            crewVehicle(42,'assault_tank')
+            local seat=ride(42);pc.AcknowledgedPawn,ps.PawnPrivate=seat,seat
+            tick();tick();tick({F1=true})
+            assert(actions[1]=='VEHICLE_ACTION|seat_driver|42')
+            service.stationReply(pc,'board|42|path')
+        """)
+        self.assertEqual(self.board_lines(), [])
+
     def test_undo_proof_the_board_reason_guard_fails_without_its_fix(self):
         from lupa.lua54 import LuaError
         source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')

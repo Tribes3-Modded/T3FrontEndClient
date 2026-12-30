@@ -62,6 +62,8 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #973 Drop a vehicle fire request that expires during the send wait
 - [ ] #982 Vehicles: keep the rider aligned with the occupied seat for observers (paired with [T3BackEndServer#1374](https://github.com/Tribes3-Modded/T3BackEndServer/issues/1374))
 
+- [ ] #1004 Log the host's boarding reason on the player's computer
+
 ## Progress log
 
 - 2026-12-29: Starter #258. Use the pack seat and Eye positions with X-forward art. The verified fleet sets the available seats. Native boarding, pilot visibility and observer checks remain pending.
@@ -253,3 +255,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-30: T3BackEndServer#1449 (client part) on dev/aoakeley: the Starter draws a launch record's optional fall and speed limit, so the Beowulf's shell drops on its way on the host's own path; older records stay straight. Unit guard with undo proof; not played.
 - 2026-12-30: T3BackEndServer#1450 part 1 (client) on dev/aoakeley: the Beowulf gunner's seat holds fire, so the Starter sends fire while held and stop on the release for the host's chaingun; vehicle_mounts.lua and its shared-contracts hash change with the backend's. Unit guard with undo proof; not played.
 - 2026-12-30: backend #1450 part 2, client half: F1/F2 ask for the other seat of a Grav Cycle or Beowulf from a confirmed seat. The Starter keeps the ride for the request and confirms the new seat at once. The host's speed refusal shows on the seat line. Unit guards; not played.
+- 2026-12-30: #1004 on dev/t24085. The Starter logs the host's boarding refusal once per vehicle and reason in five seconds. Offline tests cover stale replies, seat changes, repeated hints and clock resets. In-game verification remains pending.
