@@ -126,7 +126,7 @@ return function(env)
  -- FIX(projectile-launch-visual) Tribes3-Modded/T3BackEndServer#740 #1174: a shot leaves the shooter as this
  -- game shows them. Only non-colliding parts below the projectile root move; the root, its collision,
  -- its flight and its hits stay where the game puts them, and nothing is sent.
- -- Depends on: the begin-play hook for every projectile, the predicted own shot (the replicated own copy
+ -- Depends on: the first game frame after projectile creation, the predicted own shot (the replicated own copy
  -- stays hidden), the shooter as Instigator, the third-person gun's MuzzleSocket for others' shots (else
  -- their eye), and native code leaving the moved parts' relative offsets alone.
  -- Parts are looked up at the shot's start and on its first two frames (the trail can be added a frame
@@ -346,9 +346,9 @@ return function(env)
  end
  -- A shot that fails is left native and named (up to 8 lines); only FAILS_OFF failures in a world switch the module off.
  local failed,FAILS_OFF=0,16
- local function begin_play(context)
+ local function launch(projectile)
   if not active then return end
-  local ok,why=pcall(begin,context:get())
+  local ok,why=pcall(begin,projectile)
   if not ok then
    failed=failed+1
    if failed<FAILS_OFF then
@@ -361,7 +361,7 @@ return function(env)
   end
  end
  report('PROJECTILE_LAUNCH_VISUAL_READY|parts=non_colliding|root=unchanged|eye='..(eyesReadable and 'view' or 'height'))
- return {begin_play=begin_play,retire=function()
+ return {launch=launch,retire=function()
   active=false
   for id in pairs(blends) do finish(id,'retired') end
   if starts.muzzle+starts.eye>0 then pcall(report_starts) end

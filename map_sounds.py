@@ -15,7 +15,7 @@ Compatibility:
 * An unknown field leaves out only its row (#1300): a row of ``emitters``, ``zones``, ``triggers``, ``cues`` or
   ``not_carried`` with a key this contract does not know, in the row or in any block inside it, is skipped and the
   rest of the file plays. A trigger naming a skipped emitter is skipped too, and unknown top-level keys are ignored.
-  Every other bad value, and a ``format`` other than 1, still refuses the whole file. ``strict=True`` (the Map Tool
+  Finite numbers outside their bounds also skip their row (#1467). A malformed row, and a ``format`` other than 1, still refuses the whole file. ``strict=True`` (the Map Tool
   and the tests) refuses unknown fields as well, so a writer's typo is never skipped quietly.
 * Test releases from test-v2026.12.25.006 up to the one carrying #1300 refuse the whole file on any unknown field, so
   the Map Tool writes a new field only once a release that reads it is on the test servers.
@@ -25,6 +25,7 @@ Shared by the host and the client (shared-contracts.json); the Map Tool writes t
 import json
 import math
 import re
+from contextvars import ContextVar
 from pathlib import Path
 
 FORMAT = 1
@@ -36,6 +37,7 @@ MAX_TRIGGERS = 4096
 MAX_CUES = 1024
 MAX_NOT_CARRIED = 8192
 MAX_CHOICES = 32
+MAX_VOLUME = 64  # TA ship engines use a multiplier of 20 before attenuation.
 MAX_PIECES = 64
 MAX_POINTS = 256
 MAX_PLANES = 2 * MAX_POINTS - 4  # the most faces a convex hull of MAX_POINTS points can have
@@ -103,9 +105,28 @@ def fail(where, what):
     raise MapSoundsError(f'{where}: {what}')
 
 
+# FIX(map-sounds-number-bounds) T3BackEndServer#1467 / T3FrontEndClient#1023
+# Depends on: rows() isolating each check, including concurrent map loads, and propagating skipped emitter ids.
+# Defer a range failure until the complete row passes its shape and type checks. Standalone checks stay strict.
+_row_bounds = ContextVar('map_sound_row_bounds', default=None)
+
+
 def number(value, low, high):
-    # Bounds first: a huge JSON integer is an int that math.isfinite cannot convert (OverflowError).
-    return type(value) in (int, float) and low <= value <= high and math.isfinite(value)
+    if type(value) not in (int, float):
+        return False
+    if low <= value <= high:
+        return True
+    bounds = _row_bounds.get()
+    if bounds is None:
+        return False
+    try:
+        if not math.isfinite(value):
+            return False
+    except OverflowError:  # A huge integer cannot be represented by the playback engine.
+        return False
+    if not bounds:
+        bounds.append(f'number outside {low} to {high}')
+    return True
 
 
 def vector(value, low=-MAX_CM, high=MAX_CM):
@@ -159,7 +180,7 @@ def check_sound(where, sound):
             named = source_id(choice['wave']) if 'wave' in choice else (
                 text(choice['clip'], CLIP) and '..' not in choice['clip'].split('/'))
             if (not named or not number(choice['weight'], 0, 1e6)
-                    or not number(choice['volume'], 0, 16) or not number(choice['pitch'], 0.01, 16)):
+                    or not number(choice['volume'], 0, MAX_VOLUME) or not number(choice['pitch'], 0.01, 16)):
                 fail(where, 'invalid choice')
         if len({'wave' in choice for choice in value}) != 1:
             fail(where, 'the choices of one sound are all waves or all clips')
@@ -196,7 +217,7 @@ def check_play(where, play, event):
         fail(where, 'only an event sound may use play mode event')
     if play['mode'] == 'repeat':
         keys(where + ' play', play, {'mode', 'count', 'gap_s'})
-        if type(play['count']) is not int or not -1 <= play['count'] <= 10000 or play['count'] == 0 \
+        if type(play['count']) is not int or not number(play['count'], -1, 10000) or play['count'] == 0 \
                 or not span(play['gap_s'], 0, 3600):
             fail(where, 'invalid repeat')
     else:
@@ -213,7 +234,7 @@ def check_emitter(row, index):
     if everywhere and (row['distance'] is not None or any(name in row for name in PLACED_ONLY)):
         fail(where, 'a sound heard everywhere has no distance, rotation, mover or cone')
     check_sound(where, row['sound'])
-    if not span(row['volume'], 0, 16) or not span(row['pitch'], 0.01, 16):
+    if not span(row['volume'], 0, MAX_VOLUME) or not span(row['pitch'], 0.01, 16):
         fail(where, 'invalid volume or pitch range')
     event = isinstance(row['sound'], dict) and 'event' in row['sound']
     check_distance(where, row['distance'], event, everywhere)
@@ -296,7 +317,7 @@ def check_zone(row, index):
         sound = row['sound']
         keys(where + ' sound', sound, ZONE_SOUND_KEYS)
         check_sound(where + ' sound', sound['sound'])
-        if not span(sound['volume'], 0, 16) or not span(sound['pitch'], 0.01, 16) \
+        if not span(sound['volume'], 0, MAX_VOLUME) or not span(sound['pitch'], 0.01, 16) \
                 or not number(sound['fade_s'], 0, 600):
             fail(where, 'invalid zone sound')
     elif row['kind'] == 'sound':
@@ -320,7 +341,7 @@ def check_cue(row, index):
     if not source_id(row['id']):
         fail(where, 'invalid id')
     check_sound(where, row['sound'])
-    if not span(row['volume'], 0, 16) or not span(row['pitch'], 0.01, 16):
+    if not span(row['volume'], 0, MAX_VOLUME) or not span(row['pitch'], 0.01, 16):
         fail(where, 'invalid volume or pitch range')
     check_distance(where, row['distance'], True)  # null: unspatialized at the chosen point
     if 'delay' in row:
@@ -372,7 +393,7 @@ def check_trigger(row, index, emitters, skipped=frozenset()):
 def validate(doc, strict=False, skipped=None):
     """Return doc after checking every rule; raise MapSoundsError otherwise.
 
-    A row with an unknown field is left out of the returned document and described in ``skipped`` (a list, when
+    A row with an unknown field or out-of-bounds number is left out and described in ``skipped`` (a list, when
     given); with ``strict`` it refuses the file instead.
     """
     # FIX(map-sounds-skip-unknown-row) #1300 An unknown field leaves out only its row, so a newer Map Tool's file
@@ -386,7 +407,7 @@ def validate(doc, strict=False, skipped=None):
         missing = TOP - doc.keys()
         if missing:
             fail('map sounds', 'missing ' + ', '.join(sorted(missing)))
-    if SETS.get(doc['set']) != doc['source_game']:
+    if not isinstance(doc['set'], str) or doc['set'] not in SETS or SETS[doc['set']] != doc['source_game']:
         fail('map sounds', 'set and source_game do not match')
     for name, cap in (('emitters', MAX_EMITTERS), ('zones', MAX_ZONES), ('triggers', MAX_TRIGGERS),
                       ('not_carried', MAX_NOT_CARRIED)):
@@ -400,15 +421,22 @@ def validate(doc, strict=False, skipped=None):
     def rows(name, check):
         kept = []
         for index, row in enumerate(doc.get(name) or ()):
+            bounds = []
+            token = _row_bounds.set(None if strict else bounds)
             try:
                 check(row, index)
             except MapSoundsUnknownField as error:
                 if strict:
                     raise
                 notes.append(str(error))
-                left_out[name].append(row)
-                continue
-            kept.append(row)
+            else:
+                if not bounds:
+                    kept.append(row)
+                    continue
+                notes.append(f'{name}[{index}]: {bounds[0]}')
+            finally:
+                _row_bounds.reset(token)
+            left_out[name].append(row)
         return kept
 
     emitters = rows('emitters', check_emitter)

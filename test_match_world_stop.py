@@ -20,7 +20,10 @@ ROOT = Path(__file__).parent
 # the wrapped callback returned, so the tests can check both the gate and that the wrapper passes values through.
 MORE_FAKES = r'''
 loops, notified, delayed, asyncs, returned = {}, {}, {}, {}, {}
-function NotifyOnNewObject(class, fn) notified[#notified+1] = fn; return "notify-handle" end
+local nativeNotify = NotifyOnNewObject
+function NotifyOnNewObject(class, fn)
+    if class=="/Script/Valhalla.ValProjectile" then return nativeNotify(class,fn) end
+    notified[#notified+1] = fn; return "notify-handle" end
 function LoopAsync(ms, fn) loops[#loops+1] = fn; return "loop-handle" end
 function ExecuteWithDelay(ms, fn) delayed[#delayed+1] = fn; return "delay-handle" end
 function ExecuteAsync(fn) asyncs[#asyncs+1] = fn; return "async-handle" end
@@ -36,7 +39,7 @@ function fire_everything()
         if hook.post then hook.post("context") end
     end
     for _, k in pairs(keys) do k() end
-    begin_play({id="after"})
+    new_projectile({id="after"})
     for _, fn in ipairs(notified) do returned[#returned+1] = tostring(fn("object")) end
     for _, fn in ipairs(loops) do returned[#returned+1] = tostring(fn()) end
     local once = delayed; delayed = {}
@@ -57,7 +60,7 @@ handles.saved = saved(1000, bump("saved_timer"))
 ExecuteInGameThreadAfterFrames(1, bump("frame"))
 handles.hook = {RegisterHook("/Script/Fixture.Fixture:Tick", bump("hook_pre"), bump("hook_post"))}
 RegisterKeyBind("esc", bump("key"))
-RegisterBeginPlayPostHook(bump("begin_play"))
+NotifyOnNewObject("/Script/Valhalla.ValProjectile",bump("new_projectile"))
 handles.notify = NotifyOnNewObject("/Script/Engine.Actor", bump("new_object"))
 handles.loop = LoopAsync(100, bump("loop"))
 handles.delay = ExecuteWithDelay(100, bump("delay"))
@@ -67,7 +70,7 @@ PhoenixStopVehicleExit = function() cleanup_calls[#cleanup_calls+1] = MATCH_ID .
 loads[MATCH_ID] = (loads[MATCH_ID] or 0) + 1
 '''
 
-KINDS = ['timer', 'saved_timer', 'frame', 'hook_pre', 'hook_post', 'key', 'begin_play', 'new_object', 'loop',
+KINDS = ['timer', 'saved_timer', 'frame', 'hook_pre', 'hook_post', 'key', 'new_projectile', 'new_object', 'loop',
          'delay', 'async']
 
 
@@ -149,10 +152,10 @@ end
         dropped = [line for line in lines if line.startswith('RETAIL_MATCH_CALLBACK_DROPPED|')]
         # Logged once per part: where the callback was written and what kind it is.
         kinds = sorted(re.search(r'part=(.*?)\|', line)[1].rsplit(' ', 1)[-1] for line in dropped)
-        self.assertEqual(kinds, sorted(['timer', 'frame', 'hook', 'key', 'begin_play', 'new_object', 'loop',
+        self.assertEqual(kinds, sorted(['timer', 'frame', 'hook', 'key', 'new_projectile', 'new_object', 'loop',
                                         'delay', 'async']))
         self.assertTrue(all(line.endswith('|reason=load_map') for line in dropped))
-        self.assertTrue(all(re.search(r'part=(client\.lua:\d+ \w+|begin_play)\|', line) for line in dropped))
+        self.assertTrue(all(re.search(r'part=(client\.lua:\d+ \w+|new_projectile)\|', line) for line in dropped))
         lua.execute('fire_everything()')
         self.assertEqual(len([line for line in self.lines(lua) if 'CALLBACK_DROPPED' in line]), len(dropped))
 
@@ -258,7 +261,7 @@ end
         g = lua.globals()
         self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
         self.assertEqual(dict(g.loads), {first: 1, second: 1})
-        self.assertEqual(len(g.nativeBeginPlay), 1)
+        self.assertEqual(len(g.nativeProjectile), 1)
         # The match loads another match world without going home: one fresh runtime there, the old one silent.
         lua.execute('ran = {}; load_map(); poll(false, {}, "world-2"); fire_everything()')
         self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})

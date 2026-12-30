@@ -336,6 +336,18 @@ class MapSoundRowsTests(unittest.TestCase):
         self.assertIn('MAP_SOUNDS_UNKNOWN_ROWS|map=KataTA|count=1|rows=emitters[1]: unknown loudness', out)
         self.assertIn('MAP_SOUNDS_ROWS|map=KataTA|played=1|left_out=none', out)
 
+    def test_guard_engine_levels_survive_staging_and_the_bad_row_is_named(self):
+        rows = [emitter('engine', volume=[20.0, 20.0]), emitter('other', volume=[65, 65]), emitter('wind')]
+        doc = dict(format=1, set='TA', source_game='ascend', emitters=rows, zones=[], triggers=[], not_carried=[])
+        lines, out = self.calls(json.dumps(doc).encode())
+        self.assertEqual(len(lines), 1)
+        self.assertIn('["id"]="engine"', lines[0])
+        self.assertIn('["volume"]={20.0,20.0}', lines[0])
+        self.assertIn('["id"]="wind"', lines[0])
+        self.assertNotIn('["id"]="other"', lines[0])
+        self.assertIn('MAP_SOUNDS_UNKNOWN_ROWS|map=KataTA|count=1|rows=emitters[1]: number outside 0 to 64', out)
+        self.assertIn('MAP_SOUNDS_ROWS|map=KataTA|played=2|left_out=none', out)
+
     def test_guard_a_public_join_gives_its_map_the_staged_sounds(self):
         # Guard for map-sounds-public-join (#904): public sessions used to drop the staged sounds.json.
         from unittest.mock import patch

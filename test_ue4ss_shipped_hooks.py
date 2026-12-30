@@ -35,8 +35,6 @@ REGISTER = re.compile(r'\bRegister(' + '|'.join(sorted(HOOK_SWITCH, key=len, rev
 KNOWN_OFF = {
     ('lua/phoenix_retail_menu.lua', 'RegisterLoadMapPreHook'):
         '#833: an extra, earlier stop for a runtime with HookLoadMap on; the gate\'s world check does the stop',
-    ('lua/phoenix_retail_menu.lua', 'RegisterBeginPlayPostHook'): '#1007',
-    ('lua/client.lua', 'RegisterBeginPlayPostHook'): '#1007',
 }
 
 

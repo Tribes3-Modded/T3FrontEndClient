@@ -1,7 +1,7 @@
 """Leave a retail match and join again in one game process: only the current match's callbacks run (#833, #848).
 
 Each join loads a fresh match runtime through the real retail home bridge (phoenix_retail_menu.lua). The second
-match must still get its own frame chains, begin-play handlers and hooks: the flag marker placement hook, the flag
+match must still get its own frame chains, projectile creation handlers and hooks: the flag marker placement hook, the flag
 release handoff and lead frames, and the shot launch picture.
 """
 from pathlib import Path
@@ -25,7 +25,7 @@ SHOT = (ROOT / 'runtime-fixes/projectile_launch_visual.lua').read_text(encoding=
 # The native UE4SS calls the bridge wraps. Hooks are kept by path; frames run when run_frames is called.
 FAKES = r'''
 seen, frames, ticks, reports, results = {}, {}, {}, {}, {}
-nativeBeginPlay, nativeHooks, queued, timers, unregistered = {}, {}, {}, {}, 0
+nativeProjectile, nativeHooks, queued, timers, unregistered = {}, {}, {}, {}, 0
 SYS = {LineTraceSingleForObjects=function() return false end}
 function RegisterHook(path, pre, post) nativeHooks[path] = {pre=pre, post=post}; return 1, 2 end
 function UnregisterHook(path) nativeHooks[path] = nil; unregistered = unregistered + 1 end
@@ -33,7 +33,7 @@ function RegisterKeyBind() end
 function ExecuteInGameThread(fn) fn() end
 function ExecuteInGameThreadWithDelay(_, fn) timers[#timers+1] = fn end
 function ExecuteInGameThreadAfterFrames(_, fn) queued[#queued+1] = fn end
-function RegisterBeginPlayPostHook(fn) nativeBeginPlay[#nativeBeginPlay+1] = fn end
+function NotifyOnNewObject(class,fn) assert(class=='/Script/Valhalla.ValProjectile') nativeProjectile[#nativeProjectile+1] = fn end
 function run_frames(n)
     for _ = 1, n do
         local now = queued; queued = {}
@@ -44,19 +44,19 @@ function run_timers()
     local now = timers; timers = {}
     for _, fn in ipairs(now) do fn() end
 end
-function begin_play(actor) for _, fn in ipairs(nativeBeginPlay) do fn(actor) end end
+function new_projectile(actor) for _, fn in ipairs(nativeProjectile) do fn(actor) end end
 '''
 
-# A match runtime written like client.lua: a begin-play hook added once per runtime, a frame chain that runs
+# A match runtime written like client.lua: a projectile creation hook added once per runtime, a frame chain that runs
 # until the world it holds is gone, and a timer. Each records which match it belongs to.
 SIMPLE = r'''
 local id = MATCH_ID
 local world = {id=id}
-RegisterBeginPlayPostHook(function(actor)
+NotifyOnNewObject("/Script/Valhalla.ValProjectile",function(actor)
     if actor.id == 'boom' then error('handler failed') end
     seen[#seen+1] = id .. ':' .. actor.id .. ':' .. world.id
 end)
-RegisterBeginPlayPostHook(function(actor) if actor.id == 'boom' then seen[#seen+1] = id .. ':after-boom' end end)
+NotifyOnNewObject("/Script/Valhalla.ValProjectile",function(actor) if actor.id == 'boom' then seen[#seen+1] = id .. ':after-boom' end end)
 local function frame()
     frames[id] = (frames[id] or 0) + 1
     ExecuteInGameThreadAfterFrames(1, frame)
@@ -123,12 +123,12 @@ def handoff_runtime():
 
 
 def shot_runtime():
-    """client.lua's shot launch installer and the shared module, fed by the runtime's begin-play hook and frames."""
+    """client.lua's shot launch installer and the shared module, fed by the runtime's projectile creation hook and frames."""
     fixture = shot_test.FIXTURE
     swaps = [
         ("function ExecuteInGameThreadAfterFrames(n, fn) assert(n==1 and not queued, 'one pump per frame'); queued=fn end\n",
          ''),
-        ('  s.service.begin_play({get=function() return p end})\n', '  begin_play({get=function() return p end})\n'),
+        ('  s.service.launch(p)\n', '  new_projectile(p)\n'),
     ]
     for old, new in swaps:
         assert fixture.count(old) == 1, old
@@ -149,11 +149,12 @@ def shot_runtime():
             ' GetFullName=function() return "World /Game/Fixture.Fixture" end}\n'
             'ensure_projectile_launch_visual({GetWorld=function() return launchWorld end}, "pc")\n'
             'results[MATCH_ID..":shot"] = function(start, velocity)\n'
-            '    local before = #queued\n'
             '    local p = S.shot(s, start, velocity, {authority=false, launch=13500})\n'
+            '    assert(p.mesh.writes==0)\n'
+            '    run_frames(1)\n'
             '    local shown = S.visual(p)\n'
             '    local gap = S.len(S.sub(shown, p.RootComponent.loc))\n'
-            '    local pumped = #queued - before\n'
+            '    local pumped = #queued\n'
             '    run_frames(1)\n'
             '    return gap, pumped, p.mesh.writes\n'
             'end\n')
@@ -197,19 +198,19 @@ class RetailMatchCallbackTests(unittest.TestCase):
         first, second = self.FIRST, self.SECOND
         lua = self.lua_with_matches(SIMPLE)
         lua.execute(f'''
-            join("{first}"); run_frames(3); begin_play({{id="one"}}); run_timers()
-            leave(); run_frames(3); begin_play({{id="menu"}}); run_timers()
-            join("{second}"); run_frames(3); begin_play({{id="two"}}); run_timers()
+            join("{first}"); run_frames(3); new_projectile({{id="one"}}); run_timers()
+            leave(); run_frames(3); new_projectile({{id="menu"}}); run_timers()
+            join("{second}"); run_frames(3); new_projectile({{id="two"}}); run_timers()
         ''')
         g = lua.globals()
         seen = [g.seen[i] for i in range(1, len(g.seen) + 1)]
-        # The finished match's begin-play handler never sees the menu's or the next match's actors.
+        # The finished match's projectile creation handler never sees the menu's or the next match's actors.
         self.assertEqual(seen, [f'{first}:one:{first}', f'{second}:two:{second}'])
         # Its frame chain stops when the match ends instead of running on into the next match.
         self.assertEqual(dict(g.frames), {first: 3, second: 3})
         self.assertEqual(dict(g.ticks), {first: 1, second: 1})
-        # The begin-play hook can't be removed: the game process gets exactly one.
-        self.assertEqual(len(g.nativeBeginPlay), 1)
+        # The projectile creation hook can't be removed: the game process gets exactly one.
+        self.assertEqual(len(g.nativeProjectile), 1)
 
     def test_cancel_stops_callbacks_before_home_travel_and_rejoin_starts_fresh(self):
         lua = self.lua_with_matches(SIMPLE + r'''
@@ -232,20 +233,20 @@ class RetailMatchCallbackTests(unittest.TestCase):
             function read(name) if name == "match-cancel.txt" then return cancel end end
             function open_menu()
                 opened = opened + 1
-                begin_play({id="home"})
+                new_projectile({id="home"})
                 dispatch()
             end
         ''')
         first, second = self.FIRST, self.SECOND
         lua.execute(f'''
             join("{first}")
-            run_frames(25); begin_play({{id="playing"}})
+            run_frames(25); new_projectile({{id="playing"}})
             cancel = "{second}\\n"; poll(false)  -- another match cannot cancel this one
             keys.esc()
             cancel = "{first}\\n"; poll(false)
-            dispatch(); begin_play({{id="loading"}}); poll(false)
+            dispatch(); new_projectile({{id="loading"}}); poll(false)
             poll(true)
-            join("{second}"); poll(false); dispatch(); begin_play({{id="playing"}})
+            join("{second}"); poll(false); dispatch(); new_projectile({{id="playing"}})
         ''')
         g = lua.globals()
         self.assertEqual(g.opened, 1)
@@ -281,17 +282,17 @@ class RetailMatchCallbackTests(unittest.TestCase):
 
     def test_cancel_inside_begin_play_stops_the_rest_of_the_handlers(self):
         lua = self.lua_with_matches(r'''
-            RegisterBeginPlayPostHook(function()
+            NotifyOnNewObject("/Script/Valhalla.ValProjectile",function()
                 cancel_match(MATCH_ID)
             end)
-            RegisterBeginPlayPostHook(function() seen[1] = 'stale' end)
+            NotifyOnNewObject("/Script/Valhalla.ValProjectile",function() seen[1] = 'stale' end)
         ''')
         lua.execute(r'''
             function read(name) if name == "match-cancel.txt" then return cancel end end
             function cancel_match(id) cancel = id .. "\n"; poll(false) end
             function open_menu() end
         ''')
-        lua.execute(f'join("{self.FIRST}"); begin_play({{}})')
+        lua.execute(f'join("{self.FIRST}"); new_projectile({{}})')
         self.assertEqual(len(lua.globals().seen), 0)
 
     def test_process_key_binding_releases_the_old_match_between_joins(self):
@@ -337,14 +338,14 @@ class RetailMatchCallbackTests(unittest.TestCase):
 
     def test_a_failing_begin_play_handler_does_not_stop_the_next_and_is_reported_once(self):
         lua = self.lua_with_matches(SIMPLE)
-        lua.execute(f'join("{self.SECOND}"); begin_play({{id="boom"}}); begin_play({{id="boom"}})')
+        lua.execute(f'join("{self.SECOND}"); new_projectile({{id="boom"}}); new_projectile({{id="boom"}})')
         g = lua.globals()
         seen = [g.seen[i] for i in range(1, len(g.seen) + 1)]
         self.assertEqual(seen, [f'{self.SECOND}:after-boom'] * 2)
         reports = [g.reports[i] for i in range(1, len(g.reports) + 1)]
-        errors = [line for line in reports if line.startswith('RETAIL_MATCH_BEGIN_PLAY_ERROR|detail=')]
+        errors = [line for line in reports if line.startswith('RETAIL_MATCH_PROJECTILE_ERROR|detail=')]
         self.assertEqual(len(errors), 1, reports)
-        self.assertLessEqual(len(errors[0]), len('RETAIL_MATCH_BEGIN_PLAY_ERROR|detail=') + 200)
+        self.assertLessEqual(len(errors[0]), len('RETAIL_MATCH_PROJECTILE_ERROR|detail=') + 200)
 
     def test_flag_marker_hook_is_registered_again_and_places_in_the_second_match(self):
         first, second = self.FIRST, self.SECOND
@@ -391,15 +392,15 @@ class RetailMatchCallbackTests(unittest.TestCase):
         self.assertEqual(pumped1, 1)
         lua.execute(f'leave(); join("{second}")')
         gap2, pumped2, writes2 = g.results[f'{second}:shot'](start, velocity)
-        # The shot is drawn at the shooter at once and the pump keeps blending it in the second match.
+        # The shot is drawn at the shooter on its first frame and the pump keeps blending it in the second match.
         self.assertAlmostEqual(gap2, gap1, places=3)
         self.assertEqual(pumped2, 1, 'no blend frame queued in the second match')
         self.assertGreater(writes2, 1)
-        self.assertEqual(len(g.nativeBeginPlay), 1)
+        self.assertEqual(len(g.nativeProjectile), 1)
 
     def test_client_runtime_reaches_the_gated_names(self):
         # client.lua runs in the match env; a _G. prefix, rawget or package.loaded would bypass the gate.
-        self.assertIn('RegisterBeginPlayPostHook(function(context)', CLIENT)
+        self.assertIn('NotifyOnNewObject("/Script/Valhalla.ValProjectile",function(projectile)', CLIENT)
         self.assertIn('ExecuteInGameThreadAfterFrames', CLIENT)
         self.assertIsNone(re.search(r'_G\s*[.\[]|rawget\s*\(\s*_G|_ENV|package\.loaded', CLIENT))
         self.assertIn('FIX(retail-match-frame-callbacks)', MENU)

@@ -129,6 +129,18 @@ class PackSocketPlaceTest(unittest.TestCase):
     def test_the_flash_sits_where_the_shot_leaves(self):
         self.check_flash_on_shot_start()
 
+    def test_grav_cycle_loop_ends_after_one_firing_interval(self):
+        document = pack()
+        model = document['roles']['grav_cycle']['model']
+        weapon = model['weapons']['driver']
+        template = model['effects'][weapon['muzzle']]
+        self.assertIs(template['one_shot'], False)
+        flash = art(asset_packs, document, 'grav_cycle')['driver']['muzzle']
+        self.assertIs(flash['one_shot'], True)
+        self.assertEqual(flash['duration_s'], weapon['refire_s'])
+        self.assertIs(template['one_shot'], False)
+        self.assertNotIn('duration_s', template)
+
     def test_real_rows_carry_their_bone_offset_and_turn(self):
         document = pack()
         tank = art(asset_packs, document, 'assault_tank')
