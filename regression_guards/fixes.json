@@ -9894,6 +9894,25 @@
       "in_game": "Pending: a TA base turret folds when destroyed and rises when repaired, in a match on a test server."
     },
     {
+      "id": "turret-lead-smoothing",
+      "issues": [
+        "T3BackEndServer#1439"
+      ],
+      "summary": "The led barrel turns smoothly: the view's rate is measured once per new view, the lead offset moves at no more than 20 degrees a second, new estimates move the lead half way and none come from turns under 8 degrees a second, and a turret's look takes its youngest unseen projectile.",
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "turret-shot-lead (fire cue, projectile scan, cue-time view); AActor GetGameTimeSinceCreation on the projectile, else the list's last entry."
+      ],
+      "guards": [
+        "test_turret_states.TurretStateTests.test_guard_jumping_lead_estimates_never_turn_the_barrel_faster_than_aim_plus_the_lead_slew",
+        "test_turret_states.TurretStateTests.test_guard_the_barrel_points_along_the_shot_when_it_fires",
+        "test_turret_states.TurretStateTests.test_an_old_shot_still_in_flight_is_never_read_as_the_new_one"
+      ],
+      "in_game": "Pending: a base turret turns smoothly onto its led shot in a match on a test server, at 60 and 500 fps."
+    },
+    {
       "id": "turret-aim-off-when-down",
       "issues": [
         1002

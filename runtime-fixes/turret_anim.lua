@@ -92,7 +92,17 @@ return function(env)
  -- being the turret pawn; its velocity, else its rotation, being the shot's direction (unproven in a match, #1439).
  -- The lead never turns the barrel more than LEAD_ANGLE off the view, and fades out over LEAD_FADE once the turret
  -- has gone LEAD_HOLD without firing, so a turret that only turns doesn't keep an old lead.
- local LEAD_FILTER,LEAD_MAX,LEAD_MIN_RATE=.25,2,math.rad(2)
+ -- FIX(turret-lead-smoothing) T3BackEndServer#1439: the led barrel turns smoothly ("jerky" in the .003 match).
+ -- The view's rate is measured only when a new view arrives, over the time since the one before, so a view that
+ -- replicates in steps gives a steady rate at any frame rate. The lead offset moves toward its target at no more
+ -- than LEAD_SLEW, so a new estimate, a fade or a rate change never jumps the barrel. Each new estimate moves the
+ -- lead LEAD_LEARN of the way, and no estimate comes from a turn slower than LEAD_MIN_RATE. A turret's look takes
+ -- its youngest unseen projectile and sets the older ones aside, so a shot still in flight from before is never
+ -- read as the new one.
+ -- Depends on: turret-shot-lead (fire cue, projectile scan, cue-time view); AActor GetGameTimeSinceCreation on
+ -- the projectile, else the list's last entry, to tell the youngest.
+ local LEAD_FILTER,LEAD_MAX,LEAD_MIN_RATE=.25,2,math.rad(8)
+ local LEAD_STILL,LEAD_SLEW,LEAD_LEARN=.25,math.rad(20),.5
  local leadWarned,find_shots,scan
  local LEAD_ANGLE,LEAD_HOLD,LEAD_FADE=math.rad(30),1,1
  local LEAD_SCAN,LEAD_SCANS_PER_SECOND={.03,.1,.25},6
@@ -107,21 +117,34 @@ return function(env)
   local yaw,pitch=view_angles(item.owner)
   local lead=item.lead
   if not lead then
-   lead={ahead=0,yawRate=0,pitchRate=0,yaw=yaw,pitch=pitch,seen={},seenOrder={}}
+   lead={ahead=0,yawRate=0,pitchRate=0,yaw=yaw,pitch=pitch,age=0,offYaw=0,offPitch=0,seen={},seenOrder={}}
    item.lead=lead
   elseif dt>0 then
-   local k=math.min(1,dt/LEAD_FILTER)
-   lead.yawRate=lead.yawRate+(wrap(yaw-lead.yaw)/dt-lead.yawRate)*k
-   lead.pitchRate=lead.pitchRate+((pitch-lead.pitch)/dt-lead.pitchRate)*k
-   lead.yaw,lead.pitch=yaw,pitch
+   -- As turret-lead-smoothing: one rate sample per new view, over the time since the last new view.
+   lead.age=lead.age+dt
+   local dy,dp=wrap(yaw-lead.yaw),pitch-lead.pitch
+   if dy~=0 or dp~=0 then
+    local k=math.min(1,lead.age/LEAD_FILTER)
+    lead.yawRate=lead.yawRate+(dy/lead.age-lead.yawRate)*k
+    lead.pitchRate=lead.pitchRate+(dp/lead.age-lead.pitchRate)*k
+    lead.yaw,lead.pitch,lead.age=yaw,pitch,0
+   elseif lead.age>LEAD_STILL then
+    local k=1-math.min(1,dt/LEAD_FILTER)
+    lead.yawRate,lead.pitchRate=lead.yawRate*k,lead.pitchRate*k
+   end
   end
   lead.since=(lead.since or 0)+dt
   local weight=math.max(0,math.min(1,1-(lead.since-LEAD_HOLD)/LEAD_FADE))
-  if weight==0 then lead.reported=nil end
+  if weight==0 then lead.reported,lead.learned=nil,nil end
   local dy,dp=lead.ahead*lead.yawRate*weight,lead.ahead*lead.pitchRate*weight
   local angle=math.sqrt(dy*dy+dp*dp)
   if angle>LEAD_ANGLE then dy,dp=dy*LEAD_ANGLE/angle,dp*LEAD_ANGLE/angle end
-  return yaw+dy,pitch+dp
+  -- As turret-lead-smoothing: the offset moves toward the lead at no more than LEAD_SLEW.
+  local ey,ep=dy-lead.offYaw,dp-lead.offPitch
+  local gap,most=math.sqrt(ey*ey+ep*ep),LEAD_SLEW*dt
+  if gap>most then ey,ep=ey*most/gap,ep*most/gap end
+  lead.offYaw,lead.offPitch=lead.offYaw+ey,lead.offPitch+ep
+  return yaw+lead.offYaw,pitch+lead.offPitch
  end
  local function led_direction(world_rotation,yaw,pitch)
   return rotate(conj(world_rotation),{math.cos(pitch)*math.cos(yaw),math.cos(pitch)*math.sin(yaw),math.sin(pitch)})
@@ -827,7 +850,10 @@ return function(env)
   local wy,wp=lead.cueYawRate,lead.cuePitchRate
   local rate=wy*wy+wp*wp
   if rate<LEAD_MIN_RATE^2 then return end
-  lead.ahead=math.max(0,math.min(LEAD_MAX,(dy*wy+dp*wp)/rate))
+  local ahead=math.max(0,math.min(LEAD_MAX,(dy*wy+dp*wp)/rate))
+  -- As turret-lead-smoothing: the first estimate of an engagement is taken, later ones move it part way.
+  lead.ahead=lead.learned and lead.ahead+(ahead-lead.ahead)*LEAD_LEARN or ahead
+  lead.learned=true
   if not lead.reported then
    lead.reported=true
    report(item,'ASSET_PACK_TURRET_LEAD',string.format('|ahead=%.3f',lead.ahead))
@@ -859,6 +885,8 @@ return function(env)
   while leadScans[1] and leadClock-leadScans[1]>=1 do table.remove(leadScans,1) end
   if #leadScans>=LEAD_SCANS_PER_SECOND then return end
   leadScans[#leadScans+1]=leadClock
+  -- As turret-lead-smoothing: each waiting turret's unseen projectiles; the youngest is this shot's.
+  local found={}
   for _,actor in ipairs(env.find_projectiles()) do
    local pawn=valid(actor) and actor.Instigator
    local item=valid(pawn) and byOwner[tostring(pawn:GetAddress())]
@@ -869,10 +897,16 @@ return function(env)
      lead.seen[key]=true
      lead.seenOrder[#lead.seenOrder+1]=key
      if #lead.seenOrder>16 then lead.seen[table.remove(lead.seenOrder,1)]=nil end
-     lead.wait=nil
-     learn(item,actor)
+     local read,age=pcall(function() return actor:GetGameTimeSinceCreation() end)
+     age=read and type(age)=='number' and age or -1
+     local best=found[item]
+     if not best or age<=best.age then found[item]={actor=actor,age=age} end
     end
    end
+  end
+  for item,best in pairs(found) do
+   item.lead.wait=nil
+   learn(item,best.actor)
   end
  end
  local function stop()
