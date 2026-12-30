@@ -275,6 +275,9 @@ CLIENT_RULES = {
     # Depends on: gameplay_settings.PLAYER_MOVEMENT_SETTINGS; client.lua starting movement_limits.lua with these.
     'player.jet_speed_limit_kmh': (), 'player.fall_speed_limit_kmh': (), 'player.jet_brake': ('on', 'off'),
     'player.ski_speed_limit_kmh': (), 'player.flag_speed_limit_kmh': (), 'player.flag_air_drag': ('on', 'off'),
+    # FIX(speed-caps-lift) T3BackEndServer#1494: this Starter lifts T3's own limits for an armor with a speed cap.
+    # Depends on: lobby_controller requiring it whenever an armor has a cap; never sent in a match's rules.
+    'player.speed_caps_lift': ('on',),
 }
 MAX_CLIENT_RULES = 256
 CLIENT_RULE_WORD = re.compile('[a-z][a-z0-9_]{0,31}')

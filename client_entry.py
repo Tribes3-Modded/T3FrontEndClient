@@ -2274,6 +2274,12 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if template.count(marker) != 1:
                 raise ValueError('Update the community client to play with armor speed caps.')
             template = template.replace(marker, 'local speedCaps=' + pack_lua(args.speed_caps))
+            # FIX(speed-caps-lift) T3BackEndServer#1494: the same caps lift T3's own limits for their armor.
+            # Depends on: lua/client.lua keeping its one 'local playerSpeedCaps=nil' line.
+            marker = 'local playerSpeedCaps=nil'
+            if template.count(marker) != 1:
+                raise ValueError('Update the community client to play with armor speed caps.')
+            template = template.replace(marker, 'local playerSpeedCaps=' + pack_lua(args.speed_caps))
         # FIX(client-rules) T3BackEndServer#992
         # Depends on: lua/client.lua keeping its one 'local clientRules=nil' line.
         if args.client_rules:

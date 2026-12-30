@@ -217,7 +217,7 @@ class LogicTests(unittest.TestCase):
     def test_values_read_as_the_lobby_shows_them(self):
         for name, value, text in (('weather', None, 'Map default'), ('fallDamage', True, 'On'), ('botCount', 0, 'Off'),
                                   ('gameplay.vehicle_handling', 'full', 'Original physics'), ('blueSide', 'B', 'Side B'),
-                                  ('speedCaps', {'light': 300, 'heavy': 0}, 'Light 300 km/h, Heavy Off'),
+                                  ('speedCaps', {'light': 300, 'heavy': 0}, 'Light 300 km/h, Heavy T3'),
                                   ('matchLimits', {'scoreLimit': 0, 'matchMinutes': 20}, 'Score: Unlimited, time: 20 min')):
             self.assertEqual(choice_text(name, value, self.ROWS), text)
 

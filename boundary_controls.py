@@ -12,8 +12,31 @@ from tkinter import ttk
 
 from community_transport import (
     CommunityConnectionError, CommunityError, DEFAULT_LOBBY_RULES, DEFAULT_MATCH_LIMITS, DEFAULT_SPEED_CAPS,
-    validated_match_rule_preset,
+    MAX_SPEED_KMH, validated_match_rule_preset,
 )
+
+# FIX(speed-caps-lift) T3BackEndServer#1494, #1038: a speed cap per armor is T3 (0: the game's own limits), a number
+# (T3's limits lifted, the total clamped there) or No limit (MAX_SPEED_KMH: lifted, no clamp). A value saved as "Off"
+# before this is 0, so it reads as T3.
+# Depends on: the host's validated_speed_caps taking 0..MAX_SPEED_KMH, and movement_limits.lua treating the top as no limit.
+SPEED_CAP_T3, SPEED_CAP_NO_LIMIT = 'T3', 'No limit'
+SPEED_CAP_CHOICES = (SPEED_CAP_T3, SPEED_CAP_NO_LIMIT, *(str(v) for v in range(50, MAX_SPEED_KMH, 50)))
+
+
+def speed_cap_text(value):
+    return SPEED_CAP_T3 if value == 0 else SPEED_CAP_NO_LIMIT if value == MAX_SPEED_KMH else str(value)
+
+
+def parse_speed_cap(text):
+    """The cap a field's text names, or None when it names none."""
+    text = text.strip()
+    if text.lower() in (SPEED_CAP_T3.lower(), 'off'):
+        return 0
+    if text.lower() == SPEED_CAP_NO_LIMIT.lower():
+        return MAX_SPEED_KMH
+    if re.fullmatch(r'[0-9]{1,4}', text) and int(text) <= MAX_SPEED_KMH:
+        return int(text)
+    return None
 
 try:
     from community_maps import validated_boundary
@@ -575,7 +598,8 @@ def choice_text(name, value, rows=()):
         return (f"Score: {'Map default' if score is None else 'Unlimited' if score == 0 else score}, "
                 f"time: {'Map default' if minutes is None else f'{minutes} min'}")
     if name == 'speedCaps' and isinstance(value, dict):
-        return ', '.join(f"{armor.title()} {f'{speed} km/h' if speed else 'Off'}" for armor, speed in value.items())
+        return ', '.join(f"{armor.title()} {speed_cap_text(speed)}{' km/h' if 0 < speed < MAX_SPEED_KMH else ''}"
+                         for armor, speed in value.items())
     if name == 'botCount' and value == 0:
         return 'Off'
     if name == 'blueSide':
