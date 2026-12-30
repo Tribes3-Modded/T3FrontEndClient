@@ -77,6 +77,34 @@ class StarterMovementLimits(unittest.TestCase):
             self.assertFalse(service.active)
             service.start(lua.eval('function() error("asked for pawns") end'), lua.eval('function() return true end'))
 
+    def test_guard_a_32_bit_field_is_written_once_and_restored_in_the_starter(self):
+        # The game's fields are 32-bit floats: 400 km/h is stored as 11111.111328125, not 400/0.036.
+        lua = LuaRuntime()
+        factory = lua.execute((ROOT / 'runtime-fixes/movement_limits.lua').read_text(encoding='utf-8'))
+        lua.globals().factory = factory
+        lua.execute("""
+            local queued
+            function ExecuteInGameThreadWithDelay(_,step) queued=step end
+            local function float(v) return string.unpack('f',string.pack('f',v)) end
+            local raw={MaxJetpackSpeed=8960,FallingZTerminalVelocity=-8000,TerminalVelocityOverride=18000}
+            local writes,live=0,true
+            local p={bInitialized=true,GetAddress=function() return 1 end,
+              GetClass=function() return {GetFullName=function()
+                return 'BlueprintGeneratedClass /Game/X/BP_TopazCharacter_Light.BP_TopazCharacter_Light_C' end} end}
+            local m=setmetatable({GetAddress=function() return 2 end,GetOwner=function() return p end,Velocity={X=0,Y=0,Z=0}},
+              {__index=raw,__newindex=function(_,k,v) writes=writes+1;raw[k]=float(v) end})
+            p.CharacterMovement=m
+            local s=factory({valid=function(o) return o~=nil end,report=function() end,
+                             rules={jet_speed_limit_kmh=400,fall_speed_limit_kmh=400}})
+            s.start(function() return {p} end,function() return live end)
+            assert(m.MaxJetpackSpeed==float(400/0.036))
+            local first=writes
+            for _=1,10 do local f=queued;queued=nil;f() end
+            assert(writes==first,'rewritten every poll')
+            live=false;local f=queued;queued=nil;f()
+            assert(m.MaxJetpackSpeed==8960 and m.FallingZTerminalVelocity==-8000 and m.TerminalVelocityOverride==18000)
+        """)
+
     def test_the_module_is_packaged(self):
         from starter_update import TA_MOVEMENT_FILES
         from tools.build_client_release import RELEASE_FILES

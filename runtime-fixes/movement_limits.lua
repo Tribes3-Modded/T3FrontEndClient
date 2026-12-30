@@ -9,6 +9,8 @@
 -- MaxJetpackSpeed (Light 8960 cm/s = 322.6 km/h), BrakingDecelerationJetpacking 250 and
 -- JetpackBrakingDecelerationWithFlag 85, FallingZTerminalVelocity -8000 (downward speed only) and
 -- TerminalVelocityOverride 18000. Each original value is saved and written back when the match's rules end.
+-- The fields are 32-bit floats: what the game stores after a write (8333.333 for 300 km/h) is kept and compared,
+-- never the Lua number written, so a field is rewritten only when the game changed it, and restored at the end.
 --
 -- FIX(player-movement-limits) T3BackEndServer#1494
 -- Depends on: the retail field names above on ValCharacterMovementComponent, gameplay_settings.py's 'player' group
@@ -82,7 +84,9 @@ return function(env)
      saved[k]=entry;order[#order+1]=k
      report('MOVEMENT_LIMIT_SET|'..rule.name..'|'..field.property..'|from='..tostring(original)..'|to='..tostring(entry.value))
     end
-    if movement[field.property]~=entry.value then movement[field.property]=entry.value end
+    if entry.stored==nil or movement[field.property]~=entry.stored then
+     movement[field.property]=entry.value;entry.stored=movement[field.property]
+    end
     ::next_field::
    end
   end
@@ -93,7 +97,7 @@ return function(env)
   local count=0
   for _,k in ipairs(order) do
    local entry=saved[k]
-   if entry and valid(entry.object) and entry.object[entry.property]==entry.value then
+   if entry and valid(entry.object) and entry.stored~=nil and entry.object[entry.property]==entry.stored then
     entry.object[entry.property]=entry.original;count=count+1
    end
   end

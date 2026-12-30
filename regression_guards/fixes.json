@@ -10451,7 +10451,8 @@
       "guards": [
         "test_movement_limits.StarterMovementLimits.test_guard_the_starter_knows_both_limits",
         "test_movement_limits.StarterMovementLimits.test_guard_only_the_players_own_pawn_with_the_hosts_rules",
-    "test_movement_limits.StarterMovementLimits.test_guard_the_default_writes_nothing_in_the_starter"
+    "test_movement_limits.StarterMovementLimits.test_guard_the_default_writes_nothing_in_the_starter",
+    "test_movement_limits.StarterMovementLimits.test_guard_a_32_bit_field_is_written_once_and_restored_in_the_starter"
       ],
       "in_game": "pending: on GS01, a capper jetting above 323 km/h and falling with each setting; MOVEMENT_LIMITS_SAMPLE lines on host and Starter show the speed held and no correction"
     }
