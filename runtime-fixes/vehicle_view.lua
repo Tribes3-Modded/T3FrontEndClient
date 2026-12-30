@@ -19,6 +19,8 @@ return function(env,world,view,probe)
  -- Depends on: view.lookup and view.passengerRow naming the seat (vehicle_station.lua); restoreEyes() taking a
  -- returning record armed at the pawn change (at=now) or, on a stop while seated, waiting for it (armed only).
  local seat
+ -- vehicle-exit-view-before: the player's view on foot, last read before the ride (third: true in third person).
+ local footView,busy,footError
  local SEAT_S=1
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
@@ -340,12 +342,19 @@ return function(env,world,view,probe)
  -- mirrored, and keeps third person: the body settles in third person with no switch, then one cycle (first person
  -- until the body has settled, then third person again) and the checks. A skip left the third-person camera in the
  -- chest (GS01 test-v2026.12.30.003, Katabatic: three exits, each VEHICLE_EXIT_VIEW|skipped|third_person). s.home is the
- -- view the player had when the body came back (true: third person); the cycle holds the other one. A check in third
+ -- view the player gets back (true: third person): the one they had when the body came back, or the one from before
+ -- the ride (vehicle-exit-view-before); the cycle holds the other one. A check in third
  -- person finds the view wrong while the camera is nearer the eyes than THIRD_CM (the chest is 60 cm below them).
  -- The player switching view during it still ends it, and only what was switched here is ever switched back.
  -- Depends on: restoreEyes() setting s.home once, from IsThirdPerson, before the first phase; every switch, stop,
  -- owed view and check below reading the home view from s.home, never a fixed first person.
  local THIRD_CM=100
+ -- FIX(vehicle-exit-view-third-chest) T3BackEndServer#1377: the chest is below the eyes; a third-person camera that a
+ -- wall or the hull pulled in is near them too, but behind them and not below. Only a camera both nearer than THIRD_CM
+ -- and more than CHEST_CM below the eyes is the chest (60 cm below them); a pulled-in boom gets no extra cycle.
+ -- Depends on: eyeReadings() returning how far the camera is below the eyes (drop) beside the distance.
+ local CHEST_CM=30
+ local function chest(cm,drop) return type(cm)=='number' and cm<THIRD_CM and type(drop)=='number' and drop>CHEST_CM end
  local function holds(s) return s.home~=true end
  local function switched(s) return s.home==true and 'first_person' or 'third_person' end
  local function probe(errs,name,fn)
@@ -385,7 +394,12 @@ return function(env,world,view,probe)
    return env.report('VEHICLE_EXIT_VIEW_OWED|expired')
   end
   local p=possessed(pc)
-  if not (p and p.bInitialized and same(pc:GetViewTarget(),p) and same(pc.AcknowledgedPawn,p)) then return end
+  -- FIX(vehicle-exit-view-owed-infantry) T3BackEndServer#1377: an owed view is paid only onto the infantry body. A
+  -- ride's pawn reads its missing bInitialized as a truthy UE4SS TrivialObject (third-person-ski-vehicle-pawn), so a
+  -- boarding within OWED_S was taken for the body and got the switch.
+  -- Depends on: env.infantry naming the player's infantry pawn; payOwed() waiting, not paying, until it is possessed.
+  if not (p and p.bInitialized==true and env.infantry(p) and same(pc:GetViewTarget(),p)
+     and same(pc.AcknowledgedPawn,p)) then return end
   owed=nil
   local want=o.want==true
   if pc:IsThirdPerson()~=(not want) then
@@ -425,7 +439,8 @@ return function(env,world,view,probe)
   -- Depends on: view.onFoot() reading it only on foot, in first person, while busy() says nothing of ours is at work.
   local foot=view.onFoot and view.onFoot()
   if type(foot)~='boolean' then foot=nil end
-  return cm,noSee,foot
+  local drop=lens and eyes and probe(errs,'drop',function() return eyes.Z-lens.Z end)
+  return cm,noSee,foot,drop
  end
  local function restoreEyes(pc,p,now,observe)
   local s=returning
@@ -486,7 +501,7 @@ return function(env,world,view,probe)
      if now==s.readyAt or s.reading then return end
      -- Camera and mesh reads can run game code. Recheck the live state after the probes.
      s.reading=true
-     local cm,noSee,foot=eyeReadings(pc,{p=body},{})
+     local cm,noSee,foot,drop=eyeReadings(pc,{p=body},{})
      s.reading=nil
      if returning~=s then return end
      local settled=bodyState(body)
@@ -498,7 +513,7 @@ return function(env,world,view,probe)
      if not settled then s.phase,s.ticks='late',0;return end
      -- Only skip a late retry. The .004 first cycle is mandatory even near the eyes.
      if s.home then
-      if type(cm)=='number' and cm>=THIRD_CM then return stop('restored') end
+      if type(cm)=='number' and not chest(cm,drop) then return stop('restored') end
      elseif cm==0 and foot~=nil and noSee==foot then return stop('restored') end
      s.latePending=nil
     end
@@ -565,6 +580,18 @@ return function(env,world,view,probe)
   -- vehicle-exit-view-third: the view the player has now is the one they get back.
   local home=pc:IsThirdPerson()
   if type(home)~='boolean' then returning=nil;return note(s,'skipped|view_unknown') end
+  -- FIX(vehicle-exit-view-before) T3BackEndServer#1377: the view they get back is the one they had on foot before the
+  -- ride (footView), not one the game's key set during it, which our chase camera hides (DeadManWalking, Dec 30). When
+  -- the two differ, the body is held in the view it has until it settles, then switched to the earlier one, and the
+  -- checks follow: the settle phase of the cycle, counted as one. An earlier view not read for this player keeps the
+  -- view they have now.
+  -- Depends on: onFoot() reading footView only on foot with no seat, chase camera or restore of ours at work; the
+  -- settle phase switching to s.home once the body settles, and owing s.home to a death during it.
+  local before=footView and same(footView.pc,pc) and same(footView.ps,s.ps) and footView.third
+  if type(before)=='boolean' and before~=home then
+   s.home,s.phase,s.since,s.ticks,s.cycle=before,'settle',now,0,1
+   return restoreEyes(pc,p,now)
+  end
   -- vehicle-exit-view-no-flash: the body settles in that view; a cycle only if the check finds the view wrong.
   s.home,s.phase,s.since,s.ticks=home,'first',now,0
   return restoreEyes(pc,p,now)
@@ -587,16 +614,19 @@ return function(env,world,view,probe)
   -- vehicle-exit-view-settle: each probe on its own, so one that fails names itself and the rest still count.
   local errs={}
   local third=probe(errs,'third',function()return pc:IsThirdPerson() end)
-  local cm,noSee,foot=eyeReadings(pc,c,errs)
+  local cm,noSee,foot,drop=eyeReadings(pc,c,errs)
   c.values='third='..bit(third)..'|camera_cm='..tostring(cm or '?')..'|body_hidden='..bit(noSee)
     ..'|on_foot='..bit(foot)
+  -- vehicle-exit-view-third-chest: a third-person exit also says how far the camera sits below the eyes, so the line
+  -- shows how near the inferred limits (THIRD_CM, CHEST_CM) a real exit comes.
+  if s.home then c.values=c.values..'|drop_cm='..(type(drop)=='number' and tostring(math.floor(drop+.5)) or '?') end
   c.errs=errs
   if third==holds(s) then return stop(s.home and 'stopped|player_first' or 'stopped|player_third',c.values,errs) end
   -- vehicle-exit-view-own-body: the body is wrong only when it differs from this player's own on foot; unknown, only
   -- the camera counts. vehicle-exit-view-third: in third person only the camera counts, too near the eyes.
   local wrong
   if s.home then
-   wrong=type(cm)=='number' and cm<THIRD_CM
+   wrong=chest(cm,drop)
   else
    local body=foot~=nil and type(noSee)=='boolean' and noSee~=foot
    wrong=body or (type(cm)=='number' and cm>CAMERA_CM)
@@ -650,7 +680,12 @@ return function(env,world,view,probe)
   -- Depends on: possessed() being nil for a dead player, so a respawn after a death on the seat is not a ride end.
   -- A short death, spectator visit or team change also ends the last seat before close().
   if seat and (not same(pc,seat.pc) or not same(pc.PlayerState,seat.ps) or seat.ps.r_bDead~=false
-     or seat.ps.bIsSpectator or seat.ps.bOnlySpectator or seat.ps.r_TeamId~=seat.team) then seat=nil end
+     or seat.ps.bIsSpectator or seat.ps.bOnlySpectator or seat.ps.r_TeamId~=seat.team) then
+   -- vehicle-exit-view-before: a death on the seat owes the next body the view from before the ride.
+   if same(pc,seat.pc) and same(pc.PlayerState,seat.ps) and seat.ps.r_bDead==true and not owed and footView
+      and same(footView.pc,pc) and same(footView.ps,seat.ps) then owed={pc=pc,at=now,want=footView.third} end
+   seat=nil
+  end
   if p then
    if seat and not same(p,seat.pawn) then
     if not old and same(pc,seat.pc) and now>=seat.seen and now-seat.seen<=SEAT_S
@@ -741,12 +776,30 @@ return function(env,world,view,probe)
   open(pc,p,r)
   adjust(pc,p,r,now)
  end
+ -- vehicle-exit-view-before: on foot, with no seat, chase camera, restore, check or owed view of ours at work, the
+ -- view the player has is the one a ride's end gives back. A key pressed during a ride is never read here.
+ local function onFoot(pc)
+  if busy() or seat or not here(pc) then return end
+  local p=possessed(pc)
+  if not (p and env.infantry(p) and same(pc:GetViewTarget(),p) and same(pc.AcknowledgedPawn,p)) then return end
+  if view.passengerRow and view.passengerRow(pc) then return end
+  env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+  local third=pc:IsThirdPerson()
+  if type(third)=='boolean' then footView={pc=pc,ps=pc.PlayerState,third=third} end
+ end
  local function tick(pc,now)
   if closed then return end
   env.scope()
   clockNow=now
   local ok,why=pcall(update,pc,now)
   if ok and returning and not active then ok,why=pcall(function()restoreEyes(pc,possessed(pc),now)end) end
+  -- vehicle-exit-view-before: the read is its own: an error forgets the earlier view (the exit keeps the view it has)
+  -- and is said once, never ending a view of ours.
+  local read,err=pcall(onFoot,pc)
+  if not read then
+   footView=nil
+   if not footError then footError=true;env.report('VEHICLE_VIEW_ERROR|on_foot|'..tostring(err):sub(1,140)) end
+  end
   if ok and checking and not active then ok,why=pcall(checkEyes,pc,now) end
   if owed and not active then
    local paid,err=pcall(payOwed,pc,now)
@@ -839,7 +892,7 @@ return function(env,world,view,probe)
   finish()
  end
  -- vehicle-exit-view-own-body: a chase view, a restore, its check or an owed switch of ours is at work.
- local function busy() return (active or returning or checking or owed)~=nil end
+ function busy() return (active or returning or checking or owed)~=nil end
  view.busy=busy
  return {tick=tick,close=close,busy=busy}
 end

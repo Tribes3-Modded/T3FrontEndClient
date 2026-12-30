@@ -851,6 +851,66 @@
       "in_game": "Pending T3BackEndServer#1377: board a vehicle in third person on a test server; no THIRD_PERSON_SKI_ERROR line, and the ski pose shows in third person after the ride."
     },
     {
+      "id": "vehicle-exit-view-third-chest",
+      "issues": [
+        "T3BackEndServer#1377"
+      ],
+      "summary": "The third-person exit check counts the view as the chest only when the camera is both nearer the eyes than 100 cm and more than 30 cm below them (the chest is 60 cm below). A boom that a wall or the hull pulled in sits behind the eyes, not below them, and gets no extra cycle.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "eyeReadings() returning how far the camera is below the eyes (drop) beside the distance; vehicle-exit-view-third's check and late retry calling chest()."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_leaves_a_pulled_in_third_person_camera",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_repeats_while_the_third_person_camera_stays_in_the_chest",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_follow_up_guards_fail_without_their_fixes"
+      ],
+      "in_game": "Pending T3BackEndServer#1377: get off the Beowulf in third person beside a wall on a test server; one cycle (cycles=1 on the VEHICLE_EXIT_VIEW line), no extra flashes."
+    },
+    {
+      "id": "vehicle-exit-view-before",
+      "issues": [
+        "T3BackEndServer#1377"
+      ],
+      "summary": "A ride's end gives back the view the player had on foot before the ride (DeadManWalking, Dec 30), not one the game's third-person key set during it behind our chase camera. When they differ, the body is held in its view until it settles, then switched once to the earlier view and checked. A seat change or wreck keeps the earlier view; a death on the seat owes it to the next body. An earlier view not read for this player keeps the view at the exit (vehicle-exit-view-third).",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "onFoot() reading footView only on foot with no seat, chase camera, restore, check or owed view of ours at work; the settle phase switching to s.home once the body settles; payOwed() paying the owed view onto the infantry body."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_back_the_view_from_before_the_ride_in_the_logs_sequence",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_third_person_key_during_a_bike_and_a_tank_ride",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_third_person_back_to_a_player_who_boarded_in_it",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_from_before_survives_a_seat_change_and_a_wreck",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_from_before_after_a_death_during_the_ride",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_broken_view_read_on_foot_is_said_once_and_ends_nothing",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_before_guards_fail_without_the_fix"
+      ],
+      "in_game": "Pending T3BackEndServer#1377: on a test server, board a Grav Cycle in first person, press the third-person key during the ride, get off: first person (VEHICLE_EXIT_VIEW|restored ... third=0)."
+    },
+    {
+      "id": "vehicle-exit-view-owed-infantry",
+      "issues": [
+        "T3BackEndServer#1377"
+      ],
+      "summary": "A view owed after a death during the exit repair is paid only onto the infantry body (bInitialized true and env.infantry), never onto a ride's pawn, whose missing bInitialized reads as a truthy UE4SS TrivialObject.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "env.infantry naming the player's infantry pawn; payOwed() waiting, not paying, until that body is possessed, within OWED_S."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_never_pays_an_owed_view_onto_a_ride_pawn",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_follow_up_guards_fail_without_their_fixes"
+      ],
+      "in_game": "Pending T3BackEndServer#1377: die during the exit repair and board a vehicle at once on a test server; the view is not switched on the ride, and VEHICLE_EXIT_VIEW_OWED comes on foot."
+    },
+    {
       "id": "tagged-water-layout",
       "issues": [
         738
