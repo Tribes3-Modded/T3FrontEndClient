@@ -9719,6 +9719,99 @@
         "test_vehicle_pack_effects.VehicleEffectsTest.test_impact_once_at_hit_and_never_on_withdrawal"
       ],
       "in_game": "Pending a TA-ENV pack carrying matching one-shot cues, two clients and real impact audio."
+    },
+    {
+      "id": "sound-pack-never-blocks-join",
+      "issues": [
+        "T3BackEndServer#1424"
+      ],
+      "summary": "A downloaded sound pack whose files can't be placed in this game folder (a path over Windows' limit) is left out as a whole, its pack.json too, with a SOUND_PACK_NOT_STAGED line; the join goes on with retail sounds.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "content_paths.placed_length counting the .staging- temporary name _replace_file uses.",
+        "path_limit being Windows' limit on Windows.",
+        "Sound pack rows naming content/Community/SoundPacks/<set>/<type>/ or sound-packs/<set>-<type>/pack.json."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_a_sound_pack_that_cannot_be_placed_is_left_out_and_the_join_goes_on",
+        "test_client_preparation.ClientPreparationTest.test_a_bad_cached_pack_never_blocks_a_join_for_its_own_map_or_another"
+      ],
+      "in_game": "pending: join a TA map on Windows with TA-ENV 2026.12.29.001 in the cache."
+    },
+    {
+      "id": "sound-packs-only-the-maps-set",
+      "issues": [
+        "T3BackEndServer#1424"
+      ],
+      "summary": "Only the sound set the session's map asks for is placed; a cached pack of another set never reaches the game folder, so it can't stop that join. No map: retail sounds.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "sound_packs.requested_set reading the map's objectives as map_sync does before the download.",
+        "map_overlay rows (item, bundled, download) carrying lua/<id>/objectives.lua with its sha256."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_a_bad_cached_pack_never_blocks_a_join_for_its_own_map_or_another"
+      ],
+      "in_game": "pending: join a T2 map with TA-ENV 2026.12.29.001 in the cache."
+    },
+    {
+      "id": "sound-pack-withdrawn-not-staged",
+      "issues": [
+        "T3BackEndServer#1424"
+      ],
+      "summary": "A sound pack the channel's index no longer offers (unlisted, unreleased or needing a newer Starter) loses its selection at the next sync, so a copy already in the cache is not placed. Its verified files stay cached.",
+      "code": [
+        "sound_packs.py"
+      ],
+      "depends_on": [
+        "SoundPackCache.installed reading only the channel's selection.",
+        "The withdrawal running only after the index was read."
+      ],
+      "guards": [
+        "test_sound_packs.SyncTest.test_a_pack_the_index_no_longer_offers_is_not_staged_again",
+        "test_sound_packs.SyncTest.test_an_unreleased_pack_already_cached_is_not_staged"
+      ],
+      "in_game": "pending: a Starter with TA-ENV 2026.12.29.001 cached joins a TA map after the unlisting."
+    },
+    {
+      "id": "asset-pack-model-path-limit",
+      "issues": [
+        "T3BackEndServer#1424"
+      ],
+      "summary": "An asset pack model with a path over Windows' limit in this game folder draws retail, as a displaced one does; the join goes on.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "content_paths.placed_length.",
+        "path_limit being Windows' limit on Windows."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_an_asset_pack_model_with_a_too_long_path_draws_retail"
+      ],
+      "in_game": "pending: no model pack is over the limit today (TA-BASE 96 of 125)."
+    },
+    {
+      "id": "map-path-limit-plain-error",
+      "issues": [
+        "T3BackEndServer#1424"
+      ],
+      "summary": "A map or game file that can't be placed in this game folder stops the join before anything is copied, with an error naming the file, instead of a Windows error halfway through.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "content_paths.placed_length.",
+        "Sound and model packs filtered out before the check."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_a_map_file_too_long_stops_before_copying_and_names_the_file"
+      ],
+      "in_game": "pending: the upload check keeps such maps off the index; seen only with a long Windows user name."
     }
   ],
   "replaced": [

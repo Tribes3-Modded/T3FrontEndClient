@@ -327,6 +327,10 @@ class SoundPackCache:
     def select(self, item):
         self._write_record(self._selection_path(item['id']), item)
 
+    def unselect(self, pack_id):
+        """Forget this channel's selection: the pack is no longer staged. Its verified files stay in the cache."""
+        self._selection_path(pack_id).unlink(missing_ok=True)
+
 
 def _sha256_file(path):
     checksum = hashlib.sha256()
@@ -469,6 +473,16 @@ class SoundPackSync:
         channel = self.cache.channel
         _, index = self._document(f'index/{channel}.json', MAX_INDEX)
         items = select_items(index, channel, sound_set, client_version=self.client_version)
+        # FIX(sound-pack-withdrawn-not-staged) T3BackEndServer#1424: a pack the channel's index no longer offers to this
+        # Starter (unlisted, unreleased or needing a newer Starter) loses its selection, so a copy already in the cache
+        # is not placed for the next join. Taking a pack off the index then reaches Starters that already have it.
+        # Depends on: SoundPackCache.installed reading only the channel's selection; stage_rows staging installed packs;
+        # this running only after the index was read (a failed read raises before it).
+        offered = {item['id'] for item in items}
+        for pack_id in pack_ids(sound_set):
+            if pack_id not in offered and self.cache.selection(pack_id) is not None:
+                self.cache.unselect(pack_id)
+                self.emit(f'SOUND_PACK_WITHDRAWN|id={pack_id}|channel={channel}')
         installed = {}
         first_error = None
         for item in items:
