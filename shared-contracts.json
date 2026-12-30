@@ -11,7 +11,7 @@
     "map_catalog.py": "6e38203be5f274dcbbd75cd8a939cdf4d323f3066d6745a3bf8b55b15280c464",
     "player_names.py": "cd8667b6f015bcf12de9f9053e00bcc168d6e2b8bcbc8072bb60fe7ee2b18ea4",
     "runtime_health.py": "ed278ba3c83a562d741e460cbc17aa272f65336bf6331bf7a817e37f4c01b3ef",
-    "verified_file_cache.py": "0c58b103e17ce3271f985e6c0aaf43706d115ba4599528a62c0694ea2c1b3aa9",
+    "verified_file_cache.py": "82875fab2b193c762fdd6106ca1681b770ed72b3b78ab711bb33f5ab7f036157",
     "test_package_check_speed.py": "7964ff38f0a2435390cd8dd5e4968c94483480dced735a690e53017b38dddd66",
     "test_hash_cache_racy.py": "98b069389e9727cc89673c3023bc00ef417baae313ca7e15ee60cb69dc7d88b1",
     "bulk_verification_receipts.py": "f596c1b742ba10727f2df6b0867f3901146a012a72750b098efc5be8f4b46c9c",

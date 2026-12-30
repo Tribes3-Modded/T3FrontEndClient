@@ -48,7 +48,15 @@ def racy(value, hashed_at_ns):
 
 
 MAX_PACKAGE_FILES = 20_000
-MAX_MERGED_HOST_FILES = 65_536
+# FIX(host-map-inventory-headroom) #1466: the host's merged map inventory (host package, every installed map and the
+# shared asset packs) is capped so a bad package cannot make the host or the Starter walk an unbounded list; it does
+# not size any buffer, file or message. 65,536 was too small once the Map Tool's full TA conversions landed (Dec 30:
+# Crossfire 6,053 files, Bella Omega 7,947; the test index's released maps and packs came to 70,036 distinct files),
+# and GameServer01 refused Crossfire on every sync. 262,144 is about twice what every map on both channels is
+# expected to need once Drydock, Blueshift and the T2 republish are rebuilt the same way. Memory and hashing time grow
+# with the files a host really carries, not with this number. The Starter's map ZIP checks read the same constant.
+# Depends on: this file staying byte for byte the same in T3FrontEndClient (shared-contracts.json).
+MAX_MERGED_HOST_FILES = 262_144
 MAX_PACKAGE_MANIFEST_BYTES = 8 * 1024 * 1024
 
 class VerifiedFileCache:
