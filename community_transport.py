@@ -267,6 +267,10 @@ CLIENT_RULES = {
     'vehicle.grav_cycle_nose_follows_aim': ('on', 'off'),
     'vehicle.grav_cycle_nose_aim_limit': (), 'vehicle.grav_cycle_nose_aim_rate': (),
     'vehicle.guns': ('on', 'off'),
+    # FIX(vehicle-seat-switch) T3BackEndServer#1450: whether riders may change seats; sent in every vehicle match.
+    # Depends on: gameplay_settings.py marking vehicle_seat_switch 'always'; vehicle_client.lua sending seat words
+    # on 'on' only.
+    'vehicle.seat_switch': ('on', 'off'),
 }
 MAX_CLIENT_RULES = 256
 CLIENT_RULE_WORD = re.compile('[a-z][a-z0-9_]{0,31}')

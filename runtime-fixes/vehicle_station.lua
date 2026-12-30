@@ -34,7 +34,10 @@ return function(env)
    env.motion.limits(m)
   end
   if env.host then
-   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard=env.seatFactory(env,world,paired,active)
+   -- FIX(vehicle-seat-switch) T3BackEndServer#1450: the seat's two moves between its seats and whether a hull has a
+   -- passenger seat, for vehicle_host.lua. Depends on: vehicle_seat.lua returning them after unboard.
+   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard,toPassenger,toDriver,hasPassengerSeat=
+    env.seatFactory(env,world,paired,active)
    local pose=env.poseFactory(env,world,paired,active,ctx)
    local function board(pc,pawn,id)
     local car=valid(pawn) and active[pawn:GetAddress()]
@@ -86,6 +89,7 @@ return function(env)
    end
    return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=pose.tick,
        boardPassenger=boardPassenger,passenger=passenger,unboard=unboard,
+       toPassenger=toPassenger,toDriver=toDriver,hasPassengerSeat=hasPassengerSeat,
        occupied=occupied,abandon=abandon,lost=lost,close=function()
     for key,r in pairs(active) do
      if valid(r.pawn) or r.driver or r.passenger then return nil,'release station vehicles before closing' end

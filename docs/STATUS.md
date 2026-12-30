@@ -32,6 +32,7 @@ Direct builder needs its paired picker allowlist before packaging.
 | --- | --- |
 | F5 / F6 / F7 | Grav Cycle / Beowulf / Shrike |
 | G (changeable in the Starter's settings) | Pilot a parked vehicle, ride with a teammate or exit |
+| F1 / F2 | In a Grav Cycle or Beowulf: move to the free driver's / passenger's seat (when the host allows it) |
 | W / S | Forward / reverse |
 | Mouse | Shrike yaw and pitch. Bank follows turns. |
 | A / D | Turn |

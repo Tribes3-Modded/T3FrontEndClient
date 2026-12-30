@@ -53,6 +53,15 @@ return function(env)
  -- finds it: 'Press G to get in' and 'Press G to get out', with the key the player set.
  -- Depends on: useName above, the same name the board and leave presses read.
  local getIn,getOut=('Press %s to get in'):format(useName),('Press %s to get out'):format(useName)
+ -- FIX(vehicle-seat-switch) T3BackEndServer#1450: TA's seat keys (DefaultInput.ini SwitchToSeat, F1 the driver's seat, F2
+ -- the passenger's): a seated player asks the host for the other seat of the same vehicle. A key that is the player's
+ -- vehicle key isn't a seat key. Depends on: the host's seat_driver/seat_passenger words (vehicle_host.lua).
+ -- On the order keys' table (this function has no room for another local): keys.seats, and keys.seatArmed, the
+ -- seat key was up since the last request. ipairs(keys) still gives the three order keys only.
+ keys.seats,keys.seatArmed={},false
+ for word,name in pairs({seat_driver='F1',seat_passenger='F2'}) do
+  if name~=useName then keys.seats[word]={KeyName=FName(name),name=name} end
+ end
  -- FIX(vehicle-key) #859: packaged actions and axes need not appear in the player's Input.ini.
  -- Depends on: UE 5.3 InputSettings.h reflected arrays and the active profile's custom action overrides.
  -- UPlayerInput's per-player ActionMappings array is not reflected. Never change the project settings.
@@ -635,6 +644,8 @@ return function(env)
    return
   end
   local id,code=text:match('^fire|([1-9]%d*)|([a-z_]+)$')
+  local seatId,seatWord=text:match('^seat|([1-9]%d*)|([a-z_]+)$')
+  if seatId then id,code=seatId,nil end
   -- FIX(shrike-pilot-ammo) T3BackEndServer#1379: only the bound pilot sees the magazine.
   -- Depends on: T3VehicleStationV1 ammo|id|left|size|tenths from the host after each shot and every .5 s.
   local craftId,left,size,tenths=text:match('^ammo|([1-9]%d*)|(%d+)|([1-9]%d*)|(%d+)$')
@@ -661,6 +672,11 @@ return function(env)
    ammo={left=left,size=size,reload=tenths>0 and lastTick+tenths/10,expires=lastTick+1.5}
    if refusal==fireMessages.reloading then refusal=nil end
    due=0
+  elseif seatId then
+   -- FIX(vehicle-seat-switch) T3BackEndServer#1450: the one seat refusal the host explains (TA has no speed limit).
+   -- Depends on: vehicle_host.lua switchSeat() sending seat|<id>|moving to this player only.
+   local said=({moving="Slow down to take the driver's seat"})[seatWord]
+   if said then refusal,untilTime,due=said,lastTick+2,0 end
   elseif fireMessages[code] then
    refusal,untilTime,due=fireMessages[code],lastTick+1.25,0
   end
@@ -1649,6 +1665,22 @@ return function(env)
    action,pawn,id='exit',pc.Pawn,row.id
   end
   exitArmed=ok and passenger and not leaving
+  -- FIX(vehicle-seat-switch) T3BackEndServer#1450: from a confirmed seat of a vehicle with two seats, a fresh press of
+  -- the other seat's key asks for it. The host's receipt for the new seat binds it as a board does (orderReply(): the
+  -- same vehicle id, another body); a refusal changes nothing here. Only when the host says seat changes are on
+  -- (vehicle.seat_switch): an older host, or one with them off, never gets a seat word.
+  -- Depends on: the Starter's parser keeping the ride; the host sending vehicle.seat_switch in every vehicle match.
+  local other=passenger and 'seat_driver' or 'seat_passenger'
+  local spec=row and env.rows.roles and env.rows.roles[row.role]
+  local twoSeats=row and env.vehicle_rules and env.vehicle_rules.seat_switch=='on'
+     and (row.role=='grav_cycle' or row.role=='assault_tank') and not (spec and spec.driver_only)
+  local seatDown=keys.seats[other] and pressed(keys.seats[other])
+  if ok and seated and twoSeats and not exiting and action~='exit' and not view.destroyed(row) and seatDown
+     and keys.seatArmed then
+   request={pawn=pc.Pawn,state=pc.PlayerState,team=row.team,role=row.role,id=row.id,untilTime=now+15,seat=row.id}
+   env.report('VEHICLE_ACTION|'..other..'|'..row.id)
+  end
+  keys.seatArmed=ok and seated and twoSeats and not seatDown
   if ammo and (not seated or passenger or now<lastTick or now>=ammo.expires or action=='exit') then ammo=nil;due=0 end
   if not seated then exiting=false end
   if action=='exit' then exiting=true end
@@ -1658,7 +1690,10 @@ return function(env)
   hullSight(riding and row or nil,now)
   local showFire,localWarning=fire(row,passenger,ok,seated,now)
   lastTick=now
-  if row then request,seatWait=nil,nil end
+  -- vehicle-seat-switch: a seat request lives on in the seat it was made from, until the new seat binds or it expires.
+  local asking=request and request.seat and now<request.untilTime and same(request.state,pc.PlayerState)
+  if row and not (asking and row.id==request.seat) then request,seatWait=nil,nil end
+  if request and request.seat and (not asking or not row and env.infantry(pc.Pawn)) then request=nil end
   -- FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: an exit holds a due confirmation EXIT_WAIT s after the latest
   -- exit, at most EXIT_WAIT s past due; every press still sends its exit. A clock that went back clears the hold.
   -- Depends on: lastExit and heldSince above; nextConfirm's 5 s cadence, which an exit no longer moves.
@@ -1749,6 +1784,11 @@ return function(env)
     local pilot=not passenger and row.role=='scout_flier'
     if energy and not pilot then status=status..('    •    Boost %.0f%%'):format(energy*100) end
     status=status..'    •    '..getOut
+    -- FIX(vehicle-seat-switch) T3BackEndServer#1450: the seat line names the other seat's key, so a player finds it.
+    -- Depends on: twoSeats and other above, from the same tick.
+    if twoSeats and keys.seats[other] then
+     status=status..('    •    %s %s'):format(keys.seats[other].name,passenger and "driver's seat" or 'passenger seat')
+    end
     status=status..keyNote(now)
     local warning=not weapons and not gunsOff() and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts
                   or refusal or localWarning
