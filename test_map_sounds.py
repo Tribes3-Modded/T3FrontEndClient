@@ -258,7 +258,7 @@ class ExtensionTests(unittest.TestCase):
 
     def assertRejected(self, doc):
         with self.assertRaises(MapSoundsError):
-            validate(doc)
+            validate(doc, strict=True)
 
     def test_the_new_rows_validate_and_old_files_stay_valid(self):
         doc = load(raw(extended()))
@@ -285,7 +285,7 @@ class ExtensionTests(unittest.TestCase):
         for edit in (lambda c: c.update(delay={'speed_m_s': 0, 'horizontal': True}),
                      lambda c: c.update(delay={'speed_m_s': 330}),
                      lambda c: c.update(delay={'speed_m_s': 330, 'horizontal': 1}),
-                     lambda c: c.update(volume=[1, 17]),
+                     lambda c: c.update(volume=[1, 65]),
                      lambda c: c.update(pitch=[0, 1]),
                      lambda c: c['sound']['choices'][0].update(wave='AUD.Thunder'),
                      lambda c: c['sound']['choices'][0].pop('clip'),
@@ -396,13 +396,66 @@ class ZoneSoundTests(unittest.TestCase):
             validate(doc)  # a sound zone needs sound
 
     def test_guard_bad_zone_sounds_are_refused(self):
-        for edit in (lambda s: s.update(volume=[1, 17]), lambda s: s.update(pitch=[0, 1]),
+        for edit in (lambda s: s.update(volume=[1, 65]), lambda s: s.update(pitch=[0, 1]),
                      lambda s: s.update(fade_s=601), lambda s: s.update(sound={'clip': '../hum.wav'}),
                      lambda s: s.pop('fade_s')):
             doc = zoned()
             edit(doc['zones'][0]['sound'])
             with self.subTest(edit=edit), self.assertRaises(MapSoundsError):
-                validate(doc)
+                validate(doc, strict=True)
+
+
+class SoundRangeTests(unittest.TestCase):
+    def test_guard_engine_and_nested_volume_limits(self):
+        doc = zoned()
+        doc['cues'] = extended()['cues']
+        doc['emitters'][0]['volume'] = [20.0, 20.0]
+        doc['zones'][0]['sound']['volume'] = [0, 64]
+        doc['cues'][0]['volume'] = [20, 64]
+        doc['cues'][0]['sound']['choices'][0]['volume'] = 64
+        self.assertEqual(load(raw(doc), strict=True), doc)
+        self.assertEqual(load(raw(doc)), doc)
+        for name, block, value in (
+                ('emitters', doc['emitters'][0], [65, 65]),
+                ('zones', doc['zones'][0]['sound'], [1, 65]),
+                ('cues', doc['cues'][0], [-1, 0]),
+                ('cues', doc['cues'][0]['sound']['choices'][0], 64.01)):
+            with self.subTest(name=name, value=value):
+                old = block['volume']
+                block['volume'] = value
+                notes = []
+                self.assertEqual(load(raw(doc), skipped=notes)[name], doc[name][1:])
+                self.assertIn(name + '[0]', notes[0])
+                with self.assertRaises(MapSoundsError):
+                    validate(doc, strict=True)
+                block['volume'] = old
+
+    def test_guard_bad_number_skips_its_row_and_dependents(self):
+        doc = fixture('T2')
+        bad, good = doc['emitters'][:2]
+        bad['pitch'] = [1, 17]
+        doc['triggers'] = [dict(id='start', on=dict(event='level_loaded'), action='play', targets=[bad['id']])]
+        notes = []
+        kept = load(raw(doc), skipped=notes)
+        self.assertIn(good, kept['emitters'])
+        self.assertNotIn(bad, kept['emitters'])
+        self.assertEqual(kept['triggers'], [])
+        self.assertEqual([n.split(':')[0] for n in notes], ['emitters[0]', 'triggers[0]'])
+        for changes in (dict(volume=[False, 65]), dict(start=1), dict(play=[]), dict(pitch=[65, 'x'])):
+            with self.subTest(changes=changes), self.assertRaises(MapSoundsError):
+                validate(dict(doc, emitters=[dict(bad, **changes), good]))
+
+    def test_guard_other_number_limits_still_apply(self):
+        for doc, name, changes in (
+                (zoned(), 'zones', dict(reverb=dict(apply=True, preset='Cave', volume=17, fade_s=1))),
+                (zoned(), 'emitters', dict(fade=dict(in_s=1, in_volume=17, out_s=1, out_volume=1))),
+                (extended(), 'cues', dict(delay=dict(horizontal=False, speed_m_s=0))),
+                (zoned(), 'emitters', dict(play=dict(mode='repeat', count=10001, gap_s=[1, 1])))):
+            with self.subTest(changes=changes):
+                doc[name][0].update(changes)
+                self.assertEqual(validate(doc)[name], doc[name][1:])
+                with self.assertRaises(MapSoundsError):
+                    validate(doc, strict=True)
 
 
 class UnknownFieldTests(unittest.TestCase):
@@ -482,7 +535,7 @@ class UnknownFieldTests(unittest.TestCase):
 
     def test_guard_other_bad_values_still_refuse_the_file(self):
         doc = fixture('T2')
-        doc['emitters'][0]['volume'] = [1, 17]
+        doc['emitters'][0]['volume'] = [1, '17']
         doc['emitters'][1]['loudness'] = 1
         with self.assertRaises(MapSoundsError):
             validate(doc)

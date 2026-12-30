@@ -65,8 +65,8 @@ local retailMatch, lastRetailMatch
 -- The Starter page the player left for a match (the lobby or Live matches); the menu reopens on it.
 local returnPage
 local keyHandlers = {}
--- One native begin-play hook per game process (it can't be removed); it calls only the current match's handlers.
-local beginPlayHooked = false
+-- One native projectile creation hook per game process (it can't be removed); it calls only the current match's handlers.
+local projectileNotifyHooked = false
 
 -- The same process travels to a match, including spectator joins. Only change
 -- settings we can read back and restore. Do not write GameUserSettings.ini.
@@ -1200,8 +1200,8 @@ local function check_graphics(pc)
 end
 
 -- FIX(match-world-stop) #833: what outlives a match's world is only the retail home's own code: its tick (schedule),
--- the key and begin-play dispatchers and the map-load stop below, plus the engine's default objects (the input
--- settings). Every timer, hook, frame call, key handler and begin-play handler a match runtime registers belongs to
+-- the key and projectile creation dispatchers and the map-load stop below, plus the engine's default objects (the input
+-- settings). Every timer, hook, frame call, key handler and projectile creation handler a match runtime registers belongs to
 -- the world it runs in. The gate closes when the engine starts loading the next map, before the old world is torn
 -- down, so no match code touches that world's objects afterwards: not even an "is it valid" check, which reads the
 -- object's own memory. A dropped callback is logged once by the part that registered it; the last one that ran is
@@ -1374,9 +1374,32 @@ local function install_match_runtime(match)
     end
     -- The other schedulers UE4SS offers. Match code uses none today; a module that starts to is gated all the same.
     -- The gate is checked when a callback starts: one already running off the game thread is not stopped by it.
+    -- FIX(projectile-launch-visual) #1007: the shipped runtime disables begin-play callbacks.
+    -- Depends on: one process notification forwarding only to the active match.
     if NotifyOnNewObject then
         env.NotifyOnNewObject = function(class, callback)
-            return NotifyOnNewObject(class, owned(callback, "new_object", true))
+            if class ~= "/Script/Valhalla.ValProjectile" then
+                return NotifyOnNewObject(class, owned(callback, "new_object", true))
+            end
+            match.projectileNotify = match.projectileNotify or {}
+            match.projectileNotify[#match.projectileNotify+1] = callback
+            if projectileNotifyHooked then return end
+            NotifyOnNewObject(class, function(...)
+                local current = retailMatch
+                for _, handler in ipairs(current and current.projectileNotify or {}) do
+                    if retailMatch ~= current or current.returning or current.worldGone then
+                        if current and current.worldGone then note_dropped(current, "new_projectile") end
+                        return
+                    end
+                    -- One failing handler must not skip the others in the hook every later match shares.
+                    local ok, why = pcall(handler, ...)
+                    if not ok and not current.projectileNotifyFailed then
+                        current.projectileNotifyFailed = true
+                        report("RETAIL_MATCH_PROJECTILE_ERROR|detail=" .. tostring(why):gsub("[\r\n|]", " "):sub(1, 200))
+                    end
+                end
+            end)
+            projectileNotifyHooked = true
         end
     end
     if LoopAsync then
@@ -1388,37 +1411,14 @@ local function install_match_runtime(match)
     if ExecuteAsync then
         env.ExecuteAsync = function(callback) return ExecuteAsync(owned(callback, "async")) end
     end
-    -- FIX(retail-match-frame-callbacks) #833: per-frame chains and begin-play handlers belong to one match, like
-    -- its timers and hooks. Ungated, a finished match's frame chains kept running and its begin-play handler kept
+    -- FIX(retail-match-frame-callbacks) #833: per-frame chains and projectile creation handlers belong to one match, like
+    -- its timers and hooks. Ungated, a finished match's frame chains kept running and its projectile creation handler kept
     -- receiving the next match's actors, both holding the finished match's world, controller and widgets.
     -- Depends on: check_retail_match marking the match as returning before opening home, and clearing
     -- retailMatch on arrival. The match runtime and its modules resolve the callback APIs through env.
     if ExecuteInGameThreadAfterFrames then
         env.ExecuteInGameThreadAfterFrames = function(frames, callback)
             return ExecuteInGameThreadAfterFrames(frames, owned(callback, "frame"))
-        end
-    end
-    if RegisterBeginPlayPostHook then
-        env.RegisterBeginPlayPostHook = function(callback)
-            match.beginPlay = match.beginPlay or {}
-            match.beginPlay[#match.beginPlay+1] = callback
-            if beginPlayHooked then return end
-            beginPlayHooked = true
-            RegisterBeginPlayPostHook(function(...)
-                local current = retailMatch
-                for _, handler in ipairs(current and current.beginPlay or {}) do
-                    if retailMatch ~= current or current.returning or current.worldGone then
-                        if current and current.worldGone then note_dropped(current, "begin_play") end
-                        return
-                    end
-                    -- One failing handler must not skip the others in the hook every later match shares.
-                    local ok, why = pcall(handler, ...)
-                    if not ok and not current.beginPlayFailed then
-                        current.beginPlayFailed = true
-                        report("RETAIL_MATCH_BEGIN_PLAY_ERROR|detail=" .. tostring(why):gsub("[\r\n|]", " "):sub(1, 200))
-                    end
-                end
-            end)
         end
     end
     env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
