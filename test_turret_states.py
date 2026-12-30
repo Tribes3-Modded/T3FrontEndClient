@@ -405,8 +405,23 @@ class TurretStateTests(unittest.TestCase):
             local find=find_projectiles_impl
             find_projectiles_impl=function() looks=looks+1;return find() end
             turn(10,2);anim.fired(owner);turn(10,2)
-            assert(looks>0 and looks<=6,looks)
+            assert(looks==3,looks)
             local before=looks;turn(10,1);assert(looks==before)
+        """)
+
+    def test_guard_scans_are_shared_and_capped_when_turrets_fire_at_once(self):
+        # Many turrets firing in one fight: a cue every tick keeps a look due every tick, yet one scan serves all
+        # waiting turrets and no more than six run in any second.
+        self.lead("""
+            local looks=0
+            local find=find_projectiles_impl
+            find_projectiles_impl=function() looks=looks+1;return find() end
+            turn(10,1)
+            for i=1,30 do anim.fired(owner);owner.rotation=owner.rotation+1;anim.tick(.1) end
+            assert(looks<=18 and looks>=12,looks)
+            local before=looks
+            for i=1,3 do anim.fired(owner);anim.fired(owner);anim.tick(.01) end
+            assert(looks-before<=1,looks-before)
         """)
 
     def test_guard_a_late_projectile_is_compared_with_the_view_at_its_cue(self):

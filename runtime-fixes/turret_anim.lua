@@ -80,8 +80,9 @@ return function(env)
  end
  -- FIX(turret-shot-lead) T3BackEndServer#1439: the barrel points along the turret's led shot, not at its target.
  -- The host's turret ability adds the lead only when it fires, and the pawn's yaw and view pitch follow the target.
- -- After each fire cue the turret looks for its own new projectile (matched by Instigator, never by distance) for
- -- up to LEAD_WAIT, during engine ticks only. The projectile gives the led direction. Its offset from the view,
+ -- After each fire cue the turret looks for its own new projectile (matched by Instigator, never by distance) on
+ -- the LEAD_SCAN ticks after the cue, during engine ticks only. All waiting turrets share one scan, and no more than
+ -- LEAD_SCANS_PER_SECOND run across all turrets. The projectile gives the led direction. Its offset from the view,
  -- divided by the view's turning rate, gives how many seconds ahead the turret leads. Between shots the barrel aims
  -- that far ahead of the view's current turning: nothing for a standing target, the side the target moves to when
  -- it crosses, and back to the view once the turret stops turning (target lost). The look-at controls' own speed
@@ -93,7 +94,9 @@ return function(env)
  -- has gone LEAD_HOLD without firing, so a turret that only turns doesn't keep an old lead.
  local LEAD_FILTER,LEAD_MAX,LEAD_MIN_RATE=.25,2,math.rad(2)
  local leadWarned,find_shots
- local LEAD_ANGLE,LEAD_HOLD,LEAD_FADE,LEAD_WAIT=math.rad(30),1,1,.5
+ local LEAD_ANGLE,LEAD_HOLD,LEAD_FADE=math.rad(30),1,1
+ local LEAD_SCAN,LEAD_LAST,LEAD_SCANS_PER_SECOND={[1]=true,[3]=true,[6]=true},6,6
+ local leadClock,leadScans=0,{}
  local function view_angles(owner)
   local pitch=owner.RemoteViewPitch*360/256
   if pitch>180 then pitch=pitch-360 end
@@ -771,7 +774,7 @@ return function(env)
   -- The shot left along the view the turret had at its cue, not when its projectile turns up here.
   if item.lead then
    local lead=item.lead
-   lead.wait,lead.since=LEAD_WAIT,0
+   lead.wait,lead.since=0,0
    lead.cueYaw,lead.cuePitch,lead.cueYawRate,lead.cuePitchRate=lead.yaw,lead.pitch,lead.yawRate,lead.pitchRate
   end
   if item.mounted then
@@ -810,15 +813,23 @@ return function(env)
  end
  -- As turret-shot-lead: while any turret waits for its shot, one look at the world's projectiles per tick.
  find_shots=function(dt)
-  local waiting=false
+  leadClock=leadClock+dt
+  local due,waiting=false,false
   for _,item in ipairs(items) do
    local lead=item.lead
    if lead and lead.wait then
-    lead.wait=lead.wait-dt
-    if lead.wait<=0 then lead.wait=nil else waiting=true end
+    lead.wait=lead.wait+1
+    if lead.wait>LEAD_LAST then lead.wait=nil
+    else
+     waiting=true
+     if LEAD_SCAN[lead.wait] then due=true end
+    end
    end
   end
-  if not waiting or not env.find_projectiles then return end
+  if not due or not env.find_projectiles then return end
+  while leadScans[1] and leadClock-leadScans[1]>=1 do table.remove(leadScans,1) end
+  if #leadScans>=LEAD_SCANS_PER_SECOND then return end
+  leadScans[#leadScans+1]=leadClock
   for _,actor in ipairs(env.find_projectiles()) do
    local pawn=valid(actor) and actor.Instigator
    local item=valid(pawn) and byOwner[tostring(pawn:GetAddress())]
