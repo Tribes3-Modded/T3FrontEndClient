@@ -932,6 +932,37 @@
       "in_game": "Pending T3BackEndServer#1450: on a test server, a Beowulf gunner holding fire fires 10 a second and stops on the release."
     },
     {
+      "id": "vehicle-seat-switch",
+      "issues": [
+        1450
+      ],
+      "summary": "A seated player asks for the other seat of the same vehicle with TA's seat keys (F1 the driver's, F2 the passenger's; never the player's vehicle key), only from a confirmed seat of a Grav Cycle or Beowulf that isn't destroyed, once per press. The Starter's parser keeps the ride and the seat for the request, so a refused one leaves the gun working; it sends the request after the read's confirmations (the host keeps a player's newest action), lets a board, an exit or an order in the same read win, and lets the new seat's first confirmation go at once. The host's receipt for the new seat binds it as a board does; the one refusal the host explains (too fast for the driver's seat) shows for 2 s on the seat's line. Only when the host sends vehicle.seat_switch 'on' (every vehicle match), so an older host or one with it off never gets a seat word; the seat line names the other seat's key.",
+      "code": [
+        "vehicle_actions.py",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "Backend vehicle_host.lua switchSeat() taking seat_driver/seat_passenger with the vehicle's id, sending the new seat's receipt and seat|<id>|moving; the host relay taking both words.",
+        "vehicle_client.lua orderReply() binding a receipt for the asked id on another body; vehicle_fleet.lua pilot()/passenger() taking the asked id."
+      ],
+      "guards": [
+        "test_vehicle_seat_switch.SeatWordsTest.test_guard_a_seat_word_keeps_the_ride_and_the_gun",
+        "test_vehicle_seat_switch.SeatWordsTest.test_guard_the_new_seat_is_confirmed_at_once",
+        "test_vehicle_seat_switch.SeatWordsTest.test_guard_the_seat_word_goes_last_and_an_exit_or_order_wins",
+        "test_vehicle_seat_switch.SeatWordsTest.test_guard_only_the_bound_seat_and_valid_words_go",
+        "test_vehicle_seat_switch.SeatWordsTest.test_guard_the_game_asks_only_from_a_confirmed_two_seat_ride",
+        "test_vehicle_seat_switch.SeatWordsTest.test_undo_proof_the_seat_word_guards_fail_without_their_fix",
+        "test_vehicle_seat_switch.SeatKeyTests.test_guard_a_seat_key_asks_once_and_the_new_seat_binds_by_its_receipt",
+        "test_vehicle_seat_switch.SeatKeyTests.test_guard_no_seat_word_unless_the_host_has_seat_changes_on",
+        "test_vehicle_seat_switch.SeatKeyTests.test_guard_the_speed_refusal_shows_on_the_seat_line",
+        "test_vehicle_seat_switch.SeatKeyTests.test_undo_proof_the_seat_key_guards_fail_without_their_fix"
+      ],
+      "in_game": "pending (#1450): GS01 with the host half.",
+      "must_stay_active": true
+    },
+    {
       "id": "vehicle-exit-view-owed-infantry",
       "issues": [
         "T3BackEndServer#1377"

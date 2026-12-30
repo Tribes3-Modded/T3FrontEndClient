@@ -8,7 +8,14 @@ import threading
 import time
 
 
-_EVENT = re.compile(rb'VEHICLE_ACTION\|(grav_cycle|assault_tank|scout_flier|board|exit|fire|stop)\|(0|[1-9][0-9]{0,7})\r?')
+_EVENT = re.compile(rb'VEHICLE_ACTION\|(grav_cycle|assault_tank|scout_flier|board|exit|fire|stop|seat_driver|seat_passenger)'
+                    rb'\|(0|[1-9][0-9]{0,7})\r?')
+# FIX(vehicle-seat-switch) backend #1450: a seated player's request for the other seat of the same vehicle (F1 the
+# driver's, F2 the passenger's). It keeps the ride and the seat: a refused request changes nothing, so the gun keeps
+# working. The next confirmation of the seat goes at once, so a new seat binds without waiting for a renewal.
+# Depends on: vehicle_client.lua sending it only from a confirmed seat; the host relay taking both words with the
+# vehicle's id (backend host_vehicle_actions.py); the host binding the new seat on that confirmation.
+SEAT_WORDS = ('seat_driver', 'seat_passenger')
 _BOUND = re.compile(rb'VEHICLE_BOUND\|([1-9][0-9]{0,7})\r?')
 # FIX(vehicle-fire-state) backend #926
 # Depends on: vehicle_client.lua reporting local state separately from actual fire commands.
@@ -48,7 +55,7 @@ def valid_id(value):
 
 def valid_action(action, instance):
     return type(instance) is int and (
-        (action in ('board', 'exit', 'bound', 'fire', 'stop') and 1 <= instance <= 99999999)
+        (action in ('board', 'exit', 'bound', 'fire', 'stop', *SEAT_WORDS) and 1 <= instance <= 99999999)
         or (action in ('grav_cycle', 'assault_tank', 'scout_flier') and instance == 0))
 
 
@@ -391,7 +398,13 @@ class VehicleActions:
                         if action in ('fire', 'stop'):
                             self._outcome('not_ready')
                         continue
-                    if action in ('fire', 'stop'):
+                    if action in SEAT_WORDS:
+                        # vehicle-seat-switch: only for the seat this run holds; the next confirmation is not spaced.
+                        if instance == self.bound:
+                            self.confirmed = 0
+                            self.bound_sent = self.owed = None
+                            pending.append((action, instance))
+                    elif action in ('fire', 'stop'):
                         if instance != self.bound:
                             self._outcome('unbound')
                         elif action == 'fire':
@@ -408,6 +421,13 @@ class VehicleActions:
                         press = instance if action == 'exit' else None
                         pending.append((action, instance))
         pending = self._space(pending)
+        # vehicle-seat-switch: the host keeps only a player's newest action, so the last seat word of a read goes after
+        # its confirmations; a board, an exit or an order in the same read wins.
+        seats = [item for item in pending if item[0] in SEAT_WORDS]
+        if seats:
+            pending = [item for item in pending if item[0] not in SEAT_WORDS]
+            if all(item[0] == 'bound' for item in pending):
+                pending.append(seats[-1])
         # Serialize seat changes. Keep the original trigger deadline even
         # when a new binding has to wait for a prior renewal.
         retry = heartbeat is not None and self.exit_tries > 0
