@@ -20,7 +20,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
  local function starved(id,w)
   w.told=true
   local need=env.flight and env.flight.SIGHT and env.flight.SIGHT.reads or 0
-  if (w.frames or 0)<need then env.report('VEHICLE_SIGHT_PROBE|'..id..'|'..(w.frames or 0)) end
+  -- FIX(test-logging-channel) T3BackEndServer#1512: a Starter on the test channel only.
+  -- Depends on: client.lua passing testLogging on as env.test_logging.
+  if env.test_logging==true and (w.frames or 0)<need then env.report('VEHICLE_SIGHT_PROBE|'..id..'|'..(w.frames or 0)) end
  end
  -- FIX(vehicle-sight-pack-limits) T3BackEndServer#1205 [MUST STAY ACTIVE]: the engine's view update holds the roll
  -- within the camera manager's ViewRollMin..ViewRollMax; most of PACK lies outside and arrived at the host as 89.9 (a
@@ -171,7 +173,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
    return m.Rotation.Yaw
   end)
   if ok and far then
-   if not headingOwn then headingOwn=true;env.report('VEHICLE_SEAT_HEADING|'..tostring(id)..'|own_yaw') end
+   -- test-logging-channel (T3BackEndServer#1512): the ordinary case is said by a test-channel Starter only.
+   if env.test_logging==true and not headingOwn then headingOwn=true;env.report('VEHICLE_SEAT_HEADING|'..tostring(id)..'|own_yaw') end
    return
   end
   if ok and finite(yaw) then return (yaw+180)%360-180 end

@@ -2,6 +2,33 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "test-logging-channel",
+      "issues": [
+        "T3BackEndServer#1512"
+      ],
+      "summary": "Special test logging (lines kept only to find or confirm one open bug) is written only by a Starter whose release channel is test: client_entry turns client.lua's testLogging on from the code set's RELEASE.json, and the launch visual and vehicle envs pass it on as env.test_logging. In any other Starter: no VEHICLE_BIND_WHY, VEHICLE_SEAT_HEADING|own_yaw, VEHICLE_SIGHT_ASK, VEHICLE_SIGHT_PROBE or PROJECTILE_LAUNCH_VISUAL_MUZZLE; every error, refused, unavailable and fallback line stays. Logging only: nothing that plays the match reads the switch.",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua",
+        "runtime-fixes/projectile_launch_visual.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "depends_on": [
+        "code_sets.running_release reading the code set's RELEASE.json channel.",
+        "client.lua declaring local testLogging=false before the launch visual factory and passing it to the launch visual and vehicle envs."
+      ],
+      "guards": [
+        "test_test_logging_channel.TestLoggingChannelTests.test_guard_only_a_test_channel_starter_turns_on_test_logging",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_stable_starter_never_says_why_a_model_did_not_bind",
+        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_guard_a_stable_starter_logs_no_probe_or_ask_line",
+        "test_vehicle_seat_heading.StarterReplicatedHeadingTests.test_guard_a_stable_starter_keeps_the_hulls_own_without_a_line",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_stable_starter_writes_no_muzzle_summary",
+        "test_vehicle_sight_probe.SightProbeHeldKeyTests.test_undo_proof_the_held_key_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending: a test-channel Starter's log still has these lines after a vehicle ride; a stable Starter's has none (T3BackEndServer#1512)."
+    },
+    {
       "id": "retail-switch-after-cleanup",
       "issues": [
         1036

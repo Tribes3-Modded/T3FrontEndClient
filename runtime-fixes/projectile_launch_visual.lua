@@ -94,6 +94,9 @@ return function(env)
  -- Where other players' shots started this match: written after the first 32 and again at map end.
  local starts,startsLogged={muzzle=0,eye=0,no_mesh=0,no_socket=0,far=0,error=0,undeclared=0},false
  local function report_starts()
+  -- FIX(test-logging-channel) T3BackEndServer#1512: a Starter on the test channel only.
+  -- Depends on: client.lua passing testLogging on as env.test_logging.
+  if env.test_logging~=true then return end
   report(string.format('PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=%d|eye=%d|reasons=no_mesh:%d,no_socket:%d,far:%d,error:%d,undeclared:%d|eyeFrom=view:%d,height:%d',
    starts.muzzle,starts.eye,starts.no_mesh,starts.no_socket,starts.far,starts.error,starts.undeclared,eyeFrom.view,eyeFrom.height))
  end

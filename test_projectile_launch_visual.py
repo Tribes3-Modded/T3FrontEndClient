@@ -47,7 +47,8 @@ local S = {}
 function S.new(opts)
   local world = object()
   local env = {world=world, valid=function(o) return o~=nil and not o.dead end, scope=function() end,
-    signature=opts.signature or RETAIL_SIGNATURE, report=function(line) reports[#reports+1]=line end}
+    signature=opts.signature or RETAIL_SIGNATURE, report=function(line) reports[#reports+1]=line end,
+    test_logging=opts.testLogging~=false}
   local pawn = object({world=world, loc=opts.shooter, vel=opts.shooterVel, aim=opts.aimRot})
   pawn.GetWorld=function(self) return self.world end
   pawn.IsA=function(_,c) return c==class('/Script/Engine.Character') end
@@ -594,6 +595,14 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
                 s.service.retire()
                 self.assertTrue(any('MUZZLE|muzzle=0|eye=1|' in line and 'undeclared:1' in line
                                     for line in S.reports().values()))
+
+    def test_guard_a_stable_starter_writes_no_muzzle_summary(self):
+        # test-logging-channel (T3BackEndServer#1512): a Starter on the test channel only.
+        lua, S, s, fire = self.other_world(testLogging=False)
+        for _ in range(33):
+            fire()
+        s.service.retire()
+        self.assertEqual([line for line in S.reports().values() if 'MUZZLE|' in line], [])
 
     def test_muzzle_summary_after_32_shots_and_at_map_end(self):
         lua, S, s, fire = self.other_world()

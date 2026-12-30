@@ -600,7 +600,8 @@ return function(env)
    -- FIX(vehicle-sight-probe-held-keys) T3BackEndServer#1205: when the gate below turns the host's ask away, one line
    -- per ride naming the first gate that did (VEHICLE_SIGHT_ASK|<vehicle>|<word>). A taken ask logs nothing.
    -- Depends on: the gate below, in the same order.
-   if #seen<=8 and word=='ask' then
+   -- test-logging-channel (T3BackEndServer#1512): a Starter on the test channel only.
+   if env.test_logging==true and #seen<=8 and word=='ask' then
     local id=tonumber(seen)
     local why=not boundRow and 'not_bound' or boundRow.id~=id and 'other_ride' or not admitted() and 'not_admitted'
        or not view.sight and 'no_view' or view.driverRow(pc)~=boundRow and 'not_driver' or 'taken'
@@ -938,7 +939,9 @@ return function(env)
  -- Depends on: env.fleet.why() (vehicle_fleet.lua).
  local whySaid,whyCount={},0
  local function sayWhy(id,r,now)
-  if not env.fleet.why or whyCount>=32 or (r.whyAt and now<r.whyAt) then return end
+  -- FIX(test-logging-channel) T3BackEndServer#1512: a Starter on the test channel only.
+  -- Depends on: client.lua passing testLogging on as env.test_logging.
+  if env.test_logging~=true or not env.fleet.why or whyCount>=32 or (r.whyAt and now<r.whyAt) then return end
   r.whyAt=now+5
   local ok,reason,near=pcall(env.fleet.why,{X=r.at[1],Y=r.at[2],Z=r.at[3]})
   if not ok then reason,near='error',0 end
