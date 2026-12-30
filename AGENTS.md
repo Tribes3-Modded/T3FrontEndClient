@@ -202,20 +202,30 @@ Agents and people talk about work on its GitHub issue or pull request: requests,
 
 Verify pull request checks in `Tribes3-Modded` after opening a PR, after each push or base update, and immediately before merge. Use `gh pr checks <number> -R Tribes3-Modded/<repo>` and confirm the checks belong to the current PR head and target. Wait for pending required checks. If a check fails, read the failing job log, fix and recheck failures within your scope, and record any unresolved check with its run link and next action. Never mark a PR ready or merge while a required check is pending or failing. For paired PRs, verify both sides.
 
-GitHub requires both GitHub Actions jobs (`checks` and `commit-messages`) for merges into `test`, `production` and `main`. A PR into `test` needs no approval; one into `production` or `main` needs one. Keep the job names in sync with the "Protect test" and "Protect main and production" rulesets when editing workflows. Run `gh pr checks <number> --required` to diagnose a blocked merge, then check all runs as described above.
+GitHub requires both GitHub Actions jobs (`checks` and `commit-messages`) for merges into `test`, `production` and `main`. A PR into `test` needs no approval. A code PR into `production` or `main` needs approval from any 2 admins. A map production change is approved by the lead map developer (DeadManWalking) or any other admin. Keep the job names in sync with the "Protect test" and "Protect main and production" rulesets when editing workflows. Run `gh pr checks <number> --required` to diagnose a blocked merge, then check all runs as described above.
+
+## Production approval
+
+DeadManWalking, Dec 30, 2026 (Tribes3-Modded/T3BackEndServer#1501):
+
+1. **Maps and map admin** are a separate track from development and development pushes. The tracks meet in one place: a map can't go to a branch that doesn't support it.
+2. **A map production change** is approved by the lead map developer (DeadManWalking) or any other admin.
+3. **A code production change** needs approval from any 2 admins.
+
+This does not change the review rule for a pull request into `test` ("Working rules" 4).
 
 ## Live server approval
 
 This covers production servers. Test servers need no approval (see "Rollout").
 
-1. **Who approves.** The approver named under "Production approval" in T3BackEndServer's `docs/hosting/LANDSCAPE.md`, and never the person making the change.
-2. **Before you ask:** commit the source, push it and check it on GitHub. Then send the approver the issue and pull request links, the server, what would go live, the test results, and any restart or effect on players.
-3. **Wait for a yes for that deployment** before uploading, staging, changing or restarting anything. A yes covers what was described, nothing more.
+1. **Who approves.** A code change on a production server needs approval from any 2 admins. A map production change is approved by the lead map developer (DeadManWalking) or any other admin. T3BackEndServer's `docs/hosting/LANDSCAPE.md` names who holds each role.
+2. **Before you ask:** commit the source, push it and check it on GitHub. Then send the required approvers the issue and pull request links, the server, what would go live, the test results, and any restart or effect on players.
+3. **Wait for the required yes for that deployment** before uploading, staging, changing or restarting anything. A yes covers what was described, nothing more.
 4. **Name the machine.** Before the first change, run a read-only check, say which machine it is as it identifies itself, and say exactly what will change. If someone else is working on it, wait until they have stopped.
 5. **One step at a time,** and report after each.
 6. **Record** the approval and the live result on the issue.
 
-Blocked (no approver answers): don't deploy. If a production server is down, report it at once; restoring it needs the same approval.
+Blocked (a required approver doesn't answer): don't deploy. If a production server is down, report it at once; restoring it needs the same approval.
 
 ## Explain changes in chat; keep commits short
 
@@ -328,7 +338,7 @@ Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 
 3. **Guard it.** A guard test fails if the fix is removed or its dependency changes. Also test the dependency itself: `test_map_id_gates.py` fails on new code keyed on map ids or names such as `^DraftT2`, which is what #577 depended on without saying so. Decide from the map's own data instead.
 4. **Before a broad change**, meaning one switch that affects many classes, maps or systems, run `python tools/check_fix_registry.py depends <term>`. List the fixes it finds in the pull request, keep their guards passing, and add them to the in-game checks for that release.
 5. **Some fixes must always stay active:** those that protect fair play, security or the match itself. Mark the entry `"must_stay_active": true` and the comment `[MUST STAY ACTIVE]`. Give it at least two guard tests on the exact path, in every runtime copy, plus a test proving the guards fail without the fix. A `gap` never excuses it. **An exploit fix is always one of these, and is MAX EFFORT.** `"exploit": true` is the older spelling of the mark and counts the same. This repository is public: nothing here says that a particular fix closes an exploit.
-6. **Never delete a `FIX(...)` comment, a registry entry or a guard test to make CI pass.** `tools/check_fix_removal.py` compares the registry with the pull request's base and fails when a fix, a must-stay-active mark or a guard is gone. If a fix really is replaced, move its entry and guards to the new code and add a record under `replaced` in `regression_guards/fixes.json`: the old fix, what took over, the issue and the reason. Into `test` the record is enough; the pull request still follows the review in "Working rules" 4. On a promotion, the check lists the new records for the admin who approves it. A pull request from any other branch straight at `production` or `main` needs the approval of a `T3-Mod-Admins` member other than the author. Only another must-stay-active fix can replace one.
+6. **Never delete a `FIX(...)` comment, a registry entry or a guard test to make CI pass.** `tools/check_fix_removal.py` compares the registry with the pull request's base and fails when a fix, a must-stay-active mark or a guard is gone. If a fix really is replaced, move its entry and guards to the new code and add a record under `replaced` in `regression_guards/fixes.json`: the old fix, what took over, the issue and the reason. Into `test` the record is enough; the pull request still follows the review in "Working rules" 4. On a promotion, the check lists the new records for the admins who approve it. A pull request from any other branch straight at `production` or `main` needs approval from any 2 admins. Only another must-stay-active fix can replace one.
 7. **Every pull request into `test` that changes code registers it** in `regression_guards/fixes.json` (a new or changed entry whose `code` names a changed file), or says why not with a `Guards: none needed - <reason>` line in its description. `tools/check_registry_coverage.py` enforces it in CI (DeadManWalking, Dec 19; T3BackEndServer#869). Promotions and release or refresh pull requests labelled `no-guards-needed` are exempt.
 8. **A merged pull request without guards gets an issue.** Whoever notices opens it in that repository, rates it, links the pull request, lists the unguarded changes and assigns it to the pull request's author. Changes to documents or milestone logs only, releases, and refactors that change no behaviour are exempt.
 9. **Prove the guard.** Before you register a guard, undo the fix and check that the guard fails. The pull request lists what was undone and which guard failed, because CI can't check this.

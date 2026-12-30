@@ -18,6 +18,7 @@ Client changes reach players only through reviewed, explained commits and verifi
 ## Issues
 
 - [ ] #1024 Run trusted Starter checks in five isolated Windows workers
+- [ ] #1043 Record pao1 as the Linux test server and the Dec 30 production approval rule
 
 - [ ] #121 Starter r95 regression: features from unmerged branches missing (skins, Phoenix artwork, map queue, lobby codes, Steam lookup, retail import, armor viewer)
 - [ ] #159 Bake the Phoenix Rising icon set into the Starter, host and Map Tool builds
@@ -85,3 +86,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-30: #1024 on dev/t24085. Check developer updates through pull requests only. Retain other branch pushes, tags and manual runs. Workflow tests cover the event filters and runner routing. No game changes.
 - 2026-12-30: #1024 routes commit explanations and source checks together on t24085-experimental for trusted dev/t24085 changes into test. Select Git Bash and Python 3.13 on Windows. Other contributors retain the hosted jobs.
 - 2026-12-30: #1024 on dev/t24085. Numbered experimental workers use the same local Python and parallel test setup as the first worker. Verify both job assignments on the PR and test push.
+- 2026-12-30: Refs #1043. PLAYER-RELEASES.md and LINUX_NATIVE_LAUNCH.md list pao1 as the Linux test (Beta) server that runs a subset of the test index. Non-shared AGENTS.md text records the Dec 30 production approval rule: a map production change is approved by DeadManWalking or any other admin; a code production change needs any 2 admins. Shared AGENTS.md sections unchanged. Documents only; not gameplay.
