@@ -65,7 +65,7 @@ function marker_reads() local n = 0; for addr, count in pairs(reads) do if addr:
 
 def shared_check(source=CLIENT):
     """client.lua's keep() and valid(), cut from the file as the game loads it."""
-    start = source.index('local keptNames=')
+    start = source.index('local valid,keep,shared_searches=(function()')
     return source[start:source.index('-- FIX(vehicle-pawn-team)', start)]
 
 

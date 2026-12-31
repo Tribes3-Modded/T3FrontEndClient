@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-30
+- Updated: 2026-12-31
 - Target: not set
 - Repos: client, backend
 
@@ -92,3 +92,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-30: #1024 on dev/t24085. Numbered experimental workers use the same local Python and parallel test setup as the first worker. Verify both job assignments on the PR and test push.
 - 2026-12-30: Refs #1043. PLAYER-RELEASES.md and LINUX_NATIVE_LAUNCH.md list pao1 as the Linux test (Beta) server that runs a subset of the test index. Non-shared AGENTS.md text records the Dec 30 production approval rule: a map production change is approved by DeadManWalking or any other admin; a code production change needs any 2 admins. Shared AGENTS.md sections unchanged. Documents only; not gameplay.
 - 2026-12-30: T3BackEndServer#1512 (PR #1049): a few diagnostic lines are now written only by a Starter on the test channel, read from the code set's RELEASE.json. Unit tests pass; not checked in a match.
+- 2026-12-31: T3BackEndServer#1181 on dev/t24085. Keep object tracking and round search state private to their helpers. Compile the Starter's generated match scripts for launcher and menu joins with 20 extra locals in Lua 5.4. Offline checks only.
