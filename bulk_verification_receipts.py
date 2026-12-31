@@ -13,8 +13,12 @@ import re
 import time
 import uuid
 
-LIMIT = 8 * 1024 * 1024
-MAX_ENTRIES = 10000
+from verified_file_cache import MAX_MERGED_HOST_FILES
+
+# FIX(bulk-receipt-headroom) T3BackEndServer#1475, T3FrontEndClient#1064: retain the smaller assets too.
+# Depends on: the merged inventory limit and format-1 identity checks. Long keys can hit the byte bound first.
+MAX_ENTRIES = MAX_MERGED_HOST_FILES
+LIMIT = MAX_ENTRIES * 512  # Average allowance per path and record, not a per-path restriction.
 MAX_AGE = 86400
 
 
@@ -31,15 +35,21 @@ class BulkReceipts:
         self.path = directory / (self.namespace + '.json')
         self.records = {}
         self.writable = True
+        self.dirty = False
         self.pending_bytes = 0
         self.last_flush = self.clock()
         try:
             if self.path.is_symlink() or self.path.is_junction():
                 raise ValueError('Linked receipt is not owned cache data.')
             with self.path.open('rb') as stream:
-                raw = stream.read(LIMIT + 1)
-            if len(raw) > LIMIT:
-                raise ValueError('Receipt exceeded its bound.')
+                # A request for LIMIT bytes would reserve 128 MiB even for a tiny receipt.
+                size = stream.seek(0, os.SEEK_END)
+                if size > LIMIT:
+                    raise ValueError('Receipt exceeded its bound.')
+                stream.seek(0)
+                raw = stream.read(size + 1)
+                if len(raw) != size:
+                    raise ValueError('Receipt size changed during read.')
             data = json.loads(raw)
             if (not isinstance(data, dict) or data.get('format') != 1
                     or data.get('namespace') != self.namespace
@@ -68,7 +78,7 @@ class BulkReceipts:
         stamp = record.get('verified_at')
         digest = record.get('sha256')
         now = self.clock()
-        if (type(stamp) not in (int, float) or not 0 <= now - stamp < min(max_age, MAX_AGE)
+        if (type(stamp) not in (int, float) or not now - min(max_age, MAX_AGE) < stamp <= now
                 or record.get('identity') != list(identity) or not isinstance(digest, str)
                 or re.fullmatch('[0-9a-f]{64}', digest) is None):
             return None
@@ -77,20 +87,25 @@ class BulkReceipts:
     def put(self, path, identity, digest):
         if self.eligible(path):
             self.records[str(path)] = dict(identity=list(identity), sha256=digest, verified_at=self.clock())
+            self.dirty = True
             self.pending_bytes += identity[2]
-            if self.writable and (self.pending_bytes >= 128*1024*1024 or self.clock()-self.last_flush >= 15):
+            # A checkpoint rewrites the entire table. Keep the original cadence per 10,000
+            # rows up to 1 GiB of new hashes, or 15 seconds of active verification.
+            batches = min(8, (len(self.records) + 9_999) // 10_000)
+            if self.writable and (self.pending_bytes >= batches * 128 * 1024 * 1024
+                                  or self.clock() - self.last_flush >= 15):
                 try:
                     self.flush()
                 except (OSError, ValueError):
                     self.writable = False
 
     def flush(self):
-        if not self.writable:
+        if not self.writable or not self.dirty:
             return
         stamp = self.clock()
         records = {key: value for key, value in self.records.items()
                    if isinstance(value, dict) and type(value.get('verified_at')) in (int, float)
-                   and 0 <= stamp - value['verified_at'] < MAX_AGE}
+                   and stamp - MAX_AGE < value['verified_at'] <= stamp}
         # A full catalog scan can exceed both bounds. Newest-first then
         # evicts previously verified maps for tiny files at the end of a scan.
         # Rank by bytes saved, with stable ties. Hits never renew verified_at.
@@ -116,5 +131,6 @@ class BulkReceipts:
         if self.path.is_symlink() or self.path.is_junction():
             raise ValueError('Receipt path became a link; temporary retained.')
         os.replace(temporary, self.path)
+        self.dirty = False
         self.pending_bytes = 0
         self.last_flush = self.clock()

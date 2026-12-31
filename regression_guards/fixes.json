@@ -2,6 +2,27 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "bulk-receipt-headroom",
+      "issues": [
+        1064
+      ],
+      "summary": "Retain cooked asset receipts across large map rotations, size reads to the file and skip clean exit writes.",
+      "code": [
+        "bulk_verification_receipts.py"
+      ],
+      "depends_on": [
+        "VerifiedFileCache still compares file identities and the current manifest. Receipt hits never refresh timestamps."
+      ],
+      "guards": [
+        "test_large_catalog_receipts.LargeCatalogTests.test_guard_large_inventory_survives_rotation",
+        "test_large_catalog_receipts.LargeCatalogTests.test_guard_small_receipt_read",
+        "test_large_catalog_receipts.LargeCatalogTests.test_guard_clean_exit_keeps_the_same_receipt",
+        "test_large_catalog_receipts.LargeCatalogTests.test_guard_large_catalog_spaces_checkpoints_and_saves_on_exit",
+        "test_large_catalog_receipts.LargeCatalogTests.test_guard_impossible_timestamp_is_a_miss"
+      ],
+      "in_game": "Pending repeated starts on different installed maps and a return to the first map."
+    },
+    {
       "id": "map-ledger-batches",
       "issues": [
         1053
