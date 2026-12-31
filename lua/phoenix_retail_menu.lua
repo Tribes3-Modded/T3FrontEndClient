@@ -1220,6 +1220,30 @@ local function callback_part(callback)
     return source .. ":" .. tostring(info.linedefined or "?")
 end
 
+-- FIX(match-callback-trail) T3BackEndServer#1537, #1538: the part of the match runtime that started last is kept in
+-- one small file, so a game that ends without a word in any log still names it. One fixed-size record is written over
+-- the last one, only when another part starts than the one before (a part that runs again writes nothing), straight
+-- to the system without a buffer, so it is on disk when the process dies. Ending a match writes "home".
+-- Depends on: owned() passing each wrapper's record, made once when the callback is registered; the Starter keeping
+-- this run folder and the match's events when the game exits with an error (phoenix_retail_start.keep_match_events).
+local TRAIL_BYTES = 128
+local trail, trailFailed, trailLast
+local function trail_record(text)
+    text = tostring(text):gsub("[%c|]", " "):sub(1, TRAIL_BYTES - 1)
+    return text .. string.rep(" ", TRAIL_BYTES - 1 - #text) .. "\n"
+end
+local function write_trail(record)
+    if record == trailLast or trailFailed then return end
+    if not trail then
+        trail = io.open(EXCHANGE .. "/last-callback.txt", "wb")
+        if not trail then trailFailed = true return end
+        trail:setvbuf("no")
+    end
+    trailLast = record
+    if not (trail:seek("set", 0) and trail:write(record)) then trailFailed = true end
+end
+local TRAIL_HOME = trail_record("home")
+
 local function report_dropped(match)
     local parts = {}
     for part, count in pairs(match.dropped or {}) do parts[#parts+1] = part .. "=" .. count end
@@ -1316,6 +1340,7 @@ local function stop_match_world(reason)
     report("RETAIL_MATCH_WORLD_STOP|before|reason=" .. reason .. "|last=" .. tostring(match.last or "none")
            .. "|thread=" .. thread)
     match.worldGone = reason
+    write_trail(trail_record("match stopped " .. reason))
     report("RETAIL_MATCH_WORLD_STOP|after|reason=" .. reason)
 end
 
@@ -1326,10 +1351,12 @@ local function install_match_runtime(match)
     local function owned(callback, kind, stopped)
         if not callback then return nil end
         local part = callback_part(callback) .. " " .. kind
+        local record = trail_record("match " .. part)
         return function(...)
             if retailMatch == match and not match.returning and not match.worldGone then
                 if not world_left(match) then
                     match.last = part
+                    write_trail(record)
                     return callback(...)
                 end
                 stop_match_world("world_left")
@@ -1457,6 +1484,7 @@ local function finish_retail_match(state)
     local match = retailMatch
     retailMatch, networkWorld, departure = nil, false, nil
     if match.cleanup then match.cleanup() end
+    write_trail(TRAIL_HOME)
     report_dropped(match)
     write_match_state(match, state)
     report("RETAIL_MATCH_" .. state)
@@ -1490,10 +1518,21 @@ local function update_pause_page(pc, match)
 end
 
 -- The fixed, non-interactive label never takes keyboard or mouse focus. No player or host text is rendered.
-local function clear_mode_hint(match)
+-- FIX(kept-object-identity) T3BackEndServer#1252, #1537: the hint label lives on the match HUD and is kept from one
+-- second to the next. It is used only while it is valid and still has the full name it had when it was made; a HUD
+-- rebuilt or collected meanwhile can leave its slot to another object that IsValid() accepts.
+-- Depends on: match.hintName set with match.hintLabel.
+local function hint_label(match)
     local label = match.hintLabel
-    match.hintLabel = nil
-    if valid(label) then label:RemoveFromParent() end
+    if not valid(label) then return nil end
+    local ok, name = pcall(function() return label:GetFullName() end)
+    if ok and name == match.hintName then return label end
+end
+
+local function clear_mode_hint(match)
+    local label = hint_label(match)
+    match.hintLabel, match.hintName = nil, nil
+    if label then label:RemoveFromParent() end
 end
 
 local function mode_hint(pc, match)
@@ -1520,13 +1559,13 @@ local function mode_hint(pc, match)
                     if not valid(child) then break end
                     child = child:GetParent()
                     if valid(child) and child:IsA(canvas) then
-                        local label = match.hintLabel
+                        local label = hint_label(match)
                         if not valid(label) or not valid(label:GetParent())
                             or label:GetParent():GetAddress() ~= child:GetAddress() then
                             clear_mode_hint(match)
                             label = StaticConstructObject(labelClass, overlay)
                             if not valid(label) then return end
-                            match.hintLabel = label
+                            match.hintLabel, match.hintName = label, label:GetFullName()
                             label:SetVisibility(4)
                             label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=1})
                             label:SetShadowOffset({X=2,Y=2})

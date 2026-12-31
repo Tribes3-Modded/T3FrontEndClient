@@ -1,6 +1,9 @@
 -- Initialize a detached flag proxy from its first authoritative movement update.
 return function(env)
  local valid,scope,signature,report=env.valid,env.scope,env.signature,env.report
+ -- FIX(kept-object-identity) T3BackEndServer#1252: a release's flag and root and a blend row's mesh are kept through
+ -- env.keep, so a later frame's valid() fails once a slot is another object. Depends on: client.lua's keep/valid pair.
+ local keep=env.keep or function(o) return o end
  local attach='/Script/Engine.Actor:OnRep_AttachmentReplication'
  local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
  local flagClass='BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
@@ -316,7 +319,7 @@ return function(env)
     if bounded_vector(pos) and bounded_vector(home) then
      mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
      local start=vector(mesh.RelativeLocation)
-     blend[#blend+1]={flag=flag,root=root,mesh=mesh,home=home,start=start,last=start}
+     blend[#blend+1]={flag=flag,root=root,mesh=keep(mesh),home=home,start=start,last=start}
     end
    end
   end
@@ -422,7 +425,7 @@ return function(env)
    local ok,p=pcall(function() return flag:K2_GetActorLocation() end)
    if ok and p and bounded_vector(p) then carried=vector(p) end
   end
-  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),carried=carried,
+  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=carried,
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
  end

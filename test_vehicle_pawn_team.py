@@ -35,7 +35,8 @@ local function both(a,b) return tostring(a)..','..tostring(b) end
 
 def helper():
     source = CLIENT.read_text(encoding='utf-8')
-    valid = re.search(r'\nlocal function valid\(o\) .*?\n', source).group()
+    # valid() and keep() are the shared kept-object check (kept-object-identity), from keptNames to keep's end.
+    valid = re.search(r'\nlocal keptNames=.*?\nlocal function keep\(o\)\n.*?\nend\n', source, re.S).group()
     team = re.search(r'\nlocal pawn_team=\(function\(\)\n.*?\nend\)\(\)\(.*?\n', source, re.S).group()
     return valid + PRELUDE + team
 

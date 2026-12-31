@@ -11,6 +11,10 @@
 -- pose reset so a stopped loop shows the checked pose (DMW_Blueshift_TA on test .002: bound, never moved, Dec 21).
 return function(env)
  local valid,report=env.valid,env.report
+ -- FIX(kept-object-identity) T3BackEndServer#1252, #1538: a bound loop's component is kept through env.keep, so the
+ -- tick's valid() fails once its slot is another object and the loop stops instead of driving that object.
+ -- Depends on: client.lua's keep/valid pair.
+ local keep=env.keep or function(o) return o end
  local SINGLE_NODE=1      -- EAnimationMode AnimationSingleNode (vehicle-anim-mode-arguments, #664)
  local SMALL_NUMBER=1e-8  -- UE3 FInterpTo returns the target once the squared distance is below this
  local START=1.0          -- AnimNodeScalePlayRate.ScaleByValue's default, where TA's scale starts
@@ -167,7 +171,7 @@ return function(env)
    still(id,{component=component},why)
    return false
   end
-  items[id]={component=component,loop=loop,holds=holds,scale=START}
+  items[id]={component=keep(component),loop=loop,holds=holds,scale=START}
   if loop.panels then
    local bound,state=pcall(panelState,component,loop)
    if bound then items[id].panels=state else panelFailure(id,state) end

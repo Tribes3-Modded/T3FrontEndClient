@@ -454,6 +454,7 @@ class RetailSession:
         self.game, self.profile, self.exchange, self.expected = game, profile, exchange, expected
         self.native_receipt, self.native_command = native_receipt, tuple(native_command)
         self.vehicle_run = None
+        self.last_match = None  # the session folder of the newest match, for keep_match_events
         self.lock = Lock()
         self.stopped = Event()
         self.relaunch = Event()  # set when a stale community file is locked; the menu restarts its game (#663)
@@ -593,6 +594,7 @@ class RetailSession:
         atomic_bytes(request, f'{nonce}|{endpoint}|{int(spectate)}\n'.encode('ascii'))
         self.travelling = True
         self.vehicle_run = None if spectate else run
+        self.last_match = run
         try:
             while not self.stopped.wait(.15):
                 try:
@@ -683,7 +685,38 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
     finally:
         stopped.set()
         watcher.join()
+    # FIX(match-callback-trail) T3BackEndServer#1537, #1538: a game that ended with an error keeps the match's events
+    # beside the run's Unreal.log and the home's last-callback record, before the next match replaces them.
+    # Depends on: RetailSession.travel recording the match's session folder in last_match.
+    if result.get('status') == 'terminal' and result.get('exit_code') != 0:
+        if keep_match_events(artifact, session.last_match):
+            print(f'Match events kept for the error report: {artifact / MATCH_EVENTS}', flush=True)
     return result, quit_requested.is_set()
+
+
+MATCH_EVENTS = 'match-events.txt'  # in the run folder: the last match's events when the game ended with an error
+
+
+def keep_match_events(artifact, run):
+    """Keep the newest match's client events in this start's run folder (the last 1 MiB, never through a link).
+
+    The match folder is used again by the next match, which replaces its events (#538), so a game that ended with
+    an error would otherwise lose the only record of what the match runtime last did."""
+    from client_preparation import _previous_events
+
+    if run is None:
+        return False
+    try:
+        data = _previous_events(Path(run))
+        if data is None:
+            return False
+        target = Path(artifact) / MATCH_EVENTS
+        if target.is_symlink() or target.is_junction():
+            return False
+        target.write_bytes(data)
+        return True
+    except OSError:
+        return False
 
 
 def relaunched(artifact):

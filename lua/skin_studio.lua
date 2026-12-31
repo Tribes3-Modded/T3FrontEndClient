@@ -1,5 +1,9 @@
 -- Render only a pinned material with bounded parameters. Never load a path from a recipe.
-return function(directory,valid,same,report,weaponView)
+return function(directory,valid,same,report,weaponView,keep)
+    -- FIX(kept-object-identity) T3BackEndServer#1252: the studio's parent materials and each painted part's
+    -- component, pawn, mesh and stock material are kept through keep, so valid() on each fails once its slot is another
+    -- object. Depends on: client.lua passing its keep/valid pair.
+    keep=keep or function(o) return o end
     local weapons={
         lightspinfusor=1,spinfusor=2,heavyspinfusor=3,pistol=4,phaserifle=5,
         grenadelauncher=6,shotgun=7,chaingun=8,mortarlauncher=9,lightboltlauncher=26,
@@ -57,7 +61,7 @@ return function(directory,valid,same,report,weaponView)
             local ref=sys:Conv_SoftObjPathToSoftObjRef(sys:MakeSoftObjectPath(path))
             local parent=sys:LoadAsset_Blocking(ref)
             assert(valid(parent) and parent:GetFullName()=='Material '..path,'studio_material_missing')
-            materials[name]=parent
+            materials[name]=keep(parent)
         end
         local lib=StaticFindObject('/Script/Engine.Default__KismetMaterialLibrary')
         local mid=lib:CreateDynamicMaterialInstance(component,materials[name],FName('None'),0)
@@ -96,7 +100,7 @@ return function(directory,valid,same,report,weaponView)
         end
         local design=choices[target]
         if design then
-            wanted[part:GetAddress()]={component=part,pawn=pawn,mesh=mesh,design=design,first=first}
+            wanted[part:GetAddress()]={component=keep(part),pawn=keep(pawn),mesh=keep(mesh),design=design,first=first}
         end
     end
 
@@ -175,9 +179,9 @@ return function(directory,valid,same,report,weaponView)
         for address,entry in pairs(wanted) do
             -- Slot zero only. Keep ammo counters and all other slots under native control.
             local part=entry.component
-            entry.stock=part:GetMaterial(0)
+            entry.stock=keep(part:GetMaterial(0))
             if valid(entry.stock) then
-                entry.mid=material(part,entry.design,entry.first)
+                entry.mid=keep(material(part,entry.design,entry.first))
                 painted[address]=entry
                 part:SetMaterial(0,entry.mid)
                 assert(same(part:GetMaterial(0),entry.mid),'studio_material_readback')
