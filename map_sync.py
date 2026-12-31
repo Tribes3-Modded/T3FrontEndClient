@@ -279,12 +279,43 @@ def retry_after(value):
     return min(MAX_RETRY_AFTER, max(1, seconds))
 
 
+# FIX(map-step-times) T3FrontEndClient#1053: each map check, download and ZIP import logs its time per step.
+# Depends on: MapSync._map_times wrapping sync_map and each ZIP map; _timed around every slow step.
+class StepTimes:
+    """Busy seconds per step for one map, summed over the download workers (#1053).
+
+    One launcher.log line per map: MAP_TIME|<map>|<zip or join>|<ok, failed or cancelled>|total=..|files=..|bytes=..
+    then <step>=<seconds> for every step that took time. Only names and numbers, never paths or server words."""
+
+    def __init__(self, map_id, kind, clock=time.perf_counter):
+        self.map_id, self.kind, self.clock = map_id, kind, clock
+        self.began = clock()
+        self.steps, self.files, self.bytes = {}, 0, 0
+        self.lock = threading.Lock()
+
+    def add(self, step, seconds):
+        with self.lock:
+            self.steps[step] = self.steps.get(step, 0.0) + seconds
+
+    def placed(self, length):
+        with self.lock:
+            self.files += 1
+            self.bytes += length
+
+    def line(self, outcome):
+        with self.lock:
+            steps = ''.join(f'|{step}={seconds:.2f}' for step, seconds in sorted(self.steps.items()))
+            return (f'MAP_TIME|{self.map_id}|{self.kind}|{outcome}|total={self.clock() - self.began:.2f}'
+                    f'|files={self.files}|bytes={self.bytes}{steps}')
+
+
 class MapSync:
     def __init__(self, lobby, package, workspace):
         self.lobby = lobby
         self.package = Path(package)
         self.workspace = Path(workspace)
         self.lock = threading.Lock()
+        self._step_times = threading.local()  # the StepTimes of the map this thread works on (#1053)
         self.cancelled = threading.Event()
         self.status = ''
         self.notice_target = None
@@ -310,6 +341,60 @@ class MapSync:
         self.store_open = fallback_open(store_opener())  # custom domain first, then r2.dev (#277)
         self.pack_store = None
         self.pack_opener = None
+
+    def _times(self):
+        return getattr(self._step_times, 'value', None)
+
+    @contextmanager
+    def _timed(self, step):
+        """Add the time spent inside to step of the current map, if a map is being timed (#1053)."""
+        times = self._times()
+        if times is None:
+            yield
+            return
+        began = time.perf_counter()
+        try:
+            yield
+        finally:
+            times.add(step, time.perf_counter() - began)
+
+    @contextmanager
+    def _working_for(self, times):
+        """Count a download worker's steps towards the map that started it."""
+        previous = self._times()
+        self._step_times.value = times
+        try:
+            yield
+        finally:
+            self._step_times.value = previous
+
+    @contextmanager
+    def _map_times(self, map_id, kind):
+        """Time one map and log its MAP_TIME line; a map already timed in this thread keeps its own line."""
+        if self._times() is not None:
+            yield
+            return
+        times = StepTimes(map_id, kind)
+        self._step_times.value = times
+        outcome = 'failed'
+        try:
+            yield
+            outcome = 'ok'
+        except CommunityError:
+            outcome = 'cancelled' if self.cancelled.is_set() else 'failed'
+            raise
+        finally:
+            self._step_times.value = None
+            print(times.line(outcome), flush=True)
+
+    @contextmanager
+    def _timed_locks(self):
+        """The map lock and the workspace cache lock, with the wait counted as the lock step."""
+        with ExitStack() as held:
+            with self._timed('lock'):
+                held.enter_context(self.lock)
+                held.enter_context(self._workspace_cache_lock())
+            yield
 
     def start(self, version, *, session_version=None, content_store=None):
         self.available = type(version) is int and version in (VERSION, CATALOG_VERSION)
@@ -363,7 +448,7 @@ class MapSync:
 
     def _record_store_asset(self, output, sha):
         try:
-            with self._store_ledger(create=True) as db:
+            with self._timed('ledger'), self._store_ledger(create=True) as db:
                 db.execute('INSERT OR REPLACE INTO assets VALUES (?, ?)',
                            (sha, cached_asset_identity(output.stat())))
             self.cleanup_requested.set()
@@ -375,7 +460,7 @@ class MapSync:
         if not assets:
             return
         try:
-            with self._store_ledger() as db:
+            with self._timed('ledger'), self._store_ledger() as db:
                 if db is None:
                     return
                 known = dict(db.execute('SELECT sha, identity FROM assets'))
@@ -589,6 +674,10 @@ class MapSync:
         return self._document(path)
 
     def _document(self, path, expected_hash=None, *, etag=None):
+        with self._timed('server'):
+            return self._document_once(path, expected_hash, etag=etag)
+
+    def _document_once(self, path, expected_hash=None, *, etag=None):
         for attempt in range(3):
             self._check_cancelled()
             try:
@@ -751,20 +840,38 @@ class MapSync:
         check = check or self._check_cancelled
         temporary = output.with_name(output.name + '.' + uuid.uuid4().hex + '.tmp')
         checksum = hashlib.sha256()
+        times, clock = self._times(), time.perf_counter
+        read = write = hashed = 0.0
         try:
             with temporary.open('xb') as stream:
                 remaining = length
-                while chunk := incoming.read(min(CHUNK, remaining + 1)):
+                while True:
+                    began = clock()
+                    chunk = incoming.read(min(CHUNK, remaining + 1))
+                    read += clock() - began
+                    if not chunk:
+                        break
                     check()
                     remaining -= len(chunk)
                     if remaining < 0:
                         raise ValueError('Map download exceeded its declared size.')
+                    began = clock()
                     stream.write(chunk)
+                    written = clock()
                     checksum.update(chunk)
+                    write, hashed = write + written - began, hashed + clock() - written
             if remaining or checksum.hexdigest() != sha:
                 raise ValueError('Map download failed SHA-256 verification.')
-            return self._install_asset(temporary, output, sha, length)
+            with self._timed('install'):
+                installed = self._install_asset(temporary, output, sha, length)
+            if times is not None:
+                times.placed(length)
+            return installed
         finally:
+            if times is not None:
+                times.add('read', read)
+                times.add('write', write)
+                times.add('hash', hashed)
             temporary.unlink(missing_ok=True)
 
     @staticmethod
@@ -936,9 +1043,13 @@ class MapSync:
                 if ARCHIVE_CATALOG in entries:
                     with archive.open(ARCHIVE_CATALOG) as stream:
                         packs = archive_pack_versions(json.loads(bounded_read(stream)))
+                began = time.perf_counter()
                 result = self._import_archive_maps(archive, maps)
                 if packs:
                     self._import_archive_packs(archive, packs, result)
+                # The whole ZIP import in one line, next to each map's MAP_TIME line (#1053).
+                print(f'MAP_IMPORT|maps={len(maps)}|seconds={time.perf_counter() - began:.2f}'
+                      + ''.join(f'|{key}={len(value)}' for key, value in sorted(result.items())), flush=True)
                 return result
         except CommunityError:
             raise
@@ -956,7 +1067,8 @@ class MapSync:
             if item is None or item['contentHash'] != fingerprint:
                 label = item['label'] if item else name
                 try:
-                    restored = self._restore_archive_map(archive, name, fingerprint)
+                    with self._map_times(name, 'zip'):
+                        restored = self._restore_archive_map(archive, name, fingerprint)
                 except (CommunityError, OSError, ValueError) as exc:
                     self._check_cancelled()
                     result['rejected'].append(f'{label}: {exc}')
@@ -995,8 +1107,10 @@ class MapSync:
             seen.add(revision)
             try:
                 if package is None:
-                    package = json.loads((self.package / 'package-manifest.json').read_bytes())
-                _, (rows, sources, catalog, _) = self._cached_session(revision, package)
+                    with self._timed('package'):
+                        package = json.loads((self.package / 'package-manifest.json').read_bytes())
+                with self._timed('session read'):
+                    _, (rows, sources, catalog, _) = self._cached_session(revision, package)
             except (OSError, ValueError, TypeError, KeyError, RecursionError):
                 continue
             if catalog != {name: fingerprint}:
@@ -1012,7 +1126,7 @@ class MapSync:
     def _store_map_document(self, base, key, *, expected_hash=None):
         self._check_cancelled()
         request = urllib.request.Request(base + key, headers={'User-Agent': STORE_AGENT})
-        with self.store_open(request, timeout=STORE_TIMEOUT) as response:
+        with self._timed('store'), self.store_open(request, timeout=STORE_TIMEOUT) as response:
             if response.status != 200:
                 raise ValueError('The Store map catalog is unavailable.')
             raw = bounded_read(response)
@@ -1073,20 +1187,8 @@ class MapSync:
                 result['rejected'].append(f'{label}: No matching released Store version was available.')
                 continue
             try:
-                minimum = row['minClientVersion']
-                if minimum is not None and (client_version is None or client_version < version_key(minimum)):
-                    raise ValueError('This Store map needs a newer Starter.')
-                manifest = self._store_map_document(base, key, expected_hash=row['manifestSha256'])
-                if (not isinstance(manifest, dict) or type(manifest.get('format')) is not int
-                        or manifest['format'] != 1 or manifest.get('kind') != 'map'
-                        or manifest.get('id') != name or manifest.get('version') != version
-                        or not isinstance(manifest.get('files'), list)):
-                    raise ValueError('Invalid released Store map manifest.')
-                # The Store can verify cooked blobs in advance. Only the session
-                # manifest can supply map configuration, Lua, and launch authority.
-                cooked = [file for file in manifest['files'] if isinstance(file, dict)
-                          and isinstance(file.get('path'), str) and COOKED_PATH.fullmatch(file['path'])]
-                cached = self._cache_archive_cooked_map(archive, cooked_rows(cooked).values())
+                with self._map_times(name, 'zip'):
+                    cached = self._preload_archive_map(archive, row, name, version, base, key, client_version)
             except (OSError, ValueError, KeyError, RecursionError, http.client.HTTPException, CommunityError) as exc:
                 self._check_cancelled()
                 result['rejected'].append(f'{label}: {exc}')
@@ -1096,14 +1198,35 @@ class MapSync:
                 else:
                     result['skipped'].append(f'{label} {version}')
 
+    def _preload_archive_map(self, archive, row, name, version, base, key, client_version):
+        """Seed one released Store map's cooked files from the ZIP; True when files were added."""
+        from release_contract import version_key
+
+        minimum = row['minClientVersion']
+        if minimum is not None and (client_version is None or client_version < version_key(minimum)):
+            raise ValueError('This Store map needs a newer Starter.')
+        manifest = self._store_map_document(base, key, expected_hash=row['manifestSha256'])
+        if (not isinstance(manifest, dict) or type(manifest.get('format')) is not int
+                or manifest['format'] != 1 or manifest.get('kind') != 'map'
+                or manifest.get('id') != name or manifest.get('version') != version
+                or not isinstance(manifest.get('files'), list)):
+            raise ValueError('Invalid released Store map manifest.')
+        # The Store can verify cooked blobs in advance. Only the session
+        # manifest can supply map configuration, Lua, and launch authority.
+        cooked = [file for file in manifest['files'] if isinstance(file, dict)
+                  and isinstance(file.get('path'), str) and COOKED_PATH.fullmatch(file['path'])]
+        return self._cache_archive_cooked_map(archive, cooked_rows(cooked).values())
+
     def _cache_archive_cooked_map(self, archive, rows, *, restore=None):
-        with self.lock, self._workspace_cache_lock():
+        with self._timed_locks():
             pending = {}
             for row in rows:
                 self._check_cancelled()
                 sha = row['sha256']
                 path = self.session_path(sha + '.asset')
-                if not path.is_file() or path.stat().st_size != row['bytes'] or digest(path) != sha:
+                with self._timed('verify'):
+                    present = path.is_file() and path.stat().st_size == row['bytes'] and digest(path) == sha
+                if not present:
                     pending[sha] = (row, path)
             if not pending:
                 return False
@@ -1180,7 +1303,12 @@ class MapSync:
     def sync_map(self, map_id, fingerprint, manifest_hash=None, *, obsolete=None, notice_target=None, archive=None):
         if not valid_id(map_id) or not valid_sha(fingerprint):
             raise CommunityError('The server did not provide a valid map version.')
-        with self.lock, self._workspace_cache_lock():
+        with self._map_times(map_id, 'zip' if archive is not None else 'join'):
+            return self._sync_map(map_id, fingerprint, manifest_hash, obsolete=obsolete,
+                                  notice_target=notice_target, archive=archive)
+
+    def _sync_map(self, map_id, fingerprint, manifest_hash, *, obsolete, notice_target, archive):
+        with self._timed_locks():
             try:
                 self.notice_target = notice_target
                 self.notice_active = True
@@ -1195,7 +1323,8 @@ class MapSync:
                     manifest_hash = metadata['manifestHash']
                 if not valid_sha(manifest_hash):
                     raise ValueError('Invalid map manifest hash.')
-                package = json.loads((self.package / 'package-manifest.json').read_bytes())
+                with self._timed('package'):
+                    package = json.loads((self.package / 'package-manifest.json').read_bytes())
                 receipt = self._receipt(map_id, manifest_hash)
                 raw = None
                 if receipt and receipt['manifestHash'] == manifest_hash:
@@ -1530,7 +1659,9 @@ class MapSync:
         for checked, (sha, row) in enumerate(needed.items(), 1):
             check()
             path = cache_path(self.workspace, sha + '.asset', session=session)
-            if not path.is_file() or path.stat().st_size != row['bytes'] or digest(path) != sha:
+            with self._timed('verify'):
+                present = path.is_file() and path.stat().st_size == row['bytes'] and digest(path) == sha
+            if not present:
                 pending.append((row, path))
             if session:
                 self.progress = (checked, len(needed))
@@ -1551,6 +1682,7 @@ class MapSync:
         the other workers at their next check, and that error is raised once they have all stopped. The optional
         files (a minimap, map sounds) may each fail on their own without stopping the rest."""
         total = len(pending)
+        times = self._times()
         state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] not in optional_paths)}
         state_lock, stop = threading.Lock(), threading.Event()
         created = []
@@ -1568,6 +1700,10 @@ class MapSync:
             self._download(row, path, check=worker_check)
 
         def place(row, path):
+            with self._working_for(times):
+                place_timed(row, path)
+
+        def place_timed(row, path):
             worker_check()
             with state_lock:
                 state['started'] += 1
@@ -1577,11 +1713,13 @@ class MapSync:
             new_archive_file = archive_only and not path.exists()
             linked = False
             previous = cache_path(self.workspace, row['sha256'] + '.asset') if session else None
-            reusable = (previous is not None and previous.is_file()
-                        and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
+            with self._timed('verify'):
+                reusable = (previous is not None and previous.is_file()
+                            and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
             if reusable and not path.exists():
                 try:
-                    os.link(previous, path)
+                    with self._timed('install'):
+                        os.link(previous, path)
                     linked = True
                 except OSError:
                     pass
@@ -1592,7 +1730,7 @@ class MapSync:
                 except (OSError, ValueError, EOFError, http.client.HTTPException, zlib.error, CommunityError):
                     worker_check()
             elif not linked:
-                with state_lock:  # the bytes still to come, including files other workers are fetching
+                with state_lock, self._timed('disk space'):  # the bytes still to come, including other workers' files
                     if shutil.disk_usage(folder).free < DISK_RESERVE_BYTES + state['remaining']:
                         raise CommunityError('Free up space on the game workspace drive to download map updates.')
                 if reusable:

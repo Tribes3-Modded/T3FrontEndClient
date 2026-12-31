@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "map-step-times",
+      "issues": [
+        1053
+      ],
+      "summary": "Every map check, join download and ZIP import writes one MAP_TIME line per map to launcher.log: total seconds, files, bytes, and the seconds spent in each step (lock wait, package manifest, server and Store requests, checking files already present, reading, writing, hashing, installing, the download ledger, the disk space check). A MAP_IMPORT line sums up a whole ZIP import. Before, the log had no line at all between game-starting and the map being ready, so a 10-minute Linux import could not be placed.",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "MapSync._map_times wrapping sync_map, each restored ZIP map and each preloaded Store map.",
+        "Download workers running place() under _working_for, so their steps count for the map that started them."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_zip_import_logs_each_maps_time_per_step",
+        "test_map_sync.MapSyncTest.test_step_times_count_worker_threads_and_say_cancelled"
+      ],
+      "in_game": "pending: a Linux player's launcher.log after a ZIP import on the next test release shows which step takes the time."
+    },
+    {
       "id": "test-logging-channel",
       "issues": [
         "T3BackEndServer#1512"
