@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import ssl
+import stat
 import sys
 import threading
 import time
@@ -52,6 +53,10 @@ CACHE_CLEANUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
 # Depends on: _flush_store_assets before every ledger read (_touch_store_revision, cleanup) and at the end of each
 # map's file placement; a file missing from the ledger after a crash is only left untracked, never deleted.
 LEDGER_BATCH = 500
+PART_SUFFIX = '.part'  # <sha>.asset.part: a Store download in progress, continued after a restart (#1052)
+PROGRESS_LOG_SECONDS = 10  # a MAP_PROGRESS line this often while a map's files arrive (#1052)
+STALL_NOTICE_SECONDS = 15  # with no map data for this long, the Starter says so
+FILE_PROGRESS = ('Syncing map files', 'Downloading map updates', 'No map data')
 CLEANUP_FAILURES = CACHE_CLEANUP_ERRORS + (CommunityError,)
 
 
@@ -295,7 +300,12 @@ class StepTimes:
         self.map_id, self.kind, self.clock = map_id, kind, clock
         self.began = clock()
         self.steps, self.files, self.bytes = {}, 0, 0
+        self.arrived = 0  # bytes read so far, from the network or the ZIP, for the progress shown (#1052)
         self.lock = threading.Lock()
+
+    def arriving(self, count):
+        with self.lock:
+            self.arrived += count
 
     def add(self, step, seconds):
         with self.lock:
@@ -466,6 +476,41 @@ class MapSync:
         if full:
             self._flush_store_assets()
 
+    @staticmethod
+    def _part_worth_keeping(partial, length):
+        try:
+            info = os.lstat(partial)
+        except OSError:
+            return False
+        return stat.S_ISREG(info.st_mode) and 0 < info.st_size < length
+
+    @contextmanager
+    def _resume_part(self, partial, length, checksum):
+        """Open a Store download's part file, continuing what an earlier try left (#1052).
+
+        Yields the stream, positioned at its end, and the bytes already there, which are added to checksum. A part
+        file that is not a plain file, or is not shorter than the whole file, is started again."""
+        received = 0
+        try:
+            info = os.lstat(partial)
+        except FileNotFoundError:
+            info = None
+        if info is not None and (not stat.S_ISREG(info.st_mode) or info.st_size >= length):
+            partial.unlink()
+            info = None
+        if info is None:
+            with partial.open('xb') as stream:
+                yield stream, 0
+            return
+        with partial.open('r+b') as stream, self._timed('resume check'):
+            while block := stream.read(CHUNK):
+                checksum.update(block)
+                received += len(block)
+        print(f'MAP_DOWNLOAD|resume|bytes={received}|of={length}', flush=True)
+        with partial.open('r+b') as stream:
+            stream.seek(received)
+            yield stream, received
+
     def _flush_store_assets(self):
         """Write the noted downloads to the ledger in one transaction."""
         with self._ledger_lock:
@@ -523,7 +568,19 @@ class MapSync:
         finally:
             self.lock.release()
 
+    def _remove_stale_parts(self):
+        """Remove Store part files nobody continued for a day (#1052): a map that was left, not one still loading."""
+        cutoff = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
+        for path in self.session_path('store-downloads.sqlite3').parent.glob('*.asset' + PART_SUFFIX):
+            try:
+                info = os.lstat(path)
+                if stat.S_ISREG(info.st_mode) and info.st_mtime_ns < cutoff:
+                    path.unlink()
+            except OSError:
+                pass
+
     def _prune_store_cache(self):
+        self._remove_stale_parts()
         with self._store_ledger() as db:
             known = {}
             for sha, identity in db.execute('SELECT sha, identity FROM assets'):
@@ -612,10 +669,14 @@ class MapSync:
         base, prefix = store
         url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}'
         sha, length = row['sha256'], row['bytes']
-        partial = output.with_name(output.name + '.' + uuid.uuid4().hex + '.part')
+        # FIX(map-download-resume) #1052: the part file has a fixed name, so a restart continues it.
+        # Depends on: the workspace cache lock (one Starter per workspace) and distinct outputs per worker; the
+        # SHA-256 check of the whole file before it is installed; _prune_store_cache removing old part files.
+        partial = output.with_name(output.name + PART_SUFFIX)
+        keep = False  # an interrupted or cancelled download keeps its bytes for the next try
         try:
             checksum, received, busy, stalls = hashlib.sha256(), 0, 0, 0
-            with partial.open('xb') as stream:
+            with self._resume_part(partial, length, checksum) as (stream, received):
                 while True:
                     check()
                     headers = {'User-Agent': STORE_AGENT}
@@ -642,6 +703,8 @@ class MapSync:
                             while chunk := response.read(min(CHUNK, length - received + 1)):
                                 check()
                                 received += len(chunk)
+                                if (times := self._times()) is not None:
+                                    times.arriving(len(chunk))
                                 if received > length:
                                     raise ValueError('Map download exceeded its declared size.')
                                 stream.write(chunk)
@@ -668,10 +731,17 @@ class MapSync:
             # The same size and SHA-256 check as a host download: the store cannot change the file.
             if checksum.hexdigest() != sha:
                 raise ValueError('Map download failed SHA-256 verification.')
-            installed = self._install_asset(partial, output, sha, length)
+            with self._timed('install'):
+                installed = self._install_asset(partial, output, sha, length)
+            if (times := self._times()) is not None:
+                times.placed(length)
         except CommunityError:
+            keep = self._part_worth_keeping(partial, length)
             raise  # cancelled: stop, don't fall back
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
+            # Kept for a resume: a cut or stalled connection. Discarded: wrong bytes, a store miss, a bad part file.
+            keep = (store_interrupted(error) and not isinstance(error, urllib.error.HTTPError)
+                    and self._part_worth_keeping(partial, length))
             absent = isinstance(error, urllib.error.HTTPError) and error.code == STORE_ABSENT
             with self.store_lock:
                 # A file the store lacks comes from the host; the store stays on for the rest.
@@ -681,7 +751,8 @@ class MapSync:
                         self.store = None
             return False
         finally:
-            partial.unlink(missing_ok=True)
+            if not keep:
+                partial.unlink(missing_ok=True)
         # On POSIX, removing the temporary hard link changes the installed inode's ctime.
         if installed and output.parent == self.workspace / 'session-map-downloads':
             self._record_store_asset(output, sha)
@@ -793,9 +864,14 @@ class MapSync:
 
     def _download(self, row, output, *, check=None):
         check = check or self._check_cancelled
-        sha, length = row['sha256'], row['bytes']
         if self._store_download(row, output, check):
             return
+        self._download_from_host(row, output, check)
+        # The host's copy is installed: a Store part file of the same file is no longer needed (#1052).
+        output.with_name(output.name + PART_SUFFIX).unlink(missing_ok=True)
+
+    def _download_from_host(self, row, output, check):
+        sha, length = row['sha256'], row['bytes']
         attempts = stalls = 0
         progress = self.progress
         while True:
@@ -876,6 +952,8 @@ class MapSync:
                     read += clock() - began
                     if not chunk:
                         break
+                    if times is not None:
+                        times.arriving(len(chunk))
                     check()
                     remaining -= len(chunk)
                     if remaining < 0:
@@ -1778,6 +1856,11 @@ class MapSync:
 
         self.progress = (0, total)
         failure = None
+        finished = threading.Event()
+        if times is not None:
+            print(f'MAP_DOWNLOAD|start|{times.map_id}|files={total}|bytes={state["remaining"]}', flush=True)
+            threading.Thread(target=self._watch_progress, args=(times, state, state_lock, total, session, finished),
+                             name='map-sync-progress', daemon=True).start()
         try:
             with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, total), thread_name_prefix='map-sync') as pool:
                 futures = [pool.submit(place, row, path) for row, path in pending]
@@ -1790,12 +1873,44 @@ class MapSync:
                             failure = exc
                         stop.set()
         finally:
+            finished.set()
             self._flush_store_assets()  # the files placed so far, also when the map stopped part way
         if failure is not None:
             # The map has no new receipt. Remove only files this import created while holding the cache lock.
             for path in created:
                 path.unlink(missing_ok=True)
             raise failure
+
+    # FIX(map-download-progress) #1052: a map's files show the amount done and the speed, a stall is named on screen,
+    # and launcher.log gets a MAP_PROGRESS line every PROGRESS_LOG_SECONDS.
+    # Depends on: StepTimes.arriving called for every chunk read (_write_asset, _store_download); _fetch_pending
+    # starting this watcher with the map's StepTimes and stopping it when the files are placed.
+    def _watch_progress(self, times, state, state_lock, total, session, finished, *, clock=time.monotonic):
+        megabyte = 1024 * 1024
+        with state_lock:
+            expected = state['remaining']
+        began = last_change = clock()
+        last_arrived, next_log = 0, began + PROGRESS_LOG_SECONDS
+        while not finished.wait(1):
+            now = clock()
+            with times.lock:
+                arrived = times.arrived
+            if arrived != last_arrived:
+                last_arrived, last_change = arrived, now
+            idle, rate = now - last_change, arrived / max(now - began, 1)
+            with state_lock:
+                done = state['done']
+            detail = (f'{done:,}/{total:,} files, {arrived / megabyte:,.0f} of {expected / megabyte:,.0f} MB, '
+                      f'{rate / megabyte:.1f} MB/s')
+            if self.status.startswith(FILE_PROGRESS):  # never over a host wait or another step's message
+                if idle >= STALL_NOTICE_SECONDS:
+                    self.status = f'No map data for {idle:.0f} s, still trying ({detail})…'
+                else:
+                    self.status = f"{'Syncing map files' if session else 'Downloading map updates'}: {detail}"
+            if now >= next_log:
+                print(f'MAP_PROGRESS|{times.map_id}|files={done}/{total}|bytes={arrived}/{expected}'
+                      f'|rate={rate:.0f}|idle={idle:.0f}', flush=True)
+                next_log = now + PROGRESS_LOG_SECONDS
 
     @staticmethod
     def _store(path, raw):
