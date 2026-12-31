@@ -10269,7 +10269,7 @@
       "depends_on": [
         "Map Tool meshes imported at import_uniform_scale 1 (source units), the client scaling the component, so a bone's world Scale3D carries source-to-cm.",
         "Map Tool vehicle_weapons writing gun_sockets from Seats[n].GunSocket and socket_rows writing their rows.",
-        "vehicle_mounts.lua's muzzle rows folding the same GunSocket rows (TA-VEH 2026.12.31.001 digest).",
+        "vehicle_mounts.lua's muzzle rows folding the same GunSocket rows (TA-VEH 2026.12.29.004 digest).",
         "GetBoneIndex returning -1 for a bone the mesh lacks; GetSocketTransform accepting a bone name."
       ],
       "guards": [
