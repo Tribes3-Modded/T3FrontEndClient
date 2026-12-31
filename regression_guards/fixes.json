@@ -2,6 +2,27 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "starter-exit-entry",
+      "issues": [
+        1084
+      ],
+      "summary": "The Starter's classic window has an 'Exit Starter' entry at the bottom of the left menu. It ends in Desktop.close(), the same path as the window's X (stops the game, cancels downloads, leaves the lobby, saves the window), and asks once, defaulting to No, while a match, a lobby or the window's own local host is running. The Local Play window names its entry 'Back to the Starter', since closing it returns there. The in-game Phoenix menu keeps its own Exit, so an embedded Desktop gets none.",
+      "code": [
+        "desktop_launcher.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "exit_starter ending in self.close(); the entry packed against the sidebar's bottom edge so later entries (Armor, Settings moved to the end by direct_client) stay above it; the game menu's navigation keeping exit=\"ExitPage\" visible."
+      ],
+      "guards": [
+        "test_starter_exit.StarterExitTest.test_the_classic_window_ends_its_menu_with_exit",
+        "test_starter_exit.StarterExitTest.test_exit_asks_once_while_a_match_runs",
+        "test_starter_exit.StarterExitTest.test_exit_with_nothing_running_closes_like_the_window_x",
+        "test_starter_exit.GameMenuExitTest.test_no_page_hides_exit"
+      ],
+      "in_game": "pending: Exit from the classic window on Windows and Ubuntu, once with a lobby open; the game menu's Exit after a match."
+    },
+    {
       "id": "source-check-reason",
       "issues": [
         1052

@@ -1240,6 +1240,7 @@ GAME_DEFAULT_READOUT = 'Game default (not set)'
 UNSAVED_PROJECTILE_STATUS = 'Not saved yet. Press "Save weapon setting" to use it in your next match.'
 
 class Desktop:
+    exit_label = 'Exit Starter'  # the left menu's last entry; a Local Play window names its own (#1084)
     embedded = False
 
     def __init__(self, root, lobby, game_factory, *, steam_name_loader=None, server_access=None, map_sync=None,
@@ -1416,6 +1417,14 @@ class Desktop:
             from server_access import show_setup
             self.access_button = self.button(side, 'Set up server access', lambda: show_setup(self, server_access), False)
             self.access_button.pack(fill='x', padx=18, pady=(20, 0))
+        # FIX(starter-exit-entry) #1084: the classic window gets an Exit entry at the bottom of the left menu.
+        # Depends on: exit_starter ending in self.close(), the same path as the window's X; packed against the bottom
+        # edge so entries added later (Armor, Settings moved to the end) stay above it. The in-game Phoenix menu
+        # has its own Exit, so an embedded Desktop gets none.
+        self.exit_nav = None
+        if not self.embedded:
+            self.exit_nav = self.button(side, self.exit_label, self.exit_starter, False)
+            self.exit_nav.pack(side='bottom', fill='x', padx=18, pady=(6, 14))
         version_label = self.label(side, starter_version(), 10, color=MUTED, bg='#0d1927')
         version_label.configure(padx=0, borderwidth=0, highlightthickness=0, justify='left')
         version_label.pack(side='bottom', fill='x', padx=18, pady=24)
@@ -6449,6 +6458,35 @@ class Desktop:
                 pass
 
         window.bind('<Destroy>', remember, add='+')
+
+    def running_activities(self):
+        """What Exit would stop: a match, the player's lobby, the local host this window started (#1084).
+
+        The local host is the window's own session (the Direct client's local_host); a Local Play window only
+        connects to it, and closing that window leaves the host running."""
+        found = []
+        game = self.game
+        if game is not None and getattr(game, 'status', None) in ('starting', 'playing', 'stopping'):
+            found.append('your match')
+        if self.room is not None:
+            found.append('your lobby')
+        host = getattr(self, 'local_host', None)
+        thread = getattr(host, 'thread', None)
+        if thread is not None and thread.is_alive():
+            found.append('the local host')
+        return found
+
+    def exit_starter(self):
+        """The Exit entry: asks once while something is running, then closes exactly as the window's X does."""
+        if self.closing:
+            return
+        running = self.running_activities()
+        if running:
+            listed = running[0] if len(running) == 1 else ', '.join(running[:-1]) + ' and ' + running[-1]
+            if not ask_yes_no(self.exit_label + '?', f'This ends {listed}. Continue?',
+                              parent=self.root, default='no'):
+                return
+        self.close()
 
     def close(self, *, keep_window=False):
         if self.closing: return
