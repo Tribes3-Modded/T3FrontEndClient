@@ -39,10 +39,11 @@ local function panel()
 end
 local function object(class,w)
     local o={}
+    -- A new class wrapper on each call, as the engine returns; its address names the class.
     function o:GetClass()
-        return {GetFullName=function()
-            return 'WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'..class..'.'..class..'_C'
-        end}
+        local name='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'..class..'.'..class..'_C'
+        return {GetFullName=function() f.classNames=(f.classNames or 0)+1;return name end,
+            GetAddress=function() return name end}
     end
     function o:GetWorld() return w end
     function o:GetAddress() return self end

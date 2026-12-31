@@ -184,6 +184,13 @@ local function report(text)
     written=written+#text+1;assert(written<=1048576,"launcher_runtime_output_bound")
     local f=assert(io.open(OUTPUT,"ab"));assert(f:write(text,"\n"));assert(f:flush());assert(f:close())
 end
+-- FIX(client-lua-generational-gc) T3FrontEndClient#1059: Lua collects in generational mode. In the default incremental
+-- mode one step at the end of each cycle freed the whole cycle's garbage, about the size of the live heap (6.8 to 7 MB,
+-- 3.4 to 3.9 times a second in a match), and the frame that ran it paid 3 to 6 ms. Minor collections free the young
+-- garbage the frequent jobs make in small pieces; a major collection still bounds the heap.
+-- Depends on: Lua 5.4's collectgarbage('generational', minor, major) (UE4SS ships 5.4.7); no code that relies on when
+-- Lua runs a __gc or clears a weak table.
+report('LUA_GC|mode=generational|minor=10|major=100|previous='..tostring(collectgarbage('generational',10,100)))
 local function loaded(path,identity)
     local o=StaticFindObject(path);assert(valid(o) and o:GetFullName()==identity,"loaded_identity_required="..path);return o
 end
@@ -210,13 +217,22 @@ local function load_community_asset(path)
     registry:ScanFilesSynchronous({package..'.uasset'},false)
     return LoadAsset(path)
 end
-local function scope()
-    assert(IsInGameThread()==true,"game_thread_required")
-    local sys=loaded("/Script/Engine.Default__KismetSystemLibrary","KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary")
-    local c=sys:GetCommandLine();c=type(c)=="string" and c or c:ToString()
-    assert(c:match("^%s*(.-)%s*$")==EXPECTED,"exact_owned_command_required")
-    return sys
-end
+-- FIX(client-scope-once) T3FrontEndClient#1059: the owned command line is checked once per runtime. A process's command
+-- line never changes, and scope() runs in every frequent job (about 1,000 times a second): rebuilding the 500-character
+-- line, its trimmed copy and the library's name on each call was a large share of the client's garbage.
+-- Depends on: the game thread check staying on every call; the checked library object staying valid (it is a CDO).
+local scope=(function()
+    local checked=nil
+    return function()
+        assert(IsInGameThread()==true,"game_thread_required")
+        if checked~=nil and valid(checked) then return checked end
+        local sys=loaded("/Script/Engine.Default__KismetSystemLibrary","KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary")
+        local c=sys:GetCommandLine();c=type(c)=="string" and c or c:ToString()
+        assert(c:match("^%s*(.-)%s*$")==EXPECTED,"exact_owned_command_required")
+        checked=sys
+        return sys
+    end
+end)()
 -- FIX(test-logging-channel) T3BackEndServer#1512: special test logging (lines kept only to find or confirm one open
 -- bug) is written only by a Starter whose release channel is test; client_entry writes true here. Logging only:
 -- nothing that plays the match reads it.
@@ -2358,7 +2374,7 @@ local function state()
 end
 local markerService=nil
 local inputService=nil
--- BEGIN_WEAPON_INPUT_RECOVERY_V1|sha256=f4f505a0b6a3e27b3f30c1e4d8a4b7940e4c5a4b1e84a92df12347765162efdd
+-- BEGIN_WEAPON_INPUT_RECOVERY_V1|sha256=79010bc71d2a744516f9ba8730df2a73ef40dde3696c3c4cd24aebd2f810f29c
 local weaponInputFactory=(function()
 -- Client-side completion of original weapon input and cancellation protocols.
 -- Projectile creation, ammo, per-weapon last-shot times and cooldowns stay native.
@@ -2370,36 +2386,52 @@ return function(env)
  local masterPath='/Game/Abilities/Devices/Gun/GA_Gun_Master.GA_Gun_Master_C'
  local reloadPath='/Game/Abilities/Devices/Gun/GA_Gun_Master_Reload.GA_Gun_Master_Reload_C'
  local master=nil;local reloadMaster=nil;local state;local stopped=false;local visualObserver=env.observeVisuals
+ -- FIX(weapon-input-garbage) T3FrontEndClient#1059: the pulse runs 40 times a second, so it reads no names and
+ -- builds no lists it can avoid: the gun classes are checked by name when found and then kept, the pawn is kept
+ -- instead of named on each pulse, one scan function and one grant list serve every pulse, and the reload grants
+ -- are listed only when the weapon changed, the only time they are used.
+ -- Depends on: keep and valid (kept-object-identity) reading a kept object's name again after an engine collection.
+ local keep=env.keep or function(o)return o end
  local function same(a,b)return valid(a)and valid(b)and a:GetAddress()==b:GetAddress()end
  local function owned(s)
   return valid(s.pc)and s.pc:IsLocalPlayerController()and not s.pc:HasAuthority()
-   and same(s.pc.Pawn,s.pawn)and s.pawn:GetFullName()==s.name and same(s.pawn.Controller,s.pc)
+   and same(s.pc.Pawn,s.pawn)and same(s.pawn.Controller,s.pc)
    and same(s.pawn.AbilitySystemComponent,s.asc)and same(s.asc:GetOwner(),s.pawn)
    and same(s.pawn:GetWorld(),s.world)
+ end
+ local grants,reloads={},{}
+ local scan={count=0,pressed=false}
+ local function grant(_,param)
+  scan.count=scan.count+1;assert(scan.count<=256,'weapon_input_grant_bound')
+  local spec=param:get()
+  if spec.InputID==5 and valid(spec.Ability)and spec.Ability:IsA(master)then
+   scan.pressed=scan.pressed or spec.InputPressed
+   grants[#grants+1]=spec
+  end
+ end
+ local function reload(_,param)
+  scan.count=scan.count+1;assert(scan.count<=256,'weapon_input_grant_bound')
+  local spec=param:get()
+  if valid(spec.Ability)and spec.Ability:IsA(reloadMaster)then reloads[#reloads+1]=spec end
  end
  local function pulse()
   local s=state;if not s then return end
   if not owned(s)then state=nil;return end
-  if not valid(master)then master=StaticFindObject(masterPath)end
-  if not valid(master)then return end
-  assert(master:GetFullName()=='BlueprintGeneratedClass '..masterPath,'weapon_input_master_identity_changed')
+  if not valid(master)then
+   master=StaticFindObject(masterPath)
+   if not valid(master)then return end
+   assert(master:GetFullName()=='BlueprintGeneratedClass '..masterPath,'weapon_input_master_identity_changed')
+   master=keep(master)
+  end
   local selected=s.pawn:GetActiveEquippedAbility().Handle
   if visualObserver then
    local ok,why=pcall(visualObserver,s.pc,s.pawn,s.asc,selected)
    if not ok then visualObserver=nil;report('HEAVY_BOLT_VISUAL_ERROR|'..tostring(why):sub(1,500))end
   end
-  if not valid(reloadMaster)then reloadMaster=StaticFindObject(reloadPath)end
-  if valid(reloadMaster)then assert(reloadMaster:GetFullName()=='BlueprintGeneratedClass '..reloadPath,'weapon_input_reload_identity_changed')end
-  local pressed=false;local grants={};local reloads={};local count=0
-  s.asc.ActivatableAbilities.Items:ForEach(function(_,param)
-   count=count+1;assert(count<=256,'weapon_input_grant_bound')
-   local spec=param:get()
-   if spec.InputID==5 and valid(spec.Ability)and spec.Ability:IsA(master)then
-    pressed=pressed or spec.InputPressed
-    grants[#grants+1]=spec
-   end
-   if valid(reloadMaster)and valid(spec.Ability)and spec.Ability:IsA(reloadMaster)then reloads[#reloads+1]=spec end
-  end)
+  for i=#grants,1,-1 do grants[i]=nil end
+  scan.count,scan.pressed=0,false
+  s.asc.ActivatableAbilities.Items:ForEach(grant)
+  local pressed=scan.pressed
   if #grants==0 then return end
   -- GAS can end the local predicted ability before key-up. Its ordinary
   -- release path can then omit the still-active server counterpart.
@@ -2411,6 +2443,15 @@ return function(env)
   if selected==s.selected then return end
   local previous=s.selected;s.selected=selected
   if not previous or previous==0 then return end
+  for i=#reloads,1,-1 do reloads[i]=nil end
+  if not valid(reloadMaster)then
+   reloadMaster=StaticFindObject(reloadPath)
+   if valid(reloadMaster)then
+    assert(reloadMaster:GetFullName()=='BlueprintGeneratedClass '..reloadPath,'weapon_input_reload_identity_changed')
+    reloadMaster=keep(reloadMaster)
+   end
+  end
+  if valid(reloadMaster)then scan.count=0;s.asc.ActivatableAbilities.Items:ForEach(reload)end
   local oldInstances={}
   for _,spec in ipairs(grants)do
    if spec.Handle.Handle==previous and spec.Handle.Handle~=selected then
@@ -2451,20 +2492,20 @@ return function(env)
   end
  end
  local schedule
- schedule=function()
-  ExecuteInGameThreadWithDelay(25,function()
-   if stopped then return end
-   local ok,why=pcall(function()scope();pulse();schedule()end)
-   if not ok then stopped=true;report('WEAPON_INPUT_ERROR|'..tostring(why):sub(1,500))end
-  end)
+ local function run()scope();pulse();schedule()end
+ local function tick()
+  if stopped then return end
+  local ok,why=pcall(run)
+  if not ok then stopped=true;report('WEAPON_INPUT_ERROR|'..tostring(why):sub(1,500))end
  end
+ schedule=function()ExecuteInGameThreadWithDelay(25,tick)end
  schedule();report('WEAPON_INPUT_READY|nativeFire=true|nativeAmmo=true|perWeaponCooldowns=true')
  return function(pc,ps)
   local pawn=pc.Pawn
   if not valid(pawn)or not pawn.bInitialized or not same(pawn.PlayerState,ps)then return end
   if state and same(state.pawn,pawn)and state.name==pawn:GetFullName()then return end
   local asc=pawn.AbilitySystemComponent;if not valid(asc)then return end
-  state={pc=pc,pawn=pawn,asc=asc,world=pawn:GetWorld(),name=pawn:GetFullName()}
+  state={pc=pc,pawn=keep(pawn),asc=asc,world=pawn:GetWorld(),name=pawn:GetFullName()}
  end
 end
 
@@ -2537,7 +2578,7 @@ return function(env)
 end
 end)()
 local heavyBoltVisual=heavyBoltVisualFactory({valid=valid,scope=scope,signature=signature,report=report})
-local weaponInput=weaponInputFactory({valid=valid,scope=scope,signature=signature,report=report,observeVisuals=heavyBoltVisual})
+local weaponInput=weaponInputFactory({valid=valid,keep=keep,scope=scope,signature=signature,report=report,observeVisuals=heavyBoltVisual})
 -- END_WEAPON_INPUT_RECOVERY_V1
 local projectileLaunchVisualFactory=(function()
 -- Start a player's shot at the shooter as this game shows them, then ease it onto the real flight path.
@@ -4518,8 +4559,14 @@ end)()
 -- bottom edge sits just above the top of the flag mesh. Each lift is worked out from the game's
 -- latest position, never added to an earlier lift, and both run right after every native write
 -- before the frame is drawn.
+-- FIX(flag-marker-hook-garbage) T3FrontEndClient#1059: the placement runs after every native placement, two to
+-- three times a frame, so it makes no garbage it can avoid: a read is a pcall without a new closure, a widget's
+-- kind comes from its class object (kept, so a reused slot is read again) instead of the class name, the owning
+-- player is read once, and screen points and lifts are plain numbers. A table is built only for an engine call.
+-- Depends on: keep and valid (kept-object-identity); flag-marker-hook-per-match; the #416, #491 and #522 rules below.
 local function flag_marker_placement(env)
     local valid,report=env.valid,env.report
+    local remember=env.keep or function(o) return o end
     local margin=8 -- UI units between the flag top and the icon's bottom edge
     local prefix='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'
     local classes={
@@ -4533,21 +4580,30 @@ local function flag_marker_placement(env)
     assert(valid(layout) and valid(system),'flag_marker_placement_libraries_required')
     local missing={}
 
+    local function index(object,key) return object[key] end
     local function read(object,key)
-        local ok,value=pcall(function() return object[key] end)
+        local ok,value=pcall(index,object,key)
         if ok then return value end
+    end
+    local kinds={} -- class address -> {class=the kept class, kind='flag', 'stand' or false}
+    local function kind_of(widget)
+        local class=widget:GetClass()
+        local address=class:GetAddress()
+        local known=kinds[address]
+        if known and valid(known.class) then return known.kind end
+        local kind=classes[class:GetFullName()] or false
+        kinds[address]={class=remember(class),kind=kind}
+        return kind
     end
     local function unavailable(class,name)
         if missing[class..name] then return end
         missing[class..name]=true
         report('FLAG_MARKER_UNAVAILABLE|class='..class..'|missing='..name)
     end
-    local function same(a,b) return a.X==b.X and a.Y==b.Y end
 
     -- The size can change during a match (#491), so 100% also restores the native scale.
-    local function apply_size(container,slot,markerScale)
+    local function apply_size(container,slot,markerScale,transform)
         markerScale=markerScale or 1
-        local transform=read(container,'RenderTransform')
         local scale=transform and read(transform,'Scale')
         if scale and read(scale,'X')==markerScale and read(scale,'Y')==markerScale then return end
         if not scale and markerScale==1 then return end
@@ -4556,6 +4612,7 @@ local function flag_marker_placement(env)
         container:SetRenderScale({X=markerScale,Y=markerScale})
     end
 
+    local top={X=0,Y=0,Z=0} -- the flag top, rewritten by each flag_top call and only read in that placement
     local function flag_top(flag)
         local mesh=read(flag,'Mesh')
         if not valid(mesh) then unavailable('BP_TopazPickup_Flag','Mesh');return end
@@ -4563,16 +4620,17 @@ local function flag_marker_placement(env)
         system:GetComponentBounds(mesh,origin,extent,{})
         origin,extent=origin.Origin or origin,extent.BoxExtent or extent
         if type(origin.Z)~='number' or type(extent.Z)~='number' or extent.Z<=0 then return end
-        return {X=origin.X,Y=origin.Y,Z=origin.Z+extent.Z}
+        top.X,top.Y,top.Z=origin.X,origin.Y,origin.Z+extent.Z
+        return top
     end
-    -- A world point in UI units; nil behind the camera. With width and height, nil off screen too.
+    -- A world point in UI units (x, y); nil behind the camera. With width and height, nil off screen too.
     local function on_screen(pc,point,dpi,width,height)
         local out={}
         if not pc:ProjectWorldLocationToScreen(point,out,true) then return end
         local screen=out.ScreenLocation or out
         if type(screen.X)~='number' or type(screen.Y)~='number' then return end
         local x,y=screen.X/dpi,screen.Y/dpi
-        if not width or (x>=0 and x<=width and y>=0 and y<=height) then return {X=x,Y=y} end
+        if not width or (x>=0 and x<=width and y>=0 and y<=height) then return x,y end
     end
     -- The stand's flag, while it sits on this stand.
     -- #522: home is the flag's own state (returned, not held). Distance alone lifted the icon
@@ -4592,23 +4650,22 @@ local function flag_marker_placement(env)
     -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
     -- Returns the lift's parts, or nil and a reason. 'away' (flag off its stand) and
     -- 'off_screen' (native edge clamp) mean no lift; any other reason is a failed read.
-    local function stand_lift(widget,container,target,markerScale)
+    local function stand_lift(widget,container,target,pc)
         local flag,why=home_flag(widget,target)
         if not flag then return nil,why or 'away' end
         local top=flag_top(flag)
         if not top then return nil,'flag_bounds' end
-        local pc=widget:GetOwningPlayer()
         local viewport=layout:GetViewportSize(pc)
         local dpi=layout:GetViewportScale(pc)
         if type(dpi)~='number' or dpi<=0 or viewport.X<=0 or viewport.Y<=0 then return nil,'viewport' end
         local width,height=viewport.X/dpi,viewport.Y/dpi
-        local from=on_screen(pc,target,dpi,width,height)
-        if not from then return nil,'off_screen' end
+        local fromX,fromY=on_screen(pc,target,dpi,width,height)
+        if not fromX then return nil,'off_screen' end
         -- The flag top only has to be in front of the camera. Close to the stand (as at a
         -- spawn by your own flag) it is often above the top edge while the stand target is on
         -- screen; requiring it on screen dropped the lift there (#491).
-        local to=on_screen(pc,top,dpi)
-        if not to then return nil,'flag_top_behind' end
+        local toX,toY=on_screen(pc,top,dpi)
+        if not toX then return nil,'flag_top_behind' end
         local size=container:GetDesiredSize()
         if type(size.Y)~='number' then return nil,'icon_size' end
         -- The stand icon is centred on the native target, and retail draws the distance
@@ -4627,7 +4684,7 @@ local function flag_marker_placement(env)
         end
         -- The lift in parts that do not depend on the size: the gap from the stand target up
         -- to the flag top, and the icon's unscaled bottom edge. lift = gap + bottom * size.
-        return {X=to.X-from.X,gap=from.Y-to.Y+margin,bottom=bottom,top=from.Y,half=size.Y/2}
+        return {X=toX-fromX,gap=fromY-toY+margin,bottom=bottom,top=fromY,half=size.Y/2}
     end
     -- The last good lift parts per icon, so a failed read rescales them to the current size
     -- instead of keeping a pixel lift made for another size (#491).
@@ -4635,22 +4692,23 @@ local function flag_marker_placement(env)
     local function lift_for(parts,markerScale,clamp)
         local scale=markerScale or 1
         local lift=parts.gap+parts.bottom*scale
-        if lift<=0 then return {X=0,Y=0} end
+        if lift<=0 then return 0,0 end
         -- Keep the icon's top edge on screen when the flag reaches above it.
         if clamp then lift=math.min(lift,math.max(0,parts.top-parts.half*scale)) end
-        return {X=parts.X,Y=-lift}
+        return parts.X,-lift
     end
 
     return function(widget,target,markerScale)
         if not valid(widget) then return end
-        local kind=classes[widget:GetClass():GetFullName()]
+        local kind=kind_of(widget)
         if not kind then return end
         local pc=widget:GetOwningPlayer()
         if not valid(pc) or not pc:IsLocalPlayerController() then return end
         local container=read(widget,'Container')
         local slot=valid(container) and read(container,'Slot')
         if not valid(slot) then unavailable(kind=='flag' and 'UI_Game_Overlay_FlagObjective_C' or 'UI_Game_Overlay_FlagBase_C','Container');return end
-        apply_size(container,slot,markerScale)
+        local transform=read(container,'RenderTransform')
+        apply_size(container,slot,markerScale,transform)
         if kind~='stand' or type(target)~='table' or type(target.X)~='number' then return end
         -- Lift with Container's render translation, as the size uses its render scale.
         -- The game owns Container's slot position and can rewrite it after this update,
@@ -4658,26 +4716,25 @@ local function flag_marker_placement(env)
         -- translation. It is absolute, so it cannot build up.
         -- A failed read keeps the last lift rather than dropping the icon onto the flag
         -- (#491); each such reason is reported once.
-        local parts,why=stand_lift(widget,container,target,markerScale)
-        local transform=read(container,'RenderTransform')
+        local parts,why=stand_lift(widget,container,target,pc)
         local current=transform and read(transform,'Translation')
-        local offset
+        local x,y
         if parts then
             kept[container]=parts
-            offset=lift_for(parts,markerScale,true)
+            x,y=lift_for(parts,markerScale,true)
         elseif why=='away' or why=='off_screen' then
             kept[container]=nil
-            offset={X=0,Y=0}
+            x,y=0,0
         else
             if not missing['lift'..why] then
                 missing['lift'..why]=true
                 report('FLAG_STAND_LIFT_KEPT|reason='..why)
             end
             if not kept[container] then return end
-            offset=lift_for(kept[container],markerScale)
+            x,y=lift_for(kept[container],markerScale)
         end
-        if current and type(current.X)=='number' and same(current,offset) then return end
-        container:SetRenderTranslation({X=offset.X,Y=offset.Y})
+        if current and type(current.X)=='number' and current.X==x and current.Y==y then return end
+        container:SetRenderTranslation({X=x,Y=y})
         return true
     end
 end
@@ -5319,12 +5376,16 @@ local function flag_marker_policy(env)
                     if handler then handler(context,location) end
                 end)
         end
+        -- flag-marker-hook-garbage: one body and one target table for every call; place only reads the target.
+        local target={X=0,Y=0,Z=0}
+        local function placed(context,location)
+            env.scope()
+            local v=location:get()
+            target.X,target.Y,target.Z=v.X,v.Y,v.Z
+            place(context:get(),target,markerScale)
+        end
         shared.handler=function(context,location)
-            guarded(placementState,function()
-                env.scope()
-                local v=location:get()
-                place(context:get(),{X=v.X,Y=v.Y,Z=v.Z},markerScale)
-            end)
+            guarded(placementState,placed,context,location)
         end
         report('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..markerScale)
     end
@@ -5338,7 +5399,7 @@ end
 local shockLanceVisualFailed
 local function update_flag_markers(pc,ps,gs)
  if not markerService then
-  markerService=flag_marker_policy({valid=valid,report=report,scope=scope,signature=signature,flag_holder=flag_hud_holder,enabled=@@SHOW_FLAG_INDICATORS@@})
+  markerService=flag_marker_policy({valid=valid,keep=keep,report=report,scope=scope,signature=signature,flag_holder=flag_hud_holder,enabled=@@SHOW_FLAG_INDICATORS@@})
  end
  markerService(pc,ps,gs)
 end
@@ -7184,6 +7245,17 @@ return function(env)
   for index=1,#a do if a[index].key~=b[index].key then return false end end
   return true
  end
+ -- minimap-follow-garbage: the kept set still matches the canvas (same children in order, each kept slot valid),
+ -- checked without building a new list.
+ local function same_children(canvas,icons)
+  local count=canvas:GetChildrenCount()
+  if count~=#icons then return false end
+  for index=0,count-1 do
+   local child,icon=canvas:GetChildAt(index),icons[index+1]
+   if not valid(child) or child:GetAddress()~=icon.key or not valid(icon.slot) then return false end
+  end
+  return true
+ end
  local function measure_layer(widget,canvas,layer,now)
   local dx,dy=now.X-layer.at.X,now.Y-layer.at.Y
   if dx*dx+dy*dy<64 then return nil end
@@ -7199,38 +7271,43 @@ return function(env)
   if math.sqrt((lx-mx)^2+(ly-my)^2)<=moved*.1 then return 'native' end
   return 'unknown'
  end
- local function pin_static_layers(widget,record)
-  if record.layers_failed then return end
-  local ok,why=pcall(function()
-   local now=widget.TargetTranslation
-   if not (now and finite(now.X) and finite(now.Y)) then return end
-   record.layers=record.layers or {}
-   for _,name in ipairs(staticLayers) do
-    local canvas=widget[name]
-    local icons=valid(canvas) and layer_icons(canvas) or nil
-    local layer=record.layers[name]
-    if icons and not (layer and same_icons(layer.icons,icons)) then
-     -- A new or rebuilt set was placed at the current translation.
-     for _,icon in ipairs(icons) do local p=icon.slot:GetPosition();icon.base={X=p.X,Y=p.Y} end
-     layer={icons=icons,at={X=now.X,Y=now.Y},mode=layer and layer.mode}
-     if not layer.mode then layer.map,layer.here=chain_offset(widget.MapTexture),chain_offset(canvas) end
-     record.layers[name]=layer
+ local function pin_layers(widget,record)
+  local now=widget.TargetTranslation
+  if not (now and finite(now.X) and finite(now.Y)) then return end
+  record.layers=record.layers or {}
+  for _,name in ipairs(staticLayers) do
+   local canvas=widget[name]
+   local layer=record.layers[name]
+   local icons=nil
+   if valid(canvas) then
+    if layer and same_children(canvas,layer.icons) then icons=layer.icons else icons=layer_icons(canvas) end
+   end
+   if icons and not (layer and same_icons(layer.icons,icons)) then
+    -- A new or rebuilt set was placed at the current translation.
+    for _,icon in ipairs(icons) do local p=icon.slot:GetPosition();icon.base={X=p.X,Y=p.Y} end
+    layer={icons=icons,at={X=now.X,Y=now.Y},mode=layer and layer.mode}
+    if not layer.mode then layer.map,layer.here=chain_offset(widget.MapTexture),chain_offset(canvas) end
+    record.layers[name]=layer
+   end
+   if icons and layer then
+    if not layer.mode then
+     layer.mode=measure_layer(widget,canvas,layer,now)
+     if layer.mode then report('MINIMAP_STATIC_LAYER|layer='..name..'|mode='..layer.mode..'|map='..env.descriptor.name) end
     end
-    if icons and layer then
-     if not layer.mode then
-      layer.mode=measure_layer(widget,canvas,layer,now)
-      if layer.mode then report('MINIMAP_STATIC_LAYER|layer='..name..'|mode='..layer.mode..'|map='..env.descriptor.name) end
-     end
-     if layer.mode=='pin' then
-      local dx,dy=now.X-layer.at.X,now.Y-layer.at.Y
-      for _,icon in ipairs(layer.icons) do
-       local want={X=icon.base.X+dx,Y=icon.base.Y+dy}
-       if not same_point(icon.slot:GetPosition(),want) then icon.slot:SetPosition(want) end
-      end
+    if layer.mode=='pin' then
+     local dx,dy=now.X-layer.at.X,now.Y-layer.at.Y
+     for _,icon in ipairs(layer.icons) do
+      local x,y=icon.base.X+dx,icon.base.Y+dy
+      local at=icon.slot:GetPosition()
+      if not (at and near(at.X,x) and near(at.Y,y)) then icon.slot:SetPosition({X=x,Y=y}) end
      end
     end
    end
-  end)
+  end
+ end
+ local function pin_static_layers(widget,record)
+  if record.layers_failed then return end
+  local ok,why=pcall(pin_layers,widget,record)
   if not ok then
    record.layers_failed=true
    report('MINIMAP_STATIC_LAYER_ERROR|'..tostring(why):sub(1,200))
@@ -7340,9 +7417,16 @@ return function(env)
    y=follow_axis(at.Y,y,extent,record.half_y and record.half_y/scale,art,2)
   end
   pin_static_layers(widget,record)
-  local translation={X=-x*scale,Y=-y*scale}
-  if initialize or not same_point(widget.TargetTranslation,translation)
-     or not same_point(widget.DefaultMapTranslation,translation) then
+  -- FIX(minimap-follow-garbage) T3FrontEndClient#1059: the follow runs every frame, so it builds a table only to
+  -- write one, and pins the icons a second time only after it moved the view (the same frame's second pass did the
+  -- same work again). The kept icon set is reused while the canvas holds the same children.
+  -- Depends on: the per-frame follow loop (#560), minimap-sensor-icons-follow (#569), radar-follow-footprint (#586).
+  local tx,ty=-x*scale,-y*scale
+  local target,default=widget.TargetTranslation,widget.DefaultMapTranslation
+  local moved=initialize or not (target and near(target.X,tx) and near(target.Y,ty))
+     or not (default and near(default.X,tx) and near(default.Y,ty))
+  if moved then
+   local translation={X=tx,Y=ty}
    widget.DefaultMapTranslation=translation
    widget.TargetTranslation=translation
    widget:UpdateTranslation(0,false)
@@ -7355,8 +7439,9 @@ return function(env)
    record.terrain:SetVisibility(fixed and 1 or 3)
    record.terrain_fixed=fixed
   end
-  record.applied_center=translation
-  pin_static_layers(widget,record)
+  local applied=record.applied_center
+  if not (applied and applied.X==tx and applied.Y==ty) then record.applied_center={X=tx,Y=ty} end
+  if moved then pin_static_layers(widget,record) end
   return true
  end
  local function terrain_failure(record,why)
@@ -7367,14 +7452,15 @@ return function(env)
  end
  -- #586: UpdateTranslation and UpdateMap move MapTexture itself. Its sibling
  -- already shares rotation and zoom through the canvas, but not this offset.
+ local function align(widget,record)
+  local offset=widget.MapTexture.RenderTransform.Translation
+  if not same_point(record.terrain.RenderTransform.Translation,offset) then
+   record.terrain:SetRenderTranslation({X=offset.X,Y=offset.Y})
+  end
+ end
  local function align_terrain(widget,record)
   if not valid(record.terrain) then return end
-  local ok,why=pcall(function()
-   local offset=widget.MapTexture.RenderTransform.Translation
-   if not same_point(record.terrain.RenderTransform.Translation,offset) then
-    record.terrain:SetRenderTranslation({X=offset.X,Y=offset.Y})
-   end
-  end)
+  local ok,why=pcall(align,widget,record)
   if not ok then terrain_failure(record,why) end
  end
  -- #560: the client tick runs once a second, so a moving view jumped. Follow every
@@ -7384,21 +7470,22 @@ return function(env)
   if record.follow_loop or record.follow_failed then return end
   local owner,loop=state,{}
   record.follow_loop=loop
+  local function step()
+   if retired or state~=owner or not same(widget,record.widget) then return false end
+   if not widget.DefaultRadar then
+    -- Zoom and rotation can change between service ticks. Cached geometry
+    -- can be one paint behind, so sample again on the following frame.
+    local changed=record.zoom~=widget.CachedZoom or record.angle~=widget.CachedMapRotationAngle
+    if changed or record.remeasure then measure_hud(widget,record) end
+    record.remeasure=changed
+   end
+   local following=not widget.DefaultRadar and follow_pawn(widget,record,false)
+   align_terrain(widget,record)
+   return following or (widget.DefaultRadar and valid(record.terrain))
+  end
   local function frame()
    if record.follow_loop~=loop then return end
-   local ok,keep=pcall(function()
-    if retired or state~=owner or not same(widget,record.widget) then return false end
-    if not widget.DefaultRadar then
-     -- Zoom and rotation can change between service ticks. Cached geometry
-     -- can be one paint behind, so sample again on the following frame.
-     local changed=record.zoom~=widget.CachedZoom or record.angle~=widget.CachedMapRotationAngle
-     if changed or record.remeasure then measure_hud(widget,record) end
-     record.remeasure=changed
-    end
-    local following=not widget.DefaultRadar and follow_pawn(widget,record,false)
-    align_terrain(widget,record)
-    return following or (widget.DefaultRadar and valid(record.terrain))
-   end)
+   local ok,keep=pcall(step)
    if ok and keep then
     ok,keep=pcall(ExecuteInGameThreadAfterFrames,1,frame)
     if ok then return end

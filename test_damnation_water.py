@@ -1065,7 +1065,7 @@ class DamnationWaterContactTests(unittest.TestCase):
         root = Path(__file__).parent / 'lua'
         client = (root / 'client.lua').read_text(encoding='utf-8')
         register = client[client.index('local function load_community_asset'):
-                          client.index('local function scope()')]
+                          client.index('-- FIX(client-scope-once)')]
         liquid = (root / 'damnation_water.lua').read_text(encoding='utf-8')
         loader = liquid[liquid.index('local function asset_loader'):liquid.index('local function spatial_audio')]
         self.lua.execute(register+loader+r'''

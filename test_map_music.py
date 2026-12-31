@@ -572,7 +572,7 @@ class MapMusicTests(unittest.TestCase):
         config = self.root/'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT/'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('local function scope()')]
+        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
         start = source.index('local update_match_music=(function()')
         end = source.index('local shieldWallPreviewChecked', start)
         body = source[start:end].replace('@@MAP_SOUNDTRACK@@', '{routes={}}')
@@ -601,7 +601,7 @@ class MapMusicTests(unittest.TestCase):
         config = self.root/'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT/'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('local function scope()')]
+        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
         start = source.index('local update_match_music=(function()')
         end = source.index('local shieldWallPreviewChecked', start)
         playback = '{directory='+json.dumps(self.run.as_posix())+',routes={t2_desert=true}}'
