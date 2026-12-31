@@ -22,12 +22,14 @@ from asset_packs import AssetPackRefused
 
 
 PACK_ID = 'TA-VEH'
-VERSION = '2026.12.29.004'
-PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 263517,
-        'sha256': '8b7257c4fa23fb42ffc6982b650904d7d90a75b34e057732275ec398380ff942'}
-MANIFEST = {'bytes': 165496, 'sha256': '45e94d6342624e1ec258094d4db45c007897a9e5747e326acca9a60da1b0b355'}
+VERSION = '2026.12.31.001'
+PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 291112,
+        'sha256': '1e64faaf510ec9fe8be0c9c3e44bc62dca795537b7bf2d4676962968004ed4c4'}
+MANIFEST = {'bytes': 175657, 'sha256': 'c08b54ef113f98756b027d422f5b9d1d9112863cde479504e6f025977062c64d'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-# TA-BASE 2026.12.29.004 and TA-VEH 2026.12.29.004 (Map Tool 43bdfb59): their store manifests as published.
+# TA-BASE 2026.12.29.004 (Map Tool 43bdfb59) and TA-VEH 2026.12.31.001 (Map Tool 1fffc6ee): store manifests as published.
+# TA-VEH's riders' sitting clips lie beside each hull (GravCycle/, Shrike/) and are mounted with it; nothing plays
+# them yet (T3BackEndServer#1452).
 # Both are cooked from FBX whose bind equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal
 # holds the terminal, pad and Beowulf as TA drew them, and every cooked file is mounted exactly as published.
 # FIX(ta-veh-effects-skipped) T3BackEndServer#944: TA-VEH adds an Effects/ folder (model.effects). The vehicle
@@ -35,7 +37,7 @@ NAMESPACE = 'Community/AssetPacks/TA/VEH'
 # the installed pack that client_preparation stages in full.
 # Depends on: the vehicle cook's own folders staying Beowulf, GravCycle, Shrike and Decals; _inventory skipping
 # cook.skipped.
-# FIX(ta-veh-decals-mounted) T3BackEndServer#1417: TA-VEH 2026.12.29.004 adds Decals/. vehicle_shot.lua loads
+# FIX(ta-veh-decals-mounted) T3BackEndServer#1417: TA-VEH has Decals/ since 2026.12.29.004. vehicle_shot.lua loads
 # each weapon's decal.material from /Game/Community/AssetPacks/TA/VEH/Decals/, so the vehicle cook mounts that
 # folder with the hulls. COOKED admits the pack's hyphenated decal-* names. Effects/ stays skipped.
 # Depends on: pack.json naming those materials under asset_root/Decals/; COOKED matching Decals/<name>.
@@ -79,7 +81,7 @@ class _Cook:
         return self.manifest['sha256'] + '.json'
 
 
-VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike', 'Decals'), 142, 51385336, VEH_OTHER_ROLES)
+VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike', 'Decals'), 176, 51542731, VEH_OTHER_ROLES)
 STATION = _Cook(BASE_PACK, BASE_MANIFEST, 'Community/AssetPacks/TA/BASE',
                 ('VehiclePad', 'VehicleStation'), 72, 29598009, BASE_OTHER_ROLES)
 

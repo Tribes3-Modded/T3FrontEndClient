@@ -1,6 +1,6 @@
 """T3FrontEndClient#1016: every pack socket (pad cue, gun flash, turret part) is the pack's row on a bone, placed by
 one helper (vehicle_anim.lua place/relative); the gun flash sits on the seat's GunSocket, where the shot leaves.
-Guards run on the published TA-VEH 2026.12.29.004 rows."""
+Guards run on the published TA-VEH 2026.12.31.001 rows."""
 import copy
 import json
 import math
@@ -15,7 +15,7 @@ import asset_packs
 import test_turret_turns as turrets
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT / 'testdata/asset_packs/ta-veh-2026.12.29.004-guns.json'
+DATA = ROOT / 'testdata/asset_packs/ta-veh-2026.12.31.001-guns.json'
 ANIM = ROOT / 'runtime-fixes/vehicle_anim.lua'
 MOUNTS = ROOT / 'runtime-fixes/vehicle_mounts.lua'
 TURRET = ROOT / 'runtime-fixes/turret_anim.lua'

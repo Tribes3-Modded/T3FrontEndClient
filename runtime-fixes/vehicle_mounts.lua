@@ -2,10 +2,10 @@
 -- TA-VEH 2026.12.19.001 only. These six model-space points fold the reviewed
 -- muzzle rows through gameplay.skeleton, excluding the live body transform.
 -- No runtime dependency on cosmetic model sockets, map names or pad scale.
--- FIX(ta-base-station-repin) #872: the pinned TA-VEH 2026.12.29.004 pack.json (asset_pack_contract.TA_VEHICLE_PACK).
+-- FIX(ta-base-station-repin) #872: the pinned TA-VEH 2026.12.31.001 pack.json (asset_pack_contract.TA_VEHICLE_PACK).
 -- Its skeletons, sockets and muzzles are 2026.12.20.001's, so the points below are unchanged.
 -- Depends on: TA_VEHICLE_PACK naming the same sha256; each mount row folded from that pack's gameplay.skeleton.
-local digest='8b7257c4fa23fb42ffc6982b650904d7d90a75b34e057732275ec398380ff942'
+local digest='1e64faaf510ec9fe8be0c9c3e44bc62dca795537b7bf2d4676962968004ed4c4'
 local mounts={
  -- Root / PilotGun01, PilotGun02. Alternate once per accepted shot. sight: the barrels aim at the camera's point
  -- (TrVehicle.GetWeaponAim), so the screen's centre is the reticle (sight() below). held: the trigger is held, the

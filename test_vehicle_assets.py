@@ -53,20 +53,20 @@ class VehicleVersionTests(unittest.TestCase):
         self.assertFalse(any(name.startswith('SentryTurret/') for name in rows))
 
     def test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook(self):
-        # Guard for ta-base-station-repin: the exact store manifest of TA-VEH 2026.12.29.004 passes the vehicle
+        # Guard for ta-base-station-repin: the exact store manifest of TA-VEH 2026.12.31.001 passes the vehicle
         # inventory, and its Beowulf is the rebuilt mesh.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.29.004-manifest.json').read_bytes()
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.31.001-manifest.json').read_bytes()
         self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
                          (vehicles.VEHICLE.manifest['bytes'], vehicles.VEHICLE.manifest['sha256']))
         rows = vehicles._inventory(raw, vehicles.VEHICLE)
-        self.assertEqual(len(rows), 142)
-        self.assertEqual(sum(row['bytes'] for row in rows.values()), 51385336)
+        self.assertEqual(len(rows), 176)
+        self.assertEqual(sum(row['bytes'] for row in rows.values()), 51542731)
         self.assertEqual(rows['Beowulf/SK_VEH_Beowulf.uexp']['sha256'], self.REBUILT['Beowulf/SK_VEH_Beowulf.uexp'])
 
     def test_guard_the_vehicle_cook_skips_effects_by_name_only(self):
-        # Guard for ta-veh-effects-skipped (#944): the published TA-VEH 2026.12.29.004 manifest carries Effects/ rows;
+        # Guard for ta-veh-effects-skipped (#944): the published TA-VEH 2026.12.31.001 manifest carries Effects/ rows;
         # the vehicle cook skips them and nothing else, and an unknown folder still refuses the cook.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.29.004-manifest.json').read_bytes()
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.31.001-manifest.json').read_bytes()
         document = json.loads(raw)
         root = 'content/' + vehicles.VEHICLE.namespace + '/'
         self.assertTrue(any(row['path'].startswith(root + 'Effects/') for row in document['files']))
@@ -88,7 +88,7 @@ class VehicleVersionTests(unittest.TestCase):
     def test_guard_the_vehicle_cook_mounts_published_decals(self):
         # Guard for ta-veh-decals-mounted (T3BackEndServer#1417): playback loads pack.json decal.material from
         # TA/VEH/Decals/. The published cook carries those 14 files, including hyphenated decal-* names.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.29.004-manifest.json').read_bytes()
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.31.001-manifest.json').read_bytes()
         document = json.loads(raw)
         root = 'content/' + vehicles.VEHICLE.namespace + '/'
         published = [row['path'][len(root):] for row in document['files'] if row['path'].startswith(root + 'Decals/')]
@@ -97,7 +97,7 @@ class VehicleVersionTests(unittest.TestCase):
         rows = vehicles._inventory(raw, vehicles.VEHICLE)
         self.assertEqual(sorted(name for name in rows if name.startswith('Decals/')), sorted(published))
         self.assertTrue(any('-' in Path(name).name for name in published))
-        without = replace(vehicles.VEHICLE, folders=('Beowulf', 'GravCycle', 'Shrike'), count=128, size=49536216)
+        without = replace(vehicles.VEHICLE, folders=('Beowulf', 'GravCycle', 'Shrike'), count=162, size=49693611)
         with self.assertRaisesRegex(asset_packs.AssetPackRefused, 'Invalid TA-VEH cooked file'):
             vehicles._inventory(raw, without)
 
@@ -648,7 +648,7 @@ class PreparedPublishedPacksTests(unittest.TestCase):
     stages them into the kept game, and vehicle_assets borrows that game. Each published path keeps its name; only
     its bytes are synthetic, so the next pack with a new role folder fails here and not at a player's join."""
 
-    MANIFESTS = (('STATION', 'ta-base-2026.12.29.004-manifest.json'), ('VEHICLE', 'ta-veh-2026.12.29.004-manifest.json'))
+    MANIFESTS = (('STATION', 'ta-base-2026.12.29.004-manifest.json'), ('VEHICLE', 'ta-veh-2026.12.31.001-manifest.json'))
     PREFIX = 'https://store.example/test/'
 
     inventory = preparation_tests.ClientPreparationTest.inventory
@@ -713,7 +713,7 @@ class PreparedPublishedPacksTests(unittest.TestCase):
         return stable.game / 'Topaz/Content' / vehicles.NAMESPACE
 
     def test_guard_the_whole_published_packs_prepare_and_mount(self):
-        # Guard for prepared-pack-other-folders (#938): TA-VEH 2026.12.29.004 staged in full (Effects/ and Decals/
+        # Guard for prepared-pack-other-folders (#938): TA-VEH 2026.12.31.001 staged in full (Effects/ and Decals/
         # included) is borrowed as prepared; f6e38618 refused it with "Prepared vehicle folder changed".
         with self.stable() as stable:
             _, prepared = self.join(stable, self.installed)
