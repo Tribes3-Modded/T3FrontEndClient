@@ -164,6 +164,19 @@ class StepsTest(unittest.TestCase):
         self.assertIn('no bot setting', str(caught.exception))
 
 
+class ReadyTextTest(unittest.TestCase):
+    def test_a_start_without_bots_says_so(self):
+        """Guard for local-play-options: nothing set the bots, so the status says the match has none."""
+        starting = {'match': {'status': 'starting'}, 'rules': {'botCount': 0}}
+        text = direct_client.local_play_ready_text(starting, request(start=True))
+        self.assertIn('Starting the match', text)
+        self.assertIn('No bots: none were set. Add --bots N', text)
+        self.assertIn('No bots (--bots 0)', direct_client.local_play_ready_text(starting, request(bots=0)))
+        with_bots = {'match': {'status': 'starting'}, 'rules': {'botCount': 4}}
+        self.assertNotIn('No bots', direct_client.local_play_ready_text(with_bots, request(bots=4)))
+        self.assertIn('Select Start match', direct_client.local_play_ready_text({'rules': {'botCount': 2}}, request()))
+
+
 class OneOwnerTest(unittest.TestCase):
     def test_leaving_local_play_stops_the_host_it_started(self):
         """Guard for local-play-options: the host Local Play started stops when Local Play closes."""

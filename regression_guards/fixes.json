@@ -21,6 +21,7 @@
         "test_local_play_options.LaunchWiringTest.test_the_bat_passes_its_options_on",
         "test_local_play_options.CheckRequestTest.test_wrong_map_or_mode_lists_what_is_allowed",
         "test_local_play_options.StepsTest.test_the_one_path_in_order",
+        "test_local_play_options.ReadyTextTest.test_a_start_without_bots_says_so",
         "test_local_play_options.OneOwnerTest.test_leaving_local_play_stops_the_host_it_started"
       ],
       "in_game": "pending: a kit launch with --local-play --map --mode --bots --start on Windows; leaving stops the host."

@@ -25,7 +25,7 @@ The measuring and test kits start a Local Play match with start options:
 | `--map` | A map installed for Local Play, by its id or its name. Without it the host's default map is used. |
 | `--mode` | `ctf` (default), `tdm` or `arena`. The full names ("Team Deathmatch") work too. |
 | `--bots` | The lobby's bot setting, 0 to 12, the same number as the lobby's bots box. Without it the lobby keeps its setting. |
-| `--start` | Starts the match once the lobby is ready, and the Starter joins you. Without it the lobby waits for you. |
+| `--start` | Starts the match once the lobby is ready, and the Starter joins you. Without it the lobby waits for you. With no `--bots` and no bots kept by the lobby, the Local Play window says the match has no bots. |
 
 Options also take the `--map=Katabatic` form. They apply to that one launch and are never saved.
 

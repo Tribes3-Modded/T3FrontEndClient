@@ -987,6 +987,19 @@ def local_play_steps(client, name, request):
     return room
 
 
+def local_play_ready_text(room, request):
+    """The status line once the Local Play lobby is made (#1085). A match with no bots says so plainly, since nothing
+    in the start options set any."""
+    match = room.get('match') if isinstance(room, dict) else None
+    text = ('Starting the match\u2026' if isinstance(match, dict)
+            else 'Local Play lobby ready. Select Start match when you are.')
+    bots = ((room or {}).get('rules') or {}).get('botCount', 0)
+    if not bots:
+        text += (' No bots: none were set. Add --bots N to the start options, or set the bots box.'
+                 if request['bots'] is None else ' No bots (--bots 0).')
+    return text
+
+
 # FIX(local-play-entry) #1085: the Local Play entry runs today's steps by itself: start the host if needed, then open
 # its private lobby window. It keeps how Local Play works; the Start local host button stays.
 # Depends on: toggle_local_host's start path (start_local_host) and open_local_host, unchanged; the entry disabled with
@@ -5921,13 +5934,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                         return
                     self.status.set('Creating the Local Play lobby\u2026')
                     self.enter_lobby(lambda name: local_play_steps(self.lobby, name, request),
-                                     success=self.local_play_ready)
+                                     success=lambda room: self.local_play_ready(room, request))
 
-                def local_play_ready(self, room):
+                def local_play_ready(self, room, request):
                     self.render(room)
-                    match = room.get('match') if isinstance(room, dict) else None
-                    self.status.set('Starting the match\u2026' if isinstance(match, dict)
-                                    else 'Local Play lobby ready. Select Start match when you are.')
+                    self.status.set(local_play_ready_text(room, request))
+                    print('Local Play:', self.status.get(), flush=True)
 
                 def render(self, room):
                     owner.local_room = room
