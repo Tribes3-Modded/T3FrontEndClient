@@ -368,6 +368,107 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(self.sync.store_misses, 0)
         self.assertEqual(list(self.root.glob('*.part')), [])
 
+    def store_without_copies(self, answer):
+        """store_open for plain files only: the compressed copy is missing, so the plain download is tested."""
+        import urllib.error
+
+        def store_open(request, timeout):
+            if request.full_url.endswith('.gz'):
+                raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
+            return answer(request)
+        return store_open
+
+    def test_a_restart_continues_a_partly_downloaded_file(self):
+        """Guard for map-download-resume (#1052): a restart no longer begins the download again."""
+        data = bytes(range(256)) * 300
+        keep = len(data) // 3
+        output = self.root / 'resumed.asset'
+        (self.root / ('resumed.asset' + map_sync.PART_SUFFIX)).write_bytes(data[:keep])  # left by the last start
+        ranges = []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.sync.store_open = self.store_without_copies(
+            lambda request: ranges.append(request.get_header('Range')) or self.PartResponse(data, keep, len(data)))
+        with patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')):
+            self.sync._download(row(ASSET, data), output)
+        self.assertEqual(output.read_bytes(), data)
+        self.assertEqual(ranges, [f'bytes={keep}-'])
+        self.assertEqual(list(self.root.glob('*.part')), [])
+
+    def test_a_cut_download_keeps_its_bytes_for_the_next_start(self):
+        data = bytes(range(256)) * 300
+        keep = len(data) // 2
+        output = self.root / 'cut.asset'
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.sync.store_open = self.store_without_copies(
+            lambda request: self.CutOffResponse(data, keep) if not request.get_header('Range')
+            else (_ for _ in ()).throw(TimeoutError('timed out')))
+        with patch.object(self.sync.cancelled, 'wait'):
+            self.assertFalse(self.sync._store_download(row(ASSET, data), output, self.sync._check_cancelled))
+        part = self.root / ('cut.asset' + map_sync.PART_SUFFIX)
+        self.assertEqual(part.read_bytes(), data[:keep])
+
+    def test_a_damaged_part_file_is_discarded(self):
+        data = bytes(range(256)) * 300
+        keep = len(data) // 3
+        output = self.root / 'damaged.asset'
+        part = self.root / ('damaged.asset' + map_sync.PART_SUFFIX)
+        part.write_bytes(b'x' * keep)  # wrong bytes: the whole file fails its SHA-256 check
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.sync.store_open = self.store_without_copies(lambda request: self.PartResponse(data, keep, len(data)))
+        self.assertFalse(self.sync._store_download(row(ASSET, data), output, self.sync._check_cancelled))
+        self.assertFalse(part.exists(), 'a part file that fails its check must not be continued again')
+        self.assertFalse(output.exists())
+
+    def test_old_part_files_are_cleaned_up(self):
+        folder = self.sync.session_path('x').parent
+        folder.mkdir(parents=True, exist_ok=True)
+        old, fresh = folder / ('a' * 64 + '.asset.part'), folder / ('b' * 64 + '.asset.part')
+        old.write_bytes(b'old')
+        fresh.write_bytes(b'fresh')
+        past = time.time() - 2 * 24 * 3600
+        os.utime(old, (past, past))
+        self.sync._remove_stale_parts()
+        self.assertEqual((old.exists(), fresh.exists()), (False, True))
+
+    def test_progress_shows_amount_speed_and_a_stall(self):
+        """Guard for map-download-progress (#1052): the screen and the log say how far a map's files are."""
+        import io
+        from contextlib import redirect_stdout
+        times = map_sync.StepTimes('Crossfire', 'join')
+        state, lock = {'done': 1, 'remaining': 50 * 1024 * 1024}, threading.Lock()
+        clock = iter([0, 1, 2, 20]).__next__
+        ticks = iter([False, False, False, True])
+
+        class Finished:
+            def wait(self, seconds):
+                if next(ticks) is False:
+                    return False
+                return True
+
+        self.sync.status = 'Syncing map files (1/3)…'
+        statuses = []
+        times.arriving(10 * 1024 * 1024)
+        log = io.StringIO()
+        real_wait = Finished.wait
+
+        def wait(finished, seconds):
+            statuses.append(self.sync.status)
+            return real_wait(finished, seconds)
+
+        with patch.object(Finished, 'wait', wait), redirect_stdout(log):
+            self.sync._watch_progress(times, state, lock, 3, True, Finished(), clock=clock)
+        statuses.append(self.sync.status)
+        self.assertEqual(statuses[1], 'Syncing map files: 1/3 files, 10 of 50 MB, 10.0 MB/s')
+        self.assertTrue(statuses[-1].startswith('No map data for 19 s, still trying (1/3 files, 10 of 50 MB'),
+                        statuses[-1])
+        self.assertRegex(log.getvalue(), r'(?m)^MAP_PROGRESS\|Crossfire\|files=1/3\|bytes=10485760/52428800\|')
+        self.sync.status = map_sync.HOST_DOWNLOAD_WAIT
+        ticks = iter([False, True])
+        clock = iter([0, 1]).__next__
+        with patch.object(Finished, 'wait', wait), redirect_stdout(io.StringIO()):
+            self.sync._watch_progress(times, state, lock, 3, True, Finished(), clock=clock)
+        self.assertEqual(self.sync.status, map_sync.HOST_DOWNLOAD_WAIT, 'never written over a host wait')
+
     def test_a_cut_off_store_file_resumes_where_it_stopped(self):
         data = bytes(range(256)) * 300  # several chunks
         keep = len(data) // 3

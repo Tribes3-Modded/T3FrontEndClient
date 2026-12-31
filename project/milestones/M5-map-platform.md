@@ -26,6 +26,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
 - [ ] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
+- [ ] #1057 Record verified map files that have no download record
 
 - [ ] #746 Retired-maps leftovers: fog branch, legacy-id branch, Blizzard loader, menu world in Rollercoaster
 
@@ -276,3 +277,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-31: T3FrontEndClient#1059 part 3 (garbage and collection, dev/aoakeley): the frequent jobs (flag marker placement, minimap follow, weapon input, scope) allocate far less per call, and Lua collects in generational mode so no frame frees the whole heap. Guards in test_frequent_job_garbage count bytes per call with fakes and fail without the change. Not yet checked in game; a comparison timing run needs the user's yes. Stage 8 split and water setup follow in a later PR.
 - 2026-12-31: #1074, branch dev/aoakeley: four checks that did work for nothing are removed: the TDM bar search on CTF maps, the #1138 sight trace after its log cap, the second and third force field search a tick, and the marker size check on every placement. Guards proven by undoing each fix; not checked in game.
 - 2026-12-31: PR #1078 follow-up (#1074): field colours run in stage 3 again while no pawn is ready (spectator, respawn screen, driving), with their own search; an error in the style or access pass still clears the shared list. 3 guards added, both undo proofs fail without the fix; 93 client.lua test modules pass. Not run in game.
+- 2026-12-31: #1052 (dev/aoakeley, PR after #1058): a Store map download keeps a fixed part file, so a Starter restart continues it; the join screen shows files, MB and speed and names a stall after 15 s; launcher.log gets MAP_DOWNLOAD and MAP_PROGRESS lines. Offline tests only; the retry after a stuck download is still the existing Join game button.
