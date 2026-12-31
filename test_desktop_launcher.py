@@ -2694,6 +2694,7 @@ class DesktopTest(unittest.TestCase):
         app = self.new_mutator_starter(lobby)
         room = lobby.create('One')
         room['players'][0]['team'] = 'blue'
+        room['players'].append(dict(name='Undecided', id='undecided', team=None, leader=False))
         app.root.geometry('960x650')
         app.root.deiconify()
         app.render(room)
@@ -2722,6 +2723,22 @@ class DesktopTest(unittest.TestCase):
         app.root.update_idletasks()
         self.assertFalse(bar.winfo_manager())
         self.assertEqual(app.roster_empty['red'].winfo_manager(), 'place')
+
+    # FIX(lobby-unassigned-when-used) guard (#1086).
+    def test_guard_unassigned_shows_only_while_somebody_has_no_team(self):
+        lobby = MutatorLobby(gameClientReady=True)
+        app = self.new_mutator_starter(lobby)
+        shown = lambda: bool(app.rosters[None].master.winfo_manager())
+        self.assertFalse(shown())
+        room = lobby.create('One')
+        player = room['players'][0]
+        for team, expected in (('blue', False), (None, True), ('red', False), (None, True)):
+            player['team'] = team
+            app.render(room)
+            self.assertEqual(shown(), expected, team)
+            self.assertIn('One', app.rosters[team].get(0))
+        self.assertEqual(app.roster_labels[None].cget('text'), 'Unassigned (1)')
+        self.assertTrue(app.rosters['blue'].master.winfo_manager())
 
     def test_arena_limits_reset_and_restore_by_mode(self):
         from desktop_launcher import lobby_rule_snapshot

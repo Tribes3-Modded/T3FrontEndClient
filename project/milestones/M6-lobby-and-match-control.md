@@ -99,6 +99,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #833 Game closes with "The retail Phoenix home exited with code 3": logs needed
 - [ ] #931 The lobby settings load in their own request
 - [ ] #848 Flag markers are not placed after the first match in a game run
+- [ ] #1086 Lobby page: show the Unassigned list only while somebody is in it
 - [ ] #933 Show why a match couldn't start
 - [ ] #934 Starting a match: long waits with no sign of what is happening
 - [ ] #929 In-game menu does not start when the server lacks the menu's home map
@@ -357,3 +358,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-31: Dec 31, dev/aoakeley (after PR 1092): the Local Play page knows this PC's team size and maps on the first visit, from the installed host's own host_capacity and portable_maps run in its own Python; bots start at the team size until a choice is saved. Unit guards pass and fail without the fix; checked read-only against the recordings install (12 per team, 8 CTF and 4 TDM maps, 0.13 s). Not played in game.
 - 2026-12-31: Dec 31, PR 1093 review fixes: cause of match 2's missing bots found by replaying the .901 path on that build's own LobbyController: bots 12 and the score were accepted, then the start was refused while the host closed its prepared match, so the path stopped. The path now waits for the close before starting (local-play-start-wait), and more bots than the host's team size play at that size with a message instead of stopping (lobby-team-size). Unit guards pass and fail without the fixes; not played in game.
 - 2026-12-31: Dec 31, dev/aoakeley (#1101, local only): Local Play start options run once the Starter is free, whatever its first job ended with (they were dropped while it was still busy; a kit patch that waited for the first job's success never ran, because a Local Play start's offline lobby always fails that job), every dropped start writes LOCAL_PLAY|not started, and the Local Play window finds the player name as the Starter does. Windowless guards plus a Tk test for CI covering success, failure and already finished. Not run yet (measuring matches); not tried in the real window order.
+- 2026-12-31: Refs #1086. The lobby page shows the Unassigned list, and the in-game menu names Waiting, only while a player has no team; older hosts look as before. Guards fail without each part; the 26 test files that read these files pass. Not checked in the game.

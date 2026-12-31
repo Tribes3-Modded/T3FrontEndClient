@@ -65,6 +65,14 @@ def renderer(folder):
 
 
 class StreamPlaybackTests(unittest.TestCase):
+    # FIX(lobby-unassigned-when-used) guard (#1086): an unlisted row makes the game refuse every row.
+    def test_guard_the_menu_accepts_the_team_line_with_and_without_waiting(self):
+        for line, accepted in (('Phoenix 12 / Diamond Sword 12', True), ('Phoenix 1 / Diamond Sword 0 / Waiting 1', True),
+                               ('Phoenix 1 / Diamond Sword', False)):
+            rows = ['S|Setup - Leader', 'S|' + line, 'A|Join Phoenix', 'A|Start match', 'A|Exit lobby']
+            (self.root / 'stream-v1.txt').write_bytes(('105|' + 'a' * 24 + '\n' + '\n'.join(rows) + '\n').encode())
+            self.assertEqual(self.render.read(100) is not None, accepted, line)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.render = renderer(self.root)

@@ -3595,6 +3595,15 @@ class Desktop:
             if team in self.roster_labels:
                 name = TEAM_NAMES[team] if team is not None else 'Unassigned'
                 self.roster_labels[team].configure(text=f'{name} ({len(players)})')
+            if team is None:
+                # FIX(lobby-unassigned-when-used) #1086: hosts put everyone on a team, so this list shows only while
+                # somebody is in it. An older host still sends players without a team; they stay visible.
+                # Depends on: the list's own frame holding nothing but its heading, box and scrollbar; the host
+                # sending team None for a player without a team.
+                if players:
+                    box.master.grid()
+                else:
+                    box.master.grid_remove()
             box.delete(0, tk.END)
             for index, player in enumerate(players):
                 box.insert(tk.END, ('   ' if self.embedded else '') + player['name'] + ('  • leader' if player['leader'] else '')

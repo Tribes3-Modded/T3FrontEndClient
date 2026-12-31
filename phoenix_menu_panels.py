@@ -177,7 +177,10 @@ def capture_private(desktop):
     rows.append((phase + (' - Leader' if me['leader'] else ''), None))
     blue = sum(p['team'] == 'blue' for p in players)
     red = sum(p['team'] == 'red' for p in players)
-    rows.append((f'Phoenix {blue} / Diamond Sword {red} / Waiting {len(players)-blue-red}', None))
+    # FIX(lobby-unassigned-when-used) #1086: nobody waits for a team on hosts that place everyone.
+    # Depends on: phoenix_retail_menu.lua's streamLabels listing both forms; an unlisted row hides the whole menu.
+    waiting = len(players) - blue - red
+    rows.append((f'Phoenix {blue} / Diamond Sword {red}' + (f' / Waiting {waiting}' if waiting else ''), None))
     if room['phase'] == 'setup':
         for team, label, button in (('blue', 'Phoenix', desktop.blue_button),
                                     ('red', 'Diamond Sword', desktop.red_button)):
