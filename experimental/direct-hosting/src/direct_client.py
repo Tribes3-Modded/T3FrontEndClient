@@ -5909,7 +5909,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     self.status.set('Local host stopped.')
                 self.render_live_controls()
 
-            self.run_async(server.stop, stopped)
+            return self.run_async(server.stop, stopped)  # False: the Starter is busy and nothing was stopped
 
         def open_local_host(self, request=None):
             server = self.local_host
@@ -5959,8 +5959,11 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                         owner.local_room = None
                     owner.local_desktop = None
                     if owner.local_play_owned is server:  # leaving Local Play stops the host it started (#1085)
-                        owner.local_play_owned = None
-                        owner.stop_local_host(server)
+                        if owner.stop_local_host(server):
+                            owner.local_play_owned = None
+                        else:  # the Starter is busy: the host keeps running, still Local Play's, and the player is told
+                            owner.status.set('Local Play is closed; the local host is still running. '
+                                             'Stop it with Stop local host.')
                     owner.root.deiconify()
                     owner.render_live_controls()
 

@@ -201,7 +201,11 @@ class OneOwnerTest(unittest.TestCase):
         close = SOURCE[SOURCE.index('class LocalDesktop(Desktop):'):]
         close = close[close.index('                def close(self):'):][:900]
         self.assertIn('if owner.local_play_owned is server:', close)
-        self.assertIn('owner.stop_local_host(server)', close)
+        self.assertIn('if owner.stop_local_host(server):', close)
+        refused = close[close.index('if owner.stop_local_host(server):'):]
+        self.assertIn('the local host is still running', refused[:500])  # a refused stop is said, host kept owned
+        stop = SOURCE[SOURCE.index('        def stop_local_host('):][:600]
+        self.assertIn('return self.run_async(server.stop, stopped)', stop)
 
     def test_the_entry_and_the_options_share_the_path(self):
         self.assertIn('self.start_local_host(open_when_ready=True, request=request)', SOURCE)
