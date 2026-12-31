@@ -6459,6 +6459,13 @@ class Desktop:
 
         window.bind('<Destroy>', remember, add='+')
 
+    def keeps_membership(self, *, keep_window=False):
+        """Whether closing keeps this window's lobby place: a server handoff, or a Local Play window whose match is
+        starting or ready, can resume it. Quitting the network Starter ends its membership."""
+        match = self.room.get('match') if self.room is not None else None
+        return bool((keep_window or getattr(self.lobby, 'local_host', False))
+                    and isinstance(match, dict) and match.get('status') in ('starting', 'ready'))
+
     def running_activities(self):
         """What Exit would stop: a match, the player's lobby, the local host this window started (#1084).
 
@@ -6468,7 +6475,7 @@ class Desktop:
         game = self.game
         if game is not None and getattr(game, 'status', None) in ('starting', 'playing', 'stopping'):
             found.append('your match')
-        if self.room is not None:
+        if self.room is not None and not self.keeps_membership():
             found.append('your lobby')
         host = getattr(self, 'local_host', None)
         thread = getattr(host, 'thread', None)
@@ -6512,11 +6519,7 @@ class Desktop:
         start = self.lobby_start
         if start is not None:
             start.cancelled.set()
-        match = self.room.get('match') if self.room is not None else None
-        # A server handoff or closing only the Local Play window can resume
-        # an active lobby. Quitting the network Starter ends its membership.
-        keep_membership = ((keep_window or getattr(lobby, 'local_host', False))
-                           and isinstance(match, dict) and match.get('status') in ('starting', 'ready'))
+        keep_membership = self.keeps_membership(keep_window=keep_window)
         if game:
             game.stop()
         def release():

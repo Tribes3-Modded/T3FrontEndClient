@@ -78,6 +78,18 @@ class StarterExitTest(unittest.TestCase):
             self.assertEqual(ask.call_args.kwargs['default'], 'no')
             self.assertEqual(close.call_count, closes)
 
+    def test_local_play_keeps_the_lobby_place_while_its_match_starts(self):
+        """Guard for starter-exit-entry: the question names only what closing really ends."""
+        app = self.desktop()
+        app.lobby.local_host = True  # a Local Play window: closing it keeps the place while the match starts
+        app.room = {'code': 'ABC234', 'match': {'status': 'starting'}}
+        app.game = SimpleNamespace(status='starting')
+        self.assertTrue(app.keeps_membership())
+        self.assertEqual(app.running_activities(), ['your match'])
+        app.room = {'code': 'ABC234', 'match': {'status': 'finished'}}
+        self.assertFalse(app.keeps_membership())
+        self.assertEqual(app.running_activities(), ['your match', 'your lobby'])
+
     def test_a_finished_match_is_not_asked_about(self):
         app = self.desktop()
         app.room, app.game = None, SimpleNamespace(status='idle')

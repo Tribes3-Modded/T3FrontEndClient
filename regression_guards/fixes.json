@@ -17,6 +17,7 @@
       "guards": [
         "test_starter_exit.StarterExitTest.test_the_classic_window_ends_its_menu_with_exit",
         "test_starter_exit.StarterExitTest.test_exit_asks_once_while_a_match_runs",
+        "test_starter_exit.StarterExitTest.test_local_play_keeps_the_lobby_place_while_its_match_starts",
         "test_starter_exit.StarterExitTest.test_exit_with_nothing_running_closes_like_the_window_x",
         "test_starter_exit.GameMenuExitTest.test_no_page_hides_exit"
       ],
