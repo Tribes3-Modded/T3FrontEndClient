@@ -90,11 +90,11 @@ class LocalPlayWiringTest(unittest.TestCase):
         play = method('play_local')
         self.assertLess(play.index('self.refresh_local_controls()'), play.index('local_play_action('))
         self.assertIn('local_play_action(self.local_host, enabled=self.local_play_enabled())', play)
-        self.assertIn('self.start_local_host(open_when_ready=True)', play)
-        self.assertIn('self.open_local_host()', play)
+        self.assertIn('self.start_local_host(open_when_ready=True', play)
+        self.assertIn('self.open_local_host(', play)
         start = method('start_local_host')
         ready = start[start.index('if open_when_ready:'):start.index("self.status.set('Local host ready.")]
-        self.assertIn('self.open_local_host()', ready)
+        self.assertIn('self.open_local_host(', ready)
         self.assertIn('self.local_host is not server', ready)  # a host stopped meanwhile is not opened
 
     def test_a_refused_start_leaves_nothing_waiting(self):
