@@ -2,6 +2,28 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "source-check-reason",
+      "issues": [
+        1052
+      ],
+      "summary": "Each start writes one SOURCE_CHECK line to launcher.log: 'reused' with the hours since the last full check of the base game, or 'full' with every reason the earlier check was not reused (no-cache, unreadable, forced, source, manifest, identity, age) and, for identity, how many files differ in each of dev, ino, size, mtime and ctime plus the first such file. Logging only: the reuse rule is unchanged, so a changed game file is still hashed and stops the start.",
+      "code": [
+        "client_support.py",
+        "lib/client_support.py"
+      ],
+      "depends_on": [
+        "verify_game's reuse rule (same source, manifest and identities, under 24 hours) unchanged; the line reports it and names no user path."
+      ],
+      "guards": [
+        "test_source_check.SourceCheckTest.test_counts_each_value_that_differs",
+        "test_source_check.SourceCheckTest.test_the_line_says_reused_exactly_when_the_check_is_skipped",
+        "test_source_check.SourceCheckTest.test_a_changed_game_file_is_still_noticed",
+        "test_source_check.PackagedCopyTest.test_counts_each_value_that_differs",
+        "test_source_check.PackagedCopyTest.test_a_changed_game_file_is_still_noticed"
+      ],
+      "in_game": "pending: a Linux player's launcher.log from two starts names the reason for the full check."
+    },
+    {
       "id": "vehicle-seat-keys",
       "issues": [
         1463
@@ -64,7 +86,7 @@
       ],
       "depends_on": [
         "The workspace cache lock (one Starter per workspace) and one output per download worker, so no two writers share a part file.",
-        "The SHA-256 check of the whole file before _install_asset; _remove_stale_parts in _prune_store_cache."
+        "The SHA-256 check of the whole file before _install_asset; _remove_stale_parts in _prune_store_cache, for both cache folders (map-downloads and session-map-downloads)."
       ],
       "guards": [
         "test_map_sync.MapSyncTest.test_a_restart_continues_a_partly_downloaded_file",
@@ -88,7 +110,8 @@
         "_fetch_pending starting _watch_progress with the map's StepTimes and stopping it when the files are placed; the watcher writing only over file-progress messages, never over a host wait."
       ],
       "guards": [
-        "test_map_sync.MapSyncTest.test_progress_shows_amount_speed_and_a_stall"
+        "test_map_sync.MapSyncTest.test_progress_shows_amount_speed_and_a_stall",
+        "test_map_sync.MapSyncTest.test_progress_never_writes_over_the_status_after_the_files_are_placed"
       ],
       "in_game": "pending: the Starter's join screen during a slow map download on a test release."
     },

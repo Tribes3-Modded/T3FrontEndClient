@@ -79,12 +79,55 @@ def file_identity(path):
     st = path.stat()
     return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
 
+IDENTITY_FIELDS = ('dev', 'ino', 'size', 'mtime', 'ctime')  # the order of file_identity
+
+
+# FIX(source-check-reason) T3FrontEndClient#1052: one SOURCE_CHECK line per start says whether the earlier game
+# check was reused and, if not, every reason why, with a count per identity value that differed.
+# Depends on: verify_game's reuse rule (same source, manifest and identities, under 24 hours) staying unchanged:
+# the line only reports it. It names no user path, only game-relative file names.
+def source_check_line(old, source, key, identities, now, *, force=False, unreadable=False):
+    age = now - old['verified_at'] if type(old.get('verified_at')) in (int, float) else None
+    hours = 'none' if age is None else f'{age / 3600:.1f}'
+    reasons = []
+    if force:
+        reasons.append('forced')
+    if unreadable:
+        reasons.append('unreadable')
+    elif not old:
+        reasons.append('no-cache')
+    changed, counts, first = 0, dict.fromkeys(IDENTITY_FIELDS, 0), ''
+    if old:
+        if old.get('source') != str(source):
+            reasons.append('source')
+        if old.get('manifest') != key:
+            reasons.append('manifest')
+        previous = old.get('identities') if isinstance(old.get('identities'), dict) else {}
+        for path in sorted(identities):
+            before, after = previous.get(path), identities[path]
+            if before == after:
+                continue
+            changed += 1
+            first = first or path
+            for number, name in enumerate(IDENTITY_FIELDS):
+                if not isinstance(before, list) or len(before) != len(after) or before[number] != after[number]:
+                    counts[name] += 1
+        if changed or set(previous) - set(identities):
+            reasons.append('identity')
+        if age is None or not 0 <= age < 86400:
+            reasons.append('age')
+    if not reasons:
+        return f'SOURCE_CHECK|reused|age_hours={hours}'
+    return ('SOURCE_CHECK|full|reason=' + ','.join(reasons) + f'|age_hours={hours}|changed_files={changed}|'
+            + '|'.join(f'{name}={counts[name]}' for name in IDENTITY_FIELDS) + f'|first={first or "none"}')
+
+
 def verify_game(source, workspace, force=False):
     manifest = json.loads((ROOT / 'base-game-manifest.json').read_text())
     cache = workspace / 'verified-source.json'
     key = digest(ROOT / 'base-game-manifest.json')
     identities = {x['path']: file_identity(source / relative(x['path'])) for x in manifest['files']}
-    old = {}
+    old, unreadable = {}, False
     if cache.is_file() and not force:
         try:
             cached = json.loads(cache.read_text(encoding='utf-8'))
@@ -92,9 +135,12 @@ def verify_game(source, workspace, force=False):
                 raise ValueError('Invalid source verification cache')
             old = cached
         except (OSError, ValueError, RecursionError):
+            unreadable = True
             print(f'Cannot read {cache.name}. Rebuilding it from verified files.', flush=True)
+    now = time.time()
     reused = (old.get('source') == str(source) and old.get('manifest') == key
-              and old.get('identities') == identities and 0 <= time.time() - old.get('verified_at', 0) < 86400)
+              and old.get('identities') == identities and 0 <= now - old.get('verified_at', 0) < 86400)
+    print(source_check_line(old, source, key, identities, now, force=force, unreadable=unreadable), flush=True)
     if not reused:
         print('Verifying original game files (9.2 GB). The first check may take several minutes.', flush=True)
         for n, item in enumerate(manifest['files']):
