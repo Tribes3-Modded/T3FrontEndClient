@@ -1,0 +1,40 @@
+# Local Play
+
+Local Play runs a private match with bots on your own PC. The Starter runs a private host on this PC, opens its
+lobby in the Local Play window, and joins you to the match. Local Play runs through the Windows Starter.
+
+## From the Starter
+
+Select **Local Play** in the left menu. The Starter starts the host if it isn't running, then opens the Local Play
+window with its own lobby (map, mode, mutators and bots). Leaving Local Play stops the host it started. The
+**Start local host** button on the Play page still works as before.
+
+If this install has no Local Play host, the entry stays visible but disabled, with the reason shown under it.
+
+## Start options
+
+The measuring and test kits start a Local Play match with start options:
+
+```
+"Start Phoenix Rising.bat" --local-play --map <map id or name> --mode ctf|tdm|arena --bots <0-12> --start
+```
+
+| Option | What it does |
+|---|---|
+| `--local-play` | Opens the classic Starter straight into Local Play, with no server sign-in. |
+| `--map` | A map installed for Local Play, by its id or its name. Without it the host's default map is used. |
+| `--mode` | `ctf` (default), `tdm` or `arena`. The full names ("Team Deathmatch") work too. |
+| `--bots` | The lobby's bot setting, 0 to 12, the same number as the lobby's bots box. Without it the lobby keeps its setting. |
+| `--start` | Starts the match once the lobby is ready, and the Starter joins you. Without it the lobby waits for you. |
+
+Options also take the `--map=Katabatic` form. They apply to that one launch and are never saved.
+
+**Wrong values.** A wrong option or value (an unknown mode, bots out of range, `--map` without `--local-play`)
+stops the launch with a message saying what is wrong. The map and mode are then checked against the maps installed
+for Local Play and the modes allowed for that map. A map or mode that isn't there stops before any lobby is made,
+and the Local Play window lists what is allowed.
+
+**One path.** The Local Play entry, the start options and (later) the Local Play page's Start button all run the
+same steps: start the host, create the lobby with the map and mode, set the bots, take a team, start the match, and
+join. Once the host places players on a team when they join (T3BackEndServer#1592), the team step finds one set
+and does nothing.

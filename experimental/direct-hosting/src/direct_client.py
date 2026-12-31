@@ -898,6 +898,95 @@ class LocalDirectClient(DirectClient):
         super().__init__(connection, ssl_context=context, proximity_settings=proximity_settings)
 
 
+def take_local_play_request(environ=os.environ):
+    """The launch's --local-play request (#1085), taken once so a later restart of this window does not repeat it."""
+    from release_channel import LOCAL_PLAY_ENV
+    text = environ.pop(LOCAL_PLAY_ENV, None)
+    if not text:
+        return None
+    try:
+        request = json.loads(text)
+    except ValueError:
+        request = None
+    if not isinstance(request, dict) or set(request) != {'map', 'mode', 'bots', 'start'}:
+        print('Local Play start options ignored: unreadable request.')
+        return None
+    return request
+
+
+def listed(names, limit=12):
+    names = sorted(names, key=str.casefold)
+    shown = ', '.join(names[:limit])
+    return shown + (f' and {len(names) - limit} more' if len(names) > limit else '')
+
+
+def check_local_play_request(request, maps, caps):
+    """The map id and mode for a Local Play request, checked against what this local host offers (#1085).
+
+    ``maps`` is the host's installed map list {id: name}. A wrong map or mode raises CommunityError naming what
+    is allowed, before any lobby is made."""
+    from community_transport import MATCH_MODE_LABELS
+    modes = caps.get('lobbyModes') if isinstance(caps.get('lobbyModes'), dict) else {}
+    mode = request['mode']
+    # The create page's rule (map_details.create_mode_labels): a mode with maps; CTF on hosts that list none for it.
+    allowed_modes = [code for code in MATCH_MODE_LABELS
+                     if (isinstance(modes.get(code), list) and modes[code])
+                     or (code == 'ctf' and not isinstance(modes.get(code), list))]
+    if mode not in allowed_modes:
+        raise CommunityError(f'Local Play cannot run {MATCH_MODE_LABELS.get(mode, mode)} here. Modes: '
+                             + listed(MATCH_MODE_LABELS[code] for code in allowed_modes) + '.')
+    mode_maps = modes.get(mode)
+    offered = {name: label for name, label in maps.items()
+               if not isinstance(mode_maps, list) or name in mode_maps}
+    wanted = request['map']
+    if wanted is None:
+        return None, mode
+    folded = wanted.casefold()
+    matches = [name for name in offered if name.casefold() == folded]
+    if not matches:
+        matches = [name for name, label in offered.items() if label.casefold() == folded]
+    if len(matches) > 1:
+        raise CommunityError(f'More than one map is called {wanted}. Use its id: {listed(matches)}.')
+    if not matches:
+        installed = {name.casefold() for name in maps} | {label.casefold() for label in maps.values()}
+        if folded not in installed:
+            raise CommunityError(f'The map {wanted} is not installed for Local Play. Maps: '
+                                 f'{listed(set(maps.values()))}.')
+        raise CommunityError(f'The map {wanted} cannot be played as {MATCH_MODE_LABELS.get(mode, mode)}. '
+                             f'Maps for it: {listed(set(offered.values()))}.')
+    return matches[0], mode
+
+
+def local_play_steps(client, name, request):
+    """The one Local Play path inside the private lobby (#1085): check the request, create the lobby with its map and
+    mode, set the bots, take a team when the host did not give one (T3BackEndServer#1592), and start the match.
+    Returns the room; the Starter's automatic join then puts the player in."""
+    from map_sync_contract import SESSION_VERSION
+    caps = client.capabilities()
+    maps = client.server_maps
+    if maps is None:
+        raise CommunityError('This local host does not list its maps. Update the Starter.')
+    map_id, mode = check_local_play_request(request, maps, caps)
+    options = {}
+    if mode != 'ctf':
+        options['mode'] = mode
+    if map_id is not None and (mode != 'ctf' or caps.get('mapSessionSync') == SESSION_VERSION):
+        options['map_id'] = map_id
+    room = client.create(name, **options)
+    if map_id is not None and room.get('map') != map_id:
+        room = client.action('map', map=map_id)
+    if request['bots'] is not None:
+        if caps.get('matchRulesEnabled') is not True:
+            raise CommunityError('This local host has no bot setting.')
+        room = client.action('rules', botCount=request['bots'])
+    me = next((player for player in room.get('players', ()) if player.get('id') == room.get('playerId')), {})
+    if me.get('team') not in ('blue', 'red'):
+        room = client.action('team', team='blue')
+    if request['start']:
+        room = client.action('start')
+    return room
+
+
 # FIX(local-play-entry) #1085: the Local Play entry runs today's steps by itself: start the host if needed, then open
 # its private lobby window. It keeps how Local Play works; the Start local host button stays.
 # Depends on: toggle_local_host's start path (start_local_host) and open_local_host, unchanged; the entry disabled with
@@ -5535,7 +5624,9 @@ def open_startup_page(desktop, page):
 
 def main(root=ROOT, *, on_ready=None, embedded=None):
     primary = selected = None
-    window_state = {'embedded': embedded}
+    # FIX(local-play-options) #1085: the start options' request is taken once and needs no server sign-in.
+    # Depends on: release_channel.LOCAL_PLAY_ENV set by clan_wars_windows.pyw; the one Local Play path (play_local).
+    window_state = {'embedded': embedded, 'local_play': None if embedded else take_local_play_request()}
     while True:
         switched = show_direct_starter(root, primary=primary, selected=selected, on_ready=on_ready,
                                       window_state=window_state)
@@ -5558,6 +5649,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
     local.mkdir(parents=True,exist_ok=True);saved=local/'connection.json'
     window_state = {} if window_state is None else window_state
     embedded = window_state.get('embedded')
+    local_request = window_state.pop('local_play', None)  # the start options' Local Play request (#1085)
     window = window_state.get('window')
     chooser = window
     if chooser is None:
@@ -5578,7 +5670,9 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         except RuntimeError as exc:
             # Steam discovery reports a missing or ambiguous game as RuntimeError.
             raise ValueError(str(exc)) from exc
-        if primary is None and selected is None:
+        if local_request is not None and not local_available:
+            raise ValueError(f'Local Play: {local_reason}')
+        if local_request is None and primary is None and selected is None:
             # T3BackEndServer#205: join the server group by player key first. GameServer01, the invitation
             # file and the coordinator are only the fallback, so the network works while GameServer01 is down.
             attempted = ConnectReport()
@@ -5593,7 +5687,9 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 selected = (primary, preferred)
                 use_default = False
                 group_lobby.close()
-        if primary is None:
+        if local_request is not None:
+            pass  # Local Play needs no server: the private host on this PC is the lobby (#1085)
+        elif primary is None:
             if (root/GROUP_FILE).exists():
                 primary = group_connection(root,local)
             elif saved.exists():
@@ -5613,7 +5709,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     primary = outcome[1]
                 elif outcome[0] == 'quit':
                     quit_requested = True
-        connection = primary if selected is None else selected[0]
+        connection = None if local_request is not None else primary if selected is None else selected[0]
         if connection is not None:
             proximity = local/'proximity-voice.json'
             lobby = DirectClient(connection, proximity_settings=proximity)
@@ -5664,6 +5760,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         local_host = None
         local_desktop = None
         local_room = None
+        local_play_owned = None
         local_row = 'this-pc-local-host'
 
         def local_play_enabled(self):
@@ -5736,26 +5833,31 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             if not self.local_play_enabled():
                 return
             self.start_local_host()
-        def play_local(self):
-            """The Local Play entry (#1085): today's steps by itself, with plain status lines."""
+        def play_local(self, request=None):
+            """The Local Play entry (#1085): today's steps by itself, with plain status lines. A request (the start
+            options) then creates the lobby and starts the match by the one Local Play path."""
             self.refresh_local_controls()  # clears a host whose start failed, so the entry starts a new one
             action = local_play_action(self.local_host, enabled=self.local_play_enabled())
             if action == 'open':
                 if self.local_desktop is not None:
                     self.local_desktop.root.deiconify()
                     self.local_desktop.root.lift()
+                    if request is not None:
+                        self.local_desktop.run_local_play(request)
                 else:
                     self.status.set('Opening Local Play…')
-                    self.open_local_host()
+                    self.open_local_host(request)
             elif action == 'wait':
                 self.status.set('The local host is still starting or stopping. Try again in a moment.')
             elif action == 'busy':
                 self.status.set('Local Play opens when you are not in a lobby or match.')
             else:
-                self.start_local_host(open_when_ready=True)
-        def start_local_host(self, *, open_when_ready=False):
+                self.start_local_host(open_when_ready=True, request=request)
+        def start_local_host(self, *, open_when_ready=False, request=None):
             server = LocalHostSession(root, source, workspace)
             self.local_host = server
+            # A host Local Play started is Local Play's own: leaving Local Play stops it (#1085).
+            self.local_play_owned = server if open_when_ready else None
             self.status.set('Starting the local host…' if open_when_ready else 'Verifying the local host package…')
             def started(_):
                 if open_when_ready:
@@ -5763,7 +5865,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                         return
                     self.render_live_controls()
                     self.status.set('Opening Local Play…')
-                    self.open_local_host()
+                    self.open_local_host(request)
                     return
                 self.status.set('Local host ready. Choose it from live matches.')
                 self.show_panel('live')
@@ -5789,7 +5891,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
 
             self.run_async(server.stop, stopped)
 
-        def open_local_host(self):
+        def open_local_host(self, request=None):
             server = self.local_host
             if server is None or server.client is None or not server.thread.is_alive():
                 self.status.set('The local host has stopped.')
@@ -5806,6 +5908,27 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 # Depends on: LocalDesktop.close returning to the Starter and leaving the local host running.
                 exit_label = 'Back to the Starter'
 
+                @property
+                def local_host(self):
+                    """The host closing this window stops: the one Local Play started (#1085), else none."""
+                    return server if owner.local_play_owned is server else None
+
+                def run_local_play(self, request):
+                    """The one Local Play path (#1085): lobby, map, mode, bots, team and start, then the automatic
+                    join. The page's Start button and the start options both come here."""
+                    if self.room is not None:
+                        self.status.set('Leave this lobby first to start another Local Play match.')
+                        return
+                    self.status.set('Creating the Local Play lobby\u2026')
+                    self.enter_lobby(lambda name: local_play_steps(self.lobby, name, request),
+                                     success=self.local_play_ready)
+
+                def local_play_ready(self, room):
+                    self.render(room)
+                    match = room.get('match') if isinstance(room, dict) else None
+                    self.status.set('Starting the match\u2026' if isinstance(match, dict)
+                                    else 'Local Play lobby ready. Select Start match when you are.')
+
                 def render(self, room):
                     owner.local_room = room
                     super().render(room)
@@ -5816,6 +5939,9 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     if not isinstance(match, dict) or match.get('status') not in ('starting', 'ready'):
                         owner.local_room = None
                     owner.local_desktop = None
+                    if owner.local_play_owned is server:  # leaving Local Play stops the host it started (#1085)
+                        owner.local_play_owned = None
+                        owner.stop_local_host(server)
                     owner.root.deiconify()
                     owner.render_live_controls()
 
@@ -5835,6 +5961,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 side='left', padx=(4, 0))
             self.root.withdraw()
             self.watch_local_host(server, self.local_desktop)
+            if request is not None:
+                self.local_desktop.run_local_play(request)
 
         def watch_local_host(self, server, desktop):
             if self.closing or self.local_desktop is not desktop:
@@ -5983,6 +6111,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             for button in gui.local_buttons:
                 button.pack(side='left', padx=(6, 0))
             gui.refresh_local_controls()
+            if local_request is not None:
+                gui.root.after_idle(gui.play_local, local_request)
         if lobby.public_supported:
             gui.public_panel = PublicCTFPanel(tk, gui, lobby)
             gui.lobbies_nav.configure(command=gui.public_panel.open_default_play)

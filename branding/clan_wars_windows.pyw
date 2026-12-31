@@ -48,6 +48,27 @@ try:
                     print(f'Starting without the shortcut channel: {exc}')
                     return None
 
+            # FIX(local-play-options) #1085: --local-play and its options reach the classic Starter for this launch.
+            # Depends on: release_channel.local_play_argument; the bat passing its options on (%*).
+            def local_play_request():
+                """--local-play and its options (#1085): carried to the Starter for this launch and its restarts.
+                A wrong value stops here, and the message box says what is wrong."""
+                if not any(item.split('=')[0] in ('--local-play', '--map', '--mode', '--bots', '--start')
+                           for item in sys.argv[1:]):
+                    return
+                try:
+                    from release_channel import LOCAL_PLAY_ENV, local_play_argument
+                except ImportError:
+                    raise ValueError('This Starter has no Local Play start options.') from None
+                request, _ = local_play_argument(sys.argv[1:])
+                if request is not None:
+                    import json
+                    os.environ[LOCAL_PLAY_ENV] = json.dumps(request)
+                    os.environ['PHOENIX_STARTER_CLASSIC'] = '1'  # Local Play runs in the classic Starter
+                    print('Local Play start options:', os.environ[LOCAL_PLAY_ENV])
+
+            local_play_request()
+
             def launch(on_ready):
                 try:
                     if (root / 'player_key_backup.py').is_file():

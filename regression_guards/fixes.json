@@ -2,6 +2,30 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "local-play-options",
+      "issues": [
+        1085
+      ],
+      "summary": "Start options --local-play --map --mode --bots --start (also through Start Phoenix Rising.bat) open the classic Starter straight into Local Play without a server sign-in, and run the one Local Play path: start the host, check the map and mode against what the host offers, create the lobby, set bots, take a team if none, start. Wrong values stop with a message naming what is allowed; leaving Local Play stops the host it started.",
+      "code": [
+        "release_channel.py",
+        "branding/clan_wars_windows.pyw",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "clan_wars_windows.pyw carrying the request in PHOENIX_LOCAL_PLAY with the classic switch; the bat's %*; play_local/start_local_host/open_local_host passing the request to LocalDesktop.run_local_play."
+      ],
+      "guards": [
+        "test_local_play_options.OptionsTest.test_all_options",
+        "test_local_play_options.OptionsTest.test_wrong_values_say_what_is_wrong",
+        "test_local_play_options.LaunchWiringTest.test_the_bat_passes_its_options_on",
+        "test_local_play_options.CheckRequestTest.test_wrong_map_or_mode_lists_what_is_allowed",
+        "test_local_play_options.StepsTest.test_the_one_path_in_order",
+        "test_local_play_options.OneOwnerTest.test_leaving_local_play_stops_the_host_it_started"
+      ],
+      "in_game": "pending: a kit launch with --local-play --map --mode --bots --start on Windows; leaving stops the host."
+    },
+    {
       "id": "local-play-entry",
       "issues": [
         1085
