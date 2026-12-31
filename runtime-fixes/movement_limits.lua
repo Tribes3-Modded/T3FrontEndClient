@@ -102,6 +102,21 @@ return function(env)
 
  -- Saved originals, per component and field, so the match's end puts every value back.
  local saved,order,warned={},{},false
+ -- FIX(movement-limit-lifetime) T3BackEndServer#1536: respawns must not keep old components until match end.
+ -- Depends on: valid rejecting destroyed components. A valid body can leave the roster temporarily.
+ local function forget_destroyed()
+  local kept=0
+  for _,k in ipairs(order) do
+   -- A failed validity read is inconclusive. Retry it on the next sweep without stopping the poll.
+   local ok,alive=pcall(valid,saved[k].object)
+   if not ok or alive then
+    kept=kept+1;order[kept]=k
+   else
+    saved[k]=nil
+   end
+  end
+  for i=#order,kept+1,-1 do order[i]=nil end
+ end
  local function apply(pawn)
   local movement,armor=player_movement(pawn)
   if not movement then return end
@@ -118,7 +133,9 @@ return function(env)
       goto next_field
      end
      entry={object=movement,property=field.property,original=original,value=field.value(rule.value,original)}
-     saved[k]=entry;order[#order+1]=k
+     -- Replacing an invalid component at the same address reuses its slot in the restore order.
+     if not saved[k] then order[#order+1]=k end
+     saved[k]=entry
      report('MOVEMENT_LIMIT_SET|'..rule.name..'|'..field.property..'|from='..tostring(original)..'|to='..tostring(entry.value))
     end
     if entry.stored==nil or movement[field.property]~=entry.stored then
@@ -147,10 +164,13 @@ return function(env)
  local function start(pawns,live)
   if running or not any then return end
   running=true
+  local elapsed=0
   local function poll()
    local ok,again=pcall(function()
     if not live() then return false end
     if env.scope then env.scope() end
+    elapsed=elapsed+POLL_MS
+    if elapsed>=1000 then elapsed=0;forget_destroyed() end
     for _,pawn in ipairs(pawns()) do
      local done,movement=pcall(apply,pawn)
      if not done then

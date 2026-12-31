@@ -82,6 +82,52 @@ class StarterMovementLimits(unittest.TestCase):
             self.assertFalse(service.active)
             service.start(lua.eval('function() error("asked for pawns") end'), lua.eval('function() return true end'))
 
+    def test_guard_retired_components_are_released_during_the_match(self):
+        # T3BackEndServer#1536. Only the service can hold a retired component alive here.
+        lua = LuaRuntime()
+        lua.globals().factory = lua.execute((ROOT / 'runtime-fixes/movement_limits.lua').read_text(encoding='utf-8'))
+        lua.execute("""
+            local live,queued=true,nil
+            function ExecuteInGameThreadWithDelay(ms,f) assert(ms==25 and not queued);queued=f end
+            local function tick() local f=assert(queued);queued=nil;f() end
+            local function address(self) return self.id end
+            local function body(id,speed)
+             local p={id=-id,bInitialized=true,GetAddress=address,GetClass=function()
+              return {GetFullName=function() return 'Class.BP_TopazCharacter_Light_C' end}
+             end}
+             p.CharacterMovement={id=id,GetAddress=address,GetOwner=function() return p end,
+               MaxJetpackSpeed=speed,MaxSkiSpeed=6200}
+             return p
+            end
+            local function valid(o)
+             if o and o.fault then o.fault=nil;error('temporary read failure') end
+             return o and not o.invalid
+            end
+            local service=factory({valid=valid,report=function() end,
+                                   rules={jet_speed_limit_kmh=0,ski_speed_limit_kmh=0}})
+            local retired=setmetatable({},{__mode='k'})
+            local current=body(1,8960)
+            local parked=current.CharacterMovement
+            service.start(function() return {current} end,function() return live end)
+            for i=2,102 do
+             current=body(i,8900+i);tick()
+             local m=current.CharacterMovement
+             assert(m.MaxJetpackSpeed==1e9 and m.MaxSkiSpeed==1e9)
+             retired[m]=true;m.invalid=true
+            end
+            -- A reused address has its own original. A missing but valid body still needs restoring.
+            current=body(102,8000);tick()
+            parked.fault=true
+            for _=1,40 do tick() end
+            collectgarbage('collect')
+            assert(next(retired)==nil,'retired components still held')
+            assert(not parked.fault and parked.MaxJetpackSpeed==1e9)
+            current.CharacterMovement.MaxSkiSpeed=7000
+            live=false;tick()
+            assert(not queued and parked.MaxJetpackSpeed==8960 and parked.MaxSkiSpeed==6200)
+            assert(current.CharacterMovement.MaxJetpackSpeed==8000 and current.CharacterMovement.MaxSkiSpeed==7000)
+        """)
+
     def test_guard_a_32_bit_field_is_written_once_and_restored_in_the_starter(self):
         # The game's fields are 32-bit floats: 400 km/h is stored as 11111.111328125, not 400/0.036.
         lua = LuaRuntime()
