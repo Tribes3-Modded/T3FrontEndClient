@@ -898,6 +898,21 @@ class LocalDirectClient(DirectClient):
         super().__init__(connection, ssl_context=context, proximity_settings=proximity_settings)
 
 
+# FIX(local-play-entry) #1085: the Local Play entry runs today's steps by itself: start the host if needed, then open
+# its private lobby window. It keeps how Local Play works; the Start local host button stays.
+# Depends on: toggle_local_host's start path (start_local_host) and open_local_host, unchanged; the entry disabled with
+# LocalHostSession.unavailable_reason when the install has no host.
+def local_play_action(server, *, enabled):
+    """What the Local Play entry does now: 'open' a running host, 'wait' for one starting or stopping,
+    'start' one, or 'busy' while a lobby or match runs."""
+    if server is not None:
+        thread = getattr(server, 'thread', None)
+        if getattr(server, 'client', None) is not None and thread is not None and thread.is_alive():
+            return 'open'
+        return 'wait'
+    return 'start' if enabled else 'busy'
+
+
 class LocalHostSession:
     """Own the local lobby service and all children it starts."""
     def __init__(self, package, source, workspace):
@@ -914,9 +929,18 @@ class LocalHostSession:
 
     @property
     def available(self):
-        return (os.name == 'nt' and (self.runtime/'operator/direct_service.py').is_file()
+        return self.unavailable_reason is None
+
+    @property
+    def unavailable_reason(self):
+        """Why this install cannot run Local Play, in words for the menu (#1085); None when it can."""
+        if os.name != 'nt':
+            return 'Local Play runs through the Windows Starter.'
+        if not ((self.runtime/'operator/direct_service.py').is_file()
                 and (self.runtime/'host/package-manifest.json').is_file()
-                and (self.package/'python/python.exe').is_file())
+                and (self.package/'python/python.exe').is_file()):
+            return 'This install has no Local Play host. Install the full Starter to get it.'
+        return None
 
     def verify_runtime(self):
         from verified_file_cache import verify_package
@@ -5541,6 +5565,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         chooser.withdraw()
     lobby=None
     local_available=False
+    local_reason='The game folder was not found.'
     quit_requested = False
     attempted = None
     open_browser = primary is not None
@@ -5548,7 +5573,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
     try:
         try:
             game,workspace=installation_options();source=discover_game(game)
-            local_available = LocalHostSession(root, source, workspace).available
+            local_reason = LocalHostSession(root, source, workspace).unavailable_reason
+            local_available = local_reason is None
         except RuntimeError as exc:
             # Steam discovery reports a missing or ambiguous game as RuntimeError.
             raise ValueError(str(exc)) from exc
@@ -5709,11 +5735,35 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 return
             if not self.local_play_enabled():
                 return
+            self.start_local_host()
+        def play_local(self):
+            """The Local Play entry (#1085): today's steps by itself, with plain status lines."""
+            action = local_play_action(self.local_host, enabled=self.local_play_enabled())
+            if action == 'open':
+                if self.local_desktop is not None:
+                    self.local_desktop.root.deiconify()
+                    self.local_desktop.root.lift()
+                else:
+                    self.status.set('Opening Local Play…')
+                    self.open_local_host()
+            elif action == 'wait':
+                self.status.set('The local host is still starting or stopping. Try again in a moment.')
+            elif action == 'busy':
+                self.status.set('Local Play opens when you are not in a lobby or match.')
+            else:
+                self.start_local_host(open_when_ready=True)
+        def start_local_host(self, *, open_when_ready=False):
             server = LocalHostSession(root, source, workspace)
             self.local_host = server
-            self.status.set('Verifying the local host package…')
-
+            self.status.set('Starting the local host…' if open_when_ready else 'Verifying the local host package…')
             def started(_):
+                if open_when_ready:
+                    if self.closing or self.local_host is not server:
+                        return
+                    self.render_live_controls()
+                    self.status.set('Opening Local Play…')
+                    self.open_local_host()
+                    return
                 self.status.set('Local host ready. Choose it from live matches.')
                 self.show_panel('live')
                 self.render_local_row()
@@ -5721,7 +5771,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     self.live_list.selection_set(self.local_row)
                 self.render_live_controls()
 
-            self.run_async(server.start, started)
+            if not self.run_async(server.start, started):
+                # The Starter is busy with another step: nothing started, so nothing is left waiting (#1085).
+                self.local_host = None
+                self.status.set('The Starter is busy. Try Local Play again in a moment.')
             self.refresh_local_controls()
 
         def stop_local_host(self, server):
@@ -5918,6 +5971,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         gui=DirectDesktop(window,lobby,factory,
                           steam_name_loader=lambda:read_steam_name(source,root/'base-game-manifest.json'),
                           map_sync=map_sync, release_server_id=selected[1][0] if selected and selected[1] else None)
+        gui.local_play_nav = gui.button(gui.sidebar, 'Local Play', gui.play_local, False)
+        gui.local_play_nav.pack(fill='x', padx=18, pady=(6, 0), after=gui.lobbies_nav)
+        if not local_available:
+            gui.local_play_nav.configure(state='disabled')
+            tk.Label(gui.sidebar, text=local_reason, bg='#0d1927', fg='#9fb3c6', font=('Segoe UI', 9),
+                     justify='left', anchor='w', wraplength=175).pack(fill='x', padx=20, after=gui.local_play_nav)
         if local_available:
             gui.local_buttons = [gui.button(gui.play_actions, 'Start local host', gui.toggle_local_host, False)]
             for button in gui.local_buttons:

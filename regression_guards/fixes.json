@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "local-play-entry",
+      "issues": [
+        1085
+      ],
+      "summary": "A 'Local Play' entry under PLAY in the Direct client's left menu runs today's Local Play steps by itself: it starts the private host on this PC if needed (the Start local host path) and opens its Local Play window as soon as the host is ready, with plain status lines. If the install has no host it stays visible, disabled, with the reason. A start the Starter refuses leaves no host waiting. The Start local host button stays.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "toggle_local_host's start path (start_local_host) and open_local_host unchanged; LocalHostSession.unavailable_reason for the disabled entry."
+      ],
+      "guards": [
+        "test_local_play_entry.LocalPlayActionTest.test_what_the_entry_does",
+        "test_local_play_entry.LocalPlayWiringTest.test_the_entry_sits_under_play_and_is_disabled_with_the_reason",
+        "test_local_play_entry.LocalPlayWiringTest.test_the_entry_starts_the_host_and_opens_it_when_ready"
+      ],
+      "in_game": "pending: Local Play from the classic window and the in-game menu on a test release; how the separate Local Play window behaves over the running game."
+    },
+    {
       "id": "starter-exit-entry",
       "issues": [
         1084
