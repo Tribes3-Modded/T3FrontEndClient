@@ -17,6 +17,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 ## Issues
 
 - [ ] #1084 Starter's classic window has no Exit button
+- [ ] #1085 Local Play: one page and one Start button for a match with bots on your own PC (host + client)
 - [ ] #1054 Lobby: make another player the leader, and show when a match is starting or ending (host + client)
 - [ ] #1032 Ranked queue roles, assignments and loading progress
 - [ ] #351 Keep lobby and match visible through one game capture
@@ -341,3 +342,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-31: #1054 (dev/aoakeley): Make leader button for the lobby leader, and Starting, Restarting, Ending and Between matches in the lobby browser, when the server offers them (backend #1540, #1534). Tests pass; not tried on a server.
 - 2026-12-31: Refs Tribes3-Modded/T3BackEndServer#1538, #1537 and #1252 on dev/aoakeley. Stability fix: an engine object the Starter keeps from one callback to a later one is used only while it is still that object (its full name is checked again after each engine collection), in client.lua, the modules it loads and the home's vote hint. The home records which match callback started last, and the Starter keeps the match's events when the game ends with an error. 20 new tests; not checked in game.
 - 2026-12-31: #1084 (dev/aoakeley, local): the classic window gets an 'Exit Starter' entry at the bottom of the left menu; it closes like the window's X and asks once while a match, lobby or local host runs. The game menu keeps its own Exit. Not run in game.
+- 2026-12-31: #1085 (dev/aoakeley, local): first step, a Local Play entry under PLAY that starts the local host if needed and opens its Local Play window, with plain status lines; disabled with the reason when the install has no host. Start local host button kept. Offline tests only.
+- 2026-12-31: #1085 (dev/aoakeley, local): one Local Play path (host, lobby with map and mode, bots, team, start; leaving stops the host it started) and start options --local-play --map --mode --bots --start, also through Start Phoenix Rising.bat; docs/LOCAL_PLAY.md. Written while the PC was measuring: tests not run yet.
+- 2026-12-31: #1085 (PR 1091, dev/aoakeley): first kit run lost --bots 12 to a silent host refusal (team size 7); the Local Play path now logs LOCAL_PLAY|ready or |failed|step=…, stops at a refused step with the reason, and the docs say --bots is the page's Fill to (per team) number. Not run yet: the PC is measuring.
+- 2026-12-31: #1085 (PR 1091): review should applied: a refused Local Play step keeps the error's class and code (lost connection, invalid session), shorter bots text; guards added. CI runs the tests.
