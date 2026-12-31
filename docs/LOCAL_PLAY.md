@@ -5,9 +5,16 @@ lobby in the Local Play window, and joins you to the match. Local Play runs thro
 
 ## From the Starter
 
-Select **Local Play** in the left menu. The Starter starts the host if it isn't running, then opens the Local Play
-window with its own lobby (map, mode, mutators and bots). Leaving Local Play stops the host it started. The
-**Start local host** button on the Play page still works as before.
+Select **Local Play** in the left menu. The page opens with your last choices: mode, map, bots and score limit.
+Select **Start**: the Starter starts the private host on this PC if it isn't running, creates the lobby with those
+choices, and puts you in the match.
+
+- The maps listed are the ones the host offered the last time Local Play ran. The first time, type a map name, or
+  leave it empty for the host's default.
+- The bots stop at this PC's team size once the host has reported it (half its match slots, for example 7 on a PC
+  that takes 14).
+- Leaving Local Play stops the host it started. The **Start local host** button on the Play page still works as
+  before.
 
 If this install has no Local Play host, the entry stays visible but disabled, with the reason shown under it.
 
