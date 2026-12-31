@@ -5748,6 +5748,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             owner = self
 
             class LocalDesktop(Desktop):
+                # FIX(starter-exit-entry) #1084: this window's Exit entry only closes Local Play.
+                # Depends on: LocalDesktop.close returning to the Starter and leaving the local host running.
+                exit_label = 'Back to the Starter'
+
                 def render(self, room):
                     owner.local_room = room
                     super().render(room)
