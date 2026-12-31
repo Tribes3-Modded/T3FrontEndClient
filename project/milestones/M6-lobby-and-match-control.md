@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-30
+- Updated: 2026-12-31
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1054 Lobby: make another player the leader, and show when a match is starting or ending (host + client)
 - [ ] #1032 Ranked queue roles, assignments and loading progress
 - [ ] #351 Keep lobby and match visible through one game capture
 - [ ] #981 In-game public map vote has no visible entry point or key binding
@@ -336,3 +337,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-29: Refs #833. From the PR 1009 review: on a map rotation the old world runs about a second without its net driver while the client connects, so the menu now waits for a world with a net driver before restarting the match code (no restart in the old world). Home writes CONNECTING when it starts connecting, and the Starter allows 240 s instead of 90 for that join to load the match map (Katabatic joins took about 1.9 s from travel to the match world on the reference PC). 4 guards, 4 undo proofs. Not verified in game.
 - 2026-12-30: #1032. Show full role names when joining or changing preferences, the assigned seat during voting and host loading progress with T3BackEndServer #1488. The 14-player game check is pending.
 - 2026-12-30: Refs #1034 on dev/aoakeley. The window about lobby settings opens only when the server refused a choice, didn't confirm it or doesn't have the setting, and lists only those. A choice the map or mode has no use for stays saved, comes back where it fits and opens no window. Tests without a window and undo checks pass here; the window tests run in CI. Player check pending.
+- 2026-12-31: #1054 (dev/aoakeley): Make leader button for the lobby leader, and Starting, Restarting, Ending and Between matches in the lobby browser, when the server offers them (backend #1540, #1534). Tests pass; not tried on a server.
