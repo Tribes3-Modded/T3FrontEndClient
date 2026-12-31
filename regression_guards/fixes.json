@@ -2297,9 +2297,10 @@
     {
       "id": "flag-objective-viewer-team",
       "issues": [
-        937
+        937,
+        1069
       ],
-      "summary": "Refresh moving flag widgets once when the local viewer changes teams.",
+      "summary": "Correct stale native team and action images on moving flags, even with a matching holder cache.",
       "code": [
         "lua/client.lua"
       ],
@@ -2308,7 +2309,8 @@
         "Confirmed local team and persistent flag widget identity."
       ],
       "guards": [
-        "test_flag_marker_projection.RetailFlagOverlayTest.test_viewer_switch_refreshes_moving_flag_once"
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_viewer_switch_refreshes_moving_flag_once",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_visible_flag_state_survives_late_native_team_refresh"
       ],
       "in_game": "pending: switch teams while a flag is carried or loose"
     },
@@ -2445,9 +2447,10 @@
     {
       "id": "flag-release-watch-ease",
       "issues": [
-        853
+        853,
+        1069
       ],
-      "summary": "Another player's throw eases only the flag art from where it was drawn on the carrier onto the flag over the release ease (0.12-0.6 s by distance), so it leaves from the carrier instead of jumping ahead. The offset sits in the flag root's local space and shrinks to zero, so the art rides the moving flag at any carrier speed; no lead. The root stays at the server position. Skip a duplicate seed when native movement has placed it. Extra travel must match the first flight velocity within the 40 m and 1 s limits. Pickup, reattachment, a return home and the match end stop the ease at once.",
+      "summary": "Another player's throw eases only the flag art from where it was drawn on the carrier onto the flag over the release ease (0.12-0.6 s by distance), so it leaves from the carrier instead of jumping ahead. Confirmed deaths skip lead and easing. The throw offset stays in world space and shrinks to zero, so the art rides the moving flag at any carrier speed; no lead. The root stays at the server position. Skip a duplicate seed when native movement has placed it. Extra travel must match the first flight velocity within the 40 m and 1 s limits. Pickup, reattachment, a return home and the match end stop the ease at once.",
       "code": [
         "runtime-fixes/flag_release_handoff.lua",
         "lua/client.lua"
@@ -2458,6 +2461,10 @@
         "retail-match-frame-callbacks (#833): frame callbacks belong to one match."
       ],
       "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_death_drop_skips_local_lead_and_watcher_ease",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_unknown_carrier_health_keeps_the_handoff",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_release_offset_stays_in_world_space_through_yaw_and_pitch",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_rotated_release_restores_only_owned_offsets",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_watchers_see_the_flag_leave_the_carrier_standing_and_at_speed",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_high_ping_watcher_still_eases_and_a_far_flag_snaps",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_return_pickup_and_reattach_end_the_ease_at_once",

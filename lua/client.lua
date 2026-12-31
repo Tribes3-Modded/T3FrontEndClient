@@ -4971,6 +4971,34 @@ local function flag_marker_policy(env)
         return dx*dx+dy*dy+dz*dz>wakeDistance*wakeDistance
     end
 
+    -- FIX(flag-objective-viewer-team) #1069: retail UpdateTeamAffiliation can
+    -- redraw from raw GetHeldBy without changing CachedHolderInfo. Check the
+    -- actual action image as well as the cache. Home and unknown widgets stay native.
+    -- Depends on: retail FlagObjective action images and a confirmed local team.
+    local function wrong_action(widget,flag,viewerTeam,dropped)
+        local team=flag.r_TeamId
+        if team~=1 and team~=2 then return false end
+        local friendly=team==viewerTeam
+        if type(widget.CachedFriendly)~='boolean' then return false end
+        if widget.CachedFriendly~=friendly then
+            widget.CachedFriendly=friendly
+            return true
+        end
+        local switch=widget.BackgroundSwitcher
+        if not valid(switch) then return false end
+        local active=switch:GetActiveWidget()
+        if not valid(active) then return false end
+        local expected
+        if dropped then
+            expected=friendly and widget.BlueGoTo or widget.RedGoTo
+        else
+            expected=friendly and widget.RedGoTo or widget.BlueDefend
+        end
+        return valid(expected) and not same_object(active,expected) and
+            (same_object(active,widget.RedGoTo) or same_object(active,widget.BlueGoTo)
+                or same_object(active,widget.BlueDefend))
+    end
+
     local function sync_held_state(widget,seen,seed,camera,now,viewerTeam)
         local flag=widget.CachedActor
         if not valid(flag) then return end
@@ -5006,7 +5034,15 @@ local function flag_marker_policy(env)
         -- Depends on: refresh passing a confirmed local team. The same holder
         -- can become friendly or hostile without a new pickup event.
         local switched=not info.bReturned and seen.viewerTeam and seen.viewerTeam~=viewerTeam
-        if switched or seed or (dropped and not seen.dropped) or (not dropped and stale) or retry then
+        local repaint=false
+        if info.bReturned then
+            seen.checkAction=nil
+        elseif switched or seen.dropped~=dropped or not seen.checkAction or now>=seen.checkAction then
+            local read,wrong=pcall(wrong_action,widget,flag,viewerTeam,dropped)
+            repaint=read and wrong
+            seen.checkAction=now+(repaint and 1 or 0.2)
+        end
+        if repaint or switched or seed or (dropped and not seen.dropped) or (not dropped and stale) or retry then
             widget:OnFlagHeldChanged(flag,info,info)
             seen.wokeAt=now
             if retry and seen.dropped then seen.dropRetry=now+1 end
@@ -8763,7 +8799,7 @@ return function(env)
     if bounded_vector(pos) and bounded_vector(home) then
      mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
      local start=vector(mesh.RelativeLocation)
-     blend[#blend+1]={flag=flag,root=root,mesh=keep(mesh),home=home,start=start,last=start}
+     blend[#blend+1]={flag=flag,root=root,mesh=keep(mesh),home=home,last=start}
     end
    end
   end
@@ -8804,21 +8840,21 @@ return function(env)
      end
     end
     if t>=1 and size<1 and resting then return blend.lead and 'rest' or 'done' end
-    -- Ease the correction in the moving root's local space. Never chase
-    -- later packets or interpolate the flag back to a stale world point.
+    -- A loose flag can turn after detach. Rotate the mesh's native home with it,
+    -- but ease the release displacement along its original world direction.
     local weight=t>=1 and 0 or 1-t*t*(3-2*t)
     local k=1-weight
     for _,row in ipairs(blend) do
      if not owned(row) then return 'native_pose' end
-     local a,b=row.start,row.home
-     local nextPos={X=b.X+(a.X-b.X)*weight,Y=b.Y+(a.Y-b.Y)*weight,Z=b.Z+(a.Z-b.Z)*weight}
+     local nextPos=row.home
      row.mesh:K2_SetRelativeLocation(nextPos,false,{},true)
-     if size*k>0.01 then
+     row.last=nextPos
+     if weight>0 or size*k>0.01 then
       local w=row.mesh:K2_GetComponentLocation()
-      row.mesh:K2_SetWorldLocation({X=w.X+lead.X*k,Y=w.Y+lead.Y*k,Z=w.Z+lead.Z*k},false,{},true)
+      if not bounded_vector(w) or not owned(row) or blends[id]~=blend then return 'native_pose' end
+      row.mesh:K2_SetWorldLocation({X=w.X+delta.X*weight+lead.X*k,
+       Y=w.Y+delta.Y*weight+lead.Y*k,Z=w.Z+delta.Z*weight+lead.Z*k},false,{},true)
       row.last=vector(row.mesh.RelativeLocation)
-     else
-      row.last=nextPos
      end
     end
     ExecuteInGameThreadAfterFrames(1,frame)
@@ -8848,6 +8884,18 @@ return function(env)
    return math.min(travel+MARGIN_CM,SANITY_CM)
   end
  end
+ -- #1069, T3BackEndServer#1539: a death drop has no thrower's prediction to bridge.
+ -- Vital reads can disappear during detach. Require positive evidence of death.
+ local function carrier_dead(pawn)
+  if not valid(pawn) then return false end
+  local ok,dead=pcall(function() return pawn.bInitialized==true and pawn:IsAlive()==false end)
+  if ok and dead then return true end
+  ok,dead=pcall(function()
+   local ps=pawn.PlayerState
+   return valid(ps) and ps.r_bDead==true
+  end)
+  return ok and dead
+ end
  local function before_attach(context)
   local flag=context:get()
   if not active or not valid(flag) or flag:GetClass():GetFullName()~=flagClass
@@ -8870,6 +8918,7 @@ return function(env)
    if ok and p and bounded_vector(p) then carried=vector(p) end
   end
   pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=carried,
+   carrier=valid(carrier) and keep(carrier) or nil,dead=carrier_dead(carrier),
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
  end
@@ -8886,6 +8935,7 @@ return function(env)
   if age<0 or flag:HasAuthority() or not same(flag:GetWorld(),world)
      or not same(flag,release.flag) or not same(flag.RootComponent,release.root) then pending[id]=nil;return end
   if age>MAX_AGE or (release.localThrow and age>maxAge) then pending[id]=nil;skipped('too_old',release,nil,age);return end
+  release.dead=release.dead or carrier_dead(release.carrier)
   if valid(release.root:GetAttachParent()) then pending[id]=nil;skipped('reattached',release,nil,age);return end
   local owner=flag:GetOwner()
   if valid(owner) then
@@ -8917,10 +8967,11 @@ return function(env)
   if not placed and not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
    skipped('seed_refused',release,distance,age,allowed);return
   end
+  if release.dead then skipped('carrier_dead',release,distance,age,allowed,not placed);return end
   -- FIX(flag-release-watch-ease) #853: another player's throw also eases only the flag art, from where it
   -- was drawn on the carrier onto the flag, so it leaves from the carrier instead of jumping ahead. The
-  -- offset is held in the flag root's local space and shrinks to zero, so the art rides the moving flag;
-  -- the root and collision stay at the server's position. No lead: that is the thrower's own picture.
+  -- world offset shrinks to zero while the mesh follows the moving root. The root and collision
+  -- stay at the server's position. Only the thrower's own picture gets a lead.
   -- Depends on: flag-release-handoff, the attached pose, the first movement packet's
   -- velocity for delayed throws and owned frame callbacks (#833).
   local duration=ease_time(distance)

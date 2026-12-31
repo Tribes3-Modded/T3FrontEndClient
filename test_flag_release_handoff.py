@@ -1329,8 +1329,19 @@ local function flag(x,own)
     function mesh:GetOwner() return f end
     function mesh:GetAttachParent() return root end
     function mesh:GetCollisionEnabled() return 0 end
-    function mesh:K2_GetComponentLocation() return vec(f.x+self.RelativeLocation.X) end
-    function mesh:K2_SetWorldLocation(v) self.RelativeLocation=vec(v.X-f.x) end
+    -- A quarter turn after detach maps local X onto world Y (yaw) or Z (pitch).
+    function mesh:K2_GetComponentLocation()
+        local r=self.RelativeLocation
+        if f.turn=='yaw' then return {X=f.x-r.Y,Y=r.X,Z=r.Z} end
+        if f.turn=='pitch' then return {X=f.x-r.Z,Y=r.Y,Z=r.X} end
+        return {X=f.x+r.X,Y=r.Y,Z=r.Z}
+    end
+    function mesh:K2_SetWorldLocation(v)
+        if f.turn=='yaw' then self.RelativeLocation={X=v.Y,Y=f.x-v.X,Z=v.Z}
+        elseif f.turn=='pitch' then self.RelativeLocation={X=v.Z,Y=v.Y,Z=f.x-v.X}
+        else self.RelativeLocation={X=v.X-f.x,Y=v.Y,Z=v.Z} end
+    end
+    f.mesh,f.carrier=mesh,carrier
     function mesh:K2_SetRelativeLocation(v) self.RelativeLocation=v end
     function f.offset() return mesh.RelativeLocation.X-5 end
     function f.reattach() root.parent=parent;hooks[attach][2](ref) end
@@ -1341,6 +1352,7 @@ local function flag(x,own)
         hooks[attach][1](ref)
         root.parent=nil
         hooks[attach][2](ref)
+        if f.detached then f.detached() end
         now=now+(delay or 0)
         f.ReplicatedMovement.Location=vec(target)
         if velocity then f.ReplicatedMovement.LinearVelocity=vec(velocity) end
@@ -1357,6 +1369,80 @@ local function step(dt,...)
     for _,fn in ipairs(ready) do fn() end
 end
 ''' + checks, module, ping, speed)
+
+    def test_death_drop_skips_local_lead_and_watcher_ease(self):
+        self.run_overlap(r'''
+for _,own in ipairs({true,false}) do
+    for _,when in ipairs({'attached','pending','state'}) do
+        local a=flag(0,own)
+        local pawn=a.carrier
+        pawn.bInitialized,pawn.alive,pawn.PlayerState=true,when~='attached',object()
+        function pawn:IsAlive() return self.alive end
+        function a.detached()
+            if when=='state' then pawn.PlayerState.r_bDead=true
+            else pawn.alive=when=='attached' end
+        end
+        a.throw(182,.04)
+        assert(a.writes==1 and a.x==0 and a.offset()==0 and #queue==0)
+        assert(logs[#logs]:find('reason=carrier_dead',1,true))
+        step(.05,a)
+        assert(a.offset()==0)
+    end
+end
+assert(service.retire())
+''')
+
+    def test_unknown_carrier_health_keeps_the_handoff(self):
+        self.run_overlap(r'''
+for _,mode in ipairs({'uninitialized','unknown','unreadable','alive'}) do
+    local a=flag(0)
+    a.carrier.bInitialized=mode~='uninitialized'
+    function a.carrier:IsAlive()
+        if mode=='unreadable' then error('missing') end
+        if mode~='unknown' then return mode=='alive' end
+    end
+    a.throw(182,.04)
+    assert(a.writes==1 and a.offset()==-182 and #queue==1)
+    step(.2,a)
+    assert(a.offset()==0 and #queue==0)
+end
+assert(service.retire())
+''')
+
+    def test_release_offset_stays_in_world_space_through_yaw_and_pitch(self):
+        # #1069, T3BackEndServer#1539: spin the loose root after a high-speed release.
+        for turn in ('yaw', 'pitch'):
+            for own in (False, True):
+                with self.subTest(turn=turn, own=own):
+                    self.run_overlap(f"local turn,own='{turn}',{str(own).lower()}\n" + r'''
+local a=flag(0,own)
+a.throw(1000,.08,10000,not own)
+a.turn=turn
+step(.016,a)
+local p=a.mesh:K2_GetComponentLocation()
+local t=.016/.4
+local k=t*t*(3-2*t)
+local expected=a.x-1000*(1-k)+(own and 500*k or 0)
+assert(math.abs(p.X-expected)<.01 and a.x==160)
+assert(p.Y==(turn=='yaw' and 5 or 0) and p.Z==(turn=='pitch' and 5 or 0))
+assert(a.writes==(own and 1 or 0))
+assert(service.retire())
+''', speed=8000)
+
+    def test_rotated_release_restores_only_owned_offsets(self):
+        self.run_overlap(r'''
+local a,b=flag(0),flag(5000)
+a.throw(300);b.throw(300)
+a.turn,b.turn='yaw','pitch'
+step(.03,a,b)
+assert(a.mesh.RelativeLocation.Y>0 and b.mesh.RelativeLocation.Z>0)
+b.mesh.RelativeLocation=vec(33)  -- native animation took ownership
+a.reattach()
+assert(a.offset()==0 and a.mesh.RelativeLocation.Y==0)
+assert(service.retire())
+step(.03)
+assert(#queue==0 and a.offset()==0 and b.mesh.RelativeLocation.X==33)
+''')
 
     def test_delayed_watched_flight_uses_the_flags_own_velocity(self):
         # A standing carrier has zero speed. The flag has already travelled while its packet was late.

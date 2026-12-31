@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-29
+- Updated: 2026-12-31
 - Target: not set
 - Repos: client, backend
 
@@ -47,6 +47,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #753 TA force fields: owners see a field they can pass, rolled fields colour-matched; lobby force field rules (T3BackEndServer#995)
 - [ ] #986 Keep Tab and Results labels in sync when only score fills update
 - [ ] #1002 Base turrets skip their state animation: the mesh is read from the wrong component
+- [ ] #1069 Keep loose flag art aligned and repair stale moving flag icons
 
 ## Progress log
 
@@ -146,3 +147,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-29: Refs #876 on dev/t24085. Use a 64 by 4 station bar based on the CTF HUD accents and follow its team colours. Offline checks cover both views, HUD replacement and fallback colours. Compare with a generator in play before confirming a visual match.
 - 2026-12-29: Refs #876 on dev/t24085. Use the fleet rule scale for station aim and fallback height. Offline tests cover the 384 m reach on metre geometry and unchanged pack units without a separate rule scale.
 - 2026-12-29: #1002 turret state animation reads its mesh from the model component, not the poseable copy (wip/833-leave-stop, own commit). Guard test passes; in-game state poses not checked.
+- 2026-12-31: #1069. Skip visual throw prediction on confirmed deaths, preserve the world direction of a live release and check the moving marker action against the local team. Offline replay covers both viewers, late repaints and rotating roots. Two-player checks remain pending.

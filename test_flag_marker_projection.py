@@ -967,6 +967,67 @@ assert(#errors==0)
 return true
 ''')
 
+    def test_visible_flag_state_survives_late_native_team_refresh(self):
+        self.run_lua(self.HELD + r'''
+local switch=object('switch',world)
+function switch:GetActiveWidget() return self.active end
+rawset(widget,'BackgroundSwitcher',switch)
+rawset(widget,'BlueDefend',object('defend',world))
+rawset(widget,'RedGoTo',object('attack',world))
+rawset(widget,'BlueGoTo',object('return',world))
+rawset(widget,'CachedFriendly',false)
+switch.active=widget.BlueDefend
+local original=widget.OnFlagHeldChanged
+function widget:OnFlagHeldChanged(flag,info,old)
+    original(self,flag,info,old)
+    if info.Holder then
+        switch.active=self.CachedFriendly and self.RedGoTo or self.BlueDefend
+    else
+        switch.active=self.CachedFriendly and self.BlueGoTo or self.RedGoTo
+    end
+end
+local before=widget.heldCalls
+tick(3)
+assert(widget.heldCalls==before)
+-- A team callback can repaint the icon without updating CachedHolderInfo.
+switch.active=widget.RedGoTo
+tick(4);tick(5)
+assert(switch.active==widget.BlueDefend and widget.heldCalls==before+1,'carried marker still hostile')
+ps.r_TeamId=2;tick(6)
+assert(widget.CachedFriendly and switch.active==widget.RedGoTo,'viewer changed')
+attach(two,nil);tick(7)
+assert(not widget.CachedHolderInfo.Holder and switch.active==widget.BlueGoTo)
+switch.active=widget.RedGoTo
+before=widget.heldCalls
+tick(8);tick(9)
+assert(switch.active==widget.BlueGoTo and widget.heldCalls==before+1,'late pickup paint survived drop')
+assert(not widget.CachedHolderInfo.Holder and not widget.CachedHolderInfo.bReturned)
+ps.r_TeamId=1;tick(10)
+assert(not widget.CachedFriendly and switch.active==widget.RedGoTo)
+-- Unknown native visuals are not evidence of an incorrect state.
+switch.active=object('other',world)
+before=widget.heldCalls
+tick(11);tick(12)
+assert(widget.heldCalls==before and #errors==0)
+-- Same viewer, wrong affiliation on both sides of a death drop.
+ps.r_TeamId=2
+two.heldBy={bReturned=false,Holder=enemy}
+attach(two,enemy);tick(13)
+widget.CachedFriendly=false
+switch.active=widget.BlueDefend
+tick(14)
+assert(widget.CachedFriendly and switch.active==widget.RedGoTo)
+attach(two,nil);two.heldBy={bReturned=false}
+widget.CachedFriendly=false
+tick(15)
+assert(widget.CachedFriendly and switch.active==widget.BlueGoTo)
+-- A missing optional read must never block the real holder update.
+function switch:GetActiveWidget() error('switcher rebuilding') end
+attach(two,enemy);two.heldBy={bReturned=false,Holder=enemy};tick(16)
+assert(widget.CachedHolderInfo.Holder==enemy and #errors==0)
+return true
+''')
+
     def test_viewer_switch_refreshes_moving_flag_once(self):
         self.run_lua(self.HELD + r'''
 local home=overlay.Flags.items[1]
