@@ -4288,6 +4288,7 @@
       ],
       "summary": "The client's station cook is TA-BASE 2026.12.29.004 exactly as published (pack.json 6ce581ca, store manifest f7fdf940, 72 station files; earlier 2026.12.26.002, pack.json c1978433), paired with TA-VEH 2026.12.31.001 (pack.json 1e64faaf, store manifest c08b54ef, 162 hull and rider files plus 14 Decals files; earlier 2026.12.29.004, pack.json 8b7257c4, and 2026.12.26.001, pack.json fd4fdf34): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
       "code": [
+        "asset_pack_contract.py",
         "vehicle_assets.py",
         "runtime-fixes/vehicle_mounts.lua"
       ],
