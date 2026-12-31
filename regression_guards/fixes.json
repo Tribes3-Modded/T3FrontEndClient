@@ -5521,6 +5521,27 @@
       "in_game": "Not gameplay: repository rules only."
     },
     {
+      "id": "client-script-local-budget",
+      "issues": [
+        1181
+      ],
+      "summary": "Keep at least 20 top-level locals free in the Starter's generated Lua match scripts (T3BackEndServer#1181).",
+      "must_stay_active": true,
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "client_entry.main rendering the full script before writing main.lua or handing it to the menu.",
+        "Lua 5.4 matching the loader and the optional projectile module adding one top-level local."
+      ],
+      "guards": [
+        "test_client_script_local_budget.ClientScriptBudget.test_launcher_scripts",
+        "test_client_script_local_budget.ClientScriptBudget.test_menu_scripts",
+        "test_client_script_local_budget.ClientScriptBudget.test_compiler_boundary"
+      ],
+      "in_game": "Pending a Starter join on Katabatic TA CTF and Walled In TA Arena."
+    },
+    {
       "id": "lua-syntax-check",
       "issues": [
         756

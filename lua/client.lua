@@ -17,6 +17,10 @@ local stopped=false
 local records={}
 local recordCount=0
 local written=0
+-- FIX(client-script-local-budget) T3BackEndServer#1181 [MUST STAY ACTIVE]: the generated match script needs
+-- 20 free locals under Lua 5.4's limit of 200. Only the three functions escape this private scope.
+-- Depends on: the launcher and menu both rendering this file, including optional projectile code.
+local valid,keep,shared_searches=(function()
 -- FIX(kept-object-identity) T3BackEndServer#1252, #1538 [MUST STAY ACTIVE]: an engine object kept from one callback
 -- to a later one is used only while it is still that object. A Lua reference keeps nothing alive: once the engine's
 -- garbage collector frees an object, its slot can come back as another object that IsValid() accepts. Every place
@@ -132,6 +136,8 @@ local function shared_searches(stage,fresh)
     sharedSearches=nil
     if not ok then error(why,0) end
 end
+return valid,keep,shared_searches
+end)()
 -- FIX(vehicle-pawn-team) T3BackEndServer#1120, #820: the team of a player's pawn. A ValCharacter answers itself; any
 -- other pawn answers with the PlayerState that possesses it. That is the rule, not a vehicle rule: a driven hull (a
 -- plain Character with no GetTeamId) gives its driver's team, a spectator pawn the spectator's, a possessed seat its
