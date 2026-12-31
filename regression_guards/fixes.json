@@ -10955,6 +10955,83 @@
       "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
     },
     {
+      "id": "tdm-bar-not-on-ctf",
+      "issues": [
+        1074
+      ],
+      "summary": "T3FrontEndClient issue. A match that shows the CTF score bar has no TDM bar, so the rounds goal no longer searches every engine object for the TDM bar every fourth second while this world's CTF bar is bound. TDM, Arena and a match before its HUD is built search as before.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "refresh_ctf_score_bar (client-tick stage 6, before the rounds goal) keeping scoreBars to this world's and controller's bars.",
+        "The retail HUD never showing the CTF and TDM bars in one match."
+      ],
+      "guards": [
+        "test_rounds_goal_hud.RoundsGoalHudTest.test_guard_a_ctf_match_never_searches_for_the_tdm_bar",
+        "test_rounds_goal_hud.RoundsGoalHudTest.test_guard_a_ctf_bar_of_another_world_or_a_gone_one_keeps_the_search"
+      ],
+      "in_game": "pending (#1074): a CTF match still shows its score bar, and an Arena match its rounds goal and clock."
+    },
+    {
+      "id": "team-hidden-after-cap",
+      "issues": [
+        1074
+      ],
+      "summary": "T3FrontEndClient issue. Once the match's #1138 team lines are full no line can be written, so the hidden-marker check stops tracing sight and reading the marker for each enemy.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "team_line's cap (TEAM_LINES_MAX, teamLineCount) being the only way a team line is written."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_guard_no_sight_trace_once_the_team_lines_are_full"
+      ],
+      "in_game": "pending (#1074): nothing to see: the log lines stop at the same count as before."
+    },
+    {
+      "id": "force-field-one-search",
+      "issues": [
+        1074
+      ],
+      "summary": "T3FrontEndClient issue. The field colours, styles and access each searched every engine object for force fields, up to three times a tick. They now run back to back in observe_markers and share one search, made by the first that asks; the colours moved there from stage 3. The client's own shield preview is a field, so this is not a round-long shared search.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The three passes running back to back in observe_markers with nothing between them that spawns or destroys a field.",
+        "Each pass skipping fields it does not own, as before.",
+        "client-tick-shared-searches leaving BP_Deployed_ForceField_C out of SHARED_SEARCHES."
+      ],
+      "guards": [
+        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_one_tick_searches_once_for_all_three_passes",
+        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_each_tick_and_every_search_outside_it_is_the_engines_own",
+        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_an_error_in_the_colours_still_runs_the_others_and_ends_the_sharing",
+        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_the_passes_use_the_shared_search_and_stage_three_no_longer_colours"
+      ],
+      "in_game": "pending (#1074): map force fields keep their team colours, styles and who may pass."
+    },
+    {
+      "id": "flag-marker-size-once",
+      "issues": [
+        1074
+      ],
+      "summary": "T3FrontEndClient issue. The flag icon size is set once per widget and size instead of being checked on every placement (two to three times a frame). The game places the icon through Container's slot and never writes its render scale, so a size once set stays; a new widget, a new widget in a freed slot, or a new size sets it again.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "keep and valid (kept-object-identity) telling a new widget from the one sized.",
+        "Retail writing only Container's slot (#416 probe), never its render scale."
+      ],
+      "guards": [
+        "test_flag_marker_projection.FlagMarkerPlacementTest.test_guard_the_size_is_set_once_per_widget",
+        "test_flag_marker_projection.FlagMarkerPlacementTest.test_size_changed_during_a_match_applies_without_rejoining"
+      ],
+      "in_game": "pending (#1074): flag icons keep the saved size through a match, after respawns and a size change."
+    },
+    {
       "id": "weapon-input-garbage",
       "issues": [
         1059

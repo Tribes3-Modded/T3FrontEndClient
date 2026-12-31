@@ -106,8 +106,17 @@ function f.addBar(world,path)
     bar.enemy=text(path..'.WidgetTree_7.ScoreEnemy.WidgetTree_6.ScoreText','25')
     return bar
 end
+-- refresh_ctf_score_bar's list of this player's CTF score bars (client-tick stage 6).
+local scoreBars={}
+function f.addCtfBar(world)
+    local bar=object('WBP_Game_ScoreBar_CTF_C')
+    function bar:GetWorld() return world end
+    scoreBars={bar}
+    return bar
+end
+f.tdmSearches=0
 function FindAllOf(name)
-    if name=='WBP_Game_ScoreBar_TDM_C' then return f.widgets end
+    if name=='WBP_Game_ScoreBar_TDM_C' then f.tdmSearches=f.tdmSearches+1;return f.widgets end
     if name=='TextBlock' then return f.texts end
 end
 """
@@ -333,6 +342,39 @@ class RoundsGoalHudTest(unittest.TestCase):
         f.refresh()
         self.assertEqual((other.goal.value, other.icon.value, other.sudden.visibility),
                          ('50 Kills to Win.', 'TEST', 4))
+
+    # FIX(tdm-bar-not-on-ctf) guards (#1074): a CTF match never searches for the TDM bar; a CTF bar left from another
+    # world, or a gone one, does not stop the search.
+    def test_guard_a_ctf_match_never_searches_for_the_tdm_bar(self):
+        f = self.fixture()
+        f.addCtfBar(f.world)
+        f.gs.r_ScoreToWin = 50
+        for _ in range(12):
+            f.refresh()
+        self.assertEqual(f.tdmSearches, 0)
+
+    def test_guard_a_ctf_bar_of_another_world_or_a_gone_one_keeps_the_search(self):
+        for gone in (False, True):
+            with self.subTest(gone=gone):
+                f = self.fixture()
+                bar = f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
+                ctf = f.addCtfBar(f.world if gone else f.other)
+                ctf.alive = not gone
+                f.gs.r_ScoreToWin = 50
+                f.refresh()
+                self.assertEqual((f.tdmSearches, bar.icon.value), (1, ''))
+
+    def test_undo_proof_the_ctf_guard_fails_without_the_fix(self):
+        old = '            if valid(ctfBar) and same_object(ctfBar:GetWorld(),world) then return end\n'
+        self.assertEqual(BLOCK.count(old), 1)
+        lua = LuaRuntime()
+        f = lua.execute(FIXTURE + BLOCK.replace(old, '', 1)
+                        + "\nf.refresh=function() refresh_rounds_goal(f.pc,f.gs) end\nreturn f")
+        f.addCtfBar(f.world)
+        f.gs.r_ScoreToWin = 50
+        for _ in range(12):
+            f.refresh()
+        self.assertGreater(f.tdmSearches, 0)
 
 
 if __name__ == '__main__':
