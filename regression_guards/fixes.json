@@ -10995,7 +10995,7 @@
       "issues": [
         1074
       ],
-      "summary": "T3FrontEndClient issue. The field colours, styles and access each searched every engine object for force fields, up to three times a tick. They now run back to back in observe_markers and share one search, made by the first that asks; the colours moved there from stage 3. The client's own shield preview is a field, so this is not a round-long shared search.",
+      "summary": "T3FrontEndClient issue. The field colours, styles and access each searched every engine object for force fields, up to three times a tick. They now run back to back in observe_markers and share one search, made by the first that asks. Without a ready pawn (a spectator, the respawn screen, a driver) observe_markers doesn't run, so stage 3 still colours with its own search; an error in any pass still ends the sharing. The client's own shield preview is a field, so this is not a round-long shared search.",
       "code": [
         "lua/client.lua"
       ],
@@ -11008,9 +11008,11 @@
         "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_one_tick_searches_once_for_all_three_passes",
         "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_each_tick_and_every_search_outside_it_is_the_engines_own",
         "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_an_error_in_the_colours_still_runs_the_others_and_ends_the_sharing",
-        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_the_passes_use_the_shared_search_and_stage_three_no_longer_colours"
+        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_an_error_in_the_styles_is_raised_and_still_ends_the_sharing",
+        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_without_a_ready_pawn_stage_three_still_colours_with_its_own_search",
+        "test_force_field_one_search.ForceFieldOneSearchTest.test_guard_the_passes_use_the_shared_search_and_stage_three_colours_only_without_a_pawn"
       ],
-      "in_game": "pending (#1074): map force fields keep their team colours, styles and who may pass."
+      "in_game": "pending (#1074): map force fields keep their team colours, styles and who may pass, also while spectating, on the respawn screen and while driving."
     },
     {
       "id": "flag-marker-size-once",

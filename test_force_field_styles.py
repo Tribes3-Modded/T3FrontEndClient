@@ -572,7 +572,7 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
     def test_it_runs_every_tick_from_observe_markers(self):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('-- T3_FORCE_FIELD_STYLES_V1', source)
-        self.assertRegex(source, r'local function observe_markers\(pc,ps,gs\)\n(?: .*\n)*? style_force_fields\(gs,pc\)\n')
+        self.assertRegex(source, r'local function observe_markers\(pc,ps,gs\)\n(?: .*\n)*? +style_force_fields\(gs,pc\)\n')
 
 
 class ForceFieldStyleCatalogTest(unittest.TestCase):

@@ -6530,6 +6530,7 @@ end
 -- object for the fields, up to three walks a tick. observe_markers now runs all three in one synchronous call and the
 -- first of them to ask searches once for all; any other class, and any search outside that call, is the engine's own.
 -- The client's own shield preview is a field too, so this is not a round-long shared search (client-tick-shared-searches).
+-- Without a ready pawn observe_markers doesn't run, and stage 3 colours with its own search.
 -- Depends on: the three passes running back to back in observe_markers with nothing between them that spawns or
 -- destroys a field; each pass skipping fields it does not own as before.
 local fieldSearch=nil
@@ -6553,9 +6554,13 @@ local function observe_markers(pc,ps,gs)
  -- force-field-one-search: the three field passes share one search; it ends before anything else runs.
  fieldSearch={}
  local colored,why=pcall(configure_force_field_colors,gs,find_fields)
- style_force_fields(gs,pc)
- mirror_field_access(gs,pc)
+ -- The shared list never outlives this call, an error included: the scheduled searches in mirrorFieldEnv search again.
+ local passed,failed=pcall(function()
+  style_force_fields(gs,pc)
+  mirror_field_access(gs,pc)
+ end)
  fieldSearch=nil
+ if not passed then error(failed,0) end
  if not colored then error(why,0) end
  if not assetPacks.vehicles(gs) then
   assetPacks.tick(gs,pc)
@@ -11131,6 +11136,9 @@ local function client_tick(sys)
     configure_draft_interior_lighting(gs)
     -- Stage 3 (client-tick-spread).
     return next_frame(function() if not same_round() then return end
+    -- force-field-one-search: without a ready pawn (a spectator, the respawn screen, a driver) observe_markers doesn't
+    -- run, so the colours run here with their own search.
+    if not pawnReady then configure_force_field_colors(gs) end
     configure_water(gs,pc)
     local lightningMap=same_object(world,gs:GetWorld()) and lightning_client.observe(pc,gs)
     if starterWeaponSkin and same_object(world,gs:GetWorld()) then
