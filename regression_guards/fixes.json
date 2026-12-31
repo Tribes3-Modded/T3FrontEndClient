@@ -10582,6 +10582,62 @@
         "test_desktop_recovery.DesktopRecoveryTests.test_guard_the_browser_says_when_a_match_or_lobby_is_between_two_states"
       ],
       "in_game": "pending: watch the browser while a lobby starts a match, ends it and restarts it."
+    },
+    {
+      "id": "kept-object-identity",
+      "issues": [
+        1252,
+        1537,
+        1538
+      ],
+      "summary": "T3BackEndServer issues. An engine object the Starter keeps from one callback to a later one is used only while it is still that object. keep() records the object's full name; valid() on a kept reference is true only while the object is valid and still has that name (an unreadable name counts as gone, and gone stays gone), so a slot freed by the engine's garbage collector and given to another object is never used as the kept one. Names are read again only after a collection, which a marker object of our own (referenced by nothing, so collected by the same pass) shows: one marker check per clock tick in all and no name read per kept object while nothing is collected; from a collection until 2 s after a new marker is made, each kept object is checked by name at most once per tick. Every kept store in client.lua and the modules it loads (turret animation, objective loops and bars, weather, skin studio, flag release hand-off) and the home's vote hint label use it.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/turret_anim.lua",
+        "runtime-fixes/objective_anim.lua",
+        "runtime-fixes/objective_bars.lua",
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/weather.lua",
+        "lua/skin_studio.lua",
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "The engine's garbage collection being one pass over every unreferenced object, so the marker is collected with any kept object that was freed.",
+        "Full object names being unique while an object lives; StaticConstructObject with the transient package as outer making the marker.",
+        "client.lua passing the same keep/valid pair to every module that keeps engine objects (env.keep, skin studio's last argument)."
+      ],
+      "guards": [
+        "test_kept_object_identity.SharedCheckTests.test_guard_a_slot_reused_after_a_collection_is_not_the_kept_object",
+        "test_kept_object_identity.SharedCheckTests.test_guard_a_purge_spread_over_frames_is_checked_until_it_settles",
+        "test_kept_object_identity.SharedCheckTests.test_guard_no_name_is_read_per_kept_object_while_nothing_is_collected",
+        "test_kept_object_identity.KeptStoreTests.test_guard_every_kept_engine_object_is_kept_through_keep",
+        "test_kept_object_identity.HintLabelTests.test_guard_the_vote_hint_label_is_used_only_while_it_has_its_name"
+      ],
+      "in_game": "pending (#1538): a stress match on GS01 with several players leaving at match end.",
+      "must_stay_active": true
+    },
+    {
+      "id": "match-callback-trail",
+      "issues": [
+        1537,
+        1538
+      ],
+      "summary": "T3BackEndServer issues. The retail home names the part of the match runtime that started last in exchange/last-callback.txt: one 128-byte record written over the last, only when another part starts than the one before (a part that runs again writes nothing), unbuffered so it is on disk when the process dies; ending a match writes 'home', a world stop 'match stopped <reason>'. When the game ends with an error, the Starter keeps the last 1 MiB of that match's events as match-events.txt in the same run folder, before the next match replaces them.",
+      "code": [
+        "lua/phoenix_retail_menu.lua",
+        "phoenix_retail_start.py"
+      ],
+      "depends_on": [
+        "owned() in phoenix_retail_menu.lua wrapping every match callback with its part's record.",
+        "RetailSession.travel recording the match's session folder in last_match; client_preparation._previous_events reading the events without following links."
+      ],
+      "guards": [
+        "test_kept_object_identity.CallbackTrailTests.test_guard_the_part_that_started_last_is_on_disk",
+        "test_kept_object_identity.CallbackTrailTests.test_guard_a_part_that_runs_again_writes_nothing",
+        "test_kept_object_identity.KeptMatchEventsTests.test_guard_the_match_events_are_kept_beside_the_run",
+        "test_kept_object_identity.KeptMatchEventsTests.test_guard_a_game_that_ends_with_an_error_keeps_them"
+      ],
+      "in_game": "pending (#1538): the next crash report names the part."
     }
   ],
   "replaced": [

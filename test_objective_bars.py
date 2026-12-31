@@ -529,7 +529,7 @@ class FrameLoopTest(unittest.TestCase):
     def test_client_runs_each_step_in_the_owned_game_thread(self):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('ExecuteInGameThreadWithDelay(ms,function() if pcall(scope) then fn() end end)', source)
-        self.assertIn('pcall(start,{valid=valid,report=report,schedule=schedule,score_bars=env.score_bars})', source)
+        self.assertIn('pcall(start,{valid=valid,keep=keep,report=report,schedule=schedule,score_bars=env.score_bars})', source)
 
 
 

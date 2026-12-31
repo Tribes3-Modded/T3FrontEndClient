@@ -97,7 +97,8 @@ def gate(ident, team, passable, x, slow=None, depth=None):
 def module():
     source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
     # The module reads a pawn's team through the file's pawn_team (vehicle-pawn-team), defined near the top.
-    team = re.search(r'\nlocal function valid\(o\) .*?\n', source).group() + re.search(r'\nlocal pawn_team=\(function\(\)\n.*?\nend\)\(\)\(.*?\n', source, re.S).group()
+    # valid() and keep() are the shared kept-object check (kept-object-identity), from keptNames to keep's end.
+    team = re.search(r'\nlocal keptNames=.*?\nlocal function keep\(o\)\n.*?\nend\n', source, re.S).group() + re.search(r'\nlocal pawn_team=\(function\(\)\n.*?\nend\)\(\)\(.*?\n', source, re.S).group()
     return team + re.search(r'-- FORCE_FIELD_ACCESS_BEGIN\n(.*?)-- FORCE_FIELD_ACCESS_END', source, re.S).group(1)
 
 

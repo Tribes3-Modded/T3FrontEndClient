@@ -1,5 +1,9 @@
 -- FIX(map-cooked-visuals) #738: the original snow layout is a set of cooked cosmetic actors, not a level.
 -- Depends on: all 48 indexed groups in this world and no authored weather, including an explicit false.
+-- FIX(kept-object-identity) T3BackEndServer#1252, #1538: every cloud, layer and emitter actor the delayed weather
+-- callbacks use later is kept through env.keep, so valid() on it fails once its slot is another object.
+-- Depends on: client.lua's keep/valid pair, set by the runtime below before any group is found.
+local keep=function(o) return o end
 local function inherited_snow(row)
  return not (row.weather_authored or row.weather~=nil or row.weather_drawn~=nil or row.weather_camera~=nil)
 end
@@ -16,7 +20,7 @@ local function snow_groups(prefix,world,valid)
   -- Group zero can also load late. A world without snow costs three exact lookups at most.
   if not valid(actor) then return nil,true end
   if actor:GetFullName()~='StaticMeshActor '..path or not safe_snow(actor,world,valid) then return end
-  clouds[#clouds+1]={actor=actor,index=index,speed=180+(index*37)%201,yaw=(index%4)*90}
+  clouds[#clouds+1]={actor=keep(actor),index=index,speed=180+(index*37)%201,yaw=(index%4)*90}
  end
  return clouds
 end
@@ -288,7 +292,7 @@ local function configure_drawn(descriptor,world,context,pc,env)
    local index=wanted[name]
    if index~=nil then
     assert(not actor.bReplicates and valid(actor.StaticMeshComponent) and actor.StaticMeshComponent:GetCollisionEnabled()==0,'weather_drawn_requires_nonreplicated_cosmetic_actor')
-    clouds[#clouds+1]={actor=actor,index=index,enabled=true}
+    clouds[#clouds+1]={actor=keep(actor),index=index,enabled=true}
     wanted[name]=nil
    end
   end
@@ -490,10 +494,10 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
   mesh:SetScalarParameterValueOnMaterials(untilName,to)
  end
  local layers,emitters={},{}
- for _,row in ipairs(camera.actors)do layers[#layers+1]=found[row.actor] end
+ for _,row in ipairs(camera.actors)do layers[#layers+1]=keep(found[row.actor]) or found[row.actor] end
  for _,area in ipairs(areas)do
   for _,name in ipairs(area.emitters)do
-   if not emitters[name] then emitters[name]={actor=found[name],on=false,since=FOREVER};emitters[#emitters+1]=name end
+   if not emitters[name] then emitters[name]={actor=keep(found[name]) or found[name],on=false,since=FOREVER};emitters[#emitters+1]=name end
   end
  end
  -- Nothing is drawn until the first tick decides where the player is.
@@ -656,6 +660,7 @@ end
 
 return function(env)
  local valid,report=assert(env.valid),assert(env.report)
+ keep=env.keep or keep
  local descriptors=assert(env.descriptors)
  local states={}
  local drawnStates={}
@@ -750,7 +755,7 @@ return function(env)
     local index=wanted[name]
     if index~=nil then
      assert(not actor.bReplicates and valid(actor.StaticMeshComponent) and actor.StaticMeshComponent:GetCollisionEnabled()==0,'weather_2026_requires_nonreplicated_cosmetic_actor')
-     clouds[#clouds+1]={actor=actor,index=index}
+     clouds[#clouds+1]={actor=keep(actor),index=index}
      wanted[name]=nil
     end
    end

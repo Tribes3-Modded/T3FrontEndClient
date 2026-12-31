@@ -17,7 +17,82 @@ local stopped=false
 local records={}
 local recordCount=0
 local written=0
-local function valid(o) return o~=nil and o:IsValid() end
+-- FIX(kept-object-identity) T3BackEndServer#1252, #1538 [MUST STAY ACTIVE]: an engine object kept from one callback
+-- to a later one is used only while it is still that object. A Lua reference keeps nothing alive: once the engine's
+-- garbage collector frees an object, its slot can come back as another object that IsValid() accepts. Every place
+-- that keeps an engine object stores it through keep(), which records its full name; from then on valid() on that
+-- reference is true only while the object is valid and still has that name (an unreadable name counts as gone, and
+-- gone stays gone). The name is read again only after a collection: a marker object of our own, referenced by
+-- nothing, is collected by the same pass, so while it is still there by its own name no slot has been reused, and
+-- a kept object's earlier answer stands (one marker check per millisecond in all, no lookup per kept object). From
+-- the moment the marker is unreachable or gone until SETTLE seconds after a new one is made, every kept object is
+-- checked by name at each use, once per millisecond at most, which covers a purge spread over several frames.
+-- Without a marker (it cannot be made) every kept object is checked by name, once per millisecond at most.
+-- Depends on: the engine's collection being one pass over every unreferenced object (the marker with them);
+-- full object names being unique; StaticConstructObject with the transient package as outer.
+local keptNames=setmetatable({},{__mode='k'})
+local function full_name(o) return o:GetFullName() end
+local KEPT_SETTLE=2
+local keptEpoch,keptEpochAt,keptMarker,keptMarkerName,keptSettled,keptMarkers=0,nil,nil,nil,nil,0
+local UNREACHABLE=(type(EInternalObjectFlags)=='table' and EInternalObjectFlags.Unreachable) or nil
+local function unreachable(m) return m:HasAnyInternalFlags(UNREACHABLE) end
+local function kept_marker_standing()
+    local m=keptMarker
+    if m==nil or not m:IsValid() then return false end
+    if UNREACHABLE then
+        local ok,gone=pcall(unreachable,m)
+        if ok and gone then return false end
+    end
+    local ok,name=pcall(full_name,m)
+    return ok and name==keptMarkerName
+end
+local function kept_new_marker()
+    keptMarker,keptMarkerName=nil,nil
+    pcall(function()
+        local class=StaticFindObject('/Script/UMG.TextBlock')
+        local outer=StaticFindObject('/Engine/Transient')
+        if not (class and class:IsValid() and outer and outer:IsValid()) then return end
+        keptMarkers=keptMarkers+1
+        local m=StaticConstructObject(class,outer,FName('PhoenixKeptMarker_'..keptMarkers))
+        local name=m and m:IsValid() and m:GetFullName()
+        if type(name)=='string' then keptMarker,keptMarkerName=m,name end
+    end)
+end
+-- The current collection epoch: it moves on whenever a collection may have freed a slot since the last check.
+local function kept_epoch()
+    local now=os.clock()
+    if keptEpochAt==now then return keptEpoch end
+    keptEpochAt=now
+    if keptSettled and now>=keptSettled and kept_marker_standing() then return keptEpoch end
+    keptEpoch=keptEpoch+1
+    if keptSettled==nil or (now>=keptSettled and not kept_marker_standing()) then
+        -- Collected (or never made): make a new marker. Unreachable but not yet freed: wait for the purge.
+        if keptMarker==nil or not keptMarker:IsValid() or select(2,pcall(full_name,keptMarker))~=keptMarkerName then
+            kept_new_marker()
+        end
+        keptSettled=now+KEPT_SETTLE
+    end
+    return keptEpoch
+end
+local function valid(o)
+    if not o or not o:IsValid() then return false end
+    local k=keptNames[o]
+    if k==nil then return true end
+    if not k.ok then return false end
+    local epoch=kept_epoch()
+    if k.epoch==epoch then return true end
+    local ok,name=pcall(full_name,o)
+    k.ok,k.epoch=ok and name==k.name,epoch
+    return k.ok
+end
+-- Keep an engine object for a later callback: returns it (nil if it is not valid now). An object whose name cannot
+-- be read is returned unrecorded, as before.
+local function keep(o)
+    if not o or not o:IsValid() then return nil end
+    local ok,name=pcall(full_name,o)
+    if ok and type(name)=='string' then keptNames[o]={name=name,ok=true,epoch=kept_epoch()} end
+    return o
+end
 -- FIX(vehicle-pawn-team) T3BackEndServer#1120, #820: the team of a player's pawn. A ValCharacter answers itself; any
 -- other pawn answers with the PlayerState that possesses it. That is the rule, not a vehicle rule: a driven hull (a
 -- plain Character with no GetTeamId) gives its driver's team, a spectator pawn the spectator's, a possessed seat its
@@ -104,7 +179,7 @@ end
 local testLogging=false
 local mapDefinitions=assert(loadfile(@@MAP_DEFINITIONS@@))()
 local configure_geometry=assert(loadfile(@@GEOMETRY@@))()({valid=valid,report=report,signature=signature,settings=assert(loadfile(@@LEVEL_SETTINGS@@))(),descriptors=mapDefinitions})
-local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,report=report,scope=scope,descriptors=mapDefinitions})
+local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,keep=keep,report=report,scope=scope,descriptors=mapDefinitions})
 -- BEGIN vehicle exit input
 -- FIX(vehicle-seat-input) #859: a private action with exactly one key. Listening to a
 -- game action would also consume the player's other keys for that action.
@@ -195,6 +270,7 @@ end
 local mirrorFieldEnv,vehicleFieldFailed=nil,false
 local asset_pack_runtime=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
+ local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
  local TURRET='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
  -- Layout roles this client builds pack collision on (the host's base kit places both on retail actors).
@@ -310,7 +386,7 @@ local asset_pack_runtime=function(env)
    -- Depends on: vehicle_anim.lua's socketsOnly entry; without it such a part stays off with part_socket_helper.
    local found,sockets=pcall(function() return assert(loadfile(directory()..'vehicle_anim.lua'))()({socketsOnly=true}) end)
    if ok then
-    ok,start=pcall(start,{valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
+    ok,start=pcall(start,{valid=valid,keep=keep,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
                           rotate=module().rotate,load_asset=env.load_asset,pack_socket=found and sockets or nil,
                           objective_state=objective_state,find_projectiles=find_projectiles})
    end
@@ -346,7 +422,7 @@ local asset_pack_runtime=function(env)
  local function objective_loop()
   if not objectives then
    local ok,start=pcall(function() return assert(loadfile(directory()..'objective_anim.lua'))() end)
-   if ok then ok,start=pcall(start,{valid=valid,report=report,load=env.load_asset}) end
+   if ok then ok,start=pcall(start,{valid=valid,keep=keep,report=report,load=env.load_asset}) end
    if not ok then
     report('ASSET_PACK_LOOP_ANIM|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
     start=STILL_OBJECTIVES
@@ -366,7 +442,7 @@ local asset_pack_runtime=function(env)
    -- FIX(objective-bar-frame-loop) #715: the bars' own frame loop runs each step in the owned game thread.
    -- Depends on: scope() as the 25 ms ski and speed polls use it.
    local function schedule(ms,fn) return ExecuteInGameThreadWithDelay(ms,function() if pcall(scope) then fn() end end) end
-   if ok then ok,start=pcall(start,{valid=valid,report=report,schedule=schedule,score_bars=env.score_bars}) end
+   if ok then ok,start=pcall(start,{valid=valid,keep=keep,report=report,schedule=schedule,score_bars=env.score_bars}) end
    if not ok then
     report('ASSET_PACK_OBJECTIVE_BARS|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
     start=NO_BARS
@@ -977,7 +1053,7 @@ local asset_pack_runtime=function(env)
   end
  end
  local function await_pose(component,actor,retail,id,role,model,gameplay,parts,team)
-  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0,team=team,parts=parts,
+  posing[#posing+1]={component=keep(component),owner=keep(actor),retail=retail,id=id,role=role,model=model,ticks=0,team=team,parts=parts,
                      gameplay=gameplay}
  end
  -- FIX(turret-starting-parts) T3BackEndServer#1189: a turret's starting parts (its layout entry's parts = {barrel = ...})
@@ -1710,7 +1786,7 @@ local asset_pack_runtime=function(env)
       if station then
        built[tostring(radar:GetAddress())]=true
        hide_station_radar(radar,station)
-       stationHealth[station.id]=radar
+       stationHealth[station.id]=keep(radar)
        -- FIX(station-model-lift) #876: share the overlay height and the live station mesh lookup.
        -- Depends on: sceneryMeshes receiving the drawn model after the pose check or on plain station placement.
        objective_bars().bind(station.id,'vehicle_station',radar,stationShapes[station.id] or {},
@@ -3787,6 +3863,7 @@ local function flag_hud_holder(flag,info,previousAttachment)
 end
 
 local ctfFlagHud=(function()
+    local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
     local directory='/Game/UI/Components/Game/'
     local scoreIconClass='WidgetBlueprintGeneratedClass '..directory..'WBP_Game_ScoreBar_CTF_FlagIcon.WBP_Game_ScoreBar_CTF_FlagIcon_C'
     local mapClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Map.UI_Game_Map_C'
@@ -4242,7 +4319,8 @@ local ctfFlagHud=(function()
                         local row=roster.members[key]
                         if row and key~=selfKey then reached[key]=true end
                         if row and key~=selfKey and not bindings[icon:GetAddress()] then
-                            characterConfig=characterConfig or StaticFindObject('/Game/Topaz/Common/Overlays/Config/OverlayConfig_Character.OverlayConfig_Character')
+                            if characterConfig and not valid(characterConfig) then characterConfig=nil end
+                            characterConfig=characterConfig or keep(StaticFindObject('/Game/Topaz/Common/Overlays/Config/OverlayConfig_Character.OverlayConfig_Character'))
                             if valid(characterConfig) then refresh_chevron(icon,row,roster,bindings,characterConfig)
                             else characterConfig=nil end
                         end
@@ -4558,6 +4636,7 @@ end
 local flagMarkerPlacementHook=nil
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
+    local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
     local markerScale=1.0
     -- The Starter's saved size, {"sizePercent": 37} (25-100), reread once a second so a change made
     -- during a match applies to it (#491). nil when the size was fixed at launch.
@@ -4737,7 +4816,7 @@ local function flag_marker_policy(env)
     local function ensure_local_stands(pc,world,gs,now)
         if not same_object(localStands.world,world) then
             for team in pairs(localStands.byTeam) do remove_local_stand(team) end
-            localStands={world=world,byTeam={},checkAt=nil}
+            localStands={world=keep(world),byTeam={},checkAt=nil}
         end
         if localStands.checkAt and now<localStands.checkAt then return end
         localStands.checkAt=now+1
@@ -4766,7 +4845,7 @@ local function flag_marker_policy(env)
         if mapStands then return end
         for team,at in pairs(listed_stands(gs)) do
             if not localStands.byTeam[team] then
-                localStands.byTeam[team]=spawn_local_stand(pc,team,at)
+                localStands.byTeam[team]=keep(spawn_local_stand(pc,team,at))
                 report(('FLAG_STAND_LOCAL|team=%d|at=%.0f,%.0f,%.0f'):format(team,at.X,at.Y,at.Z))
             end
         end
@@ -5054,7 +5133,7 @@ local function flag_marker_policy(env)
                 w.CachedActor=teams[team]
                 local slot=panel:AddChildToCanvas(w)
                 if valid(slot) then
-                    fallback[team]=w
+                    fallback[team]=keep(w)
                     -- The retail binder's slot: 100x30, not auto-sized (probe, Dec 13). The icon
                     -- panel is anchored to the widget's bottom edge, which an auto-sized (empty)
                     -- widget moves, so the native placement would not land as on retail (#517).
@@ -5580,6 +5659,8 @@ end)()
 -- FORCE_FIELD_STYLES_BEGIN
 local force_field_styles=function(env)
  local valid,report,descriptors,load=env.valid,env.report,env.descriptors,env.load
+ -- kept-object-identity: every engine object kept here for a later call goes through keep.
+ local keep=env.keep or function(o) return o end
  -- force_field_style: Source Game Default is the only value; a later lobby mutator adds others (#338).
  local SETTING='source_game_default'
  -- FIX(force-field-style-ta) T3BackEndServer#1246: a TA map is drawn only through its force_field_types (TA's look
@@ -5696,9 +5777,10 @@ local force_field_styles=function(env)
  end
  local function pack_asset(style,name)
   local path='/Game/Community/ForceFieldStyle'..style..'/'..name..'.'..name
-  if assets[path]==nil then
+  -- kept-object-identity: a cached asset that is no longer the one loaded is loaded again by its path.
+  if assets[path]==nil or (assets[path] and not valid(assets[path])) then
    local ok,found=pcall(load,path)
-   assets[path]=ok and valid(found) and found or false
+   assets[path]=ok and valid(found) and keep(found) or false
    if not assets[path] and not reported[path] then
     reported[path]=true
     report('FORCE_FIELD_STYLE_MISSING|asset='..path)
@@ -5748,7 +5830,7 @@ local force_field_styles=function(env)
    return clone:K2_GetScalarParameterValue(FName('Translucency')),clone:K2_GetVectorParameterValue(FName('Colour'))
   end)
   if got and type(amount)=='number' and amount>0 and amount<1 and type(colour)=='table' then
-   styled[actor:GetFullName()..'|'..tostring(actor:GetAddress())]={actor=actor,mesh=mesh,gate=gate,amount=amount,
+   styled[actor:GetFullName()..'|'..tostring(actor:GetAddress())]={actor=keep(actor),mesh=keep(mesh),gate=gate,amount=amount,
     colour={R=colour.R,G=colour.G,B=colour.B,A=1}}
   end
   return true
@@ -5847,7 +5929,7 @@ local force_field_styles=function(env)
    camera:SetManualCameraFade(found.amount,found.colour,false)
    -- The map's own fade never stops the tint: a map it fails on keeps Unreal's, which is all it had before.
    local ok,set=pcall(map_fade,pc,found.amount,found.colour)
-   if ok and set then fadedMap=pc
+   if ok and set then fadedMap=keep(pc)
    elseif not ok and not mapFadeFailed then
     mapFadeFailed=true;report('FORCE_FIELD_MAP_FADE_FAILED|'..tostring(set):sub(1,300))
    end
@@ -6269,7 +6351,7 @@ mirrorFieldEnv={valid=valid,report=report,descriptors=mapDefinitions,rules=force
  find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end}
 local mirror_field_access=force_field_access(mirrorFieldEnv)
 
-local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
+local style_force_fields=force_field_styles({valid=valid,keep=keep,report=report,descriptors=mapDefinitions,
  load=load_community_asset,find=FindAllOf,object=StaticFindObject,now=os.clock,
  library=function()
   return loaded('/Script/Engine.Default__KismetMaterialLibrary','KismetMaterialLibrary /Script/Engine.Default__KismetMaterialLibrary')
@@ -6903,6 +6985,7 @@ local releaseRadarHelperFactory=(function()
 return function(env)
  local valid,report,scope,signature=assert(env.valid),assert(env.report),assert(env.scope),assert(env.signature)
  local contracts=assert(env.blueprint_contracts);local prefix=assert(env.world_prefix)
+ local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
  if env.allow_standalone then assert(type(env.client_context_guard)=='function','radar_standalone_requires_native_context_guard') end
  local state=nil;local retired=false;local checkedBlueprints=false;local fallbackReported=false
  local minimap=env.descriptor.minimap
@@ -7385,7 +7468,7 @@ return function(env)
     assert(valid(class),'missing_image_class')
     terrain=StaticConstructObject(class,canvas:GetOuter())
     assert(valid(terrain),'missing_terrain_image')
-    record.terrain=terrain
+    record.terrain=keep(terrain)
     record.terrain_fixed=not widget.DefaultRadar and playfield_centered()
     terrain:SetVisibility(record.terrain_fixed and 1 or 3) -- Never intercept map input.
     local slot=canvas:AddChildToCanvas(terrain)
@@ -7415,6 +7498,12 @@ return function(env)
   if widget.DefaultRadar and valid(record.terrain) then start_follow(widget,record) end
  end
  local function configure_texture(widget,record)
+  -- kept-object-identity: a map picture that is no longer the one imported is imported again, once.
+  if state.texture and not valid(state.texture) then
+   state.texture=nil
+   local ok,image=pcall(texture_from_png,state.pc)
+   if ok then state.texture=keep(image) end
+  end
   local image=state.texture
   local background=widget.MapTexture
   local material=widget.Material
@@ -7508,8 +7597,8 @@ return function(env)
      if not minimap.extent and not minimap.scale then width=component.OrthoWidth end
      if width<=0 then return end
      component.OrthoWidth=width
-     state={pc=pc,gs=gs,world=world,settings=settings,map_size=size,capture_width=width,capture_center=center,
-            capture=actor,capture_name=actor:GetFullName(),widgets={},component=component,texture=texture_from_png(pc)}
+     state={pc=keep(pc),gs=keep(gs),world=keep(world),settings=settings,map_size=size,capture_width=width,capture_center=center,
+            capture=actor,capture_name=actor:GetFullName(),widgets={},component=keep(component),texture=keep(texture_from_png(pc))}
     end
     report('BASE_RADAR_CLIENT_MAP_CAPTURE_PRESENT|map='..env.descriptor.name)
     return
@@ -7528,7 +7617,7 @@ return function(env)
   local api=loaded('/Script/Engine.Default__GameplayStatics','GameplayStatics /Script/Engine.Default__GameplayStatics')
   local actor=api:BeginDeferredActorSpawnFromClass(pc,class,transform,1,nil,0)
   assert(valid(actor),'radar_client_capture_begin_failed')
-  state={pc=pc,gs=gs,world=world,settings=settings,map_size=size,capture_width=width,capture_center=center,capture=actor,capture_name=actor:GetFullName(),widgets={},created=true,manual_capture=false}
+  state={pc=keep(pc),gs=keep(gs),world=keep(world),settings=settings,map_size=size,capture_width=width,capture_center=center,capture=actor,capture_name=actor:GetFullName(),widgets={},created=true,manual_capture=false}
   local finished=api:FinishSpawningActor(actor,transform,0);assert(same(actor,finished),'radar_client_capture_finish_identity')
   local component=actor.SceneCaptureComponent2D
   assert(valid(component) and same(component:GetOwner(),actor),'radar_client_original_capture_component_required')
@@ -7538,7 +7627,7 @@ return function(env)
   assert(component.ProjectionType==1,'radar_client_orthographic_projection_required')
   component.OrthoWidth=width
   component.MaxViewDistanceOverride=math.max(200000,math.sqrt(width*width/2+(height-bottom)^2)+1000)
-  state.component=component;state.target=target;state.texture=texture_from_png(pc)
+  state.component=keep(component);state.target=keep(target);state.texture=keep(texture_from_png(pc))
   report('BASE_RADAR_CLIENT_CAPTURE_CREATED|mapSize='..size..'|width='..component.OrthoWidth..'|projectionSource='..(minimap and 'map.json' or 'ValWorldSettings.MapSize')..'|height='..height..'|mapMeshes='..meshes..'|target='..target:GetFullName()..'|pixels='..target.SizeX..'x'..target.SizeY)
  end
  local function sync_detection_range(widget,record,sensor)
@@ -8012,6 +8101,7 @@ local releaseRadarRuntime=releaseRadarRuntimeFactory({valid=valid,report=report,
  capture_bounds_factory=releaseRadarBoundsFactory,world_settings_guard_factory=releaseNativeWorldSettingsFactory,blueprint_contracts=releaseRadarBlueprintContracts})
 
 local refresh_radar_border=(function()
+    local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
     local filename, matches=tostring(@@FLAG_MARKERS@@):gsub('flag_markers%.lua$', 'radar_border.png')
     local file=matches==1 and io.open(filename,'rb')
     if not file then return function() end end
@@ -8079,12 +8169,12 @@ local refresh_radar_border=(function()
                 signature('/Script/Engine.KismetRenderingLibrary:ImportFileAsTexture2D',
                     {{'WorldContextObject','ObjectProperty',0},{'Filename','StrProperty',8},{'ReturnValue','ObjectProperty',24}})
                 local path='/Script/Engine.Default__KismetRenderingLibrary'
-                texture=loaded(path,'KismetRenderingLibrary '..path):ImportFileAsTexture2D(pc,filename)
+                texture=keep(loaded(path,'KismetRenderingLibrary '..path):ImportFileAsTexture2D(pc,filename))
                 assert(valid(texture),'radar_border_texture_unavailable')
             end
             local imageClass=StaticFindObject('/Script/UMG.Image')
             assert(valid(imageClass),'radar_border_image_class_unavailable')
-            artwork=StaticConstructObject(imageClass,canvas:GetOuter())
+            artwork=keep(StaticConstructObject(imageClass,canvas:GetOuter()))
             assert(valid(artwork),'radar_border_image_unavailable')
             artwork:SetBrushFromTexture(texture,false)
             artwork:SetVisibility(3) -- Hit-test invisible.
@@ -8293,6 +8383,9 @@ local flagReleaseFactory=(function()
 -- Initialize a detached flag proxy from its first authoritative movement update.
 return function(env)
  local valid,scope,signature,report=env.valid,env.scope,env.signature,env.report
+ -- FIX(kept-object-identity) T3BackEndServer#1252: a release's flag and root and a blend row's mesh are kept through
+ -- env.keep, so a later frame's valid() fails once a slot is another object. Depends on: client.lua's keep/valid pair.
+ local keep=env.keep or function(o) return o end
  local attach='/Script/Engine.Actor:OnRep_AttachmentReplication'
  local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
  local flagClass='BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
@@ -8608,7 +8701,7 @@ return function(env)
     if bounded_vector(pos) and bounded_vector(home) then
      mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
      local start=vector(mesh.RelativeLocation)
-     blend[#blend+1]={flag=flag,root=root,mesh=mesh,home=home,start=start,last=start}
+     blend[#blend+1]={flag=flag,root=root,mesh=keep(mesh),home=home,start=start,last=start}
     end
    end
   end
@@ -8714,7 +8807,7 @@ return function(env)
    local ok,p=pcall(function() return flag:K2_GetActorLocation() end)
    if ok and p and bounded_vector(p) then carried=vector(p) end
   end
-  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),carried=carried,
+  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=carried,
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
  end
@@ -9001,7 +9094,7 @@ local function ensure_flag_release_handoff(gs,pc)
   flagReleaseService=nil
  end
  flagReleaseWorld=world
- local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,scope=scope,signature=signature,report=report,world=world,
+ local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,keep=keep,scope=scope,signature=signature,report=report,world=world,
   arcTrace=arcTrace})
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
@@ -9783,6 +9876,7 @@ end)()
 -- Depends on: Verified world materials must stay separate from projected first-person finishes.
 local worldSkinsAvailable = false -- Starter world materials
 local starterWeaponSkin=(function()
+    local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
     -- The retail 3P component uses the same 1p-named mesh, but its materials
     -- must never apply first-person camera projection or depth scaling.
     local worldPath='/Game/Community/WeaponSkinsWorld/WeaponSkinsLocal/'
@@ -9820,7 +9914,7 @@ local starterWeaponSkin=(function()
             local material=lib:LoadAsset_Blocking(reference)
             assert(valid(material) and material:GetFullName()=='MaterialInstanceConstant '..path,
                    'weapon_skin_material_unavailable')
-            loadedMaterials[index],references[index],originals[index]=material,reference,overrides[index+1]
+            loadedMaterials[index],references[index],originals[index]=keep(material),reference,overrides[index+1]
         end
 
         -- Equip uses these overrides when it rebuilds the first-person materials.
@@ -9837,7 +9931,7 @@ local starterWeaponSkin=(function()
             end
             error(why)
         end
-        appearance,materials=av,loadedMaterials
+        appearance,materials=keep(av),loadedMaterials
         report('WEAPON_SKIN_BOUND|skin='..skin..'|appearance=LightSpinfusor')
     end
 
@@ -9910,7 +10004,7 @@ local starterWeaponSkin=(function()
     local function watch(pc, skin)
         prepare(skin)
         if failed or (activeWatch and same_object(activeWatch.controller,pc)) then return end
-        local watchState={controller=pc,world=pc:GetWorld()}
+        local watchState={controller=keep(pc),world=keep(pc:GetWorld())}
         if not valid(watchState.world) then return end
         local original,suspended={},{}
         local function clearProjected()
@@ -9921,7 +10015,7 @@ local starterWeaponSkin=(function()
             for _,index in ipairs(slots) do
                 local current=index<count and gun:GetMaterial(index) or nil
                 if same_object(current,materials[index]) or (sameMesh and uses_finish(current,materials[index])) then
-                    suspended[index]=current
+                    suspended[index]=keep(current)
                     gun:SetMaterial(index,sameMesh and valid(original[index]) and original[index] or nil)
                 end
             end
@@ -9938,7 +10032,7 @@ local starterWeaponSkin=(function()
             local mesh=valid(gun) and gun.SkeletalMesh or nil
             if not same_object(watchState.gun,gun) or not same_object(watchState.mesh,mesh) then
                 if watchState.isLight then clearProjected() end
-                watchState.pawn,watchState.gun,watchState.mesh=pawn,gun,mesh
+                watchState.pawn,watchState.gun,watchState.mesh=keep(pawn),keep(gun),keep(mesh)
                 watchState.isLight=valid(mesh) and mesh:GetFullName()==light
                 original,suspended={},{}
             end
@@ -9950,7 +10044,7 @@ local starterWeaponSkin=(function()
             for _,index in ipairs(slots) do
                 local current=gun:GetMaterial(index)
                 if not uses_finish(current,materials[index]) then
-                    original[index]=current
+                    original[index]=keep(current)
                     local finish=valid(suspended[index]) and suspended[index] or materials[index]
                     gun:SetMaterial(index,finish)
                     assert(same_object(gun:GetMaterial(index),finish),'weapon_skin_readback_failed')
@@ -10022,7 +10116,7 @@ local starterWeaponSkin=(function()
                     local reference=lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(path))
                     local value=lib:LoadAsset_Blocking(reference)
                     assert(valid(value) and value:GetFullName()=='MaterialInstanceConstant '..path)
-                    entries[index]=value
+                    entries[index]=keep(value)
                 end
                 return entries
             end)
@@ -10096,13 +10190,13 @@ local starterWeaponSkin=(function()
                 if finish then
                     local entry=sharedPaint[ident]
                     if not entry then
-                        entry={pawn=pawn,gun=gun,mesh=mesh,skin=skin,finish=finish,original={},changed={}}
+                        entry={pawn=keep(pawn),gun=keep(gun),mesh=keep(mesh),skin=skin,finish=finish,original={},changed={}}
                         sharedPaint[ident]=entry
                     end
                     for _,index in ipairs(slots) do
                         local current=gun:GetMaterial(index)
                         if not uses_finish(current,finish[index]) then
-                            entry.original[index],entry.changed[index]=current,true
+                            entry.original[index],entry.changed[index]=keep(current),true
                             gun:SetMaterial(index,finish[index])
                         end
                     end
@@ -10117,7 +10211,7 @@ local starterWeaponSkin=(function()
         local ok,why=pcall(function()
             if not same_object(world,sharedWorld) then
                 for _,entry in pairs(sharedPaint) do restore_shared(entry) end
-                sharedWorld,sharedPaint=world,{}
+                sharedWorld,sharedPaint=keep(world),{}
             end
             paint_shared(world,owner,personal)
         end)
@@ -10134,6 +10228,7 @@ end)()
 
 
 local championWeaponSkin = (function()
+    local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
     local weapons = {
         EmeraldDisc='LightSpinfusor',
         SlalomGold='Thumper',
@@ -10184,9 +10279,9 @@ local championWeaponSkin = (function()
             return asset
         end
         local mesh=loadAsset(thumper and 'SK_Custom' or 'SK_Champion','SkeletalMesh')
-        state.gun,state.pawn,state.third=gun,pawn,third
+        state.gun,state.pawn,state.third=keep(gun),keep(pawn),third
         local overlay=pawn:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,transform,false)
-        state.overlay=overlay
+        state.overlay=keep(overlay)
         assert(valid(overlay) and same_object(overlay:GetOwner(),pawn),'champion_weapon_owner_required')
         overlay:SetVisibility(false,false)
         overlay:SetCollisionEnabled(0)
@@ -10347,7 +10442,7 @@ local studioConfig = nil -- Starter Skin Studio
 local studioPaint
 if studioConfig then
     local ok, paint = pcall(function()
-        return assert(loadfile(studioConfig.runtime))()(studioConfig.directory,valid,same_object,report,starterWeaponSkin.view)
+        return assert(loadfile(studioConfig.runtime))()(studioConfig.directory,valid,same_object,report,starterWeaponSkin.view,keep)
     end)
     if ok then studioPaint=paint else report('STUDIO_UNAVAILABLE') end
 end

@@ -22,6 +22,11 @@
 -- component answering K2_LineTraceComponent; UI_Game_Overlays_C's canvas (as vehicle_hud.lua uses it).
 return function(env)
  local valid,report=env.valid,env.report
+ -- FIX(kept-object-identity) T3BackEndServer#1252, #1538: the bound objective, its collision components, the overlay,
+ -- its widgets and the controller the frame loop follows are kept through env.keep, so valid() on each fails once its
+ -- slot is another object: a gone objective draws no bar, a gone overlay is attached again.
+ -- Depends on: client.lua's keep/valid pair.
+ local keep=env.keep or function(o) return o end
  -- FIX(objective-bar-frame-loop) #715: lua/client.lua's client_tick runs once a second, so bars placed from it
  -- trailed the target and jumped when the view moved (DeadManWalking, test .010: "they should stay locked to the
  -- asset"). client_tick now only keeps a loop alive: it aims every 100 ms (the traces) and, while a bar is shown,
@@ -172,7 +177,9 @@ return function(env)
   if M.GAME_OVERLAY[role] then note('game_role_'..role,'OBJECTIVE_BAR_GAME_ROLE|role='..role);return end
   local marker=M.marker(role,frame,cm_per_unit)
   if not marker then note('marker_'..role,'OBJECTIVE_BAR_UNAVAILABLE|role='..role..'|reason=marker');return end
-  entries[id]={id=id,role=role,actor=actor,components=components,marker=marker,meshes=meshes,lift=lift}
+  local held={}
+  for i,c in ipairs(components) do held[i]=keep(c) or c end
+  entries[id]={id=id,role=role,actor=keep(actor),components=held,marker=marker,meshes=meshes,lift=lift}
  end
 
  -- Native drawing: one name, two backgrounds and two fills, reused for whichever objective is aimed at.
@@ -186,7 +193,7 @@ return function(env)
   end
  end
  local function hide()
-  for _,w in pairs(widgets or {}) do pcall(function() w.widget:SetVisibility(2) end) end  -- Hidden
+  for _,w in pairs(widgets or {}) do pcall(function() if valid(w.widget) then w.widget:SetVisibility(2) end end) end  -- Hidden
   shownRole=nil
  end
  local function canvas_of(widget,cls)
@@ -208,7 +215,7 @@ return function(env)
    if valid(candidate) and candidate:GetFullName():find('/Engine/Transient.',1,true)
       and same(candidate:GetWorld(),world) and same(candidate:GetOwningPlayer(),pc) then
     local parent=canvas_of(candidate,cls)
-    if parent then panel,overlay=parent,candidate;break end
+    if parent then panel,overlay=keep(parent),keep(candidate);break end
    end
   end
   assert(panel,'overlay_canvas')
@@ -221,7 +228,7 @@ return function(env)
    assert(valid(slot),'slot_'..key)
    slot:SetAnchors({Minimum=corner,Maximum=corner})
    slot:SetZOrder(z)
-   widgets[key]={widget=widget,slot=slot}
+   widgets[key]={widget=keep(widget),slot=keep(slot)}
   end
   for _,key in ipairs({'healthBack','healthFill','shieldBack','shieldFill'}) do
    local image=StaticConstructObject(imageClass,overlay)
@@ -493,7 +500,7 @@ return function(env)
   step()
  end
  function M.tick(pc,cm_per_unit)
-  loop.pc,loop.cm,loop.kept=pc,cm_per_unit,clock()
+  loop.pc,loop.cm,loop.kept=keep(pc),cm_per_unit,clock()
   if loop.running and clock()-loop.stepped<=M.STALL_SECONDS then return end
   start()
  end

@@ -10,6 +10,10 @@
 -- turret's replicated aim; PoseableMeshComponent SetBoneTransformByName in component space.
 return function(env)
  local valid,quat,mul,rotate=env.valid,env.rotator_quat,env.quat_mul,env.rotate
+ -- FIX(kept-object-identity) T3BackEndServer#1252: every engine object a turret row keeps for later ticks (its owner,
+ -- source, pose and part components, its fire clips) is kept through env.keep, so valid() on it fails once its slot is
+ -- another object. Depends on: client.lua's keep/valid pair.
+ local keep=env.keep or function(o) return o end
  local COMPONENT_SPACE,RTS_COMPONENT=1,2
  local ROTATOR_RADIANS=2*math.pi/65536
  local POSE_UNITS,POSE_TICKS=1.0,40
@@ -252,7 +256,7 @@ return function(env)
   assert(valid(class) and class:GetFullName()=='Class /Script/Engine.PoseableMeshComponent','aim_class')
   local p=owner:AddComponentByClass(class,true,{Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},
                                                 Scale3D={X=1,Y=1,Z=1}},false)
-  item.pose=p
+  item.pose=keep(p)
   assert(valid(p) and same(p:GetOwner(),owner),'aim_component')
   p:SetVisibility(false,false)
   p:SetCollisionEnabled(0)
@@ -326,7 +330,7 @@ return function(env)
   end
  end
  local function bind(id,source,owner,spec,role,choice,team)
-  local item={team=team,id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
+  local item={team=team,id=id,role=role,source=keep(source),owner=keep(owner),spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
   local ok,why=pcall(function()
    assert(type(spec)=='table' and type(spec.look_at)=='table' and #spec.look_at>0,'aim_spec')
    -- FIX(turret-part-bone-scope) #661: a mounted bone can share a name with a body bone.
@@ -487,7 +491,7 @@ return function(env)
    local before=#item.parts
    local ok,c=pcall(mount_part,item,part)
    if ok then
-    local child={source=c,owner=item.owner,part=part,partComponent=c,kicks={},
+    local child={source=keep(c),owner=item.owner,part=part,partComponent=keep(c),kicks={},
                  spec={look_at={},recoil=part.recoil or {}}}
     item.mounted[#item.mounted+1]=child
     if #child.spec.recoil>0 then
@@ -519,7 +523,7 @@ return function(env)
   end
  end
  local function bind_turns(id,source,owner,spec,role,choice)
-  local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},
+  local item={id=id,role=role,source=keep(source),owner=keep(owner),spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},
               ticks=0,turns=true,parts={}}
   local ok,why=pcall(function()
    assert(type(spec)=='table' and type(spec.turns)=='table' and #spec.turns>0,'turns_spec')
@@ -535,7 +539,7 @@ return function(env)
     local mounted,c=pcall(mount_part,item,part)
     if mounted then
      -- The part whose turn_speed and fire clips apply: the swappable one (a barrel), else the first mounted.
-     if part.swap_group or not item.part then item.part,item.partComponent=part,c end
+     if part.swap_group or not item.part then item.part,item.partComponent=part,keep(c) end
     else
      for k=#item.parts,before+1,-1 do
       local left=table.remove(item.parts,k)
@@ -576,7 +580,7 @@ return function(env)
    if not valid(anim) and env.load_asset then anim=env.load_asset(full) end
    assert(valid(anim),'fire_asset='..row.asset)
    item.fireAnims=item.fireAnims or {}
-   item.fireAnims[index]=anim
+   item.fireAnims[index]=keep(anim)
   end
   c:SetAnimationMode(1,true)
   c:SetAnimation(anim)

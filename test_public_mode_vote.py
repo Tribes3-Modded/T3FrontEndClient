@@ -107,7 +107,7 @@ class ModeVoteTests(unittest.TestCase):
         panel.desktop.embedded = SimpleNamespace(retail_session=session)
         source = (ROOT / 'lua/phoenix_retail_menu.lua').read_text(encoding='utf-8')
         lua = LuaRuntime()
-        start = source.index('local function clear_mode_hint')
+        start = source.index('local function hint_label')
         end = source.index('local function check_retail_match', start)
         lua.execute("""
             local pc, overlay, canvas, child, world, label, slot = {}, {}, {}, {}, {}, {}, {}
@@ -119,6 +119,7 @@ class ModeVoteTests(unittest.TestCase):
             function FindAllOf()return {overlay}end
             function StaticConstructObject()return label end
             function FText(t)return t end
+            function label:GetFullName()return 'TextBlock /Engine/Transient.Overlay.TextBlock_0' end
             function overlay:GetWorld()return world end
             function overlay:GetFullName()return '/Engine/Transient.Overlay' end
             function overlay:GetOwningPlayer()return foreign and world or pc end

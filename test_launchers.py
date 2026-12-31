@@ -97,7 +97,7 @@ class LauncherRuntimeTest(unittest.TestCase):
             pos = source.index(start)
             return source[pos:source.index(end, pos)]
 
-        valid = block('local function valid(o)', 'local function report(text)')
+        valid = block('local keptNames=', 'local function report(text)')
         same = block('local function same_object(a,b)', 'local function reconcile_score_bar')
         observer = block('local observe_launchers=', '-- TA conduits (T3BackEndServer#376)')
         lua = LuaRuntime()
