@@ -1,5 +1,6 @@
 from base64 import b64decode
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
 import gzip
 import hashlib
 from http.client import HTTPResponse
@@ -420,15 +421,37 @@ class MapSyncTest(unittest.TestCase):
         self.assertFalse(output.exists())
 
     def test_old_part_files_are_cleaned_up(self):
-        folder = self.sync.session_path('x').parent
-        folder.mkdir(parents=True, exist_ok=True)
-        old, fresh = folder / ('a' * 64 + '.asset.part'), folder / ('b' * 64 + '.asset.part')
-        old.write_bytes(b'old')
-        fresh.write_bytes(b'fresh')
         past = time.time() - 2 * 24 * 3600
-        os.utime(old, (past, past))
-        self.sync._remove_stale_parts()
-        self.assertEqual((old.exists(), fresh.exists()), (False, True))
+        for folder in (self.sync.session_path('x').parent, map_sync.cache_path(self.sync.workspace, 'x').parent):
+            folder.mkdir(parents=True, exist_ok=True)
+            old, fresh = folder / ('a' * 64 + '.asset.part'), folder / ('b' * 64 + '.asset.part')
+            old.write_bytes(b'old')
+            fresh.write_bytes(b'fresh')
+            os.utime(old, (past, past))
+            self.sync._remove_stale_parts()
+            self.assertEqual((old.exists(), fresh.exists()), (False, True), folder.name)
+
+    def test_progress_never_writes_over_the_status_after_the_files_are_placed(self):
+        """Guard for map-download-progress: _fetch_pending stops its watcher before it returns."""
+        archive_path, rows = self.root / 'Late.zip', []
+        with ZipFile(archive_path, 'w') as output:
+            for number in range(3):
+                data = b'late %d' % number
+                output.writestr(MAP_ARCHIVE_ASSETS + sha256_bytes(data) + '.asset', data)
+                rows.append({'sha256': sha256_bytes(data), 'bytes': len(data),
+                             'path': f'content/Maps/Community/Late/F{number}.uasset'})
+
+        def slow_watch(times, state, lock, total, session, finished, **options):
+            finished.wait()
+            time.sleep(0.3)  # still in its last turn when the files are placed
+            self.sync.status = 'Syncing map files: stale'
+
+        with (ZipFile(archive_path) as archive, patch.object(self.sync, '_watch_progress', slow_watch),
+              redirect_stdout(StringIO()), self.sync._map_times('Late', 'join')):
+            self.assertTrue(self.sync._cache_archive_cooked_map(archive, rows))
+        self.sync.status = 'Map ready'
+        time.sleep(0.5)
+        self.assertEqual(self.sync.status, 'Map ready')
 
     def test_progress_shows_amount_speed_and_a_stall(self):
         """Guard for map-download-progress (#1052): the screen and the log say how far a map's files are."""

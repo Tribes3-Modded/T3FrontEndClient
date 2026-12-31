@@ -571,7 +571,8 @@ class MapSync:
     def _remove_stale_parts(self):
         """Remove Store part files nobody continued for a day (#1052): a map that was left, not one still loading."""
         cutoff = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
-        for path in self.session_path('store-downloads.sqlite3').parent.glob('*.asset' + PART_SUFFIX):
+        folders = (self.session_path('store-downloads.sqlite3').parent, cache_path(self.workspace, 'x').parent)
+        for path in (path for folder in folders for path in folder.glob('*.asset' + PART_SUFFIX)):
             try:
                 info = os.lstat(path)
                 if stat.S_ISREG(info.st_mode) and info.st_mtime_ns < cutoff:
@@ -677,6 +678,8 @@ class MapSync:
         try:
             checksum, received, busy, stalls = hashlib.sha256(), 0, 0, 0
             with self._resume_part(partial, length, checksum) as (stream, received):
+                if received and (times := self._times()) is not None:
+                    times.arriving(received)  # bytes already here count toward the map's shown total
                 while True:
                     check()
                     headers = {'User-Agent': STORE_AGENT}
@@ -695,6 +698,8 @@ class MapSync:
                                 if response.length is not None and response.length != length:
                                     raise ValueError('The content store returned an unexpected file.')
                                 if received:  # the store sent the whole file again: start over
+                                    if (times := self._times()) is not None:
+                                        times.arriving(-received)
                                     stream.seek(0)
                                     stream.truncate()
                                     checksum, received, before = hashlib.sha256(), 0, 0
@@ -1856,11 +1861,13 @@ class MapSync:
 
         self.progress = (0, total)
         failure = None
-        finished = threading.Event()
+        finished, watcher = threading.Event(), None
         if times is not None:
             print(f'MAP_DOWNLOAD|start|{times.map_id}|files={total}|bytes={state["remaining"]}', flush=True)
-            threading.Thread(target=self._watch_progress, args=(times, state, state_lock, total, session, finished),
-                             name='map-sync-progress', daemon=True).start()
+            watcher = threading.Thread(target=self._watch_progress,
+                                       args=(times, state, state_lock, total, session, finished),
+                                       name='map-sync-progress', daemon=True)
+            watcher.start()
         try:
             with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, total), thread_name_prefix='map-sync') as pool:
                 futures = [pool.submit(place, row, path) for row, path in pending]
@@ -1874,6 +1881,8 @@ class MapSync:
                         stop.set()
         finally:
             finished.set()
+            if watcher is not None:
+                watcher.join(timeout=2)  # a status written after this returns is never overwritten by progress
             self._flush_store_assets()  # the files placed so far, also when the map stopped part way
         if failure is not None:
             # The map has no new receipt. Remove only files this import created while holding the cache lock.
