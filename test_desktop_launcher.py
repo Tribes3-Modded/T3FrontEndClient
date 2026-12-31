@@ -3328,6 +3328,53 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
 
+    def test_guard_the_leader_passes_the_lead_after_choosing_a_player(self):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 5
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            room = lobby.room
+            app.render(room)
+            self.assertFalse(app.pass_lead_button.winfo_manager())
+            offered = dict(room, passLeadEnabled=True)
+            app.choices_code = room['code']
+            for phase in ('setup', 'starting', 'ready', 'ended'):
+                app.render(dict(offered, phase=phase))
+                self.assertEqual(app.pass_lead_button.winfo_manager(), 'grid', phase)
+            self.assertEqual(app.choices_code, room['code'])
+            with patch.object(app, 'call_action') as send, patch('desktop_launcher.ask_yes_no') as confirm:
+                app.rosters[None].selection_set(0)
+                app.pass_lead_selected()
+                confirm.assert_not_called()
+                app.rosters[None].selection_clear(0, 'end')
+                app.rosters[None].selection_set(1)
+                confirm.return_value = False
+                app.pass_lead_selected()
+                confirm.return_value = True
+                confirm.side_effect = lambda *_, **__: setattr(app, 'room', dict(offered, players=room['players'][:1])) or True
+                app.pass_lead_selected()
+                send.assert_not_called()
+                confirm.side_effect = None
+                app.render(offered)
+                app.rosters[None].selection_set(1)
+                app.pass_lead_selected()
+                send.assert_called_once_with('leader', playerId='two')
+            followers = [dict(player, leader=player['id'] == 'two') for player in room['players']]
+            app.render(dict(room, players=followers))
+            self.assertFalse(app.pass_lead_button.winfo_manager())
+            self.assertIsNone(app.choices_code)  # the lobby's settings are no longer this player's own
+            app.status.set('')
+            app.render(offered)
+            self.assertEqual(app.status.get(), 'You are the lobby leader now.')
+            self.assertIsNone(app.choices_code)
+        finally:
+            app.close()
+
     def test_private_grace_labels_and_owner_controls_follow_the_current_match(self):
         root = tk.Tk()
         root.attributes('-alpha', 0)

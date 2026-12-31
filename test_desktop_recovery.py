@@ -488,6 +488,39 @@ class DesktopRecoveryTests(unittest.TestCase):
   transport._request.assert_called_with('join-lobby', {'lobbyId': lobby_id, 'name': 'Pilot'}, use_lobby_token=False)
   self.assertEqual(transport.code, 'ABC234')
 
+ def test_guard_the_browser_says_when_a_match_or_lobby_is_between_two_states(self):
+  lobby_id, match_id = 'a' * 32, 'b' * 32
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport.server_maps = {'Katabatic': 'Katabatic'}
+  setup = dict(id=lobby_id, map='Katabatic', label='Katabatic', matchMode='ctf',
+               playerCount=1, playerCapacity=24, canJoin=True, joinReason='')
+  match = dict(id=match_id, map='Katabatic', label='Katabatic', playerCount=2, playerCapacity=24,
+               spectatorCount=0, spectatorCapacity=25, canSpectate=True)
+  reply = {'matches': [match], 'lobbies': [setup]}
+  for states, labels in (({}, (None, None)),
+                         ({'matchStates': {match_id: 'starting'}, 'lobbyStates': {lobby_id: 'between'}},
+                          ('Starting', 'Between matches')),
+                         ({'matchStates': {match_id: 'later', lobby_id: 'ending'}, 'lobbyStates': {match_id: 'between'}},
+                          (None, None))):
+   transport._request = Mock(return_value={**reply, **states})
+   rows = transport.live_matches()
+   self.assertEqual(tuple(row.get('stateLabel') for row in rows), labels)
+   self.app.render_live_matches(rows)
+   shown = [self.app.live_list.item(row['id'], 'values')[-1] for row in rows]
+   self.assertEqual(shown[1], labels[1] or 'In setup')
+   self.assertEqual(shown[0] == 'Starting', labels[0] == 'Starting')
+  transport._request = Mock(return_value={**reply, 'matchStates': []})
+  with self.assertRaises(CommunityError):
+   transport.live_matches()
+
+ def test_the_lead_goes_to_the_server_as_a_lobby_action(self):
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport.code, transport.token, transport.player_id = 'ABC234', 'k' * 32, 'one'
+  room = {'code': 'ABC234', 'playerId': 'one'}
+  transport._request = Mock(return_value={'room': room})
+  self.assertEqual(transport.action('leader', playerId='two'), room)
+  transport._request.assert_called_once_with('leader', {'code': 'ABC234', 'playerId': 'two'})
+
  def test_remote_lobby_discovery_uses_the_open_only_route(self):
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
   transport._request = Mock(return_value={'matches': [], 'lobbies': []})

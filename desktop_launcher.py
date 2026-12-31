@@ -811,6 +811,10 @@ def match_phase_text(room):
     return text
 
 
+def leads_lobby(room):
+    return any(player['id'] == room.get('playerId') and player.get('leader') for player in room.get('players') or ())
+
+
 def owned_lobby_match(room):
     if room is None or room['phase'] == 'quarantined':
         return None
@@ -1257,7 +1261,8 @@ class Desktop:
         self.lobby_rules_path = name_settings / LAST_LOBBY_RULES
         self.lobby_access_path = name_settings / LAST_LOBBY_ACCESS
         self.choices_due = None  # the lobby that still has to get the player's choices back (#826)
-        self.choices_code = None  # the lobby this player created
+        self.choices_code = None  # the lobby this player created, while they lead it
+        self.led_lobby = False
         self.told_choices_path = name_settings / TOLD_CHOICES
         told = read_lobby_preferences(self.told_choices_path).get('told')
         # (setting, your value, the server's value or '', why), oldest first: said once, until one changes (#829).
@@ -1576,6 +1581,9 @@ class Desktop:
         self.kick_button = self.button(self.rule_heading, 'Kick selected…', self.kick_selected, False)
         self.kick_button.grid(row=0, column=2, padx=(8, 0))
         self.kick_button.grid_remove()
+        self.pass_lead_button = self.button(self.rule_heading, 'Make leader…', self.pass_lead_selected, False)
+        self.pass_lead_button.grid(row=0, column=1, sticky='e', padx=(8, 0))
+        self.pass_lead_button.grid_remove()
         self.mutators_button = self.button(self.rule_heading, 'Lobby mutators…', self.open_mutators, False, icon='rules')
         self.mutators_button.configure(pady=3)
         self.mutators_button.grid(row=0, column=0, sticky='w')
@@ -2865,6 +2873,15 @@ class Desktop:
             if previous.get('code'):
                 self.ignore_departed_game_notices = True
             self.reset_copy_feedback()
+        # FIX(lobby-pass-lead) #1054: the lobby keeps its settings when the lead moves, also when it comes back.
+        # Depends on: flush_lobby_choices putting every saved choice back only in choices_code, this player's own lobby.
+        if room and not leads_lobby(room) and self.choices_code == room.get('code'):
+            self.choices_code = None
+        became_leader = (room and previous.get('code') == room.get('code') and leads_lobby(room)
+                         and not self.led_lobby)
+        self.led_lobby = bool(room) and leads_lobby(room)
+        if became_leader:
+            self.status.set('You are the lobby leader now.')
         self.room = room
         starting = self.lobby_start
         if starting and starting.seat and not starting.waiting and not starting.cancelled.is_set():
@@ -3010,6 +3027,11 @@ class Desktop:
             self.kick_button.configure(state='disabled' if self.controls_busy else 'normal')
         else:
             self.kick_button.grid_remove()
+        if leader and room.get('passLeadEnabled') is True:
+            self.pass_lead_button.grid()
+            self.pass_lead_button.configure(state='disabled' if self.controls_busy else 'normal')
+        else:
+            self.pass_lead_button.grid_remove()
         self.render_grace(room, leader)
         self.render_rosters(room)
         self.render_sides(room, editable)
@@ -3491,6 +3513,30 @@ class Desktop:
             self.status.set('The lobby changed. Select a player again.')
             return
         self.call_action('kick', playerId=selected, matchId=match_id)
+
+    def pass_lead_selected(self):
+        def target_in(room):
+            if room.get('passLeadEnabled') is not True or not leads_lobby(room):
+                return None
+            return next((p for p in room['players'] if p['id'] == selected and not p['leader']), None)
+
+        room = self.room or {}
+        if self.controls_busy or room.get('passLeadEnabled') is not True:
+            return
+        selected = self.selected_player()
+        target = target_in(room)
+        if target is None:
+            self.status.set('Select another player in the roster first.')
+            return
+        if not ask_yes_no('Make leader',
+                          f"Make {target['name']} the lobby leader? They choose the map, teams and settings from then on. "
+                          'You stay in the lobby.', parent=self.root, default='no'):
+            return
+        current = self.room or {}
+        if current.get('code') != room['code'] or target_in(current) is None:
+            self.status.set('The lobby changed. Select a player again.')
+            return
+        self.call_action('leader', playerId=selected)
 
     def change_grace(self, event=None, *, start_now=False):
         match = (self.room or {}).get('match') or {}
@@ -6066,7 +6112,7 @@ class Desktop:
                 ('Locked · ' if item.get('locked') else '') + item['label'],
                 item.get('remote_label', self.connected_server_name.get()), '—',
                 f"{item['playerCount']} / {item['playerCapacity']}",
-                spectators, 'In setup' if setup else limit_label))
+                spectators, item.get('stateLabel') or ('In setup' if setup else limit_label)))
         self.set_live_ping(ping)
         if previous in self.live_targets:self.live_list.selection_set(previous)
         self.live_list.yview_moveto(scroll)

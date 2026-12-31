@@ -10547,6 +10547,41 @@
         "test_starter_update.StarterUpdateTest.test_signed_launcher_includes_boundary_controls_without_a_new_update_path"
       ],
       "in_game": "pending: on GS01 with Light at 1000, a Light player passes T3's jet and fall speeds with no correction"
+    },
+    {
+      "id": "lobby-pass-lead",
+      "issues": [
+        1054
+      ],
+      "summary": "The lobby leader can make another player in the roster the leader, after a confirmation. The new leader is told. The lobby keeps its settings when the lead moves, also when it comes back to the player who created the lobby.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The server's passLeadEnabled on the leader's room and its leader action (backend #1540).",
+        "flush_lobby_choices putting back every saved choice only where choices_code is the lobby's code."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_guard_the_leader_passes_the_lead_after_choosing_a_player"
+      ],
+      "in_game": "pending: with two players on a test server, pass the lead in setup, during a match and after it, and back; the settings stay."
+    },
+    {
+      "id": "lobby-browser-state",
+      "issues": [
+        1054
+      ],
+      "summary": "The lobby browser shows Starting, Restarting, Ending or Between matches when the server says so. Without it, or for a state this Starter doesn't know, a row looks as before.",
+      "code": [
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The server's optional matchStates and lobbyStates beside the lists, by listed id (backend #1534)."
+      ],
+      "guards": [
+        "test_desktop_recovery.DesktopRecoveryTests.test_guard_the_browser_says_when_a_match_or_lobby_is_between_two_states"
+      ],
+      "in_game": "pending: watch the browser while a lobby starts a match, ends it and restarts it."
     }
   ],
   "replaced": [

@@ -202,7 +202,12 @@ MAX_RULE_PRESET_BYTES = 16384
 
 
 # Optional room.kickEnabled. POST /api/kick takes code, playerId and current matchId (null in setup).
+LISTED_MATCH_STATES = {'starting': 'Starting', 'restarting': 'Restarting', 'ending': 'Ending'}
+LISTED_LOBBY_STATES = {'between': 'Between matches'}
 LOBBY_REMOVED = 'You were removed from the lobby by the lobby owner.'
+
+
+# Optional room.passLeadEnabled. POST /api/leader takes code and playerId: that player leads the lobby from then on.
 
 
 # Optional private room match.connectGrace. Player keys are lobby IDs only.
@@ -713,7 +718,7 @@ class CommunityClient:
 
     def action(self, operation, **data):
         with self.lock:
-            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules','connect-grace','kick'):
+            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules','connect-grace','kick','leader'):
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')
@@ -941,6 +946,17 @@ class CommunityClient:
                     raise CommunityError('Invalid setup lobby list.')
                 seen.add(item['id'])
                 result.append(dict(item, setup=True, canSpectate=False))
+            # FIX(lobby-browser-state) T3FrontEndClient#1054: say when a listed match or lobby is between two states.
+            # Depends on: the optional matchStates and lobbyStates of the server, by listed id. A server without them
+            # and a state this Starter doesn't know show the row as before.
+            for name, known in (('matchStates', LISTED_MATCH_STATES), ('lobbyStates', LISTED_LOBBY_STATES)):
+                states = value.get(name, {})
+                if not isinstance(states, dict):
+                    raise CommunityError('Invalid live match states.')
+                for item in result:
+                    state = states.get(item['id'])
+                    if isinstance(state, str) and state in known and bool(item.get('setup')) == (name == 'lobbyStates'):
+                        item['stateLabel'] = known[state]
             # A host can change its catalog between the handshake and the live match list.
             # Refresh only after validating the response shape, counts and roster fields.
             def catalog_matches():
