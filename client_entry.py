@@ -927,6 +927,20 @@ def render_vehicle_key(template, args, profile=None):
             key = load_vehicle_key()
         except (ImportError, OSError, ValueError):
             return template
+    # FIX(vehicle-seat-keys) T3BackEndServer#1463
+    # Depends on: the private vehicleEnv field in client.lua. Keep seat names out of host messages.
+    seat_marker = 'vehicle_seat_keys=nil,'
+    if template.count(seat_marker) == 1:
+        try:
+            from player_profile import load_vehicle_seat_keys, valid_vehicle_seat_keys
+            pair = getattr(args, 'vehicle_seat_keys', None)
+            if pair is None:
+                pair = load_vehicle_seat_keys()
+            if valid_vehicle_seat_keys(pair):
+                seats = {'seat_driver': pair[0], 'seat_passenger': pair[1]}
+                template = template.replace(seat_marker, 'vehicle_seat_keys=' + pack_lua(seats) + ',', 1)
+        except (ImportError, OSError, ValueError):
+            pass  # Keep the in-script defaults.
     if profile is not None and 'local vehicleBindings=nil' in template:
         # FIX(vehicle-key-setting) #859
         # Depends on: the active match profile, also under Proton. Never consult a different user.
@@ -1828,6 +1842,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
     parser.add_argument('--vehicle-key', type=vehicle_key_argument, help=argparse.SUPPRESS)
+    parser.add_argument('--vehicle-seat-keys', nargs=2, type=vehicle_key_argument, help=argparse.SUPPRESS)
     parser.add_argument('--match-network-rate', type=int, choices=(500000, 750000), help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)

@@ -5711,7 +5711,8 @@ class Desktop:
         picker.bind('<<ComboboxSelected>>', choose)
 
     def add_vehicle_key_setting(self, window, *, proton_storage=None):
-        from player_profile import ProfileError, VEHICLE_KEYS, load_vehicle_key, save_vehicle_key, vehicle_key_clash
+        from player_profile import (ProfileError, VEHICLE_KEYS, load_vehicle_key, load_vehicle_seat_keys,
+                                    save_vehicle_key, save_vehicle_seat_keys, vehicle_key_clash)
 
         # FIX(vehicle-key-setting) T3FrontEndClient#859: the key for getting in and out of a vehicle.
         # Depends on: client_entry reading the saved key when a match starts, so the hint says the next match.
@@ -5723,20 +5724,59 @@ class Desktop:
         picker.pack(anchor='w', pady=(6, 0))
         hint = tk.StringVar(window)
 
+        # FIX(vehicle-seat-keys) T3BackEndServer#1463
+        # Depends on: the join script taking a snapshot of the keys for each match.
+        row = tk.Frame(window, bg=BG)
+        row.pack(anchor='w', pady=(6, 0))
+        saved = load_vehicle_seat_keys(proton_storage)
+        seats = []
+        for title, name in zip(('Driver', 'Passenger'), saved):
+            tk.Label(row, text=title, bg=BG, fg=TEXT, font=('Segoe UI', 10)).pack(side='left')
+            seat = ttk.Combobox(row, values=VEHICLE_KEYS, state='readonly', width=15)
+            seat.set(name)
+            seat.pack(side='left', padx=(4, 10))
+            seats.append(seat)
+
         def describe(prefix=''):
             text = prefix + 'Applies from the next match.'
-            clash = vehicle_key_clash(key.get(), proton_storage=proton_storage)
-            if clash:
-                text += (f' {key.get()} is also bound in the game to: {", ".join(clash)}. '
-                         "Choose another key or change the game's binding.")
+            if key.get() in saved:
+                text += f' {key.get()} takes priority for getting out. Choose another seat key.'
+            conflicts = []
+            for choice in dict.fromkeys((key.get(), *saved)):
+                clash = vehicle_key_clash(choice, proton_storage=proton_storage)
+                if clash:
+                    conflicts.append(f'{choice} is also bound in the game to: {", ".join(clash)}.')
+            if conflicts:
+                text += ' ' + ' '.join(conflicts) + " Choose another key or change the game's binding."
             else:
                 text += ' Check game defaults in Controls too.'
             hint.set(text)
 
+        def save_seats(_event=None):
+            nonlocal saved
+            pair = tuple(seat.get() for seat in seats)
+            try:
+                if key.get() in pair and key.get() not in saved:
+                    raise ProfileError('Choose a different key from the vehicle exit key.')
+                save_vehicle_seat_keys(*pair, proton_storage=proton_storage)
+            except (OSError, ProfileError) as exc:
+                for seat, name in zip(seats, saved):
+                    seat.set(name)
+                describe(f'Seat keys unchanged. {exc} ')
+                return
+            saved = pair
+            describe('Saved. ')
+
+        for seat in seats:
+            seat.bind('<<ComboboxSelected>>', save_seats)
+
         def save(_event=None):
             try:
+                if key.get() in saved:
+                    raise ProfileError('Choose a different key from the driver and passenger keys.')
                 save_vehicle_key(key.get())
             except (OSError, ProfileError) as exc:
+                key.set(load_vehicle_key())
                 hint.set(f'Could not save the vehicle key. {exc}')
                 return
             describe('Saved. ')
@@ -5746,6 +5786,7 @@ class Desktop:
         tk.Label(window, textvariable=hint, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
         tk.Label(window, text='F5/F6/F7 choose a vehicle. Left Shift boosts. W/S drives forward or back. Look up or down to aim the Grav Cycle. '
+                             'Seat changes require two seats and host permission. '
                              'F8, Home and Backspace only exit if selected above.',
                  bg=BG, fg=MUTED, font=('Segoe UI', 10), justify='left', wraplength=420, anchor='w').pack(fill='x')
         return picker, hint

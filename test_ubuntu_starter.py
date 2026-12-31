@@ -155,7 +155,7 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
         self.check_cancelled_offer(during_setup=True)
 
     def join(self, sync, caps, *, session=None, through_bridge=False, spectator=False,
-             public=False, team=None, flag_marker_percent=None, server_label=None, vehicle_key=None, budget=None):
+             public=False, team=None, flag_marker_percent=None, server_label=None, vehicle_key=None, budget=None, seat_keys=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root/'joins'/'fixture'
@@ -175,6 +175,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
                 request['network_budget'] = budget
             if vehicle_key is not None:
                 request['vehicle_key'] = vehicle_key
+            if seat_keys is not None:
+                request['vehicle_seat_keys'] = seat_keys
             if server_label is not None:
                 request['match_server_label'] = server_label
             watch_id, watch_token = 'fixture-watch-id', 'T' * 32
@@ -247,10 +249,11 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
             lobby = direct.DirectGame.call_args.args[0]
             self.assertEqual(lobby.match_server_label, server_label)
             map_sync.assert_called_once_with(lobby, package, workspace)
-            direct.DirectGame.assert_called_once_with(lobby, package, game_dir, workspace,
-                                                    workspace/'direct-desktop-control', map_sync=sync,
-                                                    flag_marker_percent=flag_marker_percent or 100, weapon_state=directory.parent.parent,
-                                            vehicle_key=vehicle_key if vehicle_key in VEHICLE_KEYS else 'G')
+            direct.DirectGame.assert_called_once_with(
+                lobby, package, game_dir, workspace, workspace/'direct-desktop-control', map_sync=sync,
+                flag_marker_percent=flag_marker_percent or 100, weapon_state=directory.parent.parent,
+                vehicle_key=vehicle_key if vehicle_key in VEHICLE_KEYS else 'G',
+                vehicle_seat_keys=('J', 'H') if seat_keys == ['J', 'H'] else ('F1', 'F2'))
             outcome = json.loads((directory/'status.json').read_bytes())
             if spectator:
                 game.start_spectating.assert_called_once_with(watch_id)
@@ -297,6 +300,12 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
         sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
         self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_percent=75,
                   server_label='Palo Alto (US West)', vehicle_key='H')
+
+    def test_guard_worker_accepts_only_two_distinct_supported_seat_keys(self):
+        for keys in (['J', 'H'], ['H', 'H'], ['W', 'H'], ['J'], 3, {}):
+            with self.subTest(keys=keys):
+                sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
+                self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, seat_keys=keys)
 
     def test_worker_passes_the_starters_vehicle_key_and_plays_an_unknown_one_with_g(self):
         # T3FrontEndClient#859
@@ -349,13 +358,15 @@ class UbuntuHandoffTest(unittest.TestCase):
         self.assertEqual(handoff.snapshot()['status'],'idle')
         self.assertFalse(calls)
         with (patch('ubuntu_starter.shutil.which',return_value='/usr/bin/steam'),
-              patch('player_profile.load_flag_marker_percent', return_value=75)):
+              patch('player_profile.load_flag_marker_percent', return_value=75),
+              patch('player_profile.load_vehicle_seat_keys', return_value=('K', 'L'))):
             self.assertEqual(handoff.start(expected_map='Stonehenge2026',expected_match_id='match'),'starting')
         request = handoff.directory
         self.assertEqual((request/'request.json').stat().st_mode & 0o777,0o600)
         details = json.loads((request/'request.json').read_bytes())
         self.assertEqual(details['direct_session'], self.lobby.direct_session)
         self.assertEqual(details['flag_marker_percent'], 75)
+        self.assertEqual(details['vehicle_seat_keys'], ['K', 'L'])
         self.assertEqual(details['network_budget'], 500000)
         self.assertEqual(details['match_server_label'], 'Palo Alto (US West)')
         self.assertEqual(self.lobby.direct_session, 'b'*32)

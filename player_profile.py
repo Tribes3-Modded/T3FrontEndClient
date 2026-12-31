@@ -736,6 +736,44 @@ def save_network_budget(rate):
     _atomic(_child(root, 'connection-rate.json'), str(rate).encode('ascii'))
 
 
+# FIX(vehicle-seat-keys) T3BackEndServer#1463
+# Depends on: the same VEHICLE_KEYS allowlist for Settings, worker requests and the join arguments.
+DEFAULT_SEAT_KEYS = ('F1', 'F2')
+SEAT_KEYS_FILE = 'vehicle-seat-keys.json'
+
+
+def valid_vehicle_seat_keys(value):
+    return (isinstance(value, (list, tuple)) and len(value) == 2 and value[0] != value[1]
+            and all(key in VEHICLE_KEYS for key in value))
+
+
+def _seat_key_root(proton_storage=None):
+    # The classic Linux launcher and its Proton menu share this private folder.
+    # Keep Windows on its existing known folder and leave the game profile alone.
+    shared = proton_storage or os.environ.get('PHOENIX_STARTER_PROFILE')
+    if shared and Path(shared).is_absolute():
+        return Path(shared)
+    return user_profile_root()
+
+
+def load_vehicle_seat_keys(proton_storage=None):
+    """Driver first, then passenger. Older profiles use the original defaults."""
+    try:
+        value = json.loads(_read(_child(_seat_key_root(proton_storage), SEAT_KEYS_FILE), 128))
+    except (OSError, ValueError, ProfileError):
+        return DEFAULT_SEAT_KEYS
+    return tuple(value) if valid_vehicle_seat_keys(value) else DEFAULT_SEAT_KEYS
+
+
+def save_vehicle_seat_keys(driver, passenger, *, proton_storage=None):
+    pair = driver, passenger
+    if not valid_vehicle_seat_keys(pair):
+        raise ProfileError('Choose a different key for each seat.')
+    root = _seat_key_root(proton_storage)
+    root.mkdir(parents=True, exist_ok=True)
+    _atomic(_child(root, SEAT_KEYS_FILE), json.dumps(pair).encode('ascii'))
+
+
 def vehicle_key_path():
     return _child(user_profile_root(), VEHICLE_KEY_FILE)
 

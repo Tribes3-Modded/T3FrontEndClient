@@ -271,7 +271,7 @@ class GameHandoff:
 
     def _send(self, role, *, cancel=None, **values):
         from community_transport import CommunityError
-        from player_profile import load_flag_marker_percent, load_vehicle_key
+        from player_profile import load_flag_marker_percent, load_vehicle_key, load_vehicle_seat_keys
         with self.lock:
             # FIX(public-queue-pickup) #740: keep the event local to this Steam handoff.
             # Depends on: the public panel checking the same event under this lock before stopping a game.
@@ -308,6 +308,9 @@ class GameHandoff:
                                # FIX(vehicle-key-setting) T3FrontEndClient#859
                                # Depends on: ubuntu_join_worker passing it on as --vehicle-key.
                                vehicle_key=load_vehicle_key(),
+                               # FIX(vehicle-seat-keys) T3BackEndServer#1463
+                               # Depends on: the local Proton worker validating this pair at handoff.
+                               vehicle_seat_keys=load_vehicle_seat_keys(request.parent.parent),
                                match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
             if cancel is not None:

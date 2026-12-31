@@ -1701,6 +1701,9 @@ local asset_pack_runtime=function(env)
       -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
       vehicle_exit=vehicleExit,
       vehicle_bindings=vehicleBindings,
+      -- FIX(vehicle-seat-keys) T3BackEndServer#1463
+      -- Depends on: client_entry filling these optional choices before the vehicle service starts.
+      vehicle_seat_keys=nil,
       vehicle_key=vehicleKey or 'G',
       -- vehicle-station-stop (T3BackEndServer#991): a station stops a player only while its team has power, as on the host.
       powered=team_powered,

@@ -2,6 +2,37 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-seat-keys",
+      "issues": [
+        1463
+      ],
+      "summary": "Use the player's seat keys for both prompts and requests. Keep the exit key first and preserve the host's seat switch setting.",
+      "code": [
+        "player_profile.py",
+        "desktop_launcher.py",
+        "ubuntu_starter.py",
+        "ubuntu_join_worker.py",
+        "community_game.py",
+        "client_entry.py",
+        "lua/client.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The Starter writes a pair in driver and passenger order. The Linux worker passes it as --vehicle-seat-keys.",
+        "The vehicle service still checks the host setting and sends only the existing seat_driver and seat_passenger requests."
+      ],
+      "guards": [
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_seat_keys_use_a_distinct_pair_and_leave_the_exit_file_alone",
+        "test_vehicle_key_setting.VehicleKeyProfile.test_guard_classic_and_proton_menu_share_only_the_seat_choices",
+        "test_vehicle_key_setting.VehicleKeyJoin.test_guard_seat_keys_from_profile_and_worker_reach_both_prompts_and_requests",
+        "test_vehicle_key_setting.VehicleKeyJoin.test_guard_exit_wins_and_disabled_switches_stay_hidden",
+        "test_vehicle_key_setting.VehicleKeyHandoff.test_guard_the_linux_seat_pair_uses_the_private_join_arguments",
+        "test_vehicle_key_setting.VehicleKeySettingsOption.test_guard_seat_controls_save_warn_and_keep_the_last_pair_on_error",
+        "test_ubuntu_starter.UbuntuJoinWorkerTest.test_guard_worker_accepts_only_two_distinct_supported_seat_keys"
+      ],
+      "in_game": "Pending on GS01. Try F1 and F2 plus a custom pair on Windows and Linux, check retail bindings, and confirm the host can disable changes."
+    },
+    {
       "id": "bulk-receipt-headroom",
       "issues": [
         1064
