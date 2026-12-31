@@ -215,7 +215,7 @@ function loadfile(path)
  local key=assert(path:match('^fixture/vehicle_([a-z]+)%.lua$'))
  return function()return assert(modules[key],key)end
 end
-env={infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
+env={test_logging=true,infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
  player=true,live=function()return live end,scope=function()return sys end,report=report,signature=function()end,
  directory='fixture/',rows={cm_per_unit=1.92,vehicles={choices={},touch={}}},
  shapes={pack_actors=function()return 4,nil,2 end,source_transform=function(frame)return frame end,
@@ -602,6 +602,14 @@ class VehicleClientTests(unittest.TestCase):
                 self.assertEqual(prompt, boards)
                 run("tick({G=true})")
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|7'] if boards else [])
+
+    def test_guard_a_stable_starter_never_says_why_a_model_did_not_bind(self):
+        # test-logging-channel (T3BackEndServer#1512): a Starter on the test channel only.
+        run = self.observed()
+        run("env.test_logging=nil;pose(7,200,0);tick();for _=1,10 do pose(7,200,0);tick({},.2) end")
+        run("whyReason='not_on_owner';for _=1,30 do pose(7,200,0);tick({},.2) end")
+        self.assertEqual([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_BIND_WHY|')], [])
+        self.assertEqual(self.lua.globals().whyAsked, 0)
 
     def test_guard_a_vehicle_known_only_from_poses_says_why_its_model_did_not_bind(self):
         """FIX(vehicle-bind-said) #1231: once per vehicle and reason, at most every 5 s."""

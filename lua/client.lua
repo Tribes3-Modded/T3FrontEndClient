@@ -97,6 +97,11 @@ local function scope()
     assert(c:match("^%s*(.-)%s*$")==EXPECTED,"exact_owned_command_required")
     return sys
 end
+-- FIX(test-logging-channel) T3BackEndServer#1512: special test logging (lines kept only to find or confirm one open
+-- bug) is written only by a Starter whose release channel is test; client_entry writes true here. Logging only:
+-- nothing that plays the match reads it.
+-- Depends on: client_entry reading this code set's RELEASE.json; the launch visual and vehicle envs passing it on.
+local testLogging=false
 local mapDefinitions=assert(loadfile(@@MAP_DEFINITIONS@@))()
 local configure_geometry=assert(loadfile(@@GEOMETRY@@))()({valid=valid,report=report,signature=signature,settings=assert(loadfile(@@LEVEL_SETTINGS@@))(),descriptors=mapDefinitions})
 local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,report=report,scope=scope,descriptors=mapDefinitions})
@@ -1571,7 +1576,7 @@ local asset_pack_runtime=function(env)
      end
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
-      restartPilot=restartPilot,vehicle_rules=(clientRules or {}).vehicle,
+      restartPilot=restartPilot,vehicle_rules=(clientRules or {}).vehicle,test_logging=testLogging,
       -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
       vehicle_exit=vehicleExit,
       vehicle_bindings=vehicleBindings,
@@ -2500,6 +2505,9 @@ return function(env)
  -- Where other players' shots started this match: written after the first 32 and again at map end.
  local starts,startsLogged={muzzle=0,eye=0,no_mesh=0,no_socket=0,far=0,error=0,undeclared=0},false
  local function report_starts()
+  -- FIX(test-logging-channel) T3BackEndServer#1512: a Starter on the test channel only.
+  -- Depends on: client.lua passing testLogging on as env.test_logging.
+  if env.test_logging~=true then return end
   report(string.format('PROJECTILE_LAUNCH_VISUAL_MUZZLE|muzzle=%d|eye=%d|reasons=no_mesh:%d,no_socket:%d,far:%d,error:%d,undeclared:%d|eyeFrom=view:%d,height:%d',
    starts.muzzle,starts.eye,starts.no_mesh,starts.no_socket,starts.far,starts.error,starts.undeclared,eyeFrom.view,eyeFrom.height))
  end
@@ -2788,6 +2796,7 @@ local function ensure_projectile_launch_visual(gs,pc)
  if projectileLaunchService then projectileLaunchService.retire();projectileLaunchService=nil end
  projectileLaunchWorld,projectileLaunchWorldName=world,worldName
  local ok,service=pcall(projectileLaunchVisualFactory,{valid=valid,scope=scope,signature=signature,report=report,world=world,
+  test_logging=testLogging,
   controller=function() return projectileLaunchController end})
  if not ok then report('PROJECTILE_LAUNCH_VISUAL_UNAVAILABLE|'..tostring(service):sub(1,250));return end
  projectileLaunchService=service

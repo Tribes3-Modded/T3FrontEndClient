@@ -901,6 +901,15 @@ def vehicle_key_argument(value):
     return value
 
 
+# FIX(test-logging-channel) T3BackEndServer#1512: special test logging only in a test-channel Starter.
+# Depends on: client.lua declaring local testLogging=false; code_sets.running_release reading RELEASE.json.
+def render_test_logging(template, root=ROOT):
+    from code_sets import running_release
+    if (running_release(root) or {}).get('channel') == 'test':
+        return template.replace('local testLogging=false\n', 'local testLogging=true\n', 1)
+    return template
+
+
 def render_vehicle_key(template, args, profile=None):
     """Write the player's vehicle key into the match script's 'local vehicleKey=nil' line.
 
@@ -2252,6 +2261,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 path_literal = 'nil'  # An unavailable preference must never prevent joining.
             template = template.replace('local minimapCenterFile=nil', 'local minimapCenterFile=' + path_literal, 1)
         template = render_vehicle_key(template, args, profile)
+        template = render_test_logging(template)
         server_label = getattr(args, 'match_server_label', None)
         if (not args.headless and isinstance(server_label, str) and server_label.strip()
                 and len(server_label) <= 160 and server_label.isprintable()):

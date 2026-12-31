@@ -249,12 +249,22 @@ class SightProbeHeldKeyTests(unittest.TestCase):
         asks = [e for e in events if e.startswith('VEHICLE_SIGHT_ASK|')]
         self.assertEqual(asks, ['VEHICLE_SIGHT_ASK|42|not_bound', 'VEHICLE_SIGHT_ASK|43|other_ride'])
 
+    def test_guard_a_stable_starter_logs_no_probe_or_ask_line(self):
+        # test-logging-channel (T3BackEndServer#1512): the same starved probe and refused asks, test channel off.
+        g, events = self.held('.3', 4)
+        self.assertEqual(self.probes(events), ['VEHICLE_SIGHT_PROBE|42|2'])
+        g, events = self.run_with('env.test_logging=nil\n' + self.HELD % ('.3', 4, '.3'))
+        self.assertEqual(self.probes(events), [])
+        g, events = self.run_with("""env.test_logging=nil;service.stationReply(pc,'sight|42|ask');ride()
+            service.stationReply(pc,'sight|43|ask');frames(12)""")
+        self.assertEqual([e for e in events if e.startswith('VEHICLE_SIGHT_ASK|')], [])
+
     def test_undo_proof_the_held_key_guards_fail_without_their_fixes(self):
         driver = DRIVER.read_text('utf-8')
         station = (client.RUNTIME / 'vehicle_client.lua').read_text('utf-8')
         probe = '   if probing and not wrecked then\n'
         line = "  if word and word.from and not word.ask and not word.told then starved(s.id,word) end\n"
-        short = "  if (w.frames or 0)<need then env.report("
+        short = "  if env.test_logging==true and (w.frames or 0)<need then env.report("
         ask = "     env.report('VEHICLE_SIGHT_ASK|'..id..'|'..why)\n"
         refused = "    if why~='taken' and askSaid[id]~=ride then\n"
         for text, source in ((probe, driver), (line, driver), (short, driver), (ask, station), (refused, station)):
@@ -267,6 +277,8 @@ class SightProbeHeldKeyTests(unittest.TestCase):
                 ('vehicle_driver.lua', driver.replace(line, ''), starved),
                 ('vehicle_driver.lua', driver.replace(short, '  if false then env.report('), starved),
                 ('vehicle_driver.lua', driver.replace(short, '  if true then env.report('), held),
+                ('vehicle_driver.lua', driver.replace(short, '  if (w.frames or 0)<need then env.report('),
+                 'test_guard_a_stable_starter_logs_no_probe_or_ask_line'),
                 ('vehicle_client.lua', station.replace(ask, ''), asked),
                 ('vehicle_client.lua', station.replace(refused, "    if askSaid[id]~=ride then\n"), asked)):
             saved = client.RUNTIME_SOURCE_OVERRIDE.get(name)

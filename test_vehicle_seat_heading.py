@@ -26,6 +26,7 @@ reports={}
 turns={}
 local make=driverFactory
 driverFactory=function(env,world,view,floor,sweep,...)
+ env.test_logging=testLogging~=false
  local real=view.lookup
  view.lookup=function(p)
   local row,root=real(p)
@@ -261,6 +262,12 @@ class StarterReplicatedHeadingTests(unittest.TestCase):
         self.assertEqual(self.lines(vm, self.STALE), [], 'a fault line for an ordinary seat from far away')
         vm.execute('now=now+1/60;driver.tick(pc,now,false);run(.1,60)')
         self.assertEqual(len(self.lines(vm, self.OWN)), 1, 'named more than once')
+
+    def test_guard_a_stable_starter_keeps_the_hulls_own_without_a_line(self):
+        # test-logging-channel (T3BackEndServer#1512): the ordinary case is a test-channel Starter's line only.
+        vm = ride('scout_flier', 2000, None, 'nil', 90, None, extra="seat.replicated='default'\ntestLogging=false\n")
+        self.assertLess(vm.eval('off(90)'), 1e-6, 'the ride started at the default rotation')
+        self.assertEqual(self.lines(vm, self.OWN), [])
 
     def test_guard_a_rotation_never_received_is_named_once_and_keeps_the_hulls_own(self):
         self.never_received()
