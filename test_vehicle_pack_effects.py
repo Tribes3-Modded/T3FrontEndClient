@@ -171,6 +171,75 @@ class VehicleEffectsTest(unittest.TestCase):
             pad.sequences[2].effects[2]={time=1.9,attach=false,socket=note.socket,effect=row}
         """)
 
+    def test_cancel_stops_all_live_pad_cues_and_no_more_start(self):
+        self.run_lua("""
+            ready();service.pad('pad1',1,false,now);step(1.61)
+            assert(#fx==4 and fx[1].visible and fx[4].visible)
+            service.pad('pad1',1,true,now)
+            for _,c in ipairs(fx) do assert(c.dead) end
+            step(.4);assert(#fx==4)
+        """, self.SETUP + """
+            pad.sequences[2].effects[2]={time=1.6,attach=false,socket=note.socket,effect=row}
+            pad.sequences[2].effects[3]={time=1.9,attach=true,socket=note.socket,effect=row}
+        """)
+
+    def test_successful_fold_and_stale_cancel_preserve_other_pad_effects(self):
+        self.run_lua("""
+            ready();service.pad('pad1',1,false,now);step(1.51)
+            service.board('pad1',1,now);step(.05)
+            assert(#fx==2 and not fx[1].dead and not fx[2].dead)
+            service.pad('pad1',2,false,now);step(1.51)
+            service.pad('pad1',1,true,now)
+            assert(#fx==4 and not fx[1].dead and not fx[3].dead)
+            service.pad('pad1',2,true,now)
+            assert(fx[3].dead and fx[4].dead and not fx[1].dead and not fx[2].dead)
+            step(1.6);assert(fx[1].dead and fx[2].dead)
+        """, self.SETUP)
+
+    def test_cancelled_delayed_pad_clip_still_plays_without_its_effect(self):
+        self.run_lua("""
+            ready();service.pad('pad1',1,false,now);step(.2)
+            service.pad('pad1',1,true,now);step(2)
+            assert(padMesh.plays[#padMesh.plays]:find('Deploy'))
+            step(1.51);assert(#fx==0)
+        """, self.SETUP + """
+            pad.triggers={{event='request',play='Deploy',delay=2},{event='boarded',play='Collapse'}}
+        """)
+
+    def test_cancel_during_layer_creation_retires_the_inflight_effect(self):
+        self.run_lua("""
+            ready()
+            local add=padActor.AddComponentByClass
+            function padActor:AddComponentByClass(...)
+                local component=add(self,...)
+                self.AddComponentByClass=add
+                service.pad('pad1',1,true,now)
+                return component
+            end
+            service.pad('pad1',1,false,now);step(1.51);step(.4)
+            assert(#fx==2 and fx[1].dead and fx[2].dead)
+            service.pad('pad1',2,false,now);step(1.51)
+            assert(#fx==4 and fx[3].visible)
+        """, self.SETUP + """
+            pad.sequences[2].effects[2]={time=1.8,attach=false,socket=note.socket,effect=row}
+        """)
+
+    def test_auto_fold_keeps_order_cancellable_until_actual_boarding(self):
+        for when in ("before", "during", "boarded"):
+            with self.subTest(when=when):
+                self.run_lua("""
+                    ready();service.pad('pad1',1,false,now);step(15.1)
+                    if when=='before' then service.pad('pad1',1,true,now) end
+                    step(.9);step(1.51)
+                    if when=='before' then assert(#fx==0);return end
+                    assert(#fx==2 and fx[1].visible)
+                    if when=='boarded' then service.board('pad1',1,now) end
+                    service.pad('pad1',1,true,now)
+                    for _,c in ipairs(fx) do assert((not c.dead)==(when=='boarded')) end
+                """, self.SETUP + """
+                    pad.triggers={{event='request',play='Deploy',delay=16},{event='boarded',play='Collapse'}}
+                """ + f"when='{when}'")
+
     def test_pad_notify_cancel_and_partial_failure(self):
         self.run_lua("""
             ready();service.pad('pad1',1,false,now)

@@ -10078,6 +10078,27 @@
       "in_game": "Pending a shader-enabled cook and match checks for projection, marker alignment, weapons, resets and travel."
     },
     {
+      "id": "vehicle-pad-cancel-effect",
+      "issues": [
+        "T3BackEndServer#1255"
+      ],
+      "summary": "A pad cancellation stops all active effects for that order and suppresses future cues. Successful boarding keeps the normal expiry.",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "The host sends a minus sign for abandoned orders. vehicle_client.pad filters old serials. A delayed animation keeps its original request identity."
+      ],
+      "guards": [
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_cancel_stops_all_live_pad_cues_and_no_more_start",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_cancel_during_layer_creation_retires_the_inflight_effect",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_auto_fold_keeps_order_cancellable_until_actual_boarding",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_successful_fold_and_stale_cancel_preserve_other_pad_effects",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_cancelled_delayed_pad_clip_still_plays_without_its_effect"
+      ],
+      "in_game": "Pending on GameServer01. Cancel after the blue effect appears and compare a successful boarding from both teams."
+    },
+    {
       "id": "vehicle-pack-notifies",
       "issues": [
         258,

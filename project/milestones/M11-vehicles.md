@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-30
+- Updated: 2026-12-31
 - Target: not set
 - Repos: client, backend
 
@@ -258,3 +258,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-30: #1004 on dev/t24085. The Starter logs the host's boarding refusal once per vehicle and reason in five seconds. Offline tests cover stale replies, seat changes, repeated hints and clock resets. In-game verification remains pending.
 - 2026-12-30: #1005 and #1016 on dev/t24085. Check the Grav Cycle muzzle flash ends after one firing interval without changing the shared looping template. Pad and gun placement checks passed offline. Live placement remains pending.
 - 2026-12-30: #1005 on dev/t24085. Link vehicle-pack-notifies to the pad socket data and placement checks, including the no-socket mesh and rollback tests. No runtime change.
+- 2026-12-31: T3BackEndServer#1255. Cancelling a vehicle order clears its active pad effects and prevents later cues. A successful boarding lets its effects finish. Offline checks cover both paths and delayed clips. GameServer01 verification is pending.

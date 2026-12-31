@@ -70,6 +70,12 @@ local function effectPlayer(env)
    pcall(function() if owned(r,l) then l.o:K2_DestroyComponent(r.owner.o) end end)
   end
  end
+ local function cancelPad(order)
+  order.cancelled=true
+  for r in pairs(live) do
+   if r.padOrder==order then stop(r) end
+  end
+ end
  local function load(path,class)
   local o=StaticFindObject(path)
   if not valid(o) then o=env.load(path) end
@@ -156,7 +162,7 @@ local function effectPlayer(env)
    end
   end
  end
- return {play=play,stop=stop,tick=tick,place=place,relative=relative,close=function()
+ return {play=play,stop=stop,cancelPad=cancelPad,tick=tick,place=place,relative=relative,close=function()
   closed=true
   for r in pairs(live) do stop(r) end
  end}
@@ -634,17 +640,21 @@ return function(env)
  local function delayed(row)
   return type(row.delay)=='number' and row.delay>0
  end
- local function start(item,row,event,now)
+ -- FIX(vehicle-pad-cancel-effect) T3BackEndServer#1255: keep the request identity through delayed
+ -- clips and live layers. A cancelled order folds the pad and stops only its own cues. Successful
+ -- boarding folds the pad but lets its one-shots finish.
+ -- Depends on: vehicle_client.pad filtering serials and the host sending '-' only on cancellation.
+ local function start(item,row,event,now,order)
   local th,resumed=play(item,row.play,now,row)
   if item.role=='vehicle_pad' then
    item.pending=nil
-   if event=='request' and th.anim.effects and th.rate>0 then
+   if event=='request' and not order.cancelled and th.anim.effects and th.rate>0 then
     -- A resumed clip has already crossed its current frame. A fresh start includes time zero.
     item.pending={}
     for _,note in ipairs(th.anim.effects) do
      local at=th.cueStart+note.time/th.rate
      if not resumed or (at>now and note.time>th.pos) then
-      item.pending[#item.pending+1]={at=at,note=note}
+      item.pending[#item.pending+1]={at=at,note=note,order=order}
      end
     end
    end
@@ -667,7 +677,8 @@ return function(env)
  -- mesh (the Map Tool writes none, so DoesSocketExist('FX_Spawner') failed on every order). The cue is placed by
  -- place() above from its bone's live world transform and the row's offset. Each failed condition has its own reason.
  -- Depends on: asset_packs._note_socket projecting {bone, location, rotation XYZW}; place() (pack-socket-place).
- local function notify(item,note,now)
+ local function notify(item,note,now,order)
+  if order.cancelled then return end
   local row=note.socket
   local function frame()
    assert(not item.dead,'effect_dead')
@@ -680,25 +691,30 @@ return function(env)
   end
   local t=frame()
   local r=effects.play(note.effect,item.owner,t.Translation,t.Rotation,scenery[item.role].scale,now)
-  if r and note.attach then r.follow=frame end
+  if r then
+   if order.cancelled then effects.stop(r);return end
+   r.padOrder=order
+   if note.attach then r.follow=frame end
+  end
  end
  local function playDue(item,now)
   local queued,left=item.delayed,{}
   item.delayed=nil
   if not kept(item) then item.dead=true;return end
   for _,q in ipairs(queued) do
-   if now>=q.due then start(item,q.row,q.event,now) else left[#left+1]=q end
+   if now>=q.due then start(item,q.row,q.event,now,q.order) else left[#left+1]=q end
   end
   if #left>0 then item.delayed=left end
  end
  local function fire(item,event,now)
+  if item.role=='vehicle_pad' and event=='request' then item.padOrder={} end
   if not item.source or item.dead or item.checks~=nil then return end
   for _,row in ipairs(item.spec.triggers) do
    if row.event==event then
     if delayed(row) then
      item.delayed=item.delayed or {}
-     table.insert(item.delayed,{row=row,event=event,due=now+row.delay})
-    else start(item,row,event,now) end
+     table.insert(item.delayed,{row=row,event=event,due=now+row.delay,order=item.padOrder})
+    else start(item,row,event,now,item.padOrder) end
    end
   end
   -- A pad whose driver never boards still folds, as the host ends that order.
@@ -867,18 +883,21 @@ return function(env)
      if item.holding then guarded(item,release,item,now) end
      if item.threaded then guarded(item,uncover,item,now) end
      if item.parts then partsTick(item,now) end
-     if item.pending then
-      for i=#item.pending,1,-1 do
-       local q=item.pending[i]
+     local pending=item.pending
+     if pending then
+      for i=#pending,1,-1 do
+       -- Creating a component can deliver a cancellation or a replacement order.
+       if item.pending~=pending then break end
+       local q=pending[i]
        if now>=q.at then
-        table.remove(item.pending,i)
+        table.remove(pending,i)
         if now<q.at+q.note.effect.duration_s then
-         local ok,why=pcall(notify,item,q.note,now)
+         local ok,why=pcall(notify,item,q.note,now,q.order)
          if not ok then report(item,'ASSET_PACK_EFFECT_UNAVAILABLE','|reason='..tostring(why):sub(1,120)) end
         end
        end
       end
-      if #item.pending==0 then item.pending=nil end
+      if item.pending==pending and #pending==0 then item.pending=nil end
      end
      if item.flips then
       local ok,why=pcall(flip,item,now)
@@ -895,6 +914,7 @@ return function(env)
   local item=items[id]
   if item then
    if serial and item.serial and serial<item.serial then return end
+   if cancel and item.padOrder and serial==item.serial then effects.cancelPad(item.padOrder) end
    item.serial=serial or item.serial
    -- TA has no cancelled order: a cancelled pad folds as when its driver boards.
    if not cancel then guarded(item,fire,item,'request',now)
@@ -906,6 +926,8 @@ return function(env)
  local function board(id,serial,now)
   local item=items[id]
   if not item or (item.serial and serial~=item.serial) then return end
+  -- The 15-second automatic fold can precede a delayed cue. Only a real board ends cancellation.
+  item.padOrder=nil
   guarded(item,fire,item,'boarded',now)
  end
  local function close()
