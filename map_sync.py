@@ -48,6 +48,10 @@ MAP_CACHE_FREE_TARGET = 2 * DISK_RESERVE_BYTES
 DOWNLOAD_WORKERS = 6  # map files fetched at once from the store or the host (T3BackEndServer#277)
 INCOMPLETE_DOWNLOAD_GRACE_NS = 24 * 60 * 60 * 10**9
 CACHE_CLEANUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
+# FIX(map-ledger-batches) #1053: downloaded files go into the cache ledger in batches, not one disk flush per file.
+# Depends on: _flush_store_assets before every ledger read (_touch_store_revision, cleanup) and at the end of each
+# map's file placement; a file missing from the ledger after a crash is only left untracked, never deleted.
+LEDGER_BATCH = 500
 CLEANUP_FAILURES = CACHE_CLEANUP_ERRORS + (CommunityError,)
 
 
@@ -316,6 +320,7 @@ class MapSync:
         self.workspace = Path(workspace)
         self.lock = threading.Lock()
         self._step_times = threading.local()  # the StepTimes of the map this thread works on (#1053)
+        self._ledger_pending, self._ledger_lock = [], threading.Lock()
         self.cancelled = threading.Event()
         self.status = ''
         self.notice_target = None
@@ -447,16 +452,35 @@ class MapSync:
             self.cancelled.wait(0.1)
 
     def _record_store_asset(self, output, sha):
+        """Note a verified Store download for the cache ledger; written LEDGER_BATCH at a time (#1053).
+
+        Each ledger write is a database commit with a disk flush: one per file took 8 to 10 minutes per map on a
+        Linux PC. A file the ledger never heard of (a crash before the batch was written) stays on disk untracked."""
+        try:
+            identity = cached_asset_identity(output.stat())
+        except CACHE_CLEANUP_ERRORS:
+            return  # a successful verified download works even if ownership tracking fails
+        with self._ledger_lock:
+            self._ledger_pending.append((sha, identity))
+            full = len(self._ledger_pending) >= LEDGER_BATCH
+        if full:
+            self._flush_store_assets()
+
+    def _flush_store_assets(self):
+        """Write the noted downloads to the ledger in one transaction."""
+        with self._ledger_lock:
+            rows, self._ledger_pending = self._ledger_pending, []
+        if not rows:
+            return
         try:
             with self._timed('ledger'), self._store_ledger(create=True) as db:
-                db.execute('INSERT OR REPLACE INTO assets VALUES (?, ?)',
-                           (sha, cached_asset_identity(output.stat())))
+                db.executemany('INSERT OR REPLACE INTO assets VALUES (?, ?)', rows)
             self.cleanup_requested.set()
         except CACHE_CLEANUP_ERRORS:
-            # A successful verified download works even if ownership tracking fails.
             pass
 
     def _touch_store_revision(self, revision, map_id, manifest_hash, assets):
+        self._flush_store_assets()
         if not assets:
             return
         try:
@@ -477,6 +501,7 @@ class MapSync:
             return
         try:
             self.cleanup_requested.clear()
+            self._flush_store_assets()
             if not self.session_path('store-downloads.sqlite3').is_file():
                 return
             with self._workspace_cache_lock(blocking=False) as acquired, ExitStack() as leases:
@@ -1237,6 +1262,7 @@ class MapSync:
                                     session=True, optional_paths=frozenset(), folder=folder, archive_only=True)
                 for sha, (_, path) in pending.items():
                     self._record_store_asset(path, sha)
+                self._flush_store_assets()
                 if restore:
                     self._touch_store_revision(*restore, {row['sha256'] for row in rows})
                     self.local_version += 1
@@ -1752,15 +1778,19 @@ class MapSync:
 
         self.progress = (0, total)
         failure = None
-        with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, total), thread_name_prefix='map-sync') as pool:
-            futures = [pool.submit(place, row, path) for row, path in pending]
-            for future in futures:
-                try:
-                    future.result()
-                except BaseException as exc:  # noqa: B902 - re-raised below once every worker stopped
-                    if failure is None or isinstance(failure, CommunityError) and str(failure) == 'Map download stopped.':
-                        failure = exc
-                    stop.set()
+        try:
+            with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, total), thread_name_prefix='map-sync') as pool:
+                futures = [pool.submit(place, row, path) for row, path in pending]
+                for future in futures:
+                    try:
+                        future.result()
+                    except BaseException as exc:  # noqa: B902 - re-raised below once every worker stopped
+                        if (failure is None
+                                or isinstance(failure, CommunityError) and str(failure) == 'Map download stopped.'):
+                            failure = exc
+                        stop.set()
+        finally:
+            self._flush_store_assets()  # the files placed so far, also when the map stopped part way
         if failure is not None:
             # The map has no new receipt. Remove only files this import created while holding the cache lock.
             for path in created:
