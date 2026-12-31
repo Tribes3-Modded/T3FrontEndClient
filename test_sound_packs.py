@@ -45,7 +45,7 @@ class FakeStore:
         return sha(raw)
 
     def pack(self, pack_id, version=VERSION, *, released=True, channels=('test', 'production'), extra=b'',
-             pack_type=None):
+             pack_type=None, extra_files=None):
         sound_set, kind = pack_id.split('-')
         descriptor = json.dumps({'format': 1, 'kind': 'pack', 'set': sound_set, 'pack': pack_id,
                                  'pack_type': pack_type or kind, 'bindings': {}}).encode()
@@ -53,6 +53,7 @@ class FakeStore:
                  f'content/Community/SoundPacks/{sound_set}/{kind}/SW_one.uasset': b'one' + extra,
                  f'content/Community/SoundPacks/{sound_set}/{kind}/SW_one.uexp': b'one-exp',
                  f'content/Community/SoundPacks/{sound_set}/{kind}/SW_two.uasset': b'two' + pack_id.encode()}
+        files.update(extra_files or {})
         rows = [{'path': path, 'bytes': len(raw), 'sha256': self.put('files/' + sha(raw), raw)}
                 for path, raw in files.items()]
         manifest = json.dumps({'format': 1, 'kind': 'soundpack', 'id': pack_id, 'version': version,
@@ -314,6 +315,34 @@ class SyncTest(unittest.TestCase):
         rows, versions = stage_rows(self.cache, bundled={'sound-packs/T2-ENV/pack.json'})
         self.assertEqual(versions, {'T2-MUS': VERSION})
         self.assertTrue(all('/T2/ENV/' not in row['path'] for row, _ in rows))
+
+    def test_a_pack_the_index_no_longer_offers_is_not_staged_again(self):
+        # Guard for sound-pack-withdrawn-not-staged (T3BackEndServer#1424): unlisting reaches a Starter that has it.
+        self.sync()
+        self.store.items['test'] = [item for item in self.store.items['test'] if item['id'] != 'T2-ENV']
+        self.assertEqual(self.sync(), {'T2-MUS': VERSION})
+        self.assertIn('SOUND_PACK_WITHDRAWN|id=T2-ENV|channel=test', self.lines)
+        rows, versions = stage_rows(self.cache)
+        self.assertEqual(versions, {'T2-MUS': VERSION})
+        self.assertTrue(all('/T2/ENV/' not in row['path'] for row, _ in rows))
+        # Its verified files stay cached: listing it again needs no download.
+        self.store.pack('T2-ENV')
+        self.store.requests.clear()
+        self.assertEqual(self.sync(), {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+        self.assertEqual(self.store.file_requests(), [])
+
+    def test_an_unreleased_pack_already_cached_is_not_staged(self):
+        # Guard for sound-pack-withdrawn-not-staged (T3BackEndServer#1424): released=false in the index.
+        self.sync()
+        self.store.pack('T2-ENV', released=False)
+        self.sync()
+        self.assertEqual(stage_rows(self.cache)[1], {'T2-MUS': VERSION})
+        # A failed index read withdraws nothing.
+        def offline(request, timeout=None):
+            raise urllib.error.URLError('offline')
+        with self.assertRaises(urllib.error.URLError):
+            self.sync(opener=offline)
+        self.assertEqual(stage_rows(self.cache)[1], {'T2-MUS': VERSION})
 
     def test_each_channel_stages_only_what_its_own_index_selected(self):
         self.sync()

@@ -114,6 +114,7 @@ local function icon(class,flag)
 end
 function f.map(foreign,nonOwner,hidden)
     local map=object('UI_Game_Map',foreign and elsewhere or world)
+    function map:GetFullName() return 'UI_Game_Map '..tostring(self) end
     map.Flags=panel()
     map.Players=panel()
     map.MapScale=0.01
@@ -174,7 +175,8 @@ local function minimapFlagHud(pc,world,now)
     ctfFlagHud.minimap(pc,world,markers,now,flags~=nil)
 end
 '''
-        self.assertTrue(LuaRuntime().execute(FIXTURE + source[start:end] + wrapper + checks))
+        helpers = source[source.index('local function object_name(o)'):source.index('local function reconcile_score_bar(')]
+        self.assertTrue(LuaRuntime().execute(FIXTURE + helpers + source[start:end] + wrapper + checks))
 
     def test_minimap_keeps_the_carried_flag_with_the_retail_badge_and_restores_the_dropped_icon(self):
         self.run_lua(r'''

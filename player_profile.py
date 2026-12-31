@@ -80,7 +80,18 @@ CHAMPION_WEAPON_SKINS = {
     'SlalomGold': ('Thumper', 'Slalom Gold', 529, 1, 446),
     'OrbitalStrike': ('Mortar Launcher', 'Orbital Strike', 531, 2, 9),
 }
+# Known Windows cooks from the December Thumper set. Do not trust a player's own skin.json.
+THUMPER_WEAPON_SKINS = {
+    'custom:donald_thumper': ('Thumper', 'Donald Thumper', 529, 1, 446),
+    'custom:afterburn': ('Thumper', 'Thumper Dev Special - Afterburn', 529, 1, 446),
+}
+THUMPER_WEAPON_PACK = 'CustomWeaponSkins'
+THUMPER_SHA256 = {
+    'donald_thumper': 'dcc0b529cdbe5ae5743b55eec4dc9e6f357b477a1398963d9b28ba37ad9115af',
+    'afterburn': '2380d1de31d27c0958ad41897e526406105206bf039ec25376441be736870b12',
+}
 WEAPON_SKIN_ITEMS = {
+    **dict.fromkeys(THUMPER_WEAPON_SKINS, 446),
     **dict.fromkeys(WEAPON_SKINS.values(), 1),
     **{skin: record[4] for skin, record in CHAMPION_WEAPON_SKINS.items()},
 }
@@ -123,7 +134,7 @@ def validated_weapon_loadout(value):
         skin = value['skin']
         if not isinstance(skin, str):
             raise ValueError('Invalid weapon skin.')
-        champion = CHAMPION_WEAPON_SKINS.get(skin)
+        champion = CHAMPION_WEAPON_SKINS.get(skin) or THUMPER_WEAPON_SKINS.get(skin)
         required = champion[2:] if champion else (527, 1, 1)
         required_loadout, required_slot, required_item = required
         if ((champion is None and skin not in WEAPON_SKINS.values()) or
@@ -199,6 +210,15 @@ def weapon_library_directories(state, default):
         except (OSError, ValueError, RecursionError):
             pass
         directories.append(state / 'weapon-library')
+        try:
+            from official_skins import official_library
+            installed = official_library(state, default.parent if default else None)
+            if installed is not None:
+                directories.append(installed)
+        except (ImportError, ValueError, OSError):
+            pass  # Older Starter bundles can still use a local library.
+        if (state / 'Custom Skins' / 'Weapons').is_dir():
+            directories.append(state / 'Custom Skins')
     if default is not None:
         directories.append(default)
         from release_installs import InstallError, base_folder, is_release_copy
@@ -219,6 +239,12 @@ def _weapon_skin_present(skins, skin):
 def has_weapon_skin(directory, skin):
     if directory is None:
         return False
+    if skin in THUMPER_WEAPON_SKINS:
+        try:
+            _verify_thumper(directory, skin)
+            return True
+        except (OSError, ValueError, RuntimeError):
+            return False
     if skin in CHAMPION_WEAPON_SKINS:
         return bool(available_champion_weapon_skins(directory))
     return skin in WEAPON_SKINS.values() and _weapon_skin_present(directory / 'skins', skin)
@@ -273,6 +299,41 @@ def available_champion_weapon_skins(directory):
 
 
 
+def _verify_thumper(directory, skin, destination=None):
+    # The signed library has one flat directory per skin. Also recognize the two original
+    # development cooks locally. Only the exact pinned bytes can enter a game.
+    if skin not in THUMPER_WEAPON_SKINS:
+        raise ValueError('Unknown Thumper finish.')
+    slug = skin.removeprefix('custom:')
+    source = _child(directory, f'{THUMPER_WEAPON_PACK}/{slug}')
+    if not source.is_dir():
+        source = _child(directory, f'Weapons/{slug}/Cooked')
+    if source.resolve(strict=True) != source.absolute():
+        raise ValueError('Invalid Thumper cook path.')
+    entries = []
+    total = 0
+    if destination is not None:
+        (destination / slug).mkdir()
+    for path in source.iterdir():
+        if (len(entries) >= 20 or not path.is_file() or path.resolve(strict=True) != path.absolute()
+                or not re.fullmatch(r'[A-Za-z0-9_]+\.(uasset|uexp|ubulk)', path.name)):
+            raise ValueError('Unexpected Thumper file.')
+        data = _read(path, 16 * 1024**2)
+        total += len(data)
+        if total > 64 * 1024**2:
+            raise ValueError('Thumper skin exceeds size limit.')
+        entries.append([path.name, hashlib.sha256(data).hexdigest()])
+        if destination is not None:
+            (destination / slug / path.name).write_bytes(data)
+    digest = hashlib.sha256(json.dumps(sorted(entries), separators=(',', ':')).encode()).hexdigest()
+    if digest != THUMPER_SHA256[slug]:
+        raise ValueError('Unverified Thumper cook.')
+
+
+def available_thumper_weapon_skins(directory):
+    return {key: record for key, record in THUMPER_WEAPON_SKINS.items() if has_weapon_skin(directory, key)}
+
+
 def _copy_weapon_skin_pack(source, destination):
     # Hash the exact bytes we stage. The signed source pins the entire cook inventory.
     source = source.resolve(strict=True)
@@ -315,14 +376,18 @@ def staged_weapon_skin(library, game, skin=None):
     if parent.resolve(strict=True) != parent:
         raise ValueError('Weapon skin namespace is a link.')
     is_champion = skin in CHAMPION_WEAPON_SKINS
-    target = parent / (CHAMPION_WEAPON_PACK if is_champion else 'WeaponSkinsLocal')
+    is_thumper = skin in THUMPER_WEAPON_SKINS
+    target = parent / (THUMPER_WEAPON_PACK if is_thumper else
+                       CHAMPION_WEAPON_PACK if is_champion else 'WeaponSkinsLocal')
     try:
         if os.path.lexists(target):
             raise ValueError('Weapon skin namespace is already occupied.')
         with TemporaryDirectory(prefix='.starter-skins-', dir=parent) as temporary:
             candidate = Path(temporary) / target.name
             candidate.mkdir()
-            if is_champion:
+            if is_thumper:
+                _verify_thumper(Path(library), skin, candidate)
+            elif is_champion:
                 _verify_champion_weapon_pack(Path(library) / CHAMPION_WEAPON_PACK, candidate)
             else:
                 _copy_weapon_skin_pack(Path(library) / 'skins', candidate)
@@ -577,6 +642,27 @@ def _recover(path, root, raw, reason, good, fallback):
     return restored
 
 
+# FIX(hud-minimap-center) #592
+# Depends on: the menu and match worker sharing the same private player profile.
+def minimap_center_path():
+    return _child(user_profile_root(), 'minimap-center.txt')
+
+
+def load_minimap_center():
+    try:
+        return 'playfield' if _read(minimap_center_path(), 16) == b'playfield' else 'player'
+    except (OSError, ValueError):
+        return 'player'
+
+
+def save_minimap_center(mode):
+    if mode not in ('player', 'playfield'):
+        raise ProfileError('Choose a minimap center.')
+    path = minimap_center_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic(path, mode.encode('ascii'))
+
+
 def flag_marker_size_path():
     """The saved marker size file; the game rereads it during a match (#491)."""
     return _child(user_profile_root(), FLAG_MARKER_SIZE_FILE)
@@ -610,6 +696,164 @@ def save_flag_marker_percent(percent):
     path = _child(profile, FLAG_MARKER_SIZE_FILE)
     profile.mkdir(parents=True, exist_ok=True)
     _atomic(path, json.dumps({'sizePercent': percent}).encode('ascii'))
+
+
+# FIX(vehicle-key-setting) T3FrontEndClient#859
+# Depends on: client_entry writing the saved key into lua/client.lua's 'local vehicleKey=nil' line, which the vehicle
+# runtime reads as env.vehicle_key, and the Linux handoff passing the same key as --vehicle-key.
+# The key for getting in and out of a vehicle, saved as an Unreal key name: {"key": "G"}. Keys the vehicle drive uses
+# itself and F5-F7 (they pick a vehicle) cannot be chosen.
+VEHICLE_KEY_FILE = 'vehicle-key.json'
+DEFAULT_VEHICLE_KEY = 'G'
+VEHICLE_DRIVE_KEYS = frozenset(('W', 'A', 'S', 'D', 'SpaceBar', 'LeftControl', 'RightControl', 'LeftShift', 'Left',
+                                'Right', 'LeftMouseButton', 'RightMouseButton', 'Escape', 'Enter'))
+VEHICLE_KEYS = tuple(key for key in (
+    *(chr(code) for code in range(ord('A'), ord('Z') + 1)),
+    'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    *(f'F{number}' for number in range(1, 13) if number not in (5, 6, 7)),
+    'Home', 'End', 'Insert', 'Delete', 'PageUp', 'PageDown', 'BackSpace', 'Tab', 'CapsLock', 'LeftAlt', 'RightAlt',
+    'MiddleMouseButton', 'ThumbMouseButton', 'ThumbMouseButton2') if key not in VEHICLE_DRIVE_KEYS)
+
+
+# FIX(direct-network-budget) #802
+# Depends on: only explicit choices in the local profile reaching the authenticated Direct grant.
+NETWORK_BUDGETS = {0: 'Automatic (host default)', 750000: '750 KB/s', 500000: '500 KB/s'}
+
+
+def load_network_budget():
+    try:
+        rate = json.loads(_read(_child(user_profile_root(), 'connection-rate.json'), 64))
+    except (OSError, ValueError, ProfileError):
+        return 0
+    return rate if type(rate) is int and rate in NETWORK_BUDGETS else 0
+
+
+def save_network_budget(rate):
+    if type(rate) is not int or rate not in NETWORK_BUDGETS:
+        raise ProfileError('Choose a connection speed from the list.')
+    root = user_profile_root()
+    root.mkdir(parents=True, exist_ok=True)
+    _atomic(_child(root, 'connection-rate.json'), str(rate).encode('ascii'))
+
+
+def vehicle_key_path():
+    return _child(user_profile_root(), VEHICLE_KEY_FILE)
+
+
+def load_vehicle_key():
+    """The local player's vehicle key; a missing, unreadable or unknown file gives the default, G."""
+    try:
+        value = json.loads(_read(vehicle_key_path(), 64))
+    except (OSError, ValueError):
+        return DEFAULT_VEHICLE_KEY
+    key = value.get('key') if isinstance(value, dict) else None
+    return key if key in VEHICLE_KEYS else DEFAULT_VEHICLE_KEY
+
+
+def save_vehicle_key(key):
+    if key not in VEHICLE_KEYS:
+        raise ProfileError('Choose a vehicle key from the list.')
+    profile = user_profile_root()
+    path = _child(profile, VEHICLE_KEY_FILE)
+    profile.mkdir(parents=True, exist_ok=True)
+    _atomic(path, json.dumps({'key': key}).encode('ascii'))
+
+
+def _mapping_action_and_key(value):
+    """(action, key) from one mapping value: '(Ski,LeftShift)' or '(ActionName="Ski",Key=LeftShift,...)'."""
+    value = value.strip()
+    if not (value.startswith('(') and value.endswith(')')):
+        return None
+    parts = [part.strip() for part in value[1:-1].split(',')]
+    named = dict(part.split('=', 1) for part in parts if '=' in part)
+    if named:
+        named = {name.strip().lower(): text.strip().strip('"') for name, text in named.items()}
+        action = named.get('actionname') or named.get('axisname') or named.get('action') or named.get('name')
+        key = named.get('key')
+    elif len(parts) >= 2:
+        action, key = parts[0].strip('"'), parts[1].strip('"')
+    else:
+        return None
+    return (action, key) if action and key else None
+
+
+# FIX(vehicle-key-setting) #859
+# Depends on: the Windows game profile, or the one community profile in the Proton handoff prefix.
+def _vehicle_input_root(proton_storage):
+    users = _child(proton_storage, 'compatdata/pfx/drive_c/users')
+    profiles = []
+    for user in users.iterdir():
+        if user.is_symlink() or user.is_junction() or not user.is_dir():
+            continue
+        root = _child(user, 'AppData/Local/Tribes3CommunityStarter/player-settings')
+        if root.is_dir():
+            profiles.append(root)
+            if len(profiles) > 1:
+                break
+    if len(profiles) != 1:
+        raise ProfileError('Choose one community profile.')
+    return profiles[0]
+
+
+def vehicle_key_clash(key, profile=None, *, proton_storage=None):
+    """Read saved input arrays without changing any bindings. Packaged defaults may be absent."""
+    try:
+        if proton_storage is not None:
+            root = _vehicle_input_root(proton_storage)
+        else:
+            root = user_profile_root() if profile is None else Path(profile)
+        return _vehicle_mappings(key, _child(root, 'profile'))[0]
+    except (OSError, ValueError):
+        return []
+
+
+def vehicle_binding_hints(key, profile):
+    """Overlay the selected key's local remaps on the game's reflected input settings."""
+    actions, changed = _vehicle_mappings(key, profile)
+    # Pass no binding list, values or arbitrary profile strings into the match script.
+    names = sorted(name for name in changed if re.fullmatch(r'[a-z0-9_ .-]{1,80}', name))
+    return {'shared': bool(actions), 'remapped': {name: True for name in names[:512]}}
+
+
+def _vehicle_mappings(key, profile):
+    _, rows = _ini(_read(_child(profile, f'{CONFIG_DIRECTORY}/Input.ini'), INI_LIMIT))
+    # FIX(vehicle-key-setting) #859
+    # Depends on: Unreal's per-array clear and remove directives. A removal names the whole
+    # record, including modifiers, so it cannot remove another shortcut with the same key.
+    custom = 'customactionkeymappings'
+    mappings = {custom: {}, 'actionmappings': {}, 'axismappings': {}}
+    for line, section, name in rows:
+        if not name:
+            continue
+        kind = name[1:] if name[0] in '+.-!' else name
+        kind = kind.lower()
+        if kind not in mappings:
+            continue
+        owner = RETAIL_INPUT_SECTION if kind == custom else '/Script/Engine.InputSettings'
+        if (section or '').lower() != owner.lower():
+            continue
+        values = mappings[kind]
+        value = line.split('=', 1)[1].strip()
+        if name.startswith('!'):
+            values.clear()
+        elif name.startswith('-'):
+            values.pop(value, None)
+        else:
+            binding = _mapping_action_and_key(value)
+            if binding:
+                values[value] = binding
+
+    # Keep every alternate key for an action. A custom action replaces the engine
+    # entries for that name only, leaving unrelated actions and axes visible.
+    changed = {action.casefold() for action, _ in mappings[custom].values()}
+    actions = {}
+    for kind, values in mappings.items():
+        for action, bound in values.values():
+            if kind == 'actionmappings' and action.casefold() in changed:
+                continue
+            if bound.casefold() == str(key).casefold():
+                actions.setdefault(action.casefold(), action)
+    return list(actions.values()), changed
 
 
 def load_projectile_settings():

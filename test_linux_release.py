@@ -1,3 +1,4 @@
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import hashlib
 import json
 import os
@@ -149,6 +150,56 @@ class LinuxReleaseTests(unittest.TestCase):
             release('test-v2026.12.02.013', asset='starter-install.json'),
         ])
         self.assertEqual(linux.newest_linux_tag('test', listing), self.beta)
+
+    def test_update_check_stays_on_the_running_channel_and_skips_windows_only_releases(self):
+        def release(tag, asset=linux.INSTALL_RECORD):
+            return {'tag_name': tag, 'draft': False, 'prerelease': parse_tag(tag)[0] == 'test',
+                    'assets': [{'name': asset, 'state': 'uploaded'}]}
+
+        stable_update = 'v2026.12.02.012'
+        releases = [release(self.stable), release(stable_update), release('test-v2026.12.02.013'),
+                    release('v2026.12.02.014', asset='starter-install.json')]
+        self.assertEqual(linux.available_update(self.base, listing=lambda: json.dumps(releases)), stable_update)
+        latest = self.install(stable_update)
+        self.assertIsNone(linux.available_update(latest, listing=lambda: json.dumps(releases)))
+        self.assertEqual(linux.active_folder(self.base), self.base)
+
+    def test_update_and_explicit_channel_switch_report_lookup_failures(self):
+        def offline():
+            raise OSError('offline')
+
+        with self.assertRaisesRegex(OSError, 'offline'):
+            linux.available_update(self.base, listing=offline)
+        with self.assertRaisesRegex(InstallError, 'No Linux Starter'):
+            linux.available_update(self.base, listing=lambda: '[]')
+        with self.assertRaisesRegex(OSError, 'offline'):
+            linux.switch_channel(self.base, 'stable', listing=offline, strict=True)
+        with self.assertRaisesRegex(InstallError, 'No Linux Starter'):
+            linux.switch_channel(self.base, 'stable', listing=lambda: '[]', strict=True)
+        self.assertEqual(linux.active_folder(self.base), self.base)
+
+    def test_selected_repair_wins_over_damaged_base_with_same_tag(self):
+        beta = self.install(self.beta)
+        linux.select(self.base, beta)
+        member = self.base / 'client.py'
+        member.write_bytes(b'x' * member.stat().st_size)  # Release metadata still matches.
+        repaired = self.install(self.stable)
+        self.assertNotEqual(repaired, self.base)
+        self.assertEqual(linux.active_folder(self.base), beta)  # Staging alone cannot switch.
+        linux.select(beta, repaired)
+        self.assertEqual(linux.active_folder(beta), repaired)
+        self.assertEqual(linux.active_folder(self.base), repaired)
+        member.write_bytes(self.stable.encode())
+        self.assertEqual(linux.active_folder(self.base), self.base)  # Prefer an intact base.
+
+    def test_damaged_base_and_repair_fall_back_within_the_selected_channel(self):
+        previous = self.install('v2026.12.02.009')
+        self.install(self.beta)
+        (self.base / 'client.py').unlink()
+        repaired = self.install(self.stable)
+        linux.select(self.base, repaired)
+        (repaired / 'client.py').unlink()
+        self.assertEqual(linux.active_folder(self.base), previous)
 
     def test_corrupt_selected_release_falls_back_to_intact_same_channel(self):
         previous = self.install(self.beta)

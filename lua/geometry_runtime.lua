@@ -1,5 +1,5 @@
 local originalFactory=(function()
--- One owner for the native level's collision profiles. Exact private maps only.
+-- Every level context must match exactly one map descriptor. The classic maps' lighting and collision pass went with them (#978).
 return function(env)
  local valid,report=env.valid,env.report;local checked={};local signatures=false;local settings=assert(env.settings)
  local descriptors=assert(env.descriptors,'geometry_map_descriptors_required')
@@ -18,70 +18,6 @@ return function(env)
    assert(descriptor==nil,'geometry_descriptor_world_ambiguous');map,descriptor=name,row
   end end
   assert(descriptor~=nil,'geometry_descriptor_missing_for_context')
-  if map~='Damnation' and map~='HighOctane' and map~='Scarabrae' then return end
-  local world=context:GetWorld();assert(valid(world));local prefix=descriptor.world
-  local key=tostring(world:GetAddress())..'|'..prefix..'|'..descriptor.assembly_asset;if checked[key] then return end
-  local statics=FindAllOf('StaticMeshActor') or {};local primaryActor=nil;local primaryCount=0
-  for _,actor in ipairs(statics)do
-   if valid(actor) and actor:GetFullName():find(prefix,1,true) and actor:GetWorld():GetAddress()==world:GetAddress() then
-    local component=actor.StaticMeshComponent;assert(valid(component) and component:GetOwner():GetAddress()==actor:GetAddress())
-    local mesh=component.StaticMesh
-    if valid(mesh) and mesh:GetFullName()=='StaticMesh '..descriptor.assembly_asset then primaryActor=actor;primaryCount=primaryCount+1 end
-   end
-  end
-  assert(primaryCount==1,'geometry_descriptor_primary_assembly_missing_or_ambiguous')
-  if not signatures then
-   env.signature('/Script/Engine.PrimitiveComponent:SetCollisionProfileName',{{'InCollisionProfileName','NameProperty',0},{'bUpdateOverlaps','BoolProperty',8}})
-   env.signature('/Script/Engine.PrimitiveComponent:SetCollisionEnabled',{{'NewType','ByteProperty',0}})
-   env.signature('/Script/Engine.Actor:SetActorEnableCollision',{{'bNewActorEnableCollision','BoolProperty',0}})
-   env.signature('/Script/Engine.PrimitiveComponent:SetCastShadow',{{'NewCastShadow','BoolProperty',0}})
-   env.signature('/Script/Engine.SceneComponent:SetMobility',{{'NewMobility','ByteProperty',0}})
-   env.signature('/Script/Engine.SkyLightComponent:RecaptureSky',{})
-   signatures=true
-  end
-  local assembly,sky=0,0
-  for _,actor in ipairs(statics) do
-   if valid(actor) and actor:GetFullName():find(prefix,1,true) and actor:GetWorld():GetAddress()==world:GetAddress() then
-    local component=actor.StaticMeshComponent;assert(valid(component) and component:GetOwner():GetAddress()==actor:GetAddress())
-    local mesh=component.StaticMesh
-    if valid(mesh) then
-     local name=mesh:GetFullName();local old=component:GetCollisionEnabled();local profile=component:GetCollisionProfileName():ToString()
-     if actor:GetAddress()==primaryActor:GetAddress() then
-      local body=mesh.BodySetup;assert(valid(body),'missing assembly collision body')
-      report('ASSEMBLY_COLLISION_SOURCE|trace='..tostring(body.CollisionTraceFlag)..'|double='..tostring(body.bDoubleSidedGeometry)..'|enabled='..tostring(old)..'|profile='..profile)
-      assert(body.CollisionTraceFlag==3 and body.bDoubleSidedGeometry,'unexpected cooked triangle collision settings')
-      actor:SetActorEnableCollision(true);component:SetCollisionProfileName(FName('BlockAll'),true);component:SetCollisionEnabled(3)
-      assert(actor:GetActorEnableCollision() and component:GetCollisionEnabled()==3);assembly=assembly+1
-     elseif name=='StaticMesh /Game/Community/ClassicShared/SM_ClassicSkySphere.SM_ClassicSkySphere' then
-      report('SKY_COLLISION_SOURCE|enabled='..tostring(old)..'|profile='..profile..'|actor='..tostring(actor:GetActorEnableCollision()))
-      report('SKY_SHADOW_SOURCE|'..tostring(component.CastShadow));component:SetCastShadow(false);assert(not component.CastShadow)
-      actor:SetActorEnableCollision(false);component:SetCollisionProfileName(FName('NoCollision'),true);component:SetCollisionEnabled(0)
-      assert(not actor:GetActorEnableCollision() and component:GetCollisionEnabled()==0);sky=sky+1
-     end
-    end
-   end
-  end
-  assert(assembly==1 and sky==1,'unexpected classic level geometry count')
-  local sun_count,fill_count,sky_count=0,0,0
-  for _,actor in ipairs(FindAllOf('DirectionalLight') or {}) do
-   if valid(actor) and actor:GetFullName():find(prefix,1,true) and actor:GetWorld():GetAddress()==world:GetAddress() then
-    local light=actor.LightComponent;assert(valid(light));local sun=actor:ActorHasTag(FName('T3ClassicSun'))
-    report('LIGHT_SOURCE|sun='..tostring(sun)..'|intensity='..light.Intensity..'|mobility='..tostring(light.Mobility)..'|shadows='..tostring(light.CastShadows))
-    light.bAtmosphereSunLight=sun;light.CastShadows=sun;light:SetMobility(2);light:SetIntensity(sun and settings.sun_intensity or settings.fill_intensity)
-    if sun then actor:K2_SetActorRotation({Pitch=settings.sun_pitch,Yaw=settings.sun_yaw,Roll=0},true);sun_count=sun_count+1 else fill_count=fill_count+1 end
-   end
-  end
-  for _,actor in ipairs(FindAllOf('SkyLight') or {}) do
-   if valid(actor) and actor:GetFullName():find(prefix,1,true) and actor:GetWorld():GetAddress()==world:GetAddress() then
-    local light=actor.LightComponent;assert(valid(light) and type(light.bRealTimeCapture)=='boolean');light.bRealTimeCapture=true;light:SetMobility(2);light:SetIntensity(settings.skylight_intensity);sky_count=sky_count+1
-    if not context:HasAuthority() then
-     ExecuteInGameThreadWithDelay(2000,function() if valid(context) and valid(light) and light:GetWorld():GetAddress()==world:GetAddress() then light:RecaptureSky() end end)
-    end
-   end
-  end
-  assert(sun_count==1 and fill_count==5 and sky_count==1,'unexpected classic level lighting count')
-  report('CLASSIC_LIGHTING_READY|sun='..settings.sun_intensity..'|fill='..settings.fill_intensity..'|sky='..settings.skylight_intensity..'|pitch='..settings.sun_pitch)
-  checked[key]=true;report('CLASSIC_GEOMETRY_READY|'..map..'|authority='..tostring(context:HasAuthority()))
  end
 end
 

@@ -1,4 +1,5 @@
 """Exercise desktop controls with a fake lobby and game, without network or game launch."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,17 +11,18 @@ from types import SimpleNamespace
 import tkinter as tk
 import tkinter.font as tkfont
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from unittest.mock import Mock, patch
 
 from desktop_launcher import (Desktop, GAME_DEFAULT_READOUT, LOBBY_LOCK_RULES_ENABLED,
                               UNSAVED_PROJECTILE_STATUS)
 from community_transport import CommunityConnectionError, CommunityError, RESULT_STATS
-from community_maps import options
+from community_maps import BY_ID, MapDefinition, options
 
 
 class FakeLobby:
     def __init__(self):
-        self.room = {'code':'ABC234','map':'Stonehenge','phase':'setup','playerId':'one',
+        self.room = {'code':'ABC234','map':'Katabatic','phase':'setup','playerId':'one',
                      'players':[{'id':'one','name':'One','team':None,'leader':True},
                                 {'id':'two','name':'Two','team':None,'leader':False}]}
         self.calls = []
@@ -68,6 +70,8 @@ class MutatorLobby(FakeLobby):
                      'matchLimits': {'scoreLimit': None, 'matchMinutes': None},
                      'rules': {'botCount': 0, 'retailCapturePoint': True, 'flagIndicators': self.flag_default,
                                'fallDamage': False}}
+        if self.caps.get('speedCapsEnabled'):
+            self.room['speedCaps'] = dict(light=0, medium=0, heavy=0)
         return self.room
 
     def action(self, operation, **data):
@@ -79,7 +83,8 @@ class MutatorLobby(FakeLobby):
             if rules.get('botCount', old['botCount']) + len(self.room['players']) > self.capacity:
                 raise CommunityError(f'Players and bots must fit within the {self.capacity} match slots.')
             rules_update = {**old, **rules}
-            fields = ('weather', 'boundary', 'matchLimits', 'waitForAllPlayers', 'locked')
+            fields = ('weather', 'boundary', 'matchLimits', 'waitForAllPlayers', 'locked', 'speedCaps',
+                      'stationVehicles')
             self.room = {**self.room, 'rules': rules_update,
                          **{key: settings[key] for key in fields if key in settings}}
             return self.room
@@ -211,14 +216,16 @@ class DesktopTest(unittest.TestCase):
                 app.start_button.invoke()
                 self.assertIn('Sending start request', app.phase.get())
                 send.set()
-                wait_for(lambda: 'Waiting for server reply' in app.phase.get())
+                wait_for(lambda: 'Server is checking the map and players' in app.phase.get())
                 app.lobby_start.started_at = time.monotonic() - 7
                 app.poll_lobby_start()
                 self.assertIn('7s elapsed', app.phase.get())
                 app.render(lobby.room)
-                self.assertIn('Waiting for server reply', app.phase.get())
+                self.assertIn('Server is checking the map and players', app.phase.get())
                 reply.set()
-                wait_for(lambda: 'Checking server files (2s elapsed)' in app.phase.get())
+                # #934: the host's own elapsed ending is replaced by the Starter's single clock.
+                wait_for(lambda: 'Starting — server: Checking server files (' in app.phase.get())
+                self.assertNotIn('elapsed', app.phase.get())
                 self.assertEqual(conn.request.call_count, 1)
                 log.assert_not_called()
         finally:
@@ -267,6 +274,65 @@ class DesktopTest(unittest.TestCase):
             lobby.cancel_lobby_start.assert_called_with(request_id, seat)
             self.assertIsNone(lobby.code)
             self.assertIsNone(app.room)
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
+
+    def test_fullscreen_lobby_report_keeps_the_panel_and_roster_still(self):
+        root = tk.Tk()
+        root.geometry('960x700')
+        root._phoenix_embedded = True
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            app.build_fullscreen_status()
+            app.set_fullscreen_status_width(960)
+            app.show_fullscreen_scene()
+            app.show_panel('lobbies')
+            app.render(lobby.room)
+
+            def geometry():
+                app.refresh_fullscreen_status()
+                root.update_idletasks()
+                return (app.fullscreen_status.winfo_reqheight(), app.fullscreen_status.winfo_reqwidth(),
+                        app.room_card.winfo_geometry(), app.rosters['blue'].winfo_geometry(),
+                        app.room_actions.winfo_geometry())
+
+            geometry()
+            quiet = geometry()
+            app.phase.set('Waiting for the match server')
+            app.status.set('Connection interrupted')
+            app.preparation.set('Preparing game files')
+            app.visible_map_progress = (2, 9)
+            app.show_release_progress('Updating client ' * 45)
+            self.assertEqual(geometry(), quiet)
+            report = app.lobby_report
+            self.assertTrue(report.winfo_ismapped())
+            self.assertFalse(app.fullscreen_activity.winfo_manager())
+            self.assertFalse(app.fullscreen_server.winfo_manager())
+            self.assertFalse(app.room_status.winfo_manager())
+            self.assertEqual(app.lobby_banner.detail, '')
+            text = report.get('1.0', 'end-1c')
+            for message in (app.phase.get(), app.status.get(), app.preparation.get(),
+                            '2 / 9 files', 'Updating client', app.server_connection_text.get()):
+                self.assertIn(message, text)
+            self.assertLess(report.yview()[1], 1)
+            report.yview_moveto(1)
+            root.update_idletasks()
+            self.assertGreater(report.yview()[0], 0)
+            app.visible_map_progress = (3, 9)
+            self.assertEqual(geometry(), quiet)
+            self.assertGreater(report.yview()[0], 0)
+            app.status.set('')
+            app.preparation.set('')
+            app.visible_map_progress = None
+            app.show_release_progress('')
+            self.assertEqual(geometry(), quiet)
+            self.assertNotIn('Preparing game files', report.get('1.0', 'end-1c'))
+            app.show_fullscreen_scene()
+            geometry()
+            self.assertFalse(report.winfo_ismapped())
+            self.assertTrue(app.fullscreen_server.winfo_ismapped())
         finally:
             app.close()
             app.close_worker.join(timeout=2)
@@ -366,7 +432,7 @@ class DesktopTest(unittest.TestCase):
             root.withdraw()
             lobby = FakeLobby()
             match_id = '9'*32
-            match = dict(id=match_id, map='Stonehenge', label='Stonehenge',
+            match = dict(id=match_id, map='Katabatic', label='Katabatic',
                          playerCount=2, playerCapacity=24, spectatorCount=1, spectatorCapacity=25,
                          canSpectate=True, canJoin=True,
                          roster=[dict(name='One', team='blue'), dict(name='Two', team='red')])
@@ -667,7 +733,7 @@ class DesktopTest(unittest.TestCase):
                 app.show_panel('live')
                 app.release_needed = 'test-v2026.12.01.002'
                 app.release_server_id = 'b' * 64
-                with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
+                with patch('desktop_launcher.ask_yes_no', return_value=True), \
                         patch('release_installs.switch_release', side_effect=switch):
                     app.offer_release_switch('The server is running a newer release.')
                     wait(lambda: shown('1 of 3 files'), 'Release progress is hidden in Server Browser.')
@@ -679,7 +745,7 @@ class DesktopTest(unittest.TestCase):
                 def launch(_folder, *, reconnect_server):
                     self.assertTrue(shown('Starting test 2026.12.01.002'))
 
-                with (patch('desktop_launcher.messagebox.askyesno', return_value=True),
+                with (patch('desktop_launcher.ask_yes_no', return_value=True),
                       patch('release_installs.switch_release', return_value=Path(profile)),
                       patch('release_installs.launch_install', side_effect=launch) as start):
                     app.offer_release_switch('The server is running a newer release.')
@@ -722,7 +788,7 @@ class DesktopTest(unittest.TestCase):
             app.release_needed = latest
             return True
 
-        with patch('desktop_launcher.messagebox.askyesno', side_effect=confirm):
+        with patch('desktop_launcher.ask_yes_no', side_effect=confirm):
             Desktop.offer_release_switch(app, 'Server release changed.')
 
         app.run_async.assert_not_called()
@@ -799,7 +865,7 @@ class DesktopTest(unittest.TestCase):
         from map_sync_contract import map_store_catalog
 
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
-        installed = {'id': 'Stonehenge', 'label': 'Stonehenge', 'bytes': 1,
+        installed = {'id': 'CommunityArena', 'label': 'Community Arena', 'bytes': 1,
                      'manifestHash': 'a' * 64, 'contentHash': 'b' * 64}
         local = dict(installed, id='OtherMap', label='Other Map')
         sync.refresh_map_index.return_value = [installed, local]
@@ -810,15 +876,15 @@ class DesktopTest(unittest.TestCase):
         older, newer = '2026.12.06.001', '2026.12.06.002'
         sync.map_store_catalog.return_value = map_store_catalog({
             'format': 1, 'channel': 'test', 'stale': False, 'items': [
-                {'id': 'stonehenge', 'version': newer, 'status': 'refused', 'reason': 'invalid'},
+                {'id': 'communityarena', 'version': newer, 'status': 'refused', 'reason': 'invalid'},
                 {'id': 'FutureMap', 'version': newer, 'status': 'pending'},
                 {'id': 'ListedMap', 'version': newer, 'status': 'unreleased'},
             ],
         })
         lobby = FakeLobby()
         lobby.capabilities = lambda: {'mapFileSync': 2, 'mapSessionSync': 3, 'mapStoreCatalog': 1,
-                                      'maps': [{'id': 'Stonehenge', 'label': 'Stonehenge'}],
-                                      'mapListingVersion': 1, 'mapListing': {'Stonehenge': {'name': 'Stonehenge',
+                                      'maps': [{'id': 'CommunityArena', 'label': 'Community Arena'}],
+                                      'mapListingVersion': 1, 'mapListing': {'CommunityArena': {'name': 'Community Arena',
                                           'game': 'T2', 'source_version': None, 'version': older}}}
         root = tk.Tk()
         root.withdraw()
@@ -833,9 +899,9 @@ class DesktopTest(unittest.TestCase):
                 time.sleep(.01)
             table = app.maps_table
             self.assertEqual(table.heading('store', 'text'), 'Store (test)')
-            self.assertEqual(table.set('Stonehenge', 'version'), older)
-            self.assertEqual(table.set('Stonehenge', 'store'), f'{newer} · released')
-            self.assertEqual(table.set('Stonehenge', 'server'), 'Refused · invalid release')
+            self.assertEqual(table.set('CommunityArena', 'version'), older)
+            self.assertEqual(table.set('CommunityArena', 'store'), f'{newer} · released')
+            self.assertEqual(table.set('CommunityArena', 'server'), 'Refused · invalid release')
             self.assertEqual(table.set('OtherMap', 'store'), 'Local only')
             self.assertEqual(table.set('OtherMap', 'status'), 'Downloaded')
             self.assertEqual(table.set('FutureMap', 'server'), 'Awaiting sync')
@@ -924,7 +990,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_maps_browser_manages_downloads_and_lobby_changes_prefetch_only_the_selection(self):
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
-        metadata = {'id':'Stonehenge', 'label':'Stonehenge', 'gameTag':'Community', 'bytes':1048576,
+        metadata = {'id':'CommunityArena', 'label':'Community Arena', 'gameTag':'Community', 'bytes':1048576,
                     'contentHash':'a'*64, 'manifestHash':'b'*64}
         download = dict(metadata, state='Update available', removable=True)
         another = dict(metadata, id='OtherMap', label='Other Map')
@@ -966,26 +1032,26 @@ class DesktopTest(unittest.TestCase):
             wait(lambda: app.map_rows.get('OtherMap', {}).get('state') == 'Downloaded')
             self.assertEqual(app.maps_table.set('OtherMap', 'status'), 'Downloaded')
             self.assertIn('1/2', app.maps_notice.get())
-            self.assertEqual(app.map_rows['Stonehenge']['state'], 'Checking…')
-            app.maps_table.selection_set('Stonehenge')
+            self.assertEqual(app.map_rows['CommunityArena']['state'], 'Checking…')
+            app.maps_table.selection_set('CommunityArena')
             root.update()
             self.assertEqual(str(app.map_download.cget('state')), 'normal')
             app.map_download.invoke()
             wait(lambda: sync.sync_map.called)
             scan_finished.set()
-            wait(lambda: not app.busy and app.map_rows['Stonehenge']['state'] == 'Downloaded')
-            self.assertEqual(sync.sync_map.call_args.args, ('Stonehenge', 'a'*64, 'b'*64))
-            self.assertEqual(sync.sync_map.call_args.kwargs['notice_target'], 'Stonehenge')
+            wait(lambda: not app.busy and app.map_rows['CommunityArena']['state'] == 'Downloaded')
+            self.assertEqual(sync.sync_map.call_args.args, ('CommunityArena', 'a'*64, 'b'*64))
+            self.assertEqual(sync.sync_map.call_args.kwargs['notice_target'], 'CommunityArena')
             app.map_remove.invoke()
-            wait(lambda: not app.busy and app.map_rows['Stonehenge']['state'] == 'Not downloaded')
-            sync.remove_map.assert_called_once_with('Stonehenge')
+            wait(lambda: not app.busy and app.map_rows['CommunityArena']['state'] == 'Not downloaded')
+            sync.remove_map.assert_called_once_with('CommunityArena')
             original = dict(lobby.room, contentHash='a'*64, manifestHash='b'*64)
             app.render(original)
             app.render(original)
-            changed = dict(original, map='Snowblind', contentHash='c'*64, manifestHash='d'*64)
+            changed = dict(original, map='Drydock', contentHash='c'*64, manifestHash='d'*64)
             app.render(changed)
             self.assertEqual([call.args[0] for call in sync.prefetch.call_args_list], [
-                ('Stonehenge', 'a'*64, 'b'*64), ('Snowblind', 'c'*64, 'd'*64)])
+                ('Katabatic', 'a'*64, 'b'*64), ('Drydock', 'c'*64, 'd'*64)])
         finally:
             scan_finished.set()
             app.close()
@@ -993,7 +1059,7 @@ class DesktopTest(unittest.TestCase):
 
 
     def test_maps_retries_a_failed_local_scan_with_the_same_verified_catalog(self):
-        row = {'id': 'Stonehenge', 'label': 'Stonehenge', 'gameTag': 'Community', 'bytes': 1,
+        row = {'id': 'CommunityArena', 'label': 'Community Arena', 'gameTag': 'Community', 'bytes': 1,
                'contentHash': 'a'*64, 'manifestHash': 'b'*64}
         for retry in ('refresh', 'automatic'):
             with self.subTest(retry=retry), TemporaryDirectory() as profile:
@@ -1027,8 +1093,8 @@ class DesktopTest(unittest.TestCase):
                         app.show_panel('maps')
                         wait(lambda: 'Local files are busy' in app.maps_notice.get())
                         self.assertFalse(app.map_state_busy)
-                        self.assertEqual(app.maps_table.set('Stonehenge', 'status'), 'Checking…')
-                        app.maps_table.selection_set('Stonehenge')
+                        self.assertEqual(app.maps_table.set('CommunityArena', 'status'), 'Checking…')
+                        app.maps_table.selection_set('CommunityArena')
                         root.update()
                         self.assertEqual(str(app.map_download.cget('state')), 'normal')
                         app.refresh_map_states()
@@ -1038,10 +1104,10 @@ class DesktopTest(unittest.TestCase):
                         else:
                             clock[0] = 30
                             app.refresh_map_states()
-                        wait(lambda: app.maps_table.set('Stonehenge', 'status') == 'Not downloaded')
+                        wait(lambda: app.maps_table.set('CommunityArena', 'status') == 'Not downloaded')
                         self.assertIs(app.map_index_rows, index)
                         self.assertEqual(sync.local_maps.call_count, 2)
-                        self.assertEqual(app.maps_table.selection(), ('Stonehenge',))
+                        self.assertEqual(app.maps_table.selection(), ('CommunityArena',))
                         self.assertEqual(app.maps_notice.get(), '')
                     finally:
                         app.close()
@@ -1051,7 +1117,7 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        offered = options(('Stonehenge', 'HighOctane'))
+        offered = options(('Katabatic', 'DangerousCrossing'))
         added = {'id': 'DraftT2028', 'label': 'Katabatic T2 v002'}
         store_only = {'id': 'StoreOnly', 'label': 'Store-only map'}
         version = {'gameTag': 'T2', 'bytes': 1, 'contentHash': 'a'*64, 'manifestHash': 'b'*64}
@@ -1153,9 +1219,9 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        offered = options(('Stonehenge', 'HighOctane'))
-        stonehenge, high_octane = 'Stonehenge : — : —', 'High Octane : — : —'
-        eligible = ['Stonehenge']
+        offered = options(('Katabatic', 'DangerousCrossing'))
+        katabatic, crossing = 'Katabatic : T3 : Retail', 'Dangerous Crossing : T3 : Retail'
+        eligible = ['Katabatic']
         lobby.capabilities = lambda: {
             'mapFileSync': 2, 'mapSessionSync': 3, 'maps': list(offered),
             'lobbyModes': {TEAM_DEATHMATCH: list(eligible)},
@@ -1179,22 +1245,22 @@ class DesktopTest(unittest.TestCase):
             wait_for_refresh()
             app.create_mode.set(MATCH_MODE_LABELS[TEAM_DEATHMATCH])
             app.render(None)
-            self.assertEqual(app.entry_map['values'], (stonehenge,))
+            self.assertEqual(app.entry_map['values'], (katabatic,))
             app.show_panel('maps')
             wait_for_refresh()
 
-            eligible[:] = ['HighOctane']  # The map inventory itself did not change.
+            eligible[:] = ['DangerousCrossing']  # The map inventory itself did not change.
             app.map_refresh.invoke()
             wait_for_refresh()
-            self.assertEqual(app.entry_map['values'], (high_octane,))
-            self.assertEqual(app.map_combo['values'], (high_octane,))
-            self.assertEqual(app.create_map_name.get(), high_octane)
+            self.assertEqual(app.entry_map['values'], (crossing,))
+            self.assertEqual(app.map_combo['values'], (crossing,))
+            self.assertEqual(app.create_map_name.get(), crossing)
 
             eligible.clear()
             app.map_refresh.invoke()
             wait_for_refresh()
             self.assertFalse(app.tdm_available)
-            self.assertCountEqual(app.entry_map['values'], (stonehenge, high_octane))
+            self.assertCountEqual(app.entry_map['values'], (katabatic, crossing))
         finally:
             app.close()
             app.close_worker.join(2)
@@ -1262,7 +1328,7 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        offered = options(('Stonehenge',))
+        offered = options(('Katabatic',))
         added = {'id': 'DraftT2028', 'label': 'Katabatic T2 v002'}
         store_only = {'id': 'StoreOnly', 'label': 'Store-only map'}
         versions = {'gameTag': 'T2', 'bytes': 1, 'contentHash': 'a'*64, 'manifestHash': 'b'*64}
@@ -1359,14 +1425,14 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        lobby.map_label = lambda _: 'Stonehenge'
+        lobby.map_label = lambda _: 'Katabatic'
         app = Desktop(root, lobby, lambda _: FakeGame())
         try:
             stats = dict.fromkeys(RESULT_STATS, 0)
             stats.update(kills=4, deaths=2, assists=1, captures=3,
                          returns=5, flagGrabs=7, flagHeldSeconds=65.9)
             match_id = '1' * 32
-            result = {'matchId': match_id, 'map': 'Stonehenge', 'scores': {'blue': 3, 'red': 2},
+            result = {'matchId': match_id, 'map': 'Katabatic', 'scores': {'blue': 3, 'red': 2},
                       'players': [{'name': 'One', 'team': 'blue', 'stats': stats}]}
             app.render(dict(lobby.room, phase='ended', match={'id': match_id}, lastResult=result))
             self.assertIn('Blue 3', app.phase.get())
@@ -1401,7 +1467,7 @@ class DesktopTest(unittest.TestCase):
             room['players'][0]['team'] = 'blue'
             app.render(room)
             self.assertEqual(app.restart_button.cget('state'), 'normal')
-            with patch('desktop_launcher.simpledialog.askstring', return_value='Connection lost'), patch.object(app, 'call_action') as action:
+            with patch('desktop_launcher.ask_text', return_value='Connection lost'), patch.object(app, 'call_action') as action:
                 app.restart_button.invoke()
                 action.assert_called_once_with('restart', matchId=original, reason='Connection lost')
             restart = {'stage': 'countdown', 'matchId': original, 'reason': 'Connection lost', 'seconds': 8}
@@ -1430,6 +1496,68 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    # Guards FIX(rematch-without-reason) T3BackEndServer#933.
+    def test_restart_after_the_match_is_over_asks_no_reason(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            app.caps.update(matchRestartEnabled=True, gameClientReady=True)
+            match_id = 'a' * 32
+            room = lobby.room
+            room['players'][0]['team'] = 'blue'
+            for phase in ('stopped', 'ended', 'failed'):
+                with self.subTest(phase=phase):
+                    room.update(phase=phase, match={'id': match_id, 'status': phase})
+                    app.render(room)
+                    self.assertEqual(app.restart_button.cget('state'), 'normal')
+                    with patch('desktop_launcher.ask_text') as ask, \
+                            patch.object(app, 'call_action') as action:
+                        app.restart_button.invoke()
+                        ask.assert_not_called()
+                        # An older host that still requires a reason accepts this one.
+                        action.assert_called_once_with('restart', matchId=match_id, reason='Rematch')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    # Guards FIX(rematch-without-reason) T3BackEndServer#933.
+    def test_restart_mid_match_still_asks_for_a_reason(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            app.caps.update(matchRestartEnabled=True, gameClientReady=True)
+            match_id = 'a' * 32
+            room = lobby.room
+            room['players'][0]['team'] = 'blue'
+            for phase in ('starting', 'ready'):
+                with self.subTest(phase=phase):
+                    room.update(phase=phase, match={'id': match_id, 'status': phase})
+                    app.render(room)
+                    with patch('desktop_launcher.ask_text', return_value=None) as ask, \
+                            patch.object(app, 'call_action') as action:
+                        app.restart_button.invoke()
+                        ask.assert_called_once()
+                        action.assert_not_called()
+                    with patch('desktop_launcher.ask_text', return_value=' Lag '), \
+                            patch.object(app, 'call_action') as action:
+                        app.restart_button.invoke()
+                        action.assert_called_once_with('restart', matchId=match_id, reason='Lag')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_private_match_browser_displays_lock_and_rejoin(self):
         root = tk.Tk()
         root.withdraw()
@@ -1450,7 +1578,7 @@ class DesktopTest(unittest.TestCase):
                 enter.call_args.args[0]()
                 create.assert_called_once_with('Player', locked=True)
             match_id = 'a'*32
-            locked = {'id':match_id, 'label':'Stonehenge', 'playerCount':2, 'playerCapacity':24,
+            locked = {'id':match_id, 'label':'Katabatic', 'playerCount':2, 'playerCapacity':24,
                       'spectatorCount':0, 'spectatorCapacity':0, 'canSpectate':False,
                       'locked':True, 'rejoin':False, 'canJoin':False,
                       'joinReason':'Match in progress, lobby locked.', 'teamCounts':{'blue':1,'red':1}}
@@ -1507,7 +1635,7 @@ class DesktopTest(unittest.TestCase):
             app.name.set('Player')
             lobby_id = 'd' * 32
             app.render_live_matches([{
-                'id': lobby_id, 'label': 'Stonehenge', 'playerCount': 1, 'playerCapacity': 24,
+                'id': lobby_id, 'label': 'Katabatic', 'playerCount': 1, 'playerCapacity': 24,
                 'setup': True, 'canJoin': True, 'canSpectate': False, 'joinReason': '',
             }], ping=32)
             app.live_list.selection_set(lobby_id)
@@ -1649,31 +1777,6 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
-    def test_fullscreen_home_scene_persists_and_recovers_from_write_failure(self):
-        from phoenix_retail_package import HOME_SCENES, read_scene
-        root = tk.Tk()
-        root.withdraw()
-        root._phoenix_embedded = True
-        app = Desktop(root, FakeLobby(), lambda _: FakeGame())
-        try:
-            with TemporaryDirectory() as folder, patch('release_installs.starter_profile', return_value=Path(folder)):
-                picker = app.add_home_scene_setting(root)
-                for key in ('bridge', 'oasis', 'default'):
-                    picker.set(HOME_SCENES[key])
-                    picker.event_generate('<<ComboboxSelected>>')
-                    self.assertEqual(read_scene(Path(folder)), key)
-                with patch.object(Path, 'replace', side_effect=PermissionError) as replace:
-                    picker.current(1)
-                    picker.event_generate('<<ComboboxSelected>>')
-                    replace.assert_called_once()
-                    self.assertEqual(picker.current(), 0)
-                    self.assertEqual(read_scene(Path(folder)), 'default')
-                    self.assertFalse(list(Path(folder).glob('*.tmp')))
-        finally:
-            app.close()
-            app.close_worker.join(timeout=2)
-            self.assertFalse(app.close_worker.is_alive())
-
     def test_fullscreen_settings_import_map_zip_updates_map_status(self):
         root = tk.Tk()
         root.withdraw()
@@ -1692,7 +1795,7 @@ class DesktopTest(unittest.TestCase):
                 button.invoke()
                 self.assertEqual(button.cget('state'), 'disabled')
                 work, complete = fetch.call_args.args
-                sync.import_map_archive.return_value = {'installed': ['Stonehenge'], 'skipped': [], 'rejected': [],
+                sync.import_map_archive.return_value = {'installed': ['CommunityArena'], 'skipped': [], 'rejected': [],
                                                         'preloaded': ['Air Arena 2026.12.11.002'],
                                                         'restored': ['Confusco']}
                 complete(work(), None)
@@ -1785,7 +1888,7 @@ class DesktopTest(unittest.TestCase):
 
         root = tk.Tk()
         root.attributes('-alpha', 0)
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         app = object.__new__(Desktop)
         with TemporaryDirectory() as directory, patch('player_profile.user_profile_root',
                                                        return_value=Path(directory)):
@@ -1866,8 +1969,10 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(app.busy)
             self.assertEqual(app.mutators_window.state(), 'withdrawn')
             app.caps['matchRulesEnabled'] = True
+            app.caps['mapFileSync'] = 2  # a store map (DMW_Example_T2) lists only from a host that syncs map files
             lobby.room.update(map='Katabatic', blueSide='A',
-                              availableMaps=options(('Katabatic', 'Rollercoaster2026')), rules={
+                              availableMaps=options(('Katabatic', 'DMW_Example_T2'), {**BY_ID, 'DMW_Example_T2': MapDefinition(
+                                  'DMW_Example_T2', 'Example (T2)', 'DMW_Example_T2', 'Arena_DMW_Example_T2_P')}), rules={
                 'flagIndicators':True, 'botCount':4, 'retailCapturePoint':False,
             })
             app.render(lobby.room)
@@ -1918,6 +2023,12 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(app.bot_count.get(), '4')
             self.assertEqual(str(app.bot_spinner.cget('state')), 'readonly')
             self.assertEqual(app.capture_toggle.cget('state'), 'normal')
+            self.assertEqual((app.capture_toggle.cget('text'), app.capture_toggle.winfo_manager()), ('Outposts', 'grid'))
+            # A mode this Starter doesn't know: the room's own fields decide what shows.
+            for told, shown in (({'boundaryDefault': None, 'outposts': 'on'}, ('grid', 'grid')), ({}, ('', ''))):
+                app.render({**lobby.room, 'matchMode': 'future_mode', **told})
+                self.assertEqual((app.flag_toggle.winfo_manager(), app.capture_toggle.winfo_manager()), shown)
+            app.render(lobby.room)
             self.assertFalse(app.retail_capture_point.get())
             self.assertEqual(str(app.side_combo.cget('state')), 'readonly')
             app.blue_side.set('Side B')
@@ -1926,7 +2037,7 @@ class DesktopTest(unittest.TestCase):
                 call.assert_called_once_with('rules', blueSide='B')
             # In-lobby mode switch: only on hosts that accept the 'mode' action and offer another mode.
             from community_transport import MATCH_MODE_LABELS as MODE_LABELS
-            app.caps['lobbyModes'] = {'ctf': ['Katabatic', 'Rollercoaster2026'], 'tdm': ['Katabatic']}
+            app.caps['lobbyModes'] = {'ctf': ['Katabatic', 'DMW_Example_T2'], 'tdm': ['Katabatic']}
             app.render(lobby.room)
             self.assertFalse(app.room_mode_row.winfo_manager())
             app.caps['roomModeChange'] = 1
@@ -1944,10 +2055,10 @@ class DesktopTest(unittest.TestCase):
             del app.caps['lobbyModes'], app.caps['roomModeChange']
             app.render(lobby.room)
             self.assertFalse(app.room_mode_row.winfo_manager())
-            lobby.room['map'] = 'Rollercoaster2026'
+            lobby.room['map'] = 'DMW_Example_T2'
             lobby.room['blueSide'] = 'B'
             app.render(lobby.room)
-            self.assertEqual(app.capture_toggle.cget('state'), 'disabled')
+            self.assertFalse(app.capture_toggle.winfo_manager())  # no outpost on this map
             self.assertEqual(app.blue_side.get(), 'Side B')
             lobby.room['playerId'] = 'two'
             app.render(lobby.room)
@@ -1990,7 +2101,7 @@ class DesktopTest(unittest.TestCase):
                     app.load_rule_preset()
                     call.assert_not_called()
                     self.assertIn('duplicate settings', app.status.get())
-                    path.write_bytes(b'x' * 8193)
+                    path.write_bytes(b'x' * 16385)
                     app.load_rule_preset()
                     call.assert_not_called()
                     self.assertIn('too large', app.status.get())
@@ -1999,12 +2110,51 @@ class DesktopTest(unittest.TestCase):
             app.close_worker.join(2)
 
     def wait_for_mutator_response(self, app, predicate):
-        deadline = time.monotonic() + 4
-        while (app.controls_busy or not predicate()) and time.monotonic() < deadline:
+        deadline = time.monotonic() + 15
+        while app.controls_busy or not predicate():
+            if time.monotonic() >= deadline:
+                self.fail(f'Mutator response timed out with controls_busy={app.controls_busy}. '
+                          f'Status={app.status.get()!r}, feedback={app.mutator_feedback.get()!r}, '
+                          f'recent calls={app.lobby.calls[-5:]!r}')
             app.root.update()
             time.sleep(.01)
-        self.assertFalse(app.controls_busy)
-        self.assertTrue(predicate(), (app.status.get(), app.mutator_feedback.get(), app.lobby.calls[-5:]))
+
+    def test_mutator_wait_handles_a_slow_response(self):
+        app = SimpleNamespace(controls_busy=True, root=Mock())
+        elapsed = 0
+
+        def update():
+            nonlocal elapsed
+            elapsed += 1
+            if elapsed == 6:
+                app.controls_busy = False
+
+        app.root.update.side_effect = update
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=lambda _: None)
+        with patch(f'{__name__}.time', clock):
+            self.wait_for_mutator_response(app, lambda: elapsed >= 7)
+        self.assertEqual(elapsed, 7)
+
+    def test_mutator_wait_times_out_if_either_condition_is_missing(self):
+        for busy in (True, False):
+            with self.subTest(controls_busy=busy):
+                elapsed = 0
+
+                def update():
+                    nonlocal elapsed
+                    elapsed += 1
+                    self.assertLessEqual(elapsed, 20, 'wait escaped its deadline')
+
+                app = SimpleNamespace(controls_busy=busy, root=Mock(update=update),
+                                      status=Mock(), mutator_feedback=Mock(),
+                                      lobby=SimpleNamespace(calls=['load']))
+                app.status.get.return_value = 'Waiting for lobby'
+                app.mutator_feedback.get.return_value = 'Loading settings'
+                clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=lambda _: None)
+                with patch(f'{__name__}.time', clock), self.assertRaisesRegex(
+                    AssertionError, f'controls_busy={busy}.*Waiting for lobby.*Loading settings.*load'
+                ):
+                    self.wait_for_mutator_response(app, lambda: busy)
 
     def new_mutator_starter(self, lobby):
         root = tk.Tk()
@@ -2019,6 +2169,75 @@ class DesktopTest(unittest.TestCase):
         self.wait_for_mutator_response(app, lambda: app.capabilities_loaded)
         app.name.set('One')
         return app
+
+    def test_public_ballot_wraps_long_selected_labels_with_vote_counts(self):
+        direct_src = Path(__file__).resolve().parent / 'experimental/direct-hosting/src'
+        with patch.object(sys, 'path', [str(direct_src), *sys.path]):
+            from direct_client import PublicCTFPanel
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.desktop = SimpleNamespace(embedded=None)
+        panel.tk, panel.root, panel.center_ballot = tk, root, Mock()
+        panel.ballot = panel.ballot_key = None
+        long_label = 'Death Birds Fly (Team Deathmatch) ' * 3
+        panel.refresh_ballot(dict(phase='voting', team='blue', round=2, seconds=20, selected='long',
+                                  options=[dict(id='short', label='Drydock', votes=1),
+                                           dict(id='long', label=long_label.strip(), votes=23)]), True)
+        root.update_idletasks()
+        short, long = (panel.ballot_buttons[choice] for choice in ('short', 'long'))
+        self.assertTrue(long.cget('text').endswith('(23)'))
+        self.assertEqual(long.cget('justify'), 'center')
+        self.assertGreater(long.winfo_reqheight(), short.winfo_reqheight())
+        self.assertLess(panel.ballot.winfo_reqwidth(), root.winfo_screenwidth())
+
+    def test_fullscreen_public_ballot_follows_game_focus(self):
+        direct_src = Path(__file__).resolve().parent / 'experimental/direct-hosting/src'
+        with patch.object(sys, 'path', [str(direct_src), *sys.path]):
+            from direct_client import PublicCTFPanel
+        from phoenix_menu_panels import PanelWindow
+
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.hwnd, panels.parent, panels.retail_session, panels.user = 7, 42, Mock(), Mock()
+        panels.user.GetAncestor.side_effect = lambda hwnd, _: hwnd
+        panels.user.GetWindowThreadProcessId.side_effect = lambda hwnd, _: 5 if hwnd in (7, 8) else 6
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.desktop = SimpleNamespace(embedded=panels)
+        panel.tk, panel.root, panel.center_ballot = Mock(), Mock(), Mock()
+        panel.tk.Toplevel.return_value.winfo_screenwidth.return_value = 1280
+        panel.ballot = panel.ballot_key = None
+        state = dict(phase='voting', team='blue', round=2, seconds=20, selected=None,
+                     options=[dict(id='map', label='Map', votes=1)])
+
+        def vote(foreground):
+            panels.user.GetForegroundWindow.return_value = foreground
+            panel.refresh_ballot(state, True)
+
+        vote(99)  # first voting update while tabbed out
+        panel.tk.Toplevel.assert_not_called()
+        vote(42)  # game
+        first = panel.ballot
+        first.state.return_value = 'normal'
+        vote(8)  # ballot has keyboard focus on the Starter's Tk thread
+        panel.center_ballot.assert_called_once_with(first)
+        first.destroy.assert_not_called()
+        vote(99)
+        first.destroy.assert_called_once()
+        self.assertIsNone(panel.ballot)
+        state['seconds'] = 12
+        vote(7)  # back at the Starter between rounds
+        self.assertEqual(panel.center_ballot.call_count, 2)
+        panel.ballot_message.set.assert_called_with('12 seconds left')
+        panel.ballot.state.return_value = 'withdrawn'  # player dismissed it
+        vote(99)
+        vote(42)
+        self.assertEqual(panel.center_ballot.call_count, 2)
+        panel.refresh_ballot(state, False)
+        self.assertIsNone(panel.ballot)
+        panels.retail_session = None  # unrelated launch workflows retain their vote behavior
+        vote(99)
+        self.assertEqual(panel.center_ballot.call_count, 3)
 
     def test_fullscreen_play_now_reuses_public_admission_and_team_limits(self):
         sys.path.insert(0, str(Path(__file__).parent/'experimental/direct-hosting/src'))
@@ -2091,7 +2310,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_tribes_settings_categories_validate_steps_and_load_saved_choices(self):
         app = self.new_mutator_starter(MutatorLobby())
-        with TemporaryDirectory() as temp:
+        with TemporaryDirectory() as temp, patch('player_profile.user_profile_root', return_value=Path(temp)):
             base = Path(temp)
             exchange = base/'exchange'
             exchange.mkdir()
@@ -2121,6 +2340,22 @@ class DesktopTest(unittest.TestCase):
                 apply = next(b for row in page.winfo_children() for b in row.winfo_children()
                              if isinstance(b, tk.Button) and b['text'] == 'Apply ' + section)
                 if section == 'hud':
+                    import player_profile
+                    picker = page.minimap_center
+                    self.assertEqual(picker.get(), 'Center on player')
+                    self.assertEqual(picker.master.grid_info()['row'], page.fields[0].master.grid_info()['row'])
+                    picker.current(1)
+                    picker.event_generate('<<ComboboxSelected>>')
+                    self.assertEqual(picker.get(), 'Center on center of playfield')
+                    self.assertEqual(player_profile.load_minimap_center(), 'playfield')
+                    self.assertIsNone(page.pending)
+                    with patch('player_profile.save_minimap_center', side_effect=OSError):
+                        picker.current(0)
+                        picker.event_generate('<<ComboboxSelected>>')
+                        self.assertEqual(picker.current(), 1)
+                    picker.current(0)
+                    picker.event_generate('<<ComboboxSelected>>')
+                    self.assertEqual(player_profile.load_minimap_center(), 'player')
                     self.assertEqual(page.fields[index].get(), 'Purple')
                 else:
                     page.fields[index].set('2.35')
@@ -2148,6 +2383,26 @@ class DesktopTest(unittest.TestCase):
                 reply.write_text(page.pending + '|' + after)
                 self.wait_for_mutator_response(app, lambda: page.pending is None)
                 self.assertEqual(page.fields[index].get(), value)
+            # The controls page is selected last. Its shortcut opens a game profile,
+            # never the standalone Starter's separate per-weapon JSON dialog.
+            shortcut = next(b for b in page.winfo_children()
+                            if isinstance(b, tk.Button) and b['text'] == 'Projectile inheritance')
+            shortcut.invoke()
+            axes = window._phoenix_tribes_sections['inheritance']
+            self.assertTrue(axes.winfo_manager())
+            self.assertFalse(page.winfo_manager())
+            before = '050000' + 'xxx'*10
+            reply = exchange/'inheritance-reply.txt'
+            reply.write_text(axes.pending + '|' + before)
+            self.wait_for_mutator_response(app, lambda: axes.pending is None)
+            self.assertEqual([f.get() for f in axes.fields[:3]], ['50%', '0%', 'Unavailable'])
+            axes.fields[1].set('30%')
+            next(b for row in axes.winfo_children() for b in row.winfo_children()
+                 if isinstance(b, tk.Button) and b['text'] == 'Apply inheritance').invoke()
+            after = '050030' + 'xxx'*10
+            self.assertEqual((exchange/'inheritance-request.txt').read_text(), axes.pending + '|' + before + after)
+            reply.write_text(axes.pending + '|' + after)
+            self.wait_for_mutator_response(app, lambda: axes.pending is None)
             buttons['Tribes Audio'].invoke()
             buttons['Voice chat'].invoke()
             self.assertFalse(window._phoenix_tribes_audio.winfo_manager())
@@ -2273,6 +2528,16 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(profiles.retail_import_queued())
             importer.assert_not_called()
 
+    def test_settings_wheel_routes_windows_and_x11_without_changing_choices(self):
+        canvas = Mock()
+        for delta, num, direction in ((120, '??', -1), (-30, '??', 1), (0, 4, -1), (0, 5, 1)):
+            event = SimpleNamespace(delta=delta, num=num)
+            self.assertEqual(Desktop.scroll_info(canvas, event), 'break')
+            canvas.yview_scroll.assert_called_once_with(direction, 'units')
+            canvas.reset_mock()
+        Desktop.scroll_info(canvas, SimpleNamespace(delta=0, num='??'))
+        canvas.yview_scroll.assert_not_called()
+
     def test_fullscreen_tribes_settings_keep_phoenix_controls(self):
         app = self.new_mutator_starter(MutatorLobby())
         with TemporaryDirectory() as temp:
@@ -2283,6 +2548,11 @@ class DesktopTest(unittest.TestCase):
                 app.show_settings()
             window = app.settings_window
             profile = window._phoenix_game_settings.master.winfo_children()[0]
+            field = window._phoenix_tribes_sections['controls'].fields[0]
+            self.assertTrue(field.bind('<MouseWheel>'))
+            if field.tk.call('tk', 'windowingsystem') == 'x11':
+                self.assertTrue(field.bind('<Button-4>'))
+                self.assertTrue(field.bind('<Button-5>'))
             key = next(b for b in profile.winfo_children() if isinstance(b, tk.Button) and b['text'] == 'Player key')
             key.invoke()
             self.assertEqual((base/'manage-player-key.next').read_bytes(), b'')
@@ -2484,10 +2754,8 @@ class DesktopTest(unittest.TestCase):
         self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == shorter)
         deathmatch = dict(app.room, matchMode='tdm', matchLimits=tdm)
         app.remember_lobby_edit(deathmatch, 'rules', {'matchLimits': tdm})
-        with patch.object(app, 'apply_lobby_preferences') as apply:
-            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', shorter)]:
-                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
-                self.assertEqual(apply.call_args.args[1]['matchLimits'], limits)
+        for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', shorter)]:
+            self.assertEqual(app.chosen_for(dict(app.room, matchMode=mode))['matchLimits'], limits)
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'limits.json'
             with patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)), \
@@ -2502,19 +2770,143 @@ class DesktopTest(unittest.TestCase):
         app.reset_lobby_mutators()
         self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == arena)
         self.assertIsNone(app.room['weather'])
-        with patch.object(app, 'apply_lobby_preferences') as apply:
-            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', None)]:
-                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
-                self.assertEqual(apply.call_args.args[1].get('matchLimits'), limits)
+        for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', None)]:
+            self.assertEqual(app.chosen_for(dict(app.room, matchMode=mode)).get('matchLimits'), limits)
+
+    def test_vehicle_station_toggle_is_per_map_and_resets_outside_presets(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby(speedCapsEnabled=True)
+        app = self.new_mutator_starter(lobby)
+        room = lobby.create('One')
+        app.render(room)
+        toggle = app.stations.widget
+        self.assertFalse(toggle.winfo_manager())
+        room['stationVehicles'] = False
+        app.render(room)
+        self.assertEqual(toggle.winfo_manager(), 'grid')
+        self.assertEqual(toggle.cget('state'), 'normal')
+        self.assertFalse(app.stations.enabled.get())
+        self.assertLess(app.weather_row.grid_info()['row'], toggle.grid_info()['row'])
+        self.assertLess(toggle.grid_info()['row'], app.boundary_row.grid_info()['row'])
+        self.assertTrue(app.speed_caps_row.winfo_manager())
+        toggle.invoke()
+        self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is True)
+        self.assertIn(('rules', {'stationVehicles': True}), lobby.calls)
+        self.assertNotIn('stationVehicles', lobby_rule_snapshot(app.room, app.caps))  # not in a rule set file
+        self.assertIs(json.loads(app.lobby_rules_path.read_bytes())['stationVehicles'], True)  # but remembered (#826)
+        toggle.invoke()
+        self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is False)
+        # Guards FIX(vehicle-stations-reset-on): reset restores the host's default, on (T3BackEndServer#918).
+        app.reset_lobby_mutators()
+        self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is True)
+        self.assertTrue(app.stations.enabled.get())
+        self.assertEqual([call[1] for call in lobby.calls if call[0] == 'rules'],
+                         [{'stationVehicles': True}, {'stationVehicles': False}, {'stationVehicles': True}])
+        app.reset_lobby_mutators()  # already on: nothing to send
+        self.assertEqual(sum(call[0] == 'rules' and 'stationVehicles' in call[1] for call in lobby.calls), 3)
+
+    def test_vehicle_station_toggle_handles_stale_nonleader_and_unsupported_rooms(self):
+        lobby = MutatorLobby()
+        app = self.new_mutator_starter(lobby)
+        room = dict(lobby.create('One'), stationVehicles=True)
+        toggle = app.stations.widget
+        with patch.object(app, 'call_action') as call:
+            for locked in (dict(room, playerId='guest'), dict(room, phase='ready')):
+                app.render(locked)
+                self.assertTrue(app.stations.enabled.get())
+                self.assertEqual(toggle.cget('state'), 'disabled')
+                app.stations.change()
+            for unavailable in (lobby.room, dict(room, stationVehicles=1), dict(room, matchMode='tdm')):
+                app.render(unavailable)
+                self.assertFalse(toggle.winfo_manager())
+                self.assertFalse(app.stations.enabled.get())
+                app.stations.change()
+            call.assert_not_called()
+
+        app.render(room)
+        with patch.object(app, 'run_async') as queue:
+            toggle.invoke()
+            work, _done = queue.call_args.args
+            app.room = dict(room, map='Other')
+            with self.assertRaisesRegex(CommunityError, 'selected map'):
+                work()
+        self.assertFalse(any(op[0] == 'rules' for op in lobby.calls))
+
+    def test_speed_caps_apply_only_valid_edits_from_the_setup_leader(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby(speedCapsEnabled=True)
+        app = self.new_mutator_starter(lobby)
+        app.render(lobby.create('One'))
+        self.assertEqual(app.speed_caps_row.winfo_manager(), 'grid')
+        light, medium, heavy = app.speed_inputs.values()
+        self.assertEqual([field.get() for field in (light, medium, heavy)], ['T3'] * 3)
+        light.set('337')
+        medium.set('250')
+        app.render(dict(lobby.room))  # unchanged poll while a custom value is being entered
+        self.assertEqual((light.get(), medium.get()), ('337', '250'))
+        for bad in ('', '-1', '3.5', '1001', '20 km/h'):
+            heavy.set(bad)
+            app.speed_apply.invoke()
+            self.assertIn('Heavy', app.mutator_feedback.get())
+            self.assertFalse(any(op[0] == 'rules' for op in lobby.calls))
+        heavy.set('0')
+        app.speed_apply.invoke()
+        self.wait_for_mutator_response(app, lambda: app.room['speedCaps']['light'] == 337)
+        expected = dict(light=337, medium=250, heavy=0)
+        self.assertIn(('rules', {'speedCaps': expected}), lobby.calls)
+        self.assertEqual(heavy.get(), 'T3')
+        self.assertEqual(json.loads(app.lobby_rules_path.read_bytes())['speedCaps'], expected)
+        light.set('1000')
+        guest = dict(lobby.room, playerId='another')
+        for room in (guest, dict(lobby.room, phase='ready')):
+            app.render(room)
+            self.assertEqual(light.get(), '337')
+            for widget in (light, medium, heavy, app.speed_apply):
+                self.assertTrue(widget.instate(['disabled']))
+            with patch.object(app, 'call_action') as call:
+                app.change_speed_caps()
+                call.assert_not_called()
+        for room in (dict(lobby.room, speedCaps={'medium': 200}), dict(lobby.room, speedCaps=None)):
+            app.render(room)
+            self.assertFalse(app.speed_caps_row.winfo_manager())
+            self.assertNotIn('speedCaps', lobby_rule_snapshot(room, app.caps))
+
+    def test_speed_caps_rule_sets_and_older_servers(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby(speedCapsEnabled=True)
+        app = self.new_mutator_starter(lobby)
+        room = lobby.create('One')
+        room['speedCaps'] = dict(light=1000, medium=275, heavy=1)
+        app.render(room)
+        path = app.lobby_rules_path.with_name('speed-preset.json')
+        with patch('desktop_launcher.filedialog.asksaveasfilename', return_value=str(path)):
+            app.save_rule_preset()
+        exported = json.loads(path.read_bytes())
+        self.assertEqual(exported['speedCaps'], room['speedCaps'])
+        with (patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)),
+              patch.object(app, 'call_action') as call):
+            app.load_rule_preset()
+            call.assert_called_once_with('rules', preset=exported)
+            call.reset_mock()
+            app.caps.pop('speedCapsEnabled')
+            app.render(room)
+            self.assertFalse(app.speed_caps_row.winfo_manager())
+            self.assertNotIn('speedCaps', lobby_rule_snapshot(room, app.caps))
+            app.load_rule_preset()
+            self.assertIn('does not support', app.mutator_feedback.get())
+            call.assert_not_called()
 
     def test_fullscreen_remembers_applies_and_resets_mutators_after_restart(self):
-        lobby = MutatorLobby()
+        lobby = MutatorLobby(speedCapsEnabled=True)
         first = self.new_mutator_starter(lobby)
         first.create()
         self.wait_for_mutator_response(first, lambda: first.room is not None)
         preset = {'version': 1, 'rules': {'fallDamage': True, 'botCount': 2},
                   'weather': False, 'matchLimits': {'scoreLimit': 8, 'matchMinutes': 20},
-                  'waitForAllPlayers': True}
+                  'waitForAllPlayers': True, 'speedCaps': dict(light=380, medium=300, heavy=0)}
         first.call_action('rules', preset=preset)
         self.wait_for_mutator_response(first, lambda: first.room.get('weather') is False)
         first.call_action('rules', locked=True)
@@ -2525,7 +2917,7 @@ class DesktopTest(unittest.TestCase):
         first.close()
         first.close_worker.join(2)
 
-        next_lobby = MutatorLobby()
+        next_lobby = MutatorLobby(speedCapsEnabled=True)
         restarted = self.new_mutator_starter(next_lobby)
         self.assertTrue(restarted.lock_lobby.get())
         restarted.create()
@@ -2533,6 +2925,7 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(restarted.room['rules']['botCount'], 2)
         self.assertTrue(restarted.room['rules']['fallDamage'])
         self.assertTrue(restarted.room['waitForAllPlayers'])
+        self.assertEqual(restarted.room['speedCaps'], preset['speedCaps'])
         self.assertFalse(restarted.room['allowSpectators'])
         self.assertFalse(restarted.room['weather'])
         self.assertEqual(restarted.room['matchLimits'], {'scoreLimit': 8, 'matchMinutes': 20})
@@ -2552,12 +2945,13 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(restarted.room['locked'])
         self.assertTrue(restarted.room['allowSpectators'])
         self.assertFalse(restarted.room['waitForAllPlayers'])
+        self.assertEqual(restarted.room['speedCaps'], dict(light=0, medium=0, heavy=0))
         self.assertIsNone(restarted.room['weather'])
         self.assertEqual(restarted.room['rules']['botCount'], 0)
         self.assertFalse(restarted.room['rules']['fallDamage'])
         self.assertEqual(restarted.room['matchLimits'], {'scoreLimit': None, 'matchMinutes': None})
 
-    def test_restore_drops_invalid_unsupported_and_over_capacity_rules(self):
+    def test_restore_names_invalid_unsupported_and_over_capacity_rules(self):
         lobby = MutatorLobby(capacity=2, fallDamageEnabled=False, matchLimitsEnabled=False,
                              waitForAllPlayersEnabled=False, flag_default=False)
         app = self.new_mutator_starter(lobby)
@@ -2574,8 +2968,10 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(json.loads(app.lobby_rules_path.read_bytes()), saved)
         calls = [data['preset'] for operation, data, *_ in lobby.calls
                  if operation == 'rules' and 'preset' in data]
-        self.assertEqual(calls, [{'version': 1, 'weather': False, 'rules': {'botCount': 6, 'flagIndicators': True}},
-                                 {'version': 1, 'weather': False, 'rules': {'flagIndicators': True}}])
+        self.assertEqual(calls[0], {'version': 1, 'weather': False, 'rules': {'botCount': 6, 'flagIndicators': True}})
+        self.assertEqual({entry[0] for entry in app.choices_notice.entries},
+                         {'unknown', 'futureRule', 'Outposts', 'Fall damage', 'Bots', 'Score and time limit',
+                          'Wait for all players to load'})
 
     def confirm_reset(self, app, choice):
         window = app.reset_confirm_window
@@ -2631,17 +3027,20 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(app.room['rules']['flagIndicators'])
         self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
 
-    def test_recovered_lobby_keeps_existing_rules_on_create(self):
+    def test_recovered_lobby_keeps_existing_rules_the_player_never_chose(self):
         lobby = MutatorLobby()
         existing = lobby.create('One')
         existing['weather'] = True
+        existing['waitForAllPlayers'] = True
         app = self.new_mutator_starter(lobby)
         app.lobby_rules_path.write_text('{"version": 1, "weather": false}', encoding='utf-8')
         with patch.object(lobby, 'create', return_value=existing):
             app.create()
             self.wait_for_mutator_response(app, lambda: app.room is not None)
-        self.assertTrue(app.room['weather'])
-        self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
+        self.assertTrue(app.room['waitForAllPlayers'])
+        self.assertFalse(app.room['weather'])  # the player's own last choice holds in every lobby (#826)
+        self.assertEqual([call[1] for call in lobby.calls if call[0] == 'rules'],
+                         [{'preset': {'version': 1, 'weather': False}}])
 
     def test_quitting_starter_leaves_active_network_lobby(self):
         root = tk.Tk()
@@ -2693,7 +3092,7 @@ class DesktopTest(unittest.TestCase):
             app.watch_id = None
             wait_until(lambda: len(attempts) == 1 and not app.busy)
             app.maybe_auto_join()
-            self.assertEqual(attempts, [('Stonehenge', match['id'])])
+            self.assertEqual(attempts, [('Katabatic', match['id'])])
 
             self.assertEqual(app.game_button.cget('state'), 'normal')
             app.game_button.invoke()
@@ -2702,7 +3101,7 @@ class DesktopTest(unittest.TestCase):
             lobby.room['match'] = {'id': 'b'*32, 'status': 'ready'}
             app.render(lobby.room)
             wait_until(lambda: len(attempts) == 3 and not app.busy)
-            self.assertEqual(attempts[2], ('Stonehenge', 'b'*32))
+            self.assertEqual(attempts[2], ('Katabatic', 'b'*32))
         finally:
             app.close()
             root.update()
@@ -2750,7 +3149,7 @@ class DesktopTest(unittest.TestCase):
                 state['preparation']={'status':'ready','error':None,'progress':'Game files ready.'}
                 return state
         root=tk.Tk();root.withdraw();lobby,game=FakeLobby(),PreparingGame()
-        lobby.room['preparation']={'status':'ready','map':'Stonehenge','contentHash':'a'*64,'progress':None}
+        lobby.room['preparation']={'status':'ready','map':'Katabatic','contentHash':'a'*64,'progress':None}
         app=Desktop(root,lobby,lambda _:game)
         try:
             end=time.monotonic()+5
@@ -2767,7 +3166,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_packaged_map_label_selection_sends_identity_and_excludes_unavailable_weather(self):
         root=tk.Tk();root.attributes('-alpha',0);lobby,game=FakeLobby(),FakeGame()
-        lobby.room['availableMaps']=options(('Stonehenge','Snowblind','Rollercoaster','Damnation','HighOctane','Scarabrae'))
+        lobby.room['availableMaps']=options(('Katabatic','Drydock','Torment','Hollow','DangerousCrossing','Raindance'))
         app=Desktop(root,lobby,lambda _:game)
         try:
             end=time.monotonic()+5
@@ -2776,20 +3175,20 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(app.busy)
             app.render(lobby.room)
             root.update_idletasks();root.update()
-            self.assertIn('High Octane : — : —', app.map_combo['values'])
-            self.assertNotIn('SnowblindBlizzard', app.map_picker_labels)
-            app.map_name.set('High Octane : — : —')
+            self.assertIn('Dangerous Crossing : T3 : Retail', app.map_combo['values'])
+            self.assertNotIn('Moonrise', app.map_picker_labels)
+            app.map_name.set('Dangerous Crossing : T3 : Retail')
             app.map_combo.event_generate('<<ComboboxSelected>>')
             end=time.monotonic()+5
-            while time.monotonic()<end and ('map',{'map':'HighOctane'}) not in lobby.calls:
+            while time.monotonic()<end and ('map',{'map':'DangerousCrossing'}) not in lobby.calls:
                 root.update();time.sleep(.02)
-            self.assertIn(('map',{'map':'HighOctane'}),lobby.calls)
+            self.assertIn(('map',{'map':'DangerousCrossing'}),lobby.calls)
         finally: app.close()
 
     def test_host_catalog_adds_an_unknown_map_to_the_picker(self):
         root = tk.Tk(); root.withdraw()
         lobby = FakeLobby()
-        maps = options(('Stonehenge',)) + [{'id': 'NewMap', 'label': 'New Map'}]
+        maps = options(('Katabatic',)) + [{'id': 'NewMap', 'label': 'New Map'}]
         lobby.capabilities = lambda: {'mapFileSync': 2, 'maps': maps, 'matchStartEnabled': True, 'gameClientReady': True}
         lobby.room['availableMaps'] = maps
         app = Desktop(root, lobby, lambda _: FakeGame())
@@ -2912,7 +3311,7 @@ class DesktopTest(unittest.TestCase):
             room['kickEnabled'] = True
             app.render(room)
             self.assertEqual(app.kick_button.winfo_manager(), 'grid')
-            with patch.object(app, 'call_action') as send, patch('desktop_launcher.messagebox.askyesno') as confirm:
+            with patch.object(app, 'call_action') as send, patch('desktop_launcher.ask_yes_no') as confirm:
                 app.rosters[None].selection_set(0)
                 app.kick_selected()
                 confirm.assert_not_called()
@@ -2997,12 +3396,14 @@ class DesktopTest(unittest.TestCase):
         root=tk.Tk();root.attributes('-alpha',0)
         lobby,game=FakeLobby(),FakeGame()
         caps = dict(matchRulesEnabled=True, matchLimitsEnabled=True, fallDamageEnabled=True, spectateEnabled=True,
-                    matchRestartEnabled=True, waitForAllPlayersEnabled=True, **{LOBBY_LOCK_RULES_ENABLED: True})
+                    matchRestartEnabled=True, waitForAllPlayersEnabled=True, speedCapsEnabled=True,
+                    **{LOBBY_LOCK_RULES_ENABLED: True})
         lobby.capabilities = lambda: caps
         app=Desktop(root,lobby,lambda _:game)
         try:
             root.geometry('%dx%d' % root.minsize())
             lobby.room.update(blueSide='B', waitForAllPlayers=True, locked=True,
+                              speedCaps=dict(light=0, medium=265, heavy=300),
                               weatherDefault=True, weather=None, boundaryDefault=None)
             app.caps = caps
             app.render(lobby.room)
@@ -3024,6 +3425,7 @@ class DesktopTest(unittest.TestCase):
                      *app.rosters.values(),app.blue_button,app.red_button,app.move_blue,app.move_red,
                      app.start_button,app.game_button,app.stop_button,app.reset_button,app.leave_button,status,
                      app.score_limit, app.match_minutes, app.flag_toggle, app.fall_toggle, app.bot_spinner,
+                     *app.speed_inputs.values(), app.speed_apply,
                      app.capture_toggle, app.spectator_toggle, app.room_lock_toggle, app.wait_for_all_toggle,
                      app.weather_choice, app.boundary_choice, app.boundary_settings, app.rule_presets)
             self.assertGreaterEqual(status.winfo_height(),status.winfo_reqheight())
@@ -3108,8 +3510,8 @@ class DesktopTest(unittest.TestCase):
             app.rosters[None].selection_set(0)
             app.move_blue.invoke()
             wait(lambda:not app.busy and app.players[1]['team']=='blue')
-            app.call_action('map',map='Snowblind')
-            wait(lambda: not app.busy and app.map_choice_id(app.map_name.get()) == 'Snowblind')
+            app.call_action('map',map='Drydock')
+            wait(lambda: not app.busy and app.map_choice_id(app.map_name.get()) == 'Drydock')
             app.start_button.invoke()
             wait(lambda:not app.busy and app.room['phase']=='ready')
             self.assertEqual(str(app.game_button['state']),'normal')

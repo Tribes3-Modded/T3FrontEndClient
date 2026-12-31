@@ -1,6 +1,8 @@
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import sys
 import tkinter as tk
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,6 +13,22 @@ from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_pub_filter_scope_without_display(self):
+        panel = RankedPugPanel.__new__(RankedPugPanel)
+        view = SimpleNamespace(season='Fall', mode='ta_arena', map_id='AirArena',
+                               period=SimpleNamespace(get=lambda: 'Fall'),
+                               mode_picker=SimpleNamespace(get=lambda: 'Arena'))
+        panel.stats_views = {'board-pubs': view}
+        selected = dict(season='Fall', mode='ta_arena', map='AirArena')
+        self.assertEqual(panel.board_period('pubs'), selected)
+        self.assertEqual(panel.selection_label('pubs'), 'Fall / Arena / AirArena')
+        self.assertTrue(panel.matches_selection('pubs', selected))
+        for key in selected:
+            self.assertFalse(panel.matches_selection('pubs', selected | {key: None}))
+        view.mode = view.map_id = view.season = None
+        self.assertEqual(panel.board_period('pubs'), {})
+        self.assertTrue(panel.matches_selection('pubs', {}))
+
     def test_board_identity_is_read_only(self):
         from tempfile import TemporaryDirectory
         from direct_client import local_board_id
@@ -28,7 +46,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_all_time_boards_keep_tabs_and_sorting_separate(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         requests = []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
@@ -38,7 +56,7 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
-                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_midairs=True, career_base_stats=True, career_bots=True, career_seasons=True,
+                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_midairs=True, career_base_stats=True, career_bots=True, career_seasons=True, career_filters=True,
                                 map_label=lambda key: key,
                                 career=lambda **data: requests.append(data))
         panel = RankedPugPanel(tk, desktop, lobby)
@@ -199,13 +217,35 @@ class RankedLauncherTests(unittest.TestCase):
         view.period.current(0)
         panel.change_season('pubs')
         self.assertNotIn('season', requests[-1])
+        panel.render_board('pubs', 0, 'overall', response | {'maps': ['AirArena', 'Drydock']})
+        self.assertFalse(panel.stats_views['board-ranked'].filters)
+        view.mode_picker.current(3)
+        view.map_picker.current(1)
+        panel.change_season('pubs')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='overall', offset=0, mode='ta_arena', map='AirArena'))
+        panel.open_stats_view('bots-pubs')
+        self.assertEqual(requests[-1]['mode'], 'ta_arena')
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(requests[-1]['map'], 'AirArena')
+        panel.render_board('pubs', 0, 'overall', response)
+        self.assertIn('Invalid', view.message.get())
+        panel.pending.add('board-pubs')
+        view.mode_picker.current(0)
+        panel.change_season('pubs')
+        self.assertEqual(view.mode_picker.get(), 'Arena')
+        panel.pending.clear()
+        view.mode_picker.current(0)
+        view.map_picker.current(0)
+        panel.change_season('pubs')
+        self.assertNotIn('mode', requests[-1])
+        self.assertNotIn('map', requests[-1])
         row['ranks']['kills'] = 0
         panel.render_board('pubs', 0, 'overall', response)
         self.assertIn('Invalid', view.message.get())
 
     def test_public_only_stats_show_cross_server_career_without_a_ranked_queue(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         history_requests = []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
@@ -250,7 +290,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_shared_ranking_is_an_additive_stats_view_available_to_public_guests(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         requests = []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
@@ -294,7 +334,8 @@ class RankedLauncherTests(unittest.TestCase):
         for version in (True, 2, None, 1):
             client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version,
                                               'careerLife': version, 'careerDistance': version, 'careerMidairs': version, 'careerBaseStats': version, 'careerBots': version,
-                                              'careerSeasons': version})
+                                              'careerSeasons': version, 'careerFilters': version})
+            self.assertEqual(client.career_filters, type(version) is int and version == 1)
             self.assertEqual(client.career_seasons, type(version) is int and version == 1)
             self.assertEqual(client.career_bots, type(version) is int and version == 1)
             self.assertEqual(client.career_life, type(version) is int and version == 1)
@@ -319,9 +360,178 @@ class RankedLauncherTests(unittest.TestCase):
             self.assertEqual(client.shared_ranked(offset=0), {'players': []})
         request.assert_called_once_with('ranked-career-stats', {'offset': 0}, use_lobby_token=False)
 
+    def queue_panel(self):
+        root = tk.Tk()
+        cleanup_tk_root(self, root)
+        root.withdraw()
+        desktop = SimpleNamespace(root=root, embedded=True, closing=False, current_panel='pug', game_status='idle',
+                                  controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
+                                  header_art=tk.PhotoImage(master=root, width=8, height=8),
+                                  schedule_ui=lambda *args: None)
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        panel = RankedPugPanel(tk, desktop, SimpleNamespace(map_label=lambda key: key))
+        panel.poll_at = float('inf')
+        return panel
+
+    def test_queue_shows_only_ordered_names_to_viewers_and_queued_players(self):
+        panel = self.queue_panel()
+        tree = panel.queue_tree
+        names = ['Zephyr', 'A player', 'Zephyr', 'Ren\u00e9'] + [f'Player {i}' for i in range(12)]
+        panel.state = dict(queued=False, queuedPlayers=len(names), queuedList=names, notice='Next round',
+                           roleOptions=['Capper'], userId=123456)
+        panel.render()
+        self.assertTrue(panel.roster.winfo_manager())
+        self.assertTrue(panel.queue_card.winfo_manager())
+        self.assertTrue(tree.cget('yscrollcommand'))
+        self.assertIn('16/14 queued', panel.status.get())
+        self.assertIn('Next round', panel.status.get())
+        items = tree.get_children()
+        self.assertEqual([tree.set(item, 'name') for item in items], names)
+        self.assertEqual([int(tree.set(item, 'position')) for item in items], list(range(1, 17)))
+        panel.state.update(queued=True, queuedRole='Capper')
+        panel.render()
+        self.assertEqual(tree.get_children(), items)
+        self.assertIn('Queued as Capper', panel.status.get())
+        panel.state.update(queued=False, queuedPlayers=1, queuedList=['Other'])
+        panel.render()
+        self.assertEqual([tree.set(item, 'name') for item in tree.get_children()], ['Other'])
+        panel.state.update(queuedPlayers=0, queuedList=[])
+        panel.render()
+        self.assertFalse(tree.get_children())
+        self.assertFalse(panel.roster.winfo_manager())
+
+    def test_ranked_picker_sends_queue_codes_and_refreshes_preferences(self):
+        from direct_client import open_startup_page
+
+        panel = self.queue_panel()
+        desktop = panel.ui
+        desktop.pug_panel = panel
+        pages = []
+        desktop.show_panel = pages.append
+        desktop.play_actions.winfo_children()[0].invoke()
+        open_startup_page(desktop, 'ranked')
+        self.assertEqual(pages, ['pug', 'pug'])
+        requests = []
+        desktop.player_name_for_action = lambda: 'Twin'
+        panel.action = lambda action, **data: requests.append((action, data))
+        codes = ['Flex', 'Capper', 'MO', 'HO', 'MD', 'LD', 'HoF']
+        labels = ('Flex', 'Capper', 'Medium Offense', 'Heavy Offense', 'Medium Defense',
+                  'Light Defense', 'Heavy on Flag')
+        panel.state = dict(roleOptions=codes[:0:-1], queuedList=['Twin', 'Twin'], queuedPlayers=2,
+                           queuedRoles=['Flex', 'MD'])
+        panel.render()
+        self.assertIn('two Cappers', panel.status.get())
+        self.assertEqual(tuple(panel.role_picker['values']), labels)
+        tree = panel.queue_tree
+        for i, code in enumerate(codes):
+            panel.role_picker.current(i)
+            panel.join.invoke()
+            self.assertEqual(requests.pop(), ('join', dict(name='Twin', role=code)))
+            panel.state['queuedRoles'][0] = code
+            panel.render()
+            self.assertEqual([tree.set(item, 'role') for item in tree.get_children()], [labels[i], labels[4]])
+        panel.state.update(queued=True, queuedRole='HoF')
+        panel.render()
+        self.assertIn('Queued as Heavy on Flag', panel.status.get())
+        panel.role_picker.current(2)
+        panel.render()
+        panel.change_role.invoke()
+        self.assertEqual(requests.pop(), ('join', dict(name='Twin', role='MO')))
+        for invalid in (None, ['MO'], ['HO', {'userId': 123}], ['MO', 'unrecognized']):
+            panel.state['queuedRoles'] = invalid
+            panel.render()
+            self.assertNotIn('role', tree['displaycolumns'])
+            self.assertEqual([tree.set(item, 'name') for item in tree.get_children()], ['Twin', 'Twin'])
+
+    def test_ranked_assignment_uses_authenticated_role_until_everyone_loads(self):
+        panel = self.queue_panel()
+        roles = ['Capper', 'Capper', 'MO', 'HO', 'MD', 'LD', 'HoF']
+        room = dict(phase='voting', seconds=15, team='red', options=[], blue=['Twin']*7, red=['Twin']*7,
+                    blueRoles=roles, redRoles=roles[::-1], myRole='LD')
+        panel.state = dict(room=room, queuedRole='Flex')
+        panel.render()
+        self.assertIn('Red · Light Defense', panel.status.get())
+        for label in panel.teams.values():
+            self.assertEqual(label.cget('text').count('Capper · Twin'), 2)
+            self.assertIn('Heavy on Flag · Twin', label.cget('text'))
+        room.update(phase='loading', map='Arena', game={'matchId': 'b'*32}, loading={'ready': 13})
+        panel.render()
+        self.assertIn('Waiting for all 14 players', panel.status.get())
+        self.assertIn('13/14 ready', panel.status.get())
+        self.assertIn('Red · Light Defense', panel.status.get())
+        room.update(phase='playing', myRole='HO', team='blue')
+        panel.render()
+        self.assertNotIn('Waiting', panel.status.get())
+        self.assertIn('Blue · Heavy Offense', panel.status.get())
+
+    def test_count_only_and_invalid_queue_snapshots_clear_previous_names(self):
+        panel = self.queue_panel()
+        for optional in ({}, {'queuedList': 'guest'}, {'queuedList': ['only one']},
+                         {'queuedList': ['A', {'userId': 123}]}, {'queuedList': ['A', 123]},
+                         {'queuedList': ['A', 'bad\nline']}, {'queuedList': ['A', 'x'*129]}):
+            panel.state = dict(queuedPlayers=1, queuedList=['Original'])
+            panel.render()
+            self.assertTrue(panel.queue_tree.get_children())
+            panel.state = dict(queuedPlayers=2, **optional)
+            panel.render()
+            self.assertFalse(panel.queue_tree.get_children())
+            self.assertFalse(panel.queue_card.winfo_manager())
+            self.assertIn('2/14 queued', panel.status.get())
+        for invalid in (True, '1', 987654321, {'userId': 123}):
+            panel.state = dict(queuedPlayers=invalid, queuedList=['Secret'])
+            panel.render()
+            self.assertFalse(panel.queue_tree.get_children())
+            self.assertIn('?/14 queued', panel.status.get())
+
+    def test_queue_handoff_clears_names_and_discards_stale_polls(self):
+        panel = self.queue_panel()
+        queued = dict(queued=True, queuedPlayers=1, queuedList=['Previous'])
+        panel.queue_revision = 1
+        panel.pending.update(('queue', 'poll'))
+        panel.responses.put(('queue', dict(queued=False, queuedPlayers=0, queuedList=[]), None))
+        panel.responses.put(('poll', queued, None))
+        panel.tick()
+        self.assertFalse(panel.queue_tree.get_children())
+        panel.pending.update(('queue', 'poll'))
+        panel.responses.put(('queue', queued, None))
+        panel.responses.put(('poll', None, 'Old error'))
+        panel.tick()
+        self.assertTrue(panel.queue_tree.get_children())
+        panel.poll_revision = panel.queue_revision
+        panel.pending.add('poll')
+        panel.responses.put(('poll', None, 'Server unavailable'))
+        panel.tick()
+        self.assertFalse(panel.queue_tree.get_children())
+        self.assertEqual(panel.status.get(), 'Server unavailable')
+
+        panel.state = queued
+        panel.render()
+        panel.state = dict(queued, room=dict(phase='voting', seconds=12, team='blue',
+                                             blue=['Blue'], red=['Red'], options=[]))
+        panel.render()
+        self.assertFalse(panel.queue_tree.get_children())
+        self.assertTrue(panel.teams['blue'].master.winfo_manager())
+        self.assertTrue(panel.ballot.winfo_manager())
+        panel.state = queued
+        panel.render()
+        self.assertFalse(panel.ballot.winfo_manager())
+        self.assertTrue(panel.queue_tree.get_children())
+        with patch.object(panel, 'poll'):
+            panel.open('pug')
+        self.assertFalse(panel.queue_tree.get_children())
+        # A server switch closes the old desktop and builds a fresh panel.
+        panel.ui.closing = True
+        panel.responses.put(('poll', queued, None))
+        panel.tick()
+        self.assertFalse(panel.queue_tree.get_children())
+        fresh = RankedPugPanel(tk, panel.ui, SimpleNamespace())
+        self.assertFalse(fresh.queue_tree.get_children())
+
     def test_play_queue_ballot_loading_and_profile_controls(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         navigated, requests = [], []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
@@ -378,9 +588,9 @@ class RankedLauncherTests(unittest.TestCase):
 
         self.assertIsNone(panel.discord_link)
 
-    def test_discord_join_uses_an_idle_linked_ranked_panel(self):
+    def discord_panel(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
                                   controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
@@ -390,14 +600,55 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         requests = []
-        lobby = SimpleNamespace(pug_discord_supported=True, map_label=lambda key: key,
+        lobby = SimpleNamespace(hostname='ranked.example', pug_discord_supported=True, map_label=lambda key: key,
                                 pug=lambda action, **data: requests.append((action, data)))
         panel = RankedPugPanel(tk, desktop, lobby)
         panel.submit = lambda kind, job: job()
         panel.action = lambda action, **data: requests.append((action, data))
-        with patch('tkinter.simpledialog.askstring', return_value=' one-time-code '):
+        return panel, desktop, requests
+
+    def test_declining_ranked_invitation_keeps_panel_idle(self):
+        panel, desktop, requests = self.discord_panel()
+        panel.ranked_invite = 'b' * 48
+        desktop.current_panel = 'stats'
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
+        desktop.current_panel = 'pug'
+        with patch('tkinter.messagebox.askyesno', return_value=False) as ask:
+            panel.poll()
+            self.assertIn('ranked.example', ask.call_args.args[1])
+        self.assertEqual(requests.pop(), ('state', {}))
+        self.assertIsNone(panel.ranked_invite)
+
+    def test_pasted_invitation_retries_until_acknowledged(self):
+        panel, _, requests = self.discord_panel()
+        link = 'https://example.org/play#' + 'a' * 48
+        with patch('desktop_launcher.ask_text', return_value=link + 'extra'):
+            panel.paste_invitation()
+        self.assertFalse(panel.ranked_invite)
+        with patch('desktop_launcher.ask_text', return_value=link):
+            panel.paste_invitation()
+        with patch('tkinter.messagebox.askyesno', return_value=True) as ask:
+            for error in ('Try again', None):
+                panel.poll()
+                self.assertEqual(requests.pop()[1]['rankedInvite'], 'a' * 48)
+                panel.finish_invite_poll(error)
+            ask.assert_called_once()
+        self.assertIsNone(panel.ranked_invite)
+
+    def test_discord_join_uses_an_idle_linked_ranked_panel(self):
+        panel, desktop, requests = self.discord_panel()
+        with patch('desktop_launcher.ask_text', return_value=' one-time-code '):
             panel.discord_link.invoke()
         self.assertEqual(requests.pop(), ('discord-link', {'code': 'one-time-code'}))
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
+        panel.ranked_invite = 'b' * 48
+        with patch('tkinter.messagebox.askyesno', return_value=True) as ask:
+            panel.poll()
+            ask.assert_called_once()
+        panel.finish_invite_poll(None)
+        self.assertEqual(requests.pop(), ('state', {'discordReady': 'Linked Player', 'rankedInvite': 'b' * 48}))
         panel.poll()
         self.assertEqual(requests.pop(), ('state', {}))
         panel.state = {'discordLinked': True}

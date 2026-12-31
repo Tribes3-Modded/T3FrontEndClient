@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-14
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -17,6 +17,10 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] Each issue below is verified in game where it affects gameplay, and closed.
 
 ## Issues
+
+- [ ] #1036 Release the retail session before switching Starter channels
+
+- [ ] #802 Starter setting: network rate for slow connections
 
 - [ ] #228 Starter makes a new game copy for every release and channel switch (regression of #6)
 - [ ] #236 Starter leaves old game slots behind; it must clean up slots it no longer uses
@@ -44,8 +48,14 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #261 Spectate blocked by the same stale game reservation (same fix as #263)
 - [ ] #248 Remember Starter window size and position between sessions (#142 is a duplicate)
 - [ ] #538 Keep the previous match's client events.txt instead of deleting it at the next match
+- [ ] #782 Starter release lookup only reads the newest 50 releases; stable can drop out
+- [x] #788 Linux Starter does not check for same-channel updates
+- [x] #840 Switching between Stable and Beta in a lobby needs a clear error message
+- [ ] #991 Linux Starter can reopen a damaged install after repairing the same release
 
 ## Progress log
+
+- 2026-12-30: #1036 on dev/t24085. Release the retail session before switching Starter channels. 60 menu tests passed. Packaged Stable to Beta handoff pending.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M8.
 - 2026-11-28: `feat/regional-server-picker` adds server selection in Windows and Linux Starter using the configured coordinator directory and host-bound enrollment (Tribes3-Modded/T3BackEndServer#23). The selected host owns the browser, lobby and match connection. Live regional gameplay remains pending.
@@ -131,3 +141,14 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#278. Add Dev direct join to the server toolbar and failed sign-in window. Verify release, host, pinned address and exact ports before use. Stable remains unchanged. Verified simulated sign-in, picker isolation, port checks and Linux recovery.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#278. Model an approved server in the ranked capability fixture that skips DirectClient initialization.
 - 2026-12-14: Refs #538, dev/aoakeley. The kept client's session folder (lobby-install-<key>) is recreated at every match preparation, which deleted the previous match's client events.txt (the Bella Omega start-icon report on Dec 15 was lost this way). The preparation now keeps it as events-prev.txt in the new folder: the last 1 MiB of a regular file, one match back. Unit test covers two matches in a row, the 1 MiB tail and a match with no events. Not checked with the Starter.
+- 2026-12-23: #782: Starter release lookup reads GitHub's release list page by page (100 per page, at most 5) until both stable and test are found; Linux counts only releases with a Linux install record. A rate limit on a later page keeps what was read. PR #783 (dev/aoakeley); targeted tests and mutation checks pass; a read-only live lookup with 10-release pages found stable on page 4 on Windows and Linux; not checked in a running Starter.
+- 2026-12-26: T3BackEndServer#1328: shared compare_map_packages.py and verified_file_cache.py copied from the backend fix. Package checks list each folder once instead of resolving every file (Start timed out on maps with many asset pack files); links and junctions still resolve, sizes still come from a fresh stat, and changed, added or missing files still refuse. New shared guard test_package_check_speed.py and registry entry package-check-no-resolve-per-file. Two review changes (exact names, specific refusal) not tested locally; GitHub's run is the gate. Not released.
+- 2026-12-27: T3BackEndServer#1348: the Starter's copy of verified_file_cache.py keeps a hash only for a file at least 2 s older than its hashing (git's racy rule), so a same-size rewrite within one clock tick is no longer missed. Same bytes as the host; guards in test_hash_cache_racy.py. A fresh map's first check after an install hashes once more (420 MB on a dev PC: +0.44 s), later checks as before. Local w1348; not pushed.
+- 2026-12-27: T3BackEndServer#1348 follow-up: the shared test_package_check_speed.py's warm-cache guard no longer depends on how long the tests before it took. Same bytes as the host. Local w1348b.
+- 2026-12-27: #840 (detached test 0a84ab4) Settings and shortcuts show why a Stable or Beta switch must wait. Settings checks again after confirmation. Focused tests passed on Windows (69) and Ubuntu (17 including the six Linux-only cases). No packaged Starter check or rollout.
+- 2026-12-28: Refs #788 on dev/t24085. Added Check for updates to Linux Settings for native and Proton launches. Manual lookups report errors and players confirm a verified release before restarting. Startup is unchanged. On Windows, 222 focused tests passed and 30 Linux-only tests were skipped. Packaged Linux and Proton checks are pending.
+- 2026-12-28: #840 (detached 7af80993 for dev/t24085) Rechecked Settings and shortcut messages for both channels. Windows passed 81 focused tests, with 15 Linux-only skips. All seven guards failed with the original launcher. Packaged Windows and Linux dialogs still need a visual check.
+- 2026-12-28: Refs #840 on dev/t24085 after #989 (60ce23ac). Settings and shortcuts name the reason a switch must wait. The Linux same-channel check from #788 remains in place. Windows passed 228 focused tests and six hidden desktop dialog checks. Thirty Linux-only tests were skipped. Packaged Windows and Linux checks remain pending.
+- 2026-12-28: Detached review on test 079f87c0. A damaged Linux base no longer hides a verified repair with the same tag. Windows ran 13 offline release tests with links allowed and again with copies forced. Both new guards failed on the original code. Packaged Linux checks remain pending.
+- 2026-12-28: Refs #991 on dev/t24085 after #990 (079f87c0). The launcher checks the original Linux files when a repair has the same release tag. All 13 release tests passed on Windows. Simulated restarts and fresh starts chose the repair, and a failed repair kept Beta selected. Packaged Linux verification is pending.
+- 2026-12-29: Refs #802. Keep automatic network rates by default. An optional lower request applies only when the host permits it. Paired with backend #1411. Live slow-line check pending. Branch dev/t24085.

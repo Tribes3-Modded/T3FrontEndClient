@@ -19,25 +19,147 @@ import map_sync
 from map_sync_contract import (MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED,
                                encode, map_catalog, sha256_bytes)
-from community_maps import custom_definitions, lua_map_definitions
+from community_maps import MapDefinition, custom_definitions, lua_map_definitions
 from client_bootstrap import CONTRACT, map_name
 
-LEVEL = 'content/Maps/Community/Stonehenge/Arena_Stonehenge_P'
-ASSET = 'content/Community/Stonehenge/Fixture.uasset'
-OLD = 'content/Community/Stonehenge/Removed.uexp'
-NEW = 'content/Community/Stonehenge/New.uexp'
+LEVEL = 'content/Maps/Community/Outpost/Arena_Outpost_P'
+ASSET = 'content/Community/Outpost/Fixture.uasset'
+OLD = 'content/Community/Outpost/Removed.uexp'
+NEW = 'content/Community/Outpost/New.uexp'
 
 
 def row(name, data):
     return {'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
 
 
+class RetiredCatalogTest(unittest.TestCase):
+    """Use the shipped identity tables without adding a bundled map to BY_ID (#746)."""
+
+    def replacement(self, name, *, explicit=False, stripped=False, version=2):
+        definition = {name: {'label': 'Portable', 'asset_group': 'Portable', 'level': 'Arena_Portable_P'}}
+        stem = 'content/Maps/Community/Portable/Arena_Portable_P'
+        files = [row(stem + '.umap', b'map'), row(stem + '.uexp', b'export'),
+                 row('content/Community/Portable/Rock.uasset', b'asset')]
+        base = row('base-game-manifest.json', b'game')
+        lua = 'lua/community_maps.lua'
+        runtime = [lua] if explicit else []
+        host = dict(community_maps=[name], map_definitions=definition, map_runtime={name: runtime},
+                    files=[base, row(lua, b'runtime'), *files])
+        remote = dict(format=version, maps=map_catalog(host), shared_content={}, files=files,
+                      community_maps=[name], map_definitions=definition)
+        if version == map_sync.SESSION_VERSION:
+            remote['runtime'] = runtime
+        bundled = dict(community_maps=['Drydock'], map_runtime={'Drydock': [lua]},
+                       files=[base, row(lua, b'runtime')])
+        if not stripped:
+            bundled['community_maps'].append(name)
+            bundled['map_runtime'][name] = [lua]
+        if explicit:
+            bundled['map_definitions'] = definition
+            bundled['files'].extend(files)
+        self.assertEqual(overlay(bundled, remote)[2], remote['maps'])
+        return bundled, remote
+
+    def test_all_builders_keep_the_verified_catalog_after_a_portable_replacement(self):
+        import tarfile
+        import build_clan_wars_client as wrapper
+        import build_linux_client as linux
+        import build_linux_direct_client as direct
+
+        name = 'Stonehenge2026'
+        bundled, remote = self.replacement(name)
+        old = 'content/Maps/Community/Stonehenge/Arena_Stonehenge_2026_P'
+        files = {'base-game-manifest.json': b'game', 'lua/community_maps.lua': b'runtime',
+                 old + '.umap': b'old', old + '.uexp': b'export', 'content/Community/Stonehenge/Prop.uasset': b'rock'}
+        bundled.update(release_id='Windows-20261108-r12', capabilities=['join-only'], source_commits={},
+                       direct_host_contract=True, starter_update_revision=1, starter_update_files=[])
+
+        def manifest(members):
+            return dict(bundled, files=[row(path, data) for path, data in members.items()])
+
+        def check(raw):
+            final = json.loads(raw)
+            self.assertEqual(final['map_runtime'], {name: []})
+            self.assertEqual(map_catalog(final), remote['maps'])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / 'catalog.json'
+            catalog.write_bytes(encode(remote))
+            index = dict(revision=1, files={})
+            (root / direct.INDEX).write_bytes(b'fixture')
+            for data in (b'map', b'export', b'asset'):
+                (root / (sha256_bytes(data) + '.asset')).write_bytes(data)
+            # Exercise the real archive writers and their final fingerprint checks with local fixtures.
+            for builder in (linux, direct, wrapper):
+                with self.subTest(builder=builder.__name__):
+                    members = dict(files)
+                    if builder is linux:
+                        members.update(dict.fromkeys(linux.WINDOWS_ONLY, b'Windows'))
+                        members['RELEASE-INFO.json'] = encode({'verified_map_catalog': map_catalog(manifest(files))})
+                        members['SOURCE-INFO.json'] = encode({'source_members': {}})
+                    members[linux.MANIFEST] = encode(manifest(members))
+                    if builder is direct:
+                        members[direct.INVITATION] = b'{}'
+                        members[direct.RELEASE] = encode(dict(role='player', group_enrollment=1))
+                    if builder is wrapper:
+                        source = root / 'base.tar.gz'
+                        with tarfile.open(source, 'w:gz') as archive:
+                            for path, data in members.items():
+                                info = tarfile.TarInfo('base/' + path)
+                                info.size = len(data)
+                                archive.addfile(info, BytesIO(data))
+                        proof = root / 'base.json'
+                        proof.write_bytes(encode(dict(archive=source.name, verified_members=len(members),
+                                                      bytes=source.stat().st_size, sha256=linux.file_sha(source))))
+                        out = root / 'wrapped.zip'
+                        with (patch.object(wrapper, 'decode_index', return_value=index),
+                              patch.object(wrapper, 'verify_live_revision')):
+                            wrapper.build(source, proof, out, feed=root, catalog=catalog, assets=root)
+                        with ZipFile(out) as archive:
+                            check(archive.read(wrapper.CLIENT + linux.MANIFEST))
+                        continue
+                    source = root / 'base.zip'
+                    with ZipFile(source, 'w') as archive:
+                        for path, data in members.items():
+                            archive.writestr(linux.WINDOWS_ROOT + path, data)
+                    out = root / (builder.__name__ + '.tar.gz')
+                    with patch.object(builder, 'git', return_value=''):
+                        if builder is linux:
+                            linux.build(source, linux.file_sha(source), out, root / 'proof.json', catalog, root)
+                        else:
+                            with patch.object(direct, 'decode_index', return_value=index):
+                                direct.build(source, linux.file_sha(source), catalog, root, root, out)
+                    with tarfile.open(out, 'r:gz') as archive:
+                        check(archive.extractfile(builder.__name__ + '/' + linux.MANIFEST).read())
+
+    def test_v2_replacement_of_a_retired_bundle_drops_inherited_lua(self):
+        # The older package shape is also used by test_build_client_release.base_zip.
+        from community_maps import retired_identities
+
+        for name in retired_identities():
+            with self.subTest(name=name):
+                self.replacement(name)
+
+    def test_retail_only_package_has_no_old_runtime_to_inherit(self):
+        self.replacement('Stonehenge2026', stripped=True)
+
+    def test_session_uses_the_explicit_server_runtime(self):
+        self.replacement('Stonehenge2026', version=map_sync.SESSION_VERSION)
+
+    def test_existing_explicit_package_keeps_its_own_runtime(self):
+        self.replacement('PortableMap', explicit=True)
+
+
 class MapSyncTest(unittest.TestCase):
     def setUp(self):
+        # Bundled (non-native) maps the Starter knows by ID. Every shipped built-in is now native (#978).
+        self.enterContext(patch.dict(map_sync.BY_ID, {name: MapDefinition(name, name, name, f'Arena_{name}_P')
+                                                      for name in ('Outpost', 'Ridgeline')}))
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
-        self.bundled = {'community_maps': ['Stonehenge'], 'map_runtime': {'Stonehenge': []},
+        self.bundled = {'community_maps': ['Outpost'], 'map_runtime': {'Outpost': []},
                         'files': [row('base-game-manifest.json', b'game'), row(LEVEL + '.umap', b'map'),
                                   row(LEVEL + '.uexp', b'export'), row(ASSET, b'old'), row(OLD, b'move')]}
         self.manifest = self.root / 'package-manifest.json'
@@ -76,7 +198,7 @@ class MapSyncTest(unittest.TestCase):
                  self.root / f'parallel{index}.asset') for index in range(count)]
 
     def fetch_pending(self, pending):
-        self.sync._fetch_pending(pending, None, self.sync._check_cancelled, session=False, optional_path=None,
+        self.sync._fetch_pending(pending, None, self.sync._check_cancelled, session=False, optional_paths=frozenset(),
                                  folder=self.root)
 
     def test_map_files_download_several_at_once_and_are_each_verified(self):
@@ -545,7 +667,7 @@ class MapSyncTest(unittest.TestCase):
     def test_a_map_downloads_only_the_shared_files_the_host_lists_for_it(self):
         # A host that knows each map's own shared files (_map_shared, from its pack lists) narrows each session; the
         # client counts the map from the files it receives and must match the host's contentHash (backend PR).
-        names = ('Stonehenge', 'Rollercoaster')
+        names = ('Outpost', 'Ridgeline')
         prefix = 'content/Community/SharedFixture/'
         common = prefix + 'Shared.uasset'
         mine = {name: prefix + f'Only{name}.uasset' for name in names}
@@ -596,7 +718,7 @@ class MapSyncTest(unittest.TestCase):
             self.assertEqual(current, {first['id']: first['contentHash']})
 
     def test_per_map_sync_has_no_startup_request_and_reuses_only_shared_files(self):
-        names = ('Stonehenge', 'Rollercoaster')
+        names = ('Outpost', 'Ridgeline')
         prefix = 'content/Community/SharedFixture/'
         data = {prefix + 'Shared.uasset': b'shared'}
         files = {}
@@ -695,7 +817,7 @@ class MapSyncTest(unittest.TestCase):
         return revision, paths
 
     def test_cleanup_keeps_another_servers_version_until_the_cache_is_full(self):
-        name = 'Stonehenge'
+        name = 'Outpost'
         old, old_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
         _, current_files = self.cache_store_revision(name, {'current': b'new revision', 'shared': b'common'}, 'b'*64)
         local = self.sync.session_path(hashlib.sha256(b'local author file').hexdigest() + '.asset')
@@ -719,7 +841,7 @@ class MapSyncTest(unittest.TestCase):
     def test_a_test_and_a_stable_version_of_one_map_stay_cached_side_by_side(self):
         # One PC plays a map from a stable server and from a test server (Broadsidenef, Dec 9), in either order:
         # each version keeps its own receipt and files, neither is retired, and switching back downloads nothing.
-        name = 'Stonehenge'
+        name = 'Outpost'
         stable, stable_files = self.cache_store_revision(name, {'map': b'stable map', 'lightmap': b'old cook'}, 'a'*64)
         test, test_files = self.cache_store_revision(name, {'map': b'test map', 'lightmap': b'new cook'}, 'b'*64)
         self.sync.cleanup_cached_maps()
@@ -751,9 +873,9 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(list(self.root.glob(f'session-map-downloads/map-{name}*.json')), [])
 
     def test_pressure_eviction_preserves_recent_match_local_and_replaced_files(self):
-        _, oldest = self.cache_store_revision('Stonehenge', {'old': b'old download', 'replaced': b'original'}, 'a'*64)
-        _, local = self.cache_store_revision('Stonehenge', {'local': b'local test map'}, 'b'*64, from_store=False)
-        _, latest = self.cache_store_revision('Stonehenge', {'current': b'most recent'}, 'c'*64)
+        _, oldest = self.cache_store_revision('Outpost', {'old': b'old download', 'replaced': b'original'}, 'a'*64)
+        _, local = self.cache_store_revision('Outpost', {'local': b'local test map'}, 'b'*64, from_store=False)
+        _, latest = self.cache_store_revision('Outpost', {'current': b'most recent'}, 'c'*64)
         replacement = oldest['replaced'].with_suffix('.new')
         replacement.write_bytes(b'author file placed here')
         replacement.replace(oldest['replaced'])
@@ -773,7 +895,7 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(latest['current'].read_bytes(), b'most recent')
 
     def test_pressure_keeps_last_used_revision_when_manifest_times_tie(self):
-        name = 'Stonehenge'
+        name = 'Outpost'
         now = time.time_ns()
         with patch('map_sync.time.time_ns', return_value=now - 2 * 10**9):
             previous, old_files = self.cache_store_revision(name, {'old': b'old map data'}, 'a'*64)
@@ -791,7 +913,7 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(new_files['new'].read_bytes(), b'new map data')
 
     def test_cleanup_waits_for_native_slot_and_keeps_files_with_unknown_manifest(self):
-        name = 'Stonehenge'
+        name = 'Outpost'
         _, old_files = self.cache_store_revision(name, {'old': b'unused once safe', 'shared': b'local dependency'}, 'a'*64)
         self.cache_store_revision(name, {'updated': b'updated map'}, 'b'*64)
         # An unowned revision references one of the old assets.
@@ -812,7 +934,7 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(old_files['shared'].read_bytes(), b'local dependency')
 
     def test_session_objectives_use_the_cache_even_when_the_bundled_copy_matches(self):
-        name = 'Stonehenge'
+        name = 'Outpost'
         cooked = self.bundled['files'][1:]
         payload = b'return {}'
         objective = row(f'lua/{name}/objectives.lua', payload)
@@ -840,8 +962,8 @@ class MapSyncTest(unittest.TestCase):
     def test_selected_map_zip_imports_verified_assets_without_downloading_or_pruning(self):
         self.sync.start(2, session_version=3)
         self.sync.cleanup_requested.clear()
-        name = 'Stonehenge'
-        original = self.sync.session_path('map-Stonehenge-' + 'a'*64 + '.json')
+        name = 'Outpost'
+        original = self.sync.session_path('map-Outpost-' + 'a'*64 + '.json')
         original.parent.mkdir(parents=True)
         original.write_bytes(b'older receipt')
         for item, data in zip(self.bundled['files'][1:], (b'map', b'export', b'old', b'move'), strict=True):
@@ -866,9 +988,9 @@ class MapSyncTest(unittest.TestCase):
                 result = self.sync.import_map_archive(archive)
                 self.assertEqual(result['installed'], [name] if data == b'new' else [])
                 if data == b'bad':
-                    self.assertFalse(self.sync.session_path('map-Stonehenge-' + 'b'*64 + '.json').exists())
+                    self.assertFalse(self.sync.session_path('map-Outpost-' + 'b'*64 + '.json').exists())
                     self.assertFalse(list(original.parent.glob('*.asset')))
-                    self.assertTrue(result['rejected'][0].startswith('Stonehenge:'))
+                    self.assertTrue(result['rejected'][0].startswith('Outpost:'))
                 self.assertTrue(result['rejected'][-1].startswith('Unknown:'))
             self.assertEqual(self.sync.import_map_archive(archive)['skipped'], [name])
             self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
@@ -880,7 +1002,7 @@ class MapSyncTest(unittest.TestCase):
         self.assertFalse(list(self.root.rglob('*.tmp')))
 
     def test_zip_restores_retained_map_without_replacing_the_current_receipt(self):
-        name = 'Stonehenge'
+        name = 'Outpost'
         self.sync.start(2, session_version=3)
         for entry, data in zip(self.bundled['files'][1:], (b'map', b'export', b'old', b'move'), strict=True):
             path = self.root / entry['path']
@@ -907,7 +1029,7 @@ class MapSyncTest(unittest.TestCase):
             receipt = self.sync._receipt(name)
             saved = self.sync.session_path(receipt['revision'] + '.json')
             manifest = saved.read_bytes()
-            latest = self.sync.session_path('map-Stonehenge.json')
+            latest = self.sync.session_path('map-Outpost.json')
             newer = encode({'revision': 'd'*64, 'manifestHash': current['manifestHash']})
             latest.write_bytes(newer)
             payload.unlink()
@@ -931,7 +1053,7 @@ class MapSyncTest(unittest.TestCase):
             fetch.assert_called_once()
 
     def test_map_zip_preloads_verified_store_revision_then_reuses_it_on_adoption(self):
-        name = 'Stonehenge'
+        name = 'Outpost'
         self.sync.start(2, session_version=3, content_store={'url': 'https://store.example'})
         version = '2026.12.11.002'
         key = f'maps/{name}/{version}.json'
@@ -955,7 +1077,7 @@ class MapSyncTest(unittest.TestCase):
         archive = self.root / 'Download.zip'
         cache = self.sync.session_path('store-downloads.sqlite3').parent
         cache.mkdir(parents=True)
-        prior = cache / ('map-Stonehenge-' + old['manifestHash'] + '.json')
+        prior = cache / ('map-Outpost-' + old['manifestHash'] + '.json')
         prior.write_bytes(b'older receipt')
 
         def make_zip(asset_bytes):
@@ -1007,17 +1129,17 @@ class MapSyncTest(unittest.TestCase):
 
         self.sync.start(2, session_version=3)
         image_bytes = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=')
-        picture = row('lua/Stonehenge/minimap.png', image_bytes)
+        picture = row('lua/Outpost/minimap.png', image_bytes)
         catalog = map_catalog(self.bundled)
         core = {'format':3, 'baseGameHash':self.bundled['files'][0]['sha256']}
         core_hash = sha256_bytes(encode(core))
         meta = {'settings':{'center':[100,-200], 'image':'minimap.png'}, 'image':picture}
-        manifest = {'format':3, 'id':'Stonehenge', 'contentHash':catalog['Stonehenge'], 'coreHash':core_hash,
+        manifest = {'format':3, 'id':'Outpost', 'contentHash':catalog['Outpost'], 'coreHash':core_hash,
                     'sharedHash':None, 'definition':None, 'files':self.bundled['files'][1:],
                     'objectives':[], 'runtime':[], 'minimap':meta}
         wanted = sha256_bytes(encode(manifest))
-        docs = {SESSION_MAP+'Stonehenge':manifest, SESSION_CORE:core}
-        index = [{'id':'Stonehenge','contentHash':catalog['Stonehenge'],'manifestHash':wanted,
+        docs = {SESSION_MAP+'Outpost':manifest, SESSION_CORE:core}
+        index = [{'id':'Outpost','contentHash':catalog['Outpost'],'manifestHash':wanted,
                   'hasMinimap':True,'hasObjectives':False}]
         for member in self.bundled['files'][1:]:
             path = self.root / member['path']
@@ -1026,7 +1148,7 @@ class MapSyncTest(unittest.TestCase):
             path.write_bytes(known[member['path']])
         with (patch.object(self.sync, '_document', side_effect=lambda path, _: docs[path]),
               patch.object(self.sync, '_download', side_effect=CommunityError('Optional image unavailable.'))):
-            revision = self.sync.sync_map('Stonehenge', catalog['Stonehenge'], wanted)
+            revision = self.sync.sync_map('Outpost', catalog['Outpost'], wanted)
         overlay, current, _, _, entry = load_overlay(self.root, revision, self.bundled, with_minimap=True)
         self.assertEqual(entry, meta)
         self.assertEqual(current, catalog)
@@ -1037,13 +1159,85 @@ class MapSyncTest(unittest.TestCase):
         def download(_: dict, path: Path, **__):
             self.sync._write_asset(BytesIO(image_bytes), path, picture['sha256'], picture['bytes'])
         with patch.object(self.sync, '_download', side_effect=download):
-            self.assertEqual(self.sync.sync_map('Stonehenge', catalog['Stonehenge'], wanted), revision)
+            self.assertEqual(self.sync.sync_map('Outpost', catalog['Outpost'], wanted), revision)
         self.assertEqual(cache.read_bytes(), image_bytes)
-        self.sync.remove_map('Stonehenge')
+        self.sync.remove_map('Outpost')
         self.assertFalse(cache.exists())
 
+    def sounds_session(self, *, sounds=None, minimap=None):
+        """One portable map's session documents, as a host with map sounds serves them (T3BackEndServer#657)."""
+        catalog = map_catalog(self.bundled)
+        core = {'format':3, 'baseGameHash':self.bundled['files'][0]['sha256']}
+        manifest = {'format':3, 'id':'Outpost', 'contentHash':catalog['Outpost'],
+                    'coreHash':sha256_bytes(encode(core)), 'sharedHash':None, 'definition':None,
+                    'files':self.bundled['files'][1:], 'objectives':[], 'runtime':[],
+                    **({'minimap':minimap} if minimap is not None else {}),
+                    **({'sounds':sounds} if sounds is not None else {})}
+        for member in self.bundled['files'][1:]:
+            path = self.root / member['path']
+            path.parent.mkdir(parents=True, exist_ok=True)
+            known = {LEVEL + '.umap':b'map', LEVEL + '.uexp':b'export', ASSET:b'old', OLD:b'move'}
+            path.write_bytes(known[member['path']])
+        return catalog, manifest, {SESSION_MAP+'Outpost':manifest, SESSION_CORE:core}
+
+    def test_map_sounds_are_optional_and_cached_with_their_verified_map(self):
+        # T3BackEndServer#657: sounds.json comes like the minimap picture; a failed download leaves the map playable.
+        from community_transport import CommunityError
+
+        self.sync.start(2, session_version=3)
+        data = b'{"format": 1}'
+        sounds = row('lua/Outpost/sounds.json', data)
+        catalog, manifest, docs = self.sounds_session(sounds=sounds)
+        wanted = sha256_bytes(encode(manifest))
+        index = [{'id':'Outpost','contentHash':catalog['Outpost'],'manifestHash':wanted,'hasObjectives':False}]
+        with (patch.object(self.sync, '_document', side_effect=lambda path, _: docs[path]),
+              patch.object(self.sync, '_download', side_effect=CommunityError('Sounds unavailable.'))):
+            revision = self.sync.sync_map('Outpost', catalog['Outpost'], wanted)
+        overlay, current, _, _ = load_overlay(self.root, revision, self.bundled)
+        self.assertEqual(current, catalog)
+        _, original, cache = next(selected for selected in overlay if selected[0]==sounds)
+        self.assertIsNone(original)
+        self.assertFalse(cache.exists())
+        self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
+        def download(_: dict, path: Path, **__):
+            self.sync._write_asset(BytesIO(data), path, sounds['sha256'], sounds['bytes'])
+        with patch.object(self.sync, '_download', side_effect=download):
+            self.assertEqual(self.sync.sync_map('Outpost', catalog['Outpost'], wanted), revision)
+        self.assertEqual(cache.read_bytes(), data)
+        self.sync.remove_map('Outpost')
+        self.assertFalse(cache.exists())
+
+    def test_a_map_without_sounds_keeps_todays_manifest(self):
+        self.sync.start(2, session_version=3)
+        catalog, manifest, docs = self.sounds_session()
+        wanted = sha256_bytes(encode(manifest))
+        with (patch.object(self.sync, '_document', side_effect=lambda path, _: docs[path]),
+              patch.object(self.sync, '_download') as download):
+            revision = self.sync.sync_map('Outpost', catalog['Outpost'], wanted)
+        download.assert_not_called()
+        self.assertNotIn('sounds', json.loads(self.sync.session_path(revision + '.json').read_bytes()))
+
+    def test_a_sounds_row_for_another_file_or_too_big_refuses_the_manifest(self):
+        # A row the shared contract refuses is a host bug: the map manifest fails as for any other bad row.
+        self.sync.start(2, session_version=3)
+        data = b'{"format": 1}'
+        for sounds in (row('lua/Outpost/objectives.lua', data), row('lua/Other/sounds.json', data),
+                       dict(row('lua/Outpost/sounds.json', data), bytes=4 * 1024**2 + 1),
+                       dict(row('lua/Outpost/sounds.json', data), extra=1)):
+            catalog, manifest, docs = self.sounds_session(sounds=sounds)
+            with (self.subTest(sounds=sounds), self.assertRaises(ValueError),
+                  patch.object(self.sync, '_document', side_effect=lambda path, _: docs[path])):
+                self.sync._session_document('Outpost', catalog['Outpost'], 'a' * 64, self.bundled)
+
+    def test_the_starter_asks_for_map_sounds(self):
+        from community_transport import CommunityClient
+        from map_sync_contract import SOUNDS_HEADER, SOUNDS_VERSION
+
+        headers = CommunityClient.request_headers(Mock(authority="host", starter_release=None, settings_list=None))
+        self.assertEqual(headers[SOUNDS_HEADER], SOUNDS_VERSION)
+
     def test_catalog_uses_etag_and_reuses_rows_while_a_download_holds_its_lock(self):
-        entry = {'id': 'Stonehenge', 'label': 'Stonehenge', 'gameTag': 'Community',
+        entry = {'id': 'Outpost', 'label': 'Outpost', 'gameTag': 'Community',
                  'hasObjectives': False, 'bytes': 400, 'fileCount': 3,
                  'contentHash': 'a'*64, 'manifestHash': 'b'*64}
         document = {'format': 3, 'maps': [entry], 'coreHash': 'c'*64}
@@ -1072,7 +1266,7 @@ class MapSyncTest(unittest.TestCase):
         response = self.inventory_connection(b'{}', 2)
         with (patch.object(self.sync, 'lobby', Mock()), patch.object(self.sync, '_connection', return_value=response)):
             with self.assertRaisesRegex(ValueError, 'manifest changed'):
-                self.sync._document(SESSION_MAP + 'Stonehenge', 'a'*64)
+                self.sync._document(SESSION_MAP + 'Outpost', 'a'*64)
 
     def test_inventory_retries_truncated_http_body(self):
         body = json.dumps(self.remote).encode()
@@ -1107,7 +1301,7 @@ class MapSyncTest(unittest.TestCase):
         self.assertFalse((self.root / 'map-downloads').exists())
 
     def test_join_fetches_changed_revision_and_next_start_reuses_it(self):
-        fingerprint = self.remote['maps']['Stonehenge']
+        fingerprint = self.remote['maps']['Outpost']
         self.sync.available = True
 
         def inventory():
@@ -1123,13 +1317,13 @@ class MapSyncTest(unittest.TestCase):
             patch.object(self.sync, '_inventory', side_effect=inventory),
             patch.object(self.sync, '_download', side_effect=fetch) as download,
         ):
-            revision = self.sync.revision_for('Stonehenge', fingerprint)
+            revision = self.sync.revision_for('Outpost', fingerprint)
             download.assert_called_once()
         self.assertEqual(self.sync.status, 'Maps up to date.')
         entries, catalog, custom, objectives = load_overlay(self.root, revision, self.bundled)
         self.assertFalse(objectives)
         self.assertEqual(custom, {})
-        self.assertEqual(catalog['Stonehenge'], fingerprint)
+        self.assertEqual(catalog['Outpost'], fingerprint)
         paths = {item['path']: (bundled, download) for item, bundled, download in entries}
         self.assertNotIn(OLD, paths)
         self.assertEqual(paths[NEW], (OLD, None))
@@ -1152,10 +1346,10 @@ class MapSyncTest(unittest.TestCase):
 
     def test_objectives_refresh_even_when_the_cooked_fingerprint_is_unchanged(self):
         self.remote = dict(self.remote_for(self.bundled['files'][1:]), format=2,
-                           community_maps=['Stonehenge'], map_definitions={})
-        map_id = 'Stonehenge'
+                           community_maps=['Outpost'], map_definitions={})
+        map_id = 'Outpost'
         fingerprint = self.remote['maps'][map_id]
-        path = 'lua/Stonehenge/objectives.lua'
+        path = 'lua/Outpost/objectives.lua'
         self.sync.available = True
         self.sync.version = 2
         revisions = []
@@ -1178,13 +1372,13 @@ class MapSyncTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid or duplicate'):
             overlay(self.bundled, dict(self.remote, files=[row('lua/client.lua', b'no')]))
         with self.assertRaisesRegex(ValueError, 'newer Starter'):
-            overlay(self.bundled, dict(self.remote, maps={'Stonehenge': '0' * 64}))
+            overlay(self.bundled, dict(self.remote, maps={'Outpost': '0' * 64}))
 
     def test_bundled_map_join_does_not_wait_for_background_update(self):
-        fingerprint = map_catalog(self.bundled)['Stonehenge']
+        fingerprint = map_catalog(self.bundled)['Outpost']
         self.sync.available = True
         with patch.object(self.sync, 'refresh') as refresh:
-            self.assertIsNone(self.sync.revision_for('Stonehenge', fingerprint))
+            self.assertIsNone(self.sync.revision_for('Outpost', fingerprint))
         refresh.assert_not_called()
 
     def test_new_host_map_downloads_and_supplies_the_verified_bootstrap(self):
@@ -1192,8 +1386,8 @@ class MapSyncTest(unittest.TestCase):
         extra = {'content/Maps/Community/NewMap/Arena_NewMap_P.umap': b'level',
                  'content/Maps/Community/NewMap/Arena_NewMap_P.uexp': b'export',
                  'content/Community/NewMap/Decor.uasset': b'decor'}
-        host = dict(self.bundled, community_maps=['Stonehenge', 'NewMap'], map_definitions=custom,
-                    map_runtime={'Stonehenge': [], 'NewMap': []},
+        host = dict(self.bundled, community_maps=['Outpost', 'NewMap'], map_definitions=custom,
+                    map_runtime={'Outpost': [], 'NewMap': []},
                     files=self.bundled['files'] + [row(name, data) for name, data in extra.items()])
         self.remote = {'format': 2, 'maps': map_catalog(host), 'community_maps': host['community_maps'],
                        'map_definitions': custom, 'shared_content': {}, 'files': host['files'][1:]}
@@ -1218,20 +1412,20 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(len(entries), len(host['files']) - 1)
 
     def test_dynamic_definition_rejects_injection_and_builtin_aliases(self):
-        for name, level in (('stonehenge', 'Arena_New_P'), ('Drydock', 'Arena_New_P'),
+        for name, level in (('outpost', 'Arena_New_P'), ('Drydock', 'Arena_New_P'),
                             ('NewMap', '../Unsafe'), ('NewMap', 'foo?listen')):
             with self.subTest(name=name, level=level), self.assertRaises(ValueError):
                 custom_definitions({name: {'label': 'New Map', 'asset_group': 'NewMap', 'level': level}})
         # Another game's map may reuse a built-in label (identity is the ID and level package), never its package.
-        row = {'label': 'Damnation', 'asset_group': 'NewMap', 'level': 'Arena_New_P'}
-        self.assertEqual(custom_definitions({'Stonehenge': row})['Stonehenge'].label, 'Damnation')
+        row = {'label': 'Drydock', 'asset_group': 'NewMap', 'level': 'Arena_New_P'}
+        self.assertEqual(custom_definitions({'Outpost': row})['Outpost'].label, 'Drydock')
         with self.assertRaises(ValueError):
-            custom_definitions({'Stonehenge': {'label': 'Stonehenge', 'asset_group': 'Damnation',
-                                               'level': 'Arena_Damnation_P'}})
+            custom_definitions({'Outpost': {'label': 'Outpost', 'asset_group': 'Ridgeline',
+                                            'level': 'Arena_Ridgeline_P'}})
 
     def test_verified_community_replacement_uses_the_same_map_id_and_new_world(self):
-        name = 'Stonehenge'
-        group, level = 'StonehengeNew', 'Arena_Stonehenge_New_P'
+        name = 'Outpost'
+        group, level = 'OutpostNew', 'Arena_Outpost_New_P'
         custom = {name: {'label': name, 'asset_group': group, 'level': level}}
         stem = f'content/Maps/Community/{group}/{level}'
         files = [row(stem + '.umap', b'new level'), row(stem + '.uexp', b'new export'),
@@ -1239,7 +1433,7 @@ class MapSyncTest(unittest.TestCase):
         host = dict(self.bundled, map_definitions=custom, files=[self.bundled['files'][0], *files])
         catalog = map_catalog(host)
         self.assertNotEqual(catalog[name], map_catalog(self.bundled)[name])
-        old_runtime = 'lua/Stonehenge/standalone.lua'
+        old_runtime = 'lua/Outpost/standalone.lua'
         bundled = dict(self.bundled, map_runtime={name: [old_runtime]},
                        files=[*self.bundled['files'], row(old_runtime, b'legacy runtime')])
         for version in (map_sync.CATALOG_VERSION, map_sync.SESSION_VERSION):

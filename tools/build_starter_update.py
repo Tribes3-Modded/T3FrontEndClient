@@ -15,8 +15,8 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from direct_update_contract import LINUX_INDEX
-from starter_update import (CHANNEL, DIRECT_CHANNEL, INDEX, LINUX_CHANNEL, LINUX_CHUNK_BYTES,
-                            MAX_FILE, UPDATE_CHANNELS, decode_index, encoded, sha)
+from starter_update import (ASSET_PACK_FILES, CHANNEL, DIRECT_CHANNEL, INDEX, LINUX_CHANNEL, LINUX_CHUNK_BYTES,
+                            MAX_FILE, TA_MOVEMENT_FILES, UPDATE_CHANNELS, VEHICLE_FILES, decode_index, encoded, sha)
 
 
 def client_entry_payload(raw, root):
@@ -56,8 +56,21 @@ def bundled_boundary_launcher(raw, root):
         raise ValueError('Linked source is not permitted: boundary controls')
     marker = (b'from boundary_controls import BoundaryDialog, mode_selection, mode_values, '
               b'summary as boundary_summary, with_mode')
-    if raw.count(marker) != 1:
+    # FIX(gameplay-field) T3BackEndServer#992
+    # Depends on: desktop_launcher.py importing these lines exactly as written here.
+    gameplay = (b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, '
+                b'supported_gameplay')
+    # FIX(lobby-choices-kept) #826
+    # Depends on: desktop_launcher.py importing this line exactly as written here.
+    choices = (b'from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, '
+               b'plan_choices, same_choice, saved_choices, send_choices')
+    # FIX(speed-caps-lift) T3BackEndServer#1494: the Speed caps field's wording comes from boundary_controls too.
+    # Depends on: desktop_launcher.py importing this line exactly as written here.
+    speed = b'from boundary_controls import SPEED_CAP_CHOICES, parse_speed_cap, speed_cap_text'
+    if raw.count(marker) != 1 or raw.count(gameplay) != 1 or raw.count(choices) != 1 or raw.count(speed) != 1:
         raise ValueError('Missing canonical launcher boundary import.')
+    # The same bundled source defines these.
+    raw = raw.replace(gameplay, b'', 1).replace(choices, b'', 1).replace(speed, b'', 1)
     return raw.replace(marker, source.read_bytes() + b'\nboundary_summary = summary', 1)
 
 
@@ -100,6 +113,18 @@ def launcher_icon(root):
 def with_launcher_carriers(paths):
     """A launcher update also carries its artwork modules; unchanged ones are not downloaded again."""
     return set(paths) | set(LAUNCHER_CARRIERS) if 'desktop_launcher.py' in paths else set(paths)
+
+
+def with_match_runtime(paths, channel):
+    """Keep station input, pack verification and the in-game adapters at the same revision."""
+    dependencies = {'client.py', 'community_game.py', 'community_transport.py', 'desktop_launcher.py',
+                    'map_sync.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua',
+                    *TA_MOVEMENT_FILES, *ASSET_PACK_FILES, *VEHICLE_FILES}
+    if channel in (DIRECT_CHANNEL, LINUX_CHANNEL):
+        dependencies.add('direct_client.py')
+    if channel == LINUX_CHANNEL:
+        dependencies.update(('ubuntu_starter.py', 'ubuntu_join_worker.py'))
+    return set(paths) | dependencies if dependencies.intersection(paths) else set(paths)
 
 
 def bundled_armor_viewport(raw, root):
@@ -303,17 +328,7 @@ def main():
         previous = decode_index(raw, channel=args.channel, now=issued)
         paths.update(previous['files'])
         revision = previous['revision'] + 1
-    match_runtime_dependencies = {'client.py', 'community_game.py', 'community_transport.py',
-                                  'desktop_launcher.py', 'map_sync.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua'}
-    if args.channel in (DIRECT_CHANNEL, LINUX_CHANNEL):
-        match_runtime_dependencies.add('direct_client.py')
-    if linux:
-        match_runtime_dependencies.update(('ubuntu_starter.py', 'ubuntu_join_worker.py'))
-    if paths & match_runtime_dependencies:
-        paths.update(match_runtime_dependencies)
-    if paths & {'client.py', 'lua/client.lua'}:
-        paths.update(('client.py', 'lua/client.lua'))
-    paths = with_launcher_carriers(paths)
+    paths = with_launcher_carriers(with_match_runtime(paths, args.channel))
     if not paths or not paths <= UPDATE_CHANNELS[args.channel][1]:
         raise ValueError('Select existing supported Starter package files.')
     files, payloads = {}, {}

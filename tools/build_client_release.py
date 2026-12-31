@@ -52,7 +52,8 @@ from release_contract import (CHANNELS, RELEASE_FILE, map_runtime_payload, parse
 from phoenix_unreal_start import MENU_EXECUTABLE, MENU_PAK  # noqa: E402
 from phoenix_retail_package import read_archive as read_retail_menu  # noqa: E402
 from release_installs import INSTALL_CHANNEL, INSTALL_RECORD, MAX_FILE, safe_path  # noqa: E402
-from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
+from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS, VEHICLE_FILES  # noqa: E402
+from tools.match_runtime_files import RELEASE_ONLY, missing as missing_runtime  # noqa: E402
 from store_address import fallback_open  # noqa: E402
 from tools.build_starter_update import source_payload  # noqa: E402
 
@@ -83,6 +84,8 @@ SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.
 ICONS = ('client', 'server', 'editor', 'folder')
 # Modules the versioned Starter imports that older packages do not carry, and where they live in the repo.
 RELEASE_FILES = {
+    **{name: name for name in ('skin_studio.py', 'skin_session.py', 'skin_contract.py',
+                               'skin_materials.py', 'official_skins.py', 'lua/skin_studio.lua')},
     'clan_wars_windows.pyw': 'branding/clan_wars_windows.pyw',
     'clan_wars.py': 'clan_wars.py',  # the Phoenix Rising window branding (#166)
     'starter_shortcut.py': 'starter_shortcut.py',  # the desktop shortcut with the v3 icon (#166)
@@ -92,6 +95,13 @@ RELEASE_FILES = {
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_channel.py': 'release_channel.py',  # the Stable/Beta switch (#154)
     'sound_packs.py': 'sound_packs.py',  # the sound pack downloader (T3BackEndServer#117)
+    'content_paths.py': 'content_paths.py',  # the shared path budget under Content (T3BackEndServer#1424)
+    'map_sounds.py': 'map_sounds.py',  # the shared map sound contract the launcher checks (T3BackEndServer#657)
+    # Asset pack collision (#614, T3BackEndServer#857): community_transport imports the contract.
+    'asset_pack_contract.py': 'asset_pack_contract.py', 'asset_packs.py': 'asset_packs.py',
+    'runtime-fixes/asset_pack_shapes.lua': 'runtime-fixes/asset_pack_shapes.lua',
+    **{name: name for name in VEHICLE_FILES},  # present even when the pinned base predates stations
+    **{name: name for name in RELEASE_ONLY},  # TA turret aim and recoil (#648); guarded by #660
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
     'player_key_backup.py': 'player_key_backup.py',
     'starter_tls.py': 'starter_tls.py',
@@ -107,7 +117,8 @@ RELEASE_FILES = {
     'compare_map_packages.py': 'compare_map_packages.py',
     'lib/compare_map_packages.py': 'compare_map_packages.py',
     'group_connect.py': 'experimental/direct-hosting/src/group_connect.py',
-    'boundary_controls.py': 'boundary_controls.py', 'map_soundtracks.py': 'map_soundtracks.py',
+    'boundary_controls.py': 'boundary_controls.py', 'match_start_line.py': 'match_start_line.py',  # #934
+    'map_soundtracks.py': 'map_soundtracks.py',
     'armor_viewport.py': 'experimental/direct-hosting/src/armor_viewport.py',
     'branding/phoenix.ico': 'branding/phoenix.ico',
     # T3BackEndServer's build_direct.py replaces these in every Direct Starter (its `replaced` map).
@@ -116,6 +127,8 @@ RELEASE_FILES = {
     'starter_update_signing.py': 'starter_update_signing.py',
     'runtime-fixes/projectile_inheritance.lua': 'runtime-fixes/projectile_inheritance.lua',
     'runtime-fixes/lift_zones.lua': 'runtime-fixes/lift_zones.lua',  # TA conduits (T3BackEndServer#376)
+    'runtime-fixes/launchers.lua': 'runtime-fixes/launchers.lua',  # TA launchers (T3BackEndServer#883)
+    'runtime-fixes/movement_limits.lua': 'runtime-fixes/movement_limits.lua',  # jet and fall limits (#1494)
     'lua/radar_border.png': 'lua/radar_border.png',
     **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
        for name in ICONS},
@@ -398,7 +411,7 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
             files[name] = source_payload(ROOT, name)
             replaced.add(name)
     for name, source in RELEASE_FILES.items():
-        files[name] = (ROOT / source).read_bytes()
+        files[name] = source_payload(ROOT, source) if name in VEHICLE_FILES else (ROOT / source).read_bytes()
         replaced.add(name)
     # Every other Python module of the base: the checkout's revision, never the base's (#427).
     for name in sorted(set(files) - replaced):
@@ -512,6 +525,11 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
     files, report = compose(top, client, channel, version, source_sha, base_sha, server_group,
                             unreal_menu=unreal_menu, local_host=local_host, retail_menu=retail_menu,
                             dropped_from_base=dropped)
+    # FIX(release-match-runtime-files) #660: every runtime file the match Lua loads is in the release.
+    # Depends on: tools/match_runtime_files.required finding each load in lua/client.lua and the files it loads.
+    absent = missing_runtime(files)
+    if absent:
+        raise ReleaseError('The release lacks match runtime files: ' + ', '.join(absent))
     output.mkdir(parents=True, exist_ok=False)
     tree = output / 'client'
     for name, raw in files.items():

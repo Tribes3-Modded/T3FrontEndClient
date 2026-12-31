@@ -39,9 +39,9 @@ class ClientPreparationTest(unittest.TestCase):
  def tearDown(self):self.tmp.cleanup()
  def inventory(self,root):
   return {'files':[{'path':p.relative_to(root).as_posix(),'bytes':p.stat().st_size,'sha256':digest(p)}for p in sorted(root.rglob('*'))if p.is_file()]}
- def prepare(self,**kwargs):
+ def prepare(self,emit=lambda _:None,**kwargs):
   return stage(self.package,self.source,self.workspace,self.package_manifest,self.original,self.source_ids,'fixture verified bytes',
-               catalog=self.catalog,emit=lambda _:None,
+               catalog=self.catalog,emit=emit,
                cache_factory=lambda p:BulkStageCache(p,filesystem_loader=lambda _:None,emit=lambda _:None),patches=((4,'e8621439ff'),),**kwargs)
  def claim(self,descriptor,**kwargs):
   return consume(self.package,self.source,self.workspace,descriptor['path'],descriptor['sha256'],
@@ -72,9 +72,102 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertEqual(record['sound_packs'],[rows[0][0]])
   with self.assertRaisesRegex(ValueError,'Unexpected sound pack file'):
    self.prepare(sound_packs=[rows[2]])
- def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
-  from lupa.lua54 import LuaRuntime
-
+ def test_installed_asset_pack_models_are_staged_and_their_versions_recorded(self):
+  # Guard for asset-pack-model-version-match (#614): the descriptor names what the prepared game holds.
+  import asset_packs
+  rows=[]
+  for name,raw in (('content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uasset',b'pad-mesh'),
+                   ('content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uexp',b'pad-body')):
+   row={'path':name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+   path=asset_packs.model_content_file(self.workspace,row['sha256']);path.parent.mkdir(parents=True,exist_ok=True)
+   path.write_bytes(raw);rows.append((row,path))
+  record=self.claim(self.prepare(asset_pack_models=(rows,{'TA-BASE':'2026.12.19.002'})));run=Path(record['run'])
+  self.assertEqual((run/'game/Topaz/Content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uasset').read_bytes(),b'pad-mesh')
+  self.assertEqual(record['asset_pack_models'],{'TA-BASE':'2026.12.19.002'})
+  self.assertEqual(self.claim(self.prepare())['asset_pack_models'],{})
+ def test_an_asset_pack_model_never_fails_the_stage(self):
+  # A model file that would displace another file skips that pack's model (retail look); the join goes on.
+  row={'path':'content/Community/AssetPacks/TA/BASE/x.uasset','bytes':3,'sha256':hashlib.sha256(b'abc').hexdigest()}
+  import asset_packs
+  path=asset_packs.model_content_file(self.workspace,row['sha256']);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'abc')
+  record=self.claim(self.prepare(asset_pack_models=([(row,path),(row,path)],{'TA-BASE':'2026.12.19.002'})))
+  self.assertEqual(record['asset_pack_models'],{})
+  self.assertFalse((Path(record['run'])/'game/Topaz/Content/Community/AssetPacks').exists())
+ # T3BackEndServer#1424: a path too long for Windows in this game folder.
+ def cached_rows(self,files,place):
+  rows=[]
+  for name,raw in files:
+   row={'path':name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+   path=place(row['sha256']);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw);rows.append((row,path))
+  return rows
+ def too_long(self):
+  # 197 characters: a store path still under the downloader's 240, but longer than Windows allows once placed
+  # under any game folder (the fixture's is over 62 characters).
+  return 'Deep_'+'d'*95+'/Long_'+'x'*84+'.uasset'
+ def test_a_sound_pack_that_cannot_be_placed_is_left_out_and_the_join_goes_on(self):
+  # Guard for sound-pack-never-blocks-join (#1424): the whole pack, its pack.json too, is left out with one line.
+  from sound_packs import SoundPackCache
+  cache=SoundPackCache(self.workspace,'test')
+  rows=self.cached_rows((('sound-packs/T2-ENV/pack.json',b'{"pack":"T2-ENV"}'),
+                         ('content/Community/SoundPacks/T2/ENV/SW_a.uasset',b'cooked-sound'),
+                         ('sound-packs/TA-ENV/pack.json',b'{"pack":"TA-ENV"}'),
+                         ('content/Community/SoundPacks/TA/ENV/SW_short.uasset',b'ta-short'),
+                         ('content/Community/SoundPacks/TA/ENV/'+self.too_long(),b'ta-long')),cache.file)
+  lines=[]
+  record=self.claim(self.prepare(emit=lines.append,sound_packs=rows,path_limit=259));run=Path(record['run'])
+  sounds=run/'game/Topaz/Content/Community/SoundPacks'
+  self.assertEqual((sounds/'T2/ENV/SW_a.uasset').read_bytes(),b'cooked-sound')
+  self.assertFalse((sounds/'TA').exists())
+  self.assertFalse((run/'sound-packs/TA-ENV').exists())
+  self.assertEqual([row['path'] for row in record['sound_packs']],['sound-packs/T2-ENV/pack.json'])
+  self.assertTrue(any(line.startswith('SOUND_PACK_NOT_STAGED|id=TA-ENV|reason=path_too_long|') for line in lines),lines)
+ def test_a_bad_cached_pack_never_blocks_a_join_for_its_own_map_or_another(self):
+  # Guard for sound-pack-never-blocks-join and sound-packs-only-the-maps-set (#1424): the bad TA-ENV is already in
+  # the cache, as on a Starter that downloaded it before it was unlisted.
+  import test_sound_packs as fixtures
+  from sound_packs import SoundPackCache, SoundPackSync
+  store=fixtures.FakeStore()
+  for pack in ('T2-ENV','TA-ENV'):
+   store.pack(pack,extra_files={'TA-ENV':{'content/Community/SoundPacks/TA/ENV/'+self.too_long():b'long'}}.get(pack))
+  cache=SoundPackCache(self.workspace,'test')
+  for sound_set in ('T2','TA'):
+   SoundPackSync(fixtures.STORE,cache,opener=store.open,emit=lambda _:None,workers=1).sync(sound_set)
+  objectives={}
+  for sound_set in ('T2','TA'):
+   raw=('return {sound_set="'+sound_set+'"}').encode()
+   path=self.workspace/('objectives-'+sound_set+'.lua');path.write_bytes(raw)
+   objectives[sound_set]=[({'path':'lua/Map/objectives.lua','bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()},None,path)]
+  with patch('sound_packs.index_channel',return_value='test'),redirect_stdout(io.StringIO()):
+   self.assertEqual(client_entry.map_sound_sets(self.package,objectives['T2']),('T2',))
+   t2=client_entry.installed_sound_packs(self.workspace,{'files':[]},client_entry.map_sound_sets(self.package,objectives['T2']))
+   ta=client_entry.installed_sound_packs(self.workspace,{'files':[]},client_entry.map_sound_sets(self.package,objectives['TA']))
+   none=client_entry.installed_sound_packs(self.workspace,{'files':[]},client_entry.map_sound_sets(self.package,None))
+  self.assertTrue(t2 and all('/TA/' not in row['path'] and 'TA-' not in row['path'] for row,_ in t2))
+  self.assertEqual(none,[])
+  record=self.claim(self.prepare(sound_packs=t2,path_limit=259))
+  self.assertEqual([row['path'] for row in record['sound_packs']],['sound-packs/T2-ENV/pack.json'])
+  lines=[]
+  record=self.claim(self.prepare(emit=lines.append,sound_packs=ta,path_limit=259))
+  self.assertEqual(record.get('sound_packs',[]),[])
+  self.assertIn('SOUND_PACK_NOT_STAGED|id=TA-ENV|reason=path_too_long',' '.join(lines))
+ def test_an_asset_pack_model_with_a_too_long_path_draws_retail(self):
+  # Guard for asset-pack-model-path-limit (#1424).
+  import asset_packs
+  rows=self.cached_rows((('content/Community/AssetPacks/TA/BASE/'+self.too_long(),b'mesh'),),
+                        lambda sha:asset_packs.model_content_file(self.workspace,sha))
+  lines=[]
+  record=self.claim(self.prepare(emit=lines.append,asset_pack_models=(rows,{'TA-BASE':'2026.12.19.002'}),path_limit=259))
+  self.assertEqual(record['asset_pack_models'],{})
+  self.assertFalse((Path(record['run'])/'game/Topaz/Content/Community/AssetPacks').exists())
+  self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_NOT_STAGED|id=TA-BASE|reason=path_too_long|') for line in lines))
+ def test_a_map_file_too_long_stops_before_copying_and_names_the_file(self):
+  # Guard for map-path-limit-plain-error (#1424): a plain error naming the file, before anything is copied. A
+  # tiny limit stands in for a long one: the fixture can't write a real over-long file on every Windows.
+  with self.assertRaisesRegex(ValueError,r'too long for Windows in this game folder \(\d+ characters, limit 20\): \S+'):
+   self.prepare(path_limit=20)
+  self.assertFalse(any(self.workspace.rglob('map.uasset')))
+  self.assertFalse(any(self.workspace.rglob(EXECUTABLE.name)))
+ def copy_join_runtime(self):
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'
   (self.package / 'package-manifest.json').write_text(json.dumps(self.package_manifest), encoding='utf-8')
@@ -83,6 +176,49 @@ class ClientPreparationTest(unittest.TestCase):
    path.parent.mkdir(parents=True, exist_ok=True)
    path.write_bytes((root / name).read_bytes())
   (self.package / 'connection-policy.json').write_text('{}', encoding='utf-8')
+ def test_retail_menu_travel_uses_only_current_match_caps(self):
+  from lupa.lua54 import LuaRuntime
+
+  self.copy_join_runtime()
+  menu = SimpleNamespace(expected='fixture', fullscreen_default=False, directory=lambda run:run/'profile')
+  menu.mount_match = lambda game, outputs:setattr(menu, 'game', game)
+  menu.travel = lambda destination, code, run, spectate:code
+  with (patch.object(client_entry, 'ROOT', self.package),
+        patch('player_profile.user_profile_root', return_value=self.root/'radar profile'),
+        patch.object(client_entry, 'installation_options', return_value=(str(self.source), self.workspace)),
+        patch.object(client_entry, 'discover_game', return_value=self.source),
+        patch.object(client_entry, 'running_image', return_value=True),
+        patch.object(client_entry, 'validate_destination', return_value='127.0.0.1:7777'),
+        patch('client_preparation.lock_stable_game', return_value=nullcontext()),
+        patch('local_http_proxy.loopback_http_failure_preflight'),
+        redirect_stdout(io.StringIO())):
+   for caps, rules in (({'light': 210, 'medium': 0, 'heavy': 135}, None), (None, None),
+                       (None, {'vehicle': {'tilt_control': 'throttle', 'tilt_damping': 0.15, 'tilt_free': True}}),
+                       (None, {'vehicle': {'tilt_control': 'mouse', 'tilt_damping': 2, 'tilt_free': False}})):
+    descriptor = self.prepare()
+    argv = ['--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
+            '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
+            '--prepared-sha256', descriptor['sha256']]
+    if caps:
+     argv += ['--speed-caps', json.dumps(caps)]
+    if rules:
+     argv += ['--client-rules', json.dumps(rules)]
+    code = client_entry.main(argv, retail_join=menu)
+    LuaRuntime().compile(code)
+    # client-rules (T3BackEndServer#992): run the script's own lines, up to the table the vehicle files get.
+    start = code.index('local clientRules=')
+    lines = code[start:code.index('\n', code.index('vehicle_rules=', start))]
+    lines = 'local current,gs,pc,valid,scope,signature\n' + lines + '}\nreturn vehicleEnv.vehicle_rules'
+    received = LuaRuntime().execute(lines)
+    self.assertEqual(dict(received) if received else None, rules and rules['vehicle'])
+    self.assertIn('local externalTravel=true', code)
+    self.assertIn('local minimapCenterFile=' + json.dumps(
+        (self.root/'radar profile/minimap-center.txt').as_posix(), ensure_ascii=False), code)
+    self.assertIn('local speedCaps=' + (client_entry.pack_lua(caps) if caps else 'nil') + '\n', code)
+ def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
+  from lupa.lua54 import LuaRuntime
+
+  self.copy_join_runtime()
   valid_label = 'Palo Alto "Beta" \\ West (US West)'
   for wall, (settings, saved_size, handoff_size, server_label) in zip((None, "block", "ignore"), (
       ({}, None, None, None), ({}, 75, None, valid_label), ({'thumper': [30, 70]}, 75, 100, 'Invalid\nlabel')), strict=True):
@@ -91,6 +227,9 @@ class ClientPreparationTest(unittest.TestCase):
     argv = ['client.py', '--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
             '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
             '--prepared-sha256', descriptor['sha256'], '--show-flag-indicators']
+    caps = {'light': 210, 'medium': 0, 'heavy': 135} if wall == 'block' else None
+    if caps:
+     argv += ['--speed-caps', json.dumps(caps)]
     if wall:
      argv += ['--boundary-wall', wall]
     if handoff_size is not None:
@@ -108,8 +247,11 @@ class ClientPreparationTest(unittest.TestCase):
      LuaRuntime().compile(code)
      wall_value = {None: 'nil', 'block': 'true', 'ignore': 'false'}[wall]
      self.assertIn(f'local blockPerimeter={wall_value}\n', code)
+     self.assertIn('local speedCaps=' + (client_entry.pack_lua(caps) if caps else 'nil') + '\n', code)
      expected_label = json.dumps(valid_label, ensure_ascii=False) if server_label == valid_label else 'nil'
      self.assertIn(f'local matchServerLabel={expected_label}\n', code)
+     self.assertIn('local minimapCenterFile=' + json.dumps(
+         (self.root/f'player-size-{saved_size}/minimap-center.txt').as_posix(), ensure_ascii=False), code)
      self.assertIn(f'local markerScale={(handoff_size or saved_size or 100) / 100}\n', code)
      self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in code, bool(settings))
      if settings:
@@ -211,6 +353,61 @@ class ClientPreparationTest(unittest.TestCase):
     else:
      self.assertIsNone(record['map_minimap']['image'])
      self.assertFalse(image.exists())
+ def test_map_sounds_are_staged_apart_from_the_objectives_and_a_bad_copy_drops_only_them(self):
+  # T3BackEndServer#657: the launcher takes one objectives file per map, so sounds.json must never join them.
+  objectives=self.workspace/'objectives.asset';objectives.write_bytes(b'return {}')
+  sounds=self.workspace/'sounds.asset';sounds.write_bytes(b'{"format":1}')
+  orow={'path':'lua/Stonehenge/objectives.lua','bytes':objectives.stat().st_size,'sha256':digest(objectives)}
+  srow={'path':'lua/Stonehenge/sounds.json','bytes':sounds.stat().st_size,'sha256':digest(sounds)}
+  for good in (True,False):
+   with self.subTest(good=good):
+    row=srow if good else dict(srow,sha256='0'*64)
+    lines=[]
+    descriptor=stage(self.package,self.source,self.workspace,self.package_manifest,self.original,self.source_ids,
+                     'fixture',catalog=self.catalog,map_overlay=[(orow,None,objectives),(row,None,sounds)],
+                     emit=lines.append,patches=((4,'e8621439ff'),),objectives_downloaded=True,objective_copies=True)
+    record=self.claim(descriptor)
+    self.assertEqual([item['path'] for item in record['map_objectives']],['lua/Stonehenge/objectives.lua'])
+    staged=Path(record['run'])/client_preparation.MAP_SOUNDS_STAGED
+    if good:
+     self.assertEqual(record['map_sounds'],srow)
+     self.assertEqual(staged.read_bytes(),b'{"format":1}')
+     self.assertFalse(staged.samefile(sounds))
+     client_preparation.remove_staged_game(self.workspace,Path(record['run']))
+     self.assertFalse(staged.exists())
+    else:
+     self.assertNotIn('map_sounds',record)
+     self.assertFalse(staged.exists())
+     self.assertIn('MAP_SOUNDS_NOT_STAGED|reason=ValueError',lines)
+ def test_only_objectives_lua_joins_the_map_objectives(self):
+  # T3FrontEndClient#807: any other lua/ map file, now or later, is left out by name and never stops the map.
+  objectives=self.workspace/'objectives.asset';objectives.write_bytes(b'return {}')
+  other=self.workspace/'other.asset';other.write_bytes(b'{}')
+  orow={'path':'lua/Stonehenge/objectives.lua','bytes':objectives.stat().st_size,'sha256':digest(objectives)}
+  xrow={'path':'lua/Stonehenge/later.json','bytes':other.stat().st_size,'sha256':digest(other)}
+  lines=[]
+  descriptor=stage(self.package,self.source,self.workspace,self.package_manifest,self.original,self.source_ids,
+                   'fixture',catalog=self.catalog,map_overlay=[(xrow,None,other),(orow,None,objectives)],
+                   emit=lines.append,patches=((4,'e8621439ff'),),objectives_downloaded=True,objective_copies=True)
+  record=self.claim(descriptor)
+  self.assertEqual(record['map_objectives'],[orow])
+  self.assertIn('MAP_FILE_NOT_STAGED|path=lua/Stonehenge/later.json',lines)
+  self.assertFalse((Path(record['run'])/'downloaded-objectives'/'lua'/'Stonehenge'/'later.json').exists())
+ def test_stable_shared_objective_cache_takes_the_map_sounds_apart(self):
+  from map_sync import cache_path
+  raw=b'return {}';sound=b'{"format":1}'
+  rows=[]
+  for path,data in (('lua/Stonehenge/objectives.lua',raw),('lua/Stonehenge/sounds.json',sound)):
+   sha=hashlib.sha256(data).hexdigest()
+   cached=cache_path(self.workspace,sha+'.asset',session=True)
+   cached.parent.mkdir(exist_ok=True)
+   cached.write_bytes(data)
+   rows.append(({'path':path,'bytes':len(data),'sha256':sha},None,cached))
+  with self.stable() as stable:
+   descriptor=self.prepare(stable=stable,map_overlay=rows,objectives_downloaded=True,session_map_cache=True)
+   record=self.claim(descriptor,stable=stable)
+   self.assertEqual(record['map_objectives'],[rows[0][0]])
+   self.assertEqual(record['map_sounds'],rows[1][0])
  def test_selected_map_preparation_does_not_read_unrelated_bundled_assets(self):
   (self.package/'content/Maps/map.uasset').unlink()
   steps = []
@@ -278,6 +475,31 @@ class ClientPreparationTest(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'expired'):self.claim(descriptor,clock=lambda:float('inf'))
  def stable(self):
   return lock_stable_game(self.package,self.source,self.workspace)
+ def test_vehicle_join_retires_stale_pad_copy_without_changing_optional_cache(self):
+  import asset_packs
+  import vehicle_assets as vehicles
+  raw=b'old pad mesh'
+  row=dict(path='content/Community/AssetPacks/TA/BASE/VehiclePad/Mesh.uasset',
+           bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+  cache=asset_packs.model_content_file(self.workspace,row['sha256'])
+  cache.parent.mkdir(parents=True,exist_ok=True)
+  cache.write_bytes(raw)
+  models=([(row,cache)],{'TA-BASE':'2026.12.19.001'})
+  announcement=dict(style='source_game_default',packs=[vehicles.BASE_PACK,vehicles.PACK])
+  with self.stable() as stable:
+   before=self.prepare(stable=stable,asset_pack_models=models)
+   pad=stable.game/'Topaz/Content'/vehicles.STATION.namespace/'VehiclePad'
+   self.assertEqual((pad/'Mesh.uasset').read_bytes(),raw)
+   with patch.object(asset_packs,'cached',return_value=b'verified fixture'):
+    selected=vehicles.compatible_models(announcement,self.workspace,models)
+   fresh=self.prepare(stable=stable,asset_pack_models=selected)
+   self.assertNotEqual(before['sha256'],fresh['sha256'])
+   self.assertEqual(self.claim(fresh,stable=stable)['asset_pack_models'],{})
+   self.assertEqual(list(pad.iterdir()),[])
+   self.assertEqual(cache.read_bytes(),raw)
+   ordinary=self.prepare(stable=stable,asset_pack_models=models)
+   self.assertEqual(self.claim(ordinary,stable=stable)['asset_pack_models'],models[1])
+   self.assertEqual((pad/'Mesh.uasset').read_bytes(),raw)
  def test_damaged_ready_is_rebuilt_once_on_the_same_install(self):
   with self.stable() as stable:
    self.prepare(stable=stable)
@@ -815,6 +1037,62 @@ class OneKeptGame(unittest.TestCase):
             self.stage(shared, additive=True, map_overlay=self.match_maps())
         self.assertEqual((kept.game / self.ARENA).read_bytes(), b'another revision, open in the game')
 
+    def asset_pack_rows(self, data):
+        """One installed TA-VEH model file, as client_entry hands it to stage (#663)."""
+        cached = self.workspace / 'asset-packs/content' / hashlib.sha256(data).hexdigest()
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(data)
+        row = {'path': 'content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uexp', 'bytes': len(data),
+               'sha256': hashlib.sha256(data).hexdigest()}
+        return [(row, str(cached))], {'TA-VEH': '2026.12.19.001'}
+
+    TANK = 'Topaz/Content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uexp'
+
+    def test_a_vehicles_off_then_vehicles_on_match_on_one_map_joins_in_one_session(self):
+        # #663 (Blueshift, Dec 20): the vehicles-off match left the tank's other bytes in the menu's game.
+        from client_preparation import open_menu_game
+        self.menu_session()
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        for data in (b'tank as published', b'tank render copy'):
+            descriptor = self.stage(shared, additive=True, map_overlay=self.match_maps(),
+                                    asset_pack_models=self.asset_pack_rows(data), replace_stale=True)
+            record = consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                             stable=shared, additive=True)
+            self.assertEqual((shared.game / self.TANK).read_bytes(), data)
+            self.assertEqual(record['asset_pack_models'], {'TA-VEH': '2026.12.19.001'})
+        self.assertFalse(list((shared.game / self.TANK).parent.glob('.staging-*')))
+
+    def test_a_stale_file_is_still_refused_unless_the_menu_says_its_last_match_is_over(self):
+        from client_preparation import open_menu_game
+        self.menu_session()
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank as published'))
+        with self.assertRaisesRegex(ValueError, 'different revision of an open map asset'):
+            self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank render copy'))
+        self.assertEqual((shared.game / self.TANK).read_bytes(), b'tank as published')
+        with self.assertRaisesRegex(ValueError, 'menu'):
+            self.stage(shared, replace_stale=True)  # never for a whole-game stage
+
+    def test_a_stale_file_the_game_still_holds_open_asks_for_a_game_restart(self):
+        import client_preparation as preparation
+        from client_preparation import OpenAssetLocked, open_menu_game
+        self.menu_session()
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank as published'))
+        real_replace = os.replace
+
+        def replace(source, target):
+            if Path(target).name == 'SK_VEH_Beowulf.uexp':
+                raise PermissionError(13, 'in use by TribesRivals.exe')  # Windows: open without delete sharing
+            return real_replace(source, target)
+
+        with (patch.object(preparation.os, 'replace', side_effect=replace),
+              self.assertRaisesRegex(OpenAssetLocked, 'still has a file from the last match open')):
+            self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank render copy'),
+                       replace_stale=True)
+        self.assertEqual((shared.game / self.TANK).read_bytes(), b'tank as published')
+        self.assertFalse(list((shared.game / self.TANK).parent.glob('.staging-*')))
+
     def test_a_match_on_a_map_the_game_ships_adds_nothing_and_still_joins(self):
         from client_preparation import open_menu_game
         self.menu_session()
@@ -918,6 +1196,65 @@ class OneKeptGame(unittest.TestCase):
                          stable=kept, additive=True)
         self.assertNotIn('stable_game', record)
         self.assertEqual((run / 'game/Topaz/Content/Maps/map.uasset').read_bytes(), b'cooked-map')
+
+    def test_a_menu_stage_that_falls_back_after_announcing_its_session_reports_only_the_fallback_session(self):
+        # #649: the menu stage announces the open menu's folder, then finds an open map at another revision.
+        from client_preparation import logged_stage
+        kept = self.menu_session()
+        (kept.game / self.ARENA).parent.mkdir(parents=True)
+        (kept.game / self.ARENA).write_bytes(b'another revision, open in the game')
+        original_stage = client_preparation.stage
+
+        def stage_with_this_match_map(*args, **kwargs):
+            if kwargs.get('additive'):
+                kwargs['map_overlay'] = self.match_maps()
+            return original_stage(*args, **kwargs)
+
+        with patch.object(client_preparation, 'stage', stage_with_this_match_map):
+            descriptor, = self.run_client('--menu-open')
+        run = Path(descriptor['path']).parent
+        self.assertRegex(run.name, '^client-[0-9a-f]{12}$')
+        announced = [line for line in self.output if line.startswith('Session: ')]
+        self.assertEqual(announced, ['Session: ' + str(kept.lobby), 'Session: ' + str(run)])
+        self.assertIn('different revision of an open map asset. Restart Starter before joining.', self.fallback_reason())
+        # The Starter takes the session the run really used, and checks it against the descriptor.
+        self.assertEqual(logged_stage(self.output), run)
+        self.assertEqual((kept.game / self.ARENA).read_bytes(), b'another revision, open in the game')
+
+    def test_prepare_only_with_between_matches_replaces_stale_community_file_without_fallback(self):
+        # FIX(prepare-between-matches-stale) #672: when the menu is home between matches,
+        # --prepare-only --between-matches --menu-open replaces stale community files in place.
+        kept = self.menu_session()
+        (kept.game / self.ARENA).parent.mkdir(parents=True)
+        (kept.game / self.ARENA).write_bytes(b'another revision, from the finished match')
+        original_stage = client_preparation.stage
+
+        def stage_with_this_match_map(*args, **kwargs):
+            if kwargs.get('additive'):
+                kwargs['map_overlay'] = self.match_maps()
+            return original_stage(*args, **kwargs)
+
+        with patch.object(client_preparation, 'stage', stage_with_this_match_map):
+            descriptor, = self.run_client('--between-matches', '--menu-open')
+        self.assertEqual(Path(descriptor['path']).parent, kept.lobby)
+        self.assertFalse(any('CLIENT_MENU_FALLBACK' in line for line in self.output))
+        self.assertEqual((kept.game / self.ARENA).read_bytes(), b'arena')
+        # Without --prepare-only, --between-matches never grants replace_stale to another process.
+        self.assertFalse(client_entry.between_matches(
+            None, SimpleNamespace(prepare_only=False, menu_open=True, between_matches=True)
+        ))
+        self.assertFalse(client_entry.between_matches(
+            None, SimpleNamespace(prepare_only=True, menu_open=False, between_matches=True)
+        ))
+
+    def test_only_a_menu_fallback_withdraws_an_announced_session(self):
+        from client_preparation import logged_stage
+        self.assertEqual(logged_stage(['Session: a', 'CLIENT_MENU_FALLBACK|why', 'Session: b']), Path('b'))
+        self.assertIsNone(logged_stage(['Session: a', 'CLIENT_MENU_FALLBACK|why']))
+        with self.assertRaisesRegex(ValueError, 'more than one session'):
+            logged_stage(['Session: a', 'Session: b'])
+        with self.assertRaisesRegex(ValueError, 'more than one session'):
+            logged_stage(['CLIENT_MENU_FALLBACK|why', 'Session: a', 'Session: b'])
 
     def test_the_menu_mode_with_no_menu_holding_the_game_also_prepares_a_folder_of_its_own(self):
         with lock_stable_game(self.package, self.source, self.workspace) as kept:

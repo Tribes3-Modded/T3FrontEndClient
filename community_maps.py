@@ -25,6 +25,22 @@ POWER_STATES = ('powered', 'unpowered')
 BASE_POWER_CHOICES = {'radar_without_sensors': RADAR_STATES, 'power_without_generators': POWER_STATES}
 BASE_POWER_DEFAULTS = {'radar_without_sensors': 'online', 'power_without_generators': 'powered'}
 MAX_EQUIPMENT_COUNT = 1000
+# FIX(force-field-lobby-rules) #995: the lobby may override who passes every force field and whether shots pass,
+# carried with the boundary mutators like the base power choices. Left out, each field keeps its own map row (TA's
+# team blocker: own team passes, shots blocked; T2 fields: their own access type, shots pass), so a host or Starter
+# without the setting plays as before. Shot values a host can't build on collision channels yet (only one team's
+# shots, splash) are listed in docs/GAME_PRESETS.md and refused here.
+# Depends on: match_roster writing the choices as matchForceFields and powered_shields.lua reading them as env.rules.
+# FIX(force-field-flag-block) #1001 [MUST STAY ACTIVE]: force_field_flags, whether a thrown or dropped
+# flag passes a powered field; every game's value is 'blocked'.
+# Depends on: the host's powered_shields.lua reading rules.flags, and the client's lobby field offering these values.
+# FIX(force-field-deployable-block) #1004 [MUST STAY ACTIVE]: force_field_deployables, whether a
+# deployable may be placed through or into a powered field; every game's value is 'blocked'.
+# Depends on: the host's powered_shields.lua reading rules.deployables, and the client's lobby field offering these values.
+FORCE_FIELD_CHOICES = {'force_field_players': ('team', 'enemy', 'none', 'all'), 'force_field_shots': ('all', 'none'),
+                       'force_field_flags': ('blocked', 'pass'), 'force_field_deployables': ('blocked', 'pass')}
+# Don't add keys here: a Starter that doesn't know a boundary key refuses the match. New settings go in the host's
+# gameplay_settings.py and travel in the lobby's gameplay field (#992).
 BOUNDARY_FLAGS = ('warn_players', 'flag_pickup_outside', 'apply_flight_ceiling', 'apply_kill_floor')
 BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
     'flag_return_delay_s': (1, 60, True),
@@ -36,7 +52,8 @@ BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
 
 def validated_boundary(value):
     """Validate boundary mutator settings and return a plain copy. Raises ValueError."""
-    known = BOUNDARY_CHOICES.keys() | set(BOUNDARY_FLAGS) | BOUNDARY_NUMBERS.keys() | BASE_POWER_CHOICES.keys()
+    known = (BOUNDARY_CHOICES.keys() | set(BOUNDARY_FLAGS) | BOUNDARY_NUMBERS.keys() | BASE_POWER_CHOICES.keys()
+             | FORCE_FIELD_CHOICES.keys())
     if not isinstance(value, dict) or not value or not value.keys() <= known:
         raise ValueError('Invalid boundary settings.')
     result = {}
@@ -44,6 +61,10 @@ def validated_boundary(value):
         if key in BASE_POWER_CHOICES:
             if item not in BASE_POWER_CHOICES[key]:
                 raise ValueError(f'Choose a valid {key.replace("_", " ")} setting.')
+        elif key in FORCE_FIELD_CHOICES:
+            if item not in FORCE_FIELD_CHOICES[key]:
+                raise ValueError(f'Choose a valid {key.replace("_", " ")} setting: '
+                                 + ', '.join(FORCE_FIELD_CHOICES[key]) + '.')
         elif key in BOUNDARY_CHOICES:
             if item not in BOUNDARY_CHOICES[key]:
                 raise ValueError(f'Choose a valid boundary {key.replace("_", " ")}.')
@@ -107,6 +128,15 @@ def radar_power_items(mutators):
     return items or None
 
 
+def force_field_choices(lobby=None):
+    """The lobby's force field rules for one match: {'players': ..., 'shots': ..., 'flags': ...}, only the keys chosen.
+
+    An empty result keeps every field's own map row (no override)."""
+    lobby = lobby or {}
+    return {key.removeprefix('force_field_'): lobby[key] for key, states in FORCE_FIELD_CHOICES.items()
+            if lobby.get(key) in states}
+
+
 def base_power_choices(radar_power, lobby=None, mode=None, mode_default=None):
     """The radar and power choices for one match: {key: state} for each key a choice applies to.
 
@@ -160,13 +190,18 @@ DEFINITIONS=(
     MapDefinition('Hollow','Hollow','Hollow','Arena_Hollow_P',native=True),
     MapDefinition('Raindance','Raindance','Raindance','Arena_Raindance_P',native=True),
     MapDefinition('Moonrise','Moonrise','Moonrise','Arena_Moonrise_P',native=True),
-    MapDefinition('Stonehenge','Stonehenge','Stonehenge','Arena_Stonehenge_P'),
-    MapDefinition('Snowblind','Snowblind (clear)','Snowblind','Arena_Snowblind_P'),
-    MapDefinition('Rollercoaster','Rollercoaster','Rollercoaster','Arena_Rollercoaster_P'),
-    MapDefinition('Damnation','Damnation','Damnation','Arena_Damnation_P','ClassicShared'),
-    MapDefinition('HighOctane','High Octane','HighOctane','Arena_HighOctane_P','ClassicShared'),
-    MapDefinition('Scarabrae','Scarabrae','Scarabrae','Arena_Scarabrae_P','ClassicShared'),
-    MapDefinition('SnowblindBlizzard','Snowblind (weather)','Snowblind','Arena_Snowblind_Blizzard_P'),
+)
+BY_ID={definition.id:definition for definition in DEFINITIONS}
+# FIX(retired-bundled-maps) #978: maps the host once bundled and no longer ships (DeadManWalking, Dec 22: "remove
+# the old maps and their special cases": the 2026 editions, then the classic community maps). Installed host packages still declare them and list their files, so the
+# host keeps each one's identity, and nothing else, only to read those packages: host start and the release build
+# mark it retired, the map merge drops its rows and strips its files, and it never reaches a catalog, lobby or
+# rotation. A store copy of the same id the package declares keeps that identity, as when the host bundled it.
+# The table is read only through retired_identities(). It can go once no server's package-manifest.json declares
+# these ids (every host on a map-free package, #978).
+# Depends on: portable_maps.merge_map_manifests dropping a retired map's rows by asset_group, level and shared_group;
+# host_content_sync.retire_package_maps stripping them from the release's host base.
+_RETIRED_IDENTITIES=tuple((
     MapDefinition('HighOctane2026','High Octane (2026)','HighOctane','Arena_HighOctane_2026_P','ClassicShared'),
     MapDefinition('Damnation2026','Damnation (2026)','Damnation','Arena_Damnation_2026_P','ClassicShared'),
     MapDefinition('Scarabrae2026','Scarabrae (2026)','Scarabrae','Arena_Scarabrae_2026_P','ClassicShared'),
@@ -174,9 +209,25 @@ DEFINITIONS=(
     MapDefinition('Snowblind2026','Snowblind (clear) (2026)','Snowblind','Arena_Snowblind_2026_P'),
     MapDefinition('SnowblindBlizzard2026','Snowblind Blizzard (2026)','Snowblind','Arena_Snowblind_Blizzard_2026_P'),
     MapDefinition('Rollercoaster2026','Rollercoaster (2026)','Rollercoaster','Arena_Rollercoaster_2026_P'),
-)
-BY_ID={definition.id:definition for definition in DEFINITIONS}
-LEGACY_MAPS=('Stonehenge','Snowblind','Rollercoaster')
+    MapDefinition('Stonehenge','Stonehenge','Stonehenge','Arena_Stonehenge_P'),
+    MapDefinition('Snowblind','Snowblind (clear)','Snowblind','Arena_Snowblind_P'),
+    MapDefinition('Rollercoaster','Rollercoaster','Rollercoaster','Arena_Rollercoaster_P'),
+    MapDefinition('Damnation','Damnation','Damnation','Arena_Damnation_P','ClassicShared'),
+    MapDefinition('HighOctane','High Octane','HighOctane','Arena_HighOctane_P','ClassicShared'),
+    MapDefinition('Scarabrae','Scarabrae','Scarabrae','Arena_Scarabrae_P','ClassicShared'),
+    MapDefinition('SnowblindBlizzard','Snowblind (weather)','Snowblind','Arena_Snowblind_Blizzard_P'),
+))
+
+
+def retired_identities():
+    """{id: MapDefinition} of the maps the host once bundled and has retired (#978). Only for reading an installed
+    package that still declares them, so the map merge can drop their rows and strip their files: none of them has a
+    factory, adapter, layout, label or catalog entry."""
+    return {definition.id: definition for definition in _RETIRED_IDENTITIES}
+
+
+# The catalog of a package manifest that names no community_maps: every bundled map, which is the retail set (#978).
+LEGACY_MAPS=tuple(definition.id for definition in DEFINITIONS)
 MAP_ID = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,39}')
 ASSET_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
 MAX_MAPS = 128
@@ -246,11 +297,12 @@ def custom_definitions(value):
     # Bound the input here and the actual published selection in map_ids.
     if not isinstance(value, dict) or len(value) > MAX_MAPS:
         raise ValueError('Invalid custom map definitions.')
-    ids = {name.casefold() for name in BY_ID}
-    packages = {item.package.casefold(): name for name, item in BY_ID.items()}
+    known = {**BY_ID, **retired_identities()}
+    ids = {name.casefold() for name in known}
+    packages = {item.package.casefold(): name for name, item in known.items()}
     result = {}
     for name, row in value.items():
-        builtin = BY_ID.get(name)
+        builtin = known.get(name)
         if (not valid_id(name) or (name.casefold() in ids and (builtin is None or builtin.native))
                 or not isinstance(row, dict)
                 or set(row) != {'label', 'asset_group', 'level'} or not valid_label(row['label'])
@@ -277,7 +329,7 @@ def map_ids(value, definitions=BY_ID):
 
 def declared_definitions(manifest):
     extra = custom_definitions(manifest.get('map_definitions', {}))
-    definitions = {**BY_ID, **extra}
+    definitions = {**BY_ID, **retired_identities(), **extra}  # a retired id resolves only to be retired
     maps = map_ids(manifest.get('community_maps', LEGACY_MAPS), definitions)
     if not extra.keys() <= set(maps):
         raise ValueError('Custom map definition is outside the published catalog.')

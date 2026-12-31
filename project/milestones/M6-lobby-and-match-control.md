@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-16
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,14 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1032 Ranked queue roles, assignments and loading progress
+- [ ] #351 Keep lobby and match visible through one game capture
+- [ ] #981 In-game public map vote has no visible entry point or key binding
+
+- [ ] #888 First-time ranked invitations from Discord
+- [ ] #837 Open Ranked PUG from a Discord match invitation
+- [x] #718 Refresh team cooldown tips during public lobby polling
+- [ ] #588 Create and save weapon and armor designs and download official skins in Starter (host + client)
 - [ ] #420 Move public matches into Play with a Play Now button
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
@@ -63,8 +71,38 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #543 In-game "Import settings from retail" always refuses because the game is running
 - [x] #571 Restore menu controls after switching from fullscreen to borderless
 - [x] #572 Fullscreen display setting makes main menu buttons ignore clicks
+- [ ] #576 Keep the watched player through respawn and stabilize spectator cycling and chase
+- [ ] #593 Restore the fullscreen menu and game window cleanly after Alt+Tab
+- [ ] #595 Keep the first-person weapon out of third-person and death cameras with custom skins
+- [ ] #597 Keep the fullscreen Play panel inside the game on a scaled laptop display
+- [ ] #975 Make the Alt-Tab panel focus test use applied window geometry
+- [ ] #773 Gameplay settings window drawn from the host's list (host + client)
+- [ ] #811 Give every Starter window the Lobby mutators look
+- [ ] #599 Set Light, Medium and Heavy speed caps in Lobby mutators
+- [x] #566 Display confirmed team changes on the in-game HUD (host + client)
+- [x] #604 Show the Ranked PUG waiting list in the fullscreen panel
+- [ ] #649 Join fails: 'client Job reported more than one session' after menu-game fallback
+- [ ] #663 Changing lobby settings after a match needs a Starter restart (different revision of an open map asset)
+- [ ] #672 Match preparation never replaces stale community files; it always falls back to a folder of its own
+- [ ] #676 Restart match asks for a reason after the match is over (host + client)
+- [ ] #740 Public lobby: wait in line for a full round (client side of T3BackEndServer#982)
+- [ ] #743 Public queue: a seat granted after Leave queue stays reserved for 5 minutes
+- [ ] #821 Lobby: Outposts and Teleports settings, shown on maps with an outpost (host + client)
+- [ ] #826 Lobby settings a user chose change on their own (host + client)
+- [ ] #829 Lobby settings window: say each thing once
+- [ ] #833 Game closes with "The retail Phoenix home exited with code 3": logs needed
+- [ ] #931 The lobby settings load in their own request
+- [ ] #848 Flag markers are not placed after the first match in a game run
+- [ ] #933 Show why a match couldn't start
+- [ ] #934 Starting a match: long waits with no sign of what is happening
+- [ ] #929 In-game menu does not start when the server lacks the menu's home map
+- [x] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
 
 ## Progress log
+
+- 2026-12-30: #1034 on dev/t24085. Record source closure for saved lobby choices. Verified #1035 on test. Native verification remains separate.
+
+- 2026-12-22 #718 Update visible team reasons in place and preserve Play Now guidance on expiry. Verified with simulated widgets.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M6.
 - 2026-11-27: #129 adds recovery when the preparation cancellation file is denied and the owned worker is confirmed stopped. Public CTF and spectating share the recovered preparation path. An unconfirmed cleanup remains blocked.
@@ -230,3 +268,71 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-16: Refs #571. Refresh menu layout and input on display changes, recover hidden or replaced community panels, and allow offline startup. The Windows offscreen check and focused regressions passed. Rendered Windows and Proton switches still need a Dev Starter check.
 - 2026-12-16: Refs #572 on dev/aoakeley: exclusive Fullscreen now always runs at the desktop resolution. Slate scales clicks by window/display size in Fullscreen, and a Starter panel click ends DXGI exclusive mode, so a smaller Fullscreen window made menu clicks miss. The menu Lua moves Fullscreen previews and saved Fullscreen settings to the desktop size; the Display panel locks the Fullscreen resolution and says so. Lua and Display panel tests, source checks and the unit suite passed (two failures also on the base: missing cryptography module, damaged-settings recovery). Not verified in game.
 - 2026-12-16: Refs #571 and #572. With exclusive fullscreen selected, run the Starter menu borderless without overwriting match settings. Restore them before player or spectator travel. Both display test suites and source checks passed. Rendered menu visibility, match entry and return still need a Dev check.
+- 2026-12-18: dev/t24085 #576 follows a spectator's selected player through respawn and cycles the team roster in a stable order. Chase moves back five feet to 732.4 cm and smooths frame timing and wall-angle changes. Camera swaps verify ownership and retry cleanup after partial component reads. All 53 focused checks passed after reproducing skips and unsafe transitions in Lua. Native motion, switching and the intermittent crash still need a multiplayer check.
+- 2026-12-18: Refs #588, paired with T3BackEndServer#809. Local test worktree at e93a3c3 adds the private Skin Studio, signed catalog sync and opt-in match designs. Official items may require a grant to equip. Verified the Windows editor, a local catalog with a temporary signing key, and Light Spinfusor changes with ammo preserved in offline Dangerous Crossing. The full suite had four environment errors, all passing on retry. Remote rendering, Linux and publication remain pending.
+- 2026-12-18: Refs #588. Reproduced Moo Cow shifting away from the hands on Dangerous Crossing. Keep first-person projection off the third-person weapon. Add the separately verified world materials to the Starter download, use the same saved finish across views, and keep local selection independent of sharing. Verified the private 34-package Windows cook, offline Moo Cow and Afterburn grip alignment, first/third-person switches and the simulated 451-file catalog. All 109 focused tests passed. Two-player rendering, Linux, signed publication and rollout remain pending.
+- 2026-12-18: Refs #593. Hide background panels across Alt+Tab, invalidate stale placement, and restore menu input and armor camera ownership on return. Local window and Lua simulations passed. Native Windows, Proton and match return checks remain pending.
+- 2026-12-18: Refs #595 on dev/t24085. Retire projected weapons on death, camera handoff and pawn replacement for overlays, local finishes and Skin Studio. Reproduced the leak in Lua and verified first-person recovery, world grip, ammunition and fast movement. Native respawn and rollout remain pending.
+- 2026-12-18: Refs #597 on dev/t24085. Use the measuring thread's DPI context for the owned panel and correct drift even when the requested game rectangle is unchanged. Reproduced the offset and verified the fix with simulated scaling and focus transitions. Laptop and in-game checks remain pending.
+- 2026-12-18: Refs #599 on dev/t24085 with T3BackEndServer#824. Lobby leaders can set independent Light, Medium and Heavy speed caps in km/h and save them in presets. Focused UI, permission and transport checks passed. Native prediction and in-game speed verification remain pending.
+- 2026-12-19: Refs #604 and Tribes3-Modded/T3BackEndServer#791 on dev/t24085. Show waiting display names in the shared Ranked PUG panel. Verified 37 local host responses in Tk including voting and count-only fallback. No live rollout.
+- 2026-12-19: Refs #566 and Tribes3-Modded/T3BackEndServer#19. Show short team changes on the local HUD, including maps without boundary markers. Lua tests cover travel, respawn and safety warnings. Native match pending.
+- 2026-12-20: #649 on dev/aoakeley: a CLIENT_MENU_FALLBACK line now withdraws the session the menu stage announced before it fell back, so the Starter takes the fallback folder instead of refusing the join with 'more than one session'. Guard tests cover the real fallback-after-announce path and fail when the fix is reverted. Not verified in game: the GameServer01 lobby restart with vehicle stations is pending.
+- 2026-12-20: #663 on dev/aoakeley: cause found on DMW's PC (Blueshift, test .010). TA-VEH is installed there, so the vehicles-off match also staged it, with the tank mesh's published bytes; vehicles-on needs the render copy, so that join found another revision of SK_VEH_Beowulf.uexp in the menu's game. The tank now takes the render copy either way. Once the menu's last match is back home, a changed community file is replaced; a file the game still holds open makes the Starter close and restart the home game itself. A running match still refuses. Targeted tests and guards pass and fail without the fixes. Not verified in game.
+- 2026-12-20: #663 again on test .012 (backend #919): the vehicles-off match staged the installed TA-VEH 2026.12.19.001; the vehicles-on match needs 2026.12.20.001, which renamed four material files. mount_match swapped the changed files, but the old names stayed, and vehicle_assets refused the pack folder on every join until a Starter restart. Fix (menu-retire-old-pack-files): between matches the menu's join removes files in a pack folder this match stages but does not list. Guards fail with it reverted. Not verified in game.
+- 2026-12-20: #672 opened (low): the Starter's --prepare-only --menu-open process never gets #666's replace_stale, so a changed file always falls back to a folder of its own. Found on #671; no code yet.
+- 2026-12-21: #676 (dev/aoakeley): Restart after the match is over skips the reason dialog and sends "Rematch" (older hosts accept it); mid-match dialog unchanged; duplicate restart_match removed. Guards rematch-without-reason pass with revert proof; not yet verified on GS01. Host: T3BackEndServer#933.
+- 2026-12-20: Refs #672 (dev/prof1xavier): pass --between-matches to --prepare-only --menu-open when RetailSession.idle_between_matches() is True so stale community files swap in place without falling back to a second full folder; omitted while travelling, stopped, or relaunching. Unit and guard tests pass; live Starter join check pending.
+- 2026-12-21: #650 on dev/t24085. The fullscreen lobby groups phase, connection, preparation, downloads and status in one fixed-height scrollable report. A 960 by 700 Tk test caught a 170-pixel roster shift before the fix and verifies stable controls during updates and clearing. Native gameplay remains unverified.
+- 2026-12-21: #650 keeps the report in phoenix_menu_panels so the signed desktop launcher stays below the 300 KiB updater guard. The original packaging test passes without changing its limit.
+- 2026-12-22: #550 (T24085) route Windows and X11 wheel input over embedded Settings pickers to the panel before Tk can change a selection. Native inheritance editor remains open.
+- 2026-12-22: #550 (T24085) put Projectile inheritance under Tribes Settings > Controls. Read and save the six native categories via the game settings factory. Retail joins submit empty legacy overrides. Mocked profile-to-RPC replay passed. Verify fractional units and native persistence in game.
+- 2026-12-22: #550 (T24085) allow rejoining a match with an existing host-pinned legacy profile. The native profile takes over in the next fresh match. Regression reproduced and fixed in the mocked join.
+- 2026-12-22: #730 (dev/t24085) fetches and verifies the affected Stable profile in Windows CI so the #427 recovery check runs on shallow checkouts. No installed profile changes.
+- 2026-12-22: Public lobby waiting line (#982, client): 'Wait for a seat' on a full round when the host advertises publicQueue, plain-language queue status, automatic join when a seat is ready, waiting players vote when the host allows, and leaving or starting another match cancels a pending join. Local commit on dev/aoakeley, not pushed; unit tests only, not played.
+- 2026-12-22: #742 review fix (#740): a queue join answered after Leave queue, or a current poll still showing a place, sends leave again so the host keeps no ghost; stale polls from before a claim or cancel change nothing. Guarded; unit tests only, not played.
+- 2026-12-22: #743 (client, local on dev/aoakeley, not pushed): a queue join the host answers with a seat after Leave queue now sends leave again, releasing the seat instead of holding it 300 s. Guarded; unit tests only.
+- 2026-12-23: #773 (backend #992): Lobby mutators gains a Gameplay settings window drawn from the settings the host lists, carried in the lobby's gameplay field and in saved rule sets. Offline tests only.
+- 2026-12-23: #773: the Gameplay settings window takes decimals, scrolls, and keeps advanced settings behind their own view. Offline tests only.
+- 2026-12-23: #773: a full set of changed gameplay settings fits in one request; a lobby without the field is on its defaults. Offline tests only.
+- 2026-12-23: #773 review: the Gameplay settings row and window say which settings a lobby doesn't use and why; leader and setup checks have tests. Offline tests only.
+- 2026-12-23: T3BackEndServer#992: the Starter checks the match settings its game script reads and hands them to the vehicle files. No setting uses this yet. Offline tests only; not checked in a match.
+- 2026-12-24: #811 on dev/aoakeley: Gameplay settings, Boundary settings, the push-to-talk window, Steam Setup, and the Starter's questions and messages share the Lobby mutators look, and Lobby mutators names the sections behind Gameplay settings. Checked in tests and pictures of the windows on Windows; not checked on Linux or over the game.
+- 2026-12-24: Outposts checkbox shows only on maps with an outpost, and a host can list settings for certain maps only (#821). Unit tests only; not checked in a lobby.
+- 2026-12-24: Outposts and the flag rules show where the host says the room has them, not by the mode's name (#821). Unit tests only; not checked in a lobby.
+- 2026-12-24: Refs #826. The Starter puts the player's own lobby settings back in a new lobby and after a map or mode change, one by one when the host refuses some, names each one it can't use in a window, and logs what it sent. Tested on Windows with a stand-in host; not yet checked in game.
+- 2026-12-24: Refs #829. The window with lobby settings that aren't in use names each one again only when something about it changes, and a damaged settings file is kept under another name. Tested on Windows with a stand-in host; not yet checked in game.
+- 2026-12-24: Added the optional ranked launch shortcut and Starter check-in display (#837). Focused tests passed. Installed Windows verification pending.
+- 2026-12-24: Dec 24: T3BackEndServer#1181 point 4 (local commit, dev/aoakeley): the lobby line shows the server's reason for a stopped, ended or failed match, so players read 'The server couldn't start this match...' when a host script does not load; without a reason the line is unchanged, so older servers look the same. Registry lobby-finished-match-error, 3 guards; unit tests only, not checked in game.
+- 2026-12-24: Refs #833 on a local branch from test (not pushed). The retail home now gates each match's per-frame callbacks and begin-play handlers by match, like its timers and hooks, so a finished match's callbacks stop before the next join. Lupa fixture joins, leaves and joins again; the native exit code 3 is not reproduced and its cause is not proven.
+- 2026-12-24: Refs #833, #848 on a local branch from test (not pushed). The flag marker placement hook is kept per match runtime, so a second join registers it again. The shared begin-play hook isolates a failing handler and reports it once. The guards now join, leave and join again with the real marker, flag handoff and shot picture code. Unit tests only; nothing checked in game.
+- 2026-12-25: Added first-time ranked invitation handoff (#888). Live Windows verification pending.
+- 2026-12-25: Confirm Discord ranked invitations in Starter, keep them across retries and support pasting a DM launch link (#888).
+- 2026-12-26: Refs Tribes3-Modded/T3BackEndServer#1283. Tribes 2 storm maps get lightning you can see and hear: the Starter draws the bolts and plays the strike and thunder sounds. Unit tests only; not checked in game.
+- 2026-12-26: T3BackEndServer#740 (dev/aoakeley, Starter): the shot launch picture never ran in a match, because Pawn:GetPawnViewLocation is not a reflected function in retail. The eye now comes from Actor:GetActorEyesViewPoint, else from the body plus BaseEyeHeight. One failing shot no longer switches it off, and kept objects are checked by full name (#1248). New guard: every /Script/ path in the Starter's Lua must be on retail_native_names.json. Offline tests only; not yet seen in a match.
+- 2026-12-26: #931 (dev/aoakeley, Starter): the lobby settings load in their own request when the host offers it (T3BackEndServer#1321), and as before from other hosts. If they can't load, the lobby still works and the button loads them again. Not checked in a lobby on a server yet.
+- 2026-12-27: #934/#933: the lobby bar names the running start step (server preparing, preparing your game, joining, waiting for other players, countdown) with one clock from Start or from when this Starter first saw the match; it shows your own game's step instead of 0/1 players loaded; a refused start shows until the next start or a lobby, map or phase change; a failed match says could not start or stopped from the host's code. New match_start_line.py, table guards. Host half: T3BackEndServer w933. Local w934 commit; not pushed.
+- 2026-12-27: #929: the in-game menu uses this PC's own copy of its home map when the connected server doesn't list it or has no map sessions (last synced version, then each cached one; checked like a listed map, completed from the map store); with no usable copy it says plainly what to do. Design and review on #929 (Lobby mutators: OK). Guards test_menu_home_map. Local w929 commit; not pushed. Not seen in game.
+- 2026-12-27: Refs T3BackEndServer#1383 on dev/t24085. Wrap and center long public vote labels so the vote total remains visible. The Tk layout and fullscreen focus fixtures pass. Packaged public vote pending.
+- 2026-12-27: Refs T3BackEndServer#1384. Route Play to the public teams and roster for an active public game or a server-confirmed public seat. Focused source tests cover claimed seats, unclaimed offers, and private or explicit navigation. Packaged player check pending.
+- 2026-12-27: Refs #975. The Alt-Tab focus fixture now reports the popup geometry that Windows applied and advances a controlled clock past the placement grace period. The old fixture reproduces the canonical CI queue assertion with that clock. The corrected fixture and eight nearby focus, DPI and owner-recovery tests passed on the isolated baseline.
+- 2026-12-28: Refs #773, dev/t24085 on test 2976c6e6. Save rule set asks the leader to reload an unavailable settings list before saving gameplay changes. Offline Tk checks cover overwrite protection, retry, cancellation and older hosts. Player check pending.
+- 2026-12-29: Refs #821 and #826 on dev/t24085. Refresh open Gameplay settings from confirmed lobby changes and reject stale submissions. Keep explicit defaults and name hidden choices once until available again, including after rejoining. Offline Tk tests passed with simulated replies. Player checks pending.
+- 2026-12-29: Refs #740 on dev/t24085. Keep Leave queue available through automatic seat pickup and release a cancelled offer once. Queue, reconnect and game tests passed including #743. Full-round and spectator checks pending.
+- 2026-12-29: Refs #740 in #994. Cancel delayed seat pickup when the Starter accepts another join or spectator action. The Ubuntu Steam handoff checks cancellation before launch and releases unclaimed requests. All 35 queue tests passed with simulated workers.
+- 2026-12-29: Refs #833. Stop old callbacks as soon as match cancellation is accepted. The repeated travel simulation passed. A same-process Katabatic repeat is still needed. Branch dev/t24085.
+- 2026-12-29: Refs #981. Esc opens the public roster. Each seated human may propose once per round. A majority of seated humans has 30 seconds to select the next round. Preserve the current game and normal ballot when no proposal wins. Paired with backend #649. Walled In pending. Branch dev/t24085.
+- 2026-12-29: Refs #740 on dev/t24085. Once Steam claims a queued offer the worker releases it if cancelled before launching. Simulated handoff checks passed. Steam check pending.
+- 2026-12-29: Refs #826 on dev/t24085. Name unavailable enabled Outposts, Flag indicators and Vehicle stations once until the setting works again. Preserve the saved choice and leave disabled switches quiet.
+- 2026-12-29: Refs #826 and #981 in #995. Include the shared missing-switch definitions in the signed launcher. Match its canonical import in the builder. The bundled source compiles and vote tests use hidden windows.
+- 2026-12-29: #826 on dev/t24085. Keep requested choices across host overrides and catalog changes. Explain visible settings that stop applying after the final lobby reply and remember notices for the whole list. Exercise restart, map, mode and server changes with a generated catalog and an optional real host reply. Player verification pending.
+- 2026-12-29: Refs #351. Add a shared read-only phase and player count to the retail and optional UE 5.8 lobby views. Interactive panel integration and OBS capture remain open.
+- 2026-12-29: Refs #826 and #351. Explain an omitted station setting on the first edit and load hidden-window setup in the lobby caption tests. Offline checks only. Branch dev/t24085.
+- 2026-12-29: Refs #351 on dev/t24085. Add Stream Play to retail Home for numbered servers and lobbies, private teams and match actions, public queue and voting after return. Test the Lua menu with the Starter controls offline. OBS and simultaneous preview verification remain pending.
+- 2026-12-29: #833 leave-match crash (cause inferred): the retail home now stops a match's timers, hooks and frame calls when the next map starts loading, and clean-up after that only forgets (wip/833-leave-stop). Source and undo tests pass; the 10-leave check in game is not done.
+- 2026-12-29: Refs #833. Test .002 still crashed on leave: the shipped UE4SS runtime has HookLoadMap = 0, so the map-load stop never ran, and the match was marked entered while still home (a connecting home reports a client net mode). The gate now reads the current world from the game viewport before each match callback and stops a match that left its world; entry needs a world other than home; the menu writes WORLD_LOADED first in each new world. Branch wip/833-world-check; 300 related tests pass, 5 undo proofs caught. Not verified in game.
+- 2026-12-29: Refs #833, #1007. The world check counts an unreadable viewport as left and reads the viewport at most once a millisecond (movement hooks can run hundreds of times a frame); a still-in answer is reused only within that millisecond. New guard: shipped Lua may register only hooks the recorded shipped UE4SS settings switch on (regression_guards/ue4ss_shipped_hooks.json); the begin-play uses are known and tracked on #1007. 339 related tests pass; 6 more undo proofs caught. Not verified in game.
+- 2026-12-29: Refs #833. Review must-fix: the world check matches a world by address and identity (full name plus its net driver's name), since a new world can reuse a freed world's address, even for the same map; the net driver is shut down at the start of teardown, so the gate also closes inside the map load. 2 new guards, 2 undo proofs caught. Not verified in game.
+- 2026-12-29: Refs #833. From the PR 1009 review: on a map rotation the old world runs about a second without its net driver while the client connects, so the menu now waits for a world with a net driver before restarting the match code (no restart in the old world). Home writes CONNECTING when it starts connecting, and the Starter allows 240 s instead of 90 for that join to load the match map (Katabatic joins took about 1.9 s from travel to the match world on the reference PC). 4 guards, 4 undo proofs. Not verified in game.
+- 2026-12-30: #1032. Show full role names when joining or changing preferences, the assigned seat during voting and host loading progress with T3BackEndServer #1488. The 14-player game check is pending.
+- 2026-12-30: Refs #1034 on dev/aoakeley. The window about lobby settings opens only when the server refused a choice, didn't confirm it or doesn't have the setting, and lists only those. A choice the map or mode has no use for stays saved, comes back where it fits and opens no window. Tests without a window and undo checks pass here; the window tests run in CI. Player check pending.

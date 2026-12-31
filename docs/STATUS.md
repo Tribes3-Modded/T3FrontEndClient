@@ -1,3 +1,298 @@
+# Vehicle trial in private Direct matches (#258, backend #879)
+
+Use matching Starter and primary Direct host builds. In a private Capture
+the Flag lobby on BlueShift 2026.12.20.004, the leader can open **Lobby
+mutators > Map and environment** and check **Enable vehicle stations**
+before starting. BlueShift already has the two linked pairs. The host
+must have TA-BASE 2026.12.20.001 and TA-VEH 2026.12.19.001 synced.
+
+This switch appears on eligible TA-BASE maps with linked stations and
+pads. It defaults off and clears on map or mode changes. It is excluded
+from saved presets. Maps published with both packs already use them.
+Leave installed maps unchanged. The standalone Local Play bundle has
+no store-synced vehicle map.
+
+During play, approach your team's powered terminal without the flag.
+Release the function keys, press one key, then stay at the terminal
+for about four seconds. A blocked pad or loss of power cancels boarding.
+
+The holographic picker displays three rotating vehicle previews in the
+match HUD. The bay turns amber when you request it. Read the message
+below the controls for host feedback. A highlight only means a request
+was made. Use G (changeable in the Starter's settings) beside a friendly vehicle to board.
+Walking away, opening a menu or taking a seat clears the picker. If the
+artwork cannot be displayed the keyboard prompt remains available.
+
+The five picker PNGs are rendered UI artwork. The three 5 by 5 sheets
+hold 25 views each. The deck and selection strip use a 1600 by 900
+reference layout. All five ship in the Starter vehicle inventory. The
+Direct builder needs its paired picker allowlist before packaging.
+
+| Control | Action |
+| --- | --- |
+| F5 / F6 / F7 | Grav Cycle / Beowulf / Shrike |
+| G (changeable in the Starter's settings) | Pilot a parked vehicle, ride with a teammate or exit |
+| F1 / F2 | In a Grav Cycle or Beowulf: move to the free driver's / passenger's seat (when the host allows it) |
+| W / S | Forward / reverse |
+| Mouse | Shrike yaw and pitch. Bank follows turns. |
+| A / D | Turn |
+| Left Shift | Boost forward |
+| Space / Ctrl | Add vertical thrust up / down |
+| Left mouse | Fire the mounted gun from an armed seat |
+
+Release the controls once after boarding or returning from a menu.
+The Grav Cycle and Beowulf hover automatically. They have one passenger
+seat each. The Shrike is pilot only. To ride along, approach the free
+seat without a flag and have the driver slow to 14 km/h or less. Press G (changeable in the Starter's settings).
+Each occupant gets a chase camera, seat label and speed
+display. Only the driver steers. Spectators can see the craft.
+
+Boarding range is measured from the nearest rotated hull box, including the
+overhang at the rear. The allowed gap is 2.4 m horizontally and 2.4 m
+vertically. The host still checks occupancy, team and an unobstructed
+path. At zero hull health, thrust and turning stop even if a blocked
+exit keeps the crew in the vehicle. Exit keys remain active.
+
+Press G (changeable in the Starter's settings) to leave independently. Leave room on
+either side of the hull. If the driver exits first, the host unloads
+the passenger before parking the vehicle. It keeps its damage and counts
+toward the team limit. A nearby teammate can take the controls with G (changeable in the Starter's settings).
+
+For TA-VEH .001, release the left mouse button after seating. When the
+hull reading arrives, click to fire or hold for a shot every 1.4
+seconds. Steer the hull to aim. The small gold plus marks the next
+barrel's direction at 120 m. Close targets may be offset. The Shrike and
+Grav Cycle alternate barrels. The Beowulf driver fires the main gun and
+the top passenger can fire a separate forward gun. The Grav Cycle rear
+seat is unarmed. Mounted shots damage enemy vehicle hulls only.
+
+The chase camera moves in at walls and lowers under overhangs. It eases
+back when clear. A failed camera query keeps the last position and
+retries. Check for `VEHICLE_VIEW_PROBE_SKIPPED` if the view clips through
+scenery. Switching to another camera on the same hull disarms the gun.
+If a PlayerState reference drops briefly, the Starter can restore the
+chase camera once within one second on the same seat, after the engine
+returns the view to its pawn. Firing needs a fresh hull reading and a
+trigger release. An intervening camera or seat change cancels recovery.
+
+A shot needs the local chase camera and active controls. A menu, expired
+health reading or lost seat disables the trigger. The Starter discards
+stale shots and sends exits independently of fire requests. While the
+server renews the same confirmed seat, the Starter keeps reading shots.
+Initial seat requests and seat changes still run in order. On Windows it checks the
+foreground game process. Current observers see the host's shot path as
+a light pulse with a third-person bolt trail if resident. The map's fire
+sound can fall back to a short resident Light Spinfusor sound. Confirm
+both effects in game. A missing cosmetic asset must leave controls usable.
+
+The Starter checks for a walking or falling restart on an acknowledged,
+locally owned seat. It applies the host's initial mode once, flying for
+the driver or stationary for the passenger. A `VEHICLE_RESTART` line
+records a correction. If it cannot verify the API, it reports
+`VEHICLE_RESTART_UNAVAILABLE` and keeps the normal host recovery deadline.
+A turn check ignores only the current hull's attached crew. Detached
+players, obstacles and other craft still block turns.
+
+Asset packs require explicit map selection. The map and host must agree on gameplay
+data. A missing or damaged optional model leaves its retail actor visible. An enabled
+fleet has no retail hull to show. It requires verified hull, pad and terminal files.
+
+For TA the Starter checks 128 cooked vehicle files and 72 pad and terminal
+files. A complete background install also saves the pinned manifests for offline
+vehicle joins. It shares the regular pack downloader's cache. If the prepared
+game already contains the exact files, they stay in place. Otherwise
+the client mounts only the missing pack folders for the private match.
+No preview ZIP or manual install is needed.
+
+A T2 fleet requires the map to name both T2-BASE and T2-VEH. The current
+channel index must list both exact versions as released. The Starter checks
+each manifest against the index and the announced gameplay file, prepares the
+three playable hulls with their parts plus the terminal and pad, then verifies
+the staged files again before launch. This path has synthetic coverage only.
+A released T2 pair and an in-game check are still pending.
+
+For backend #890 and Starter #258, the host spawns ground vehicles
+at the linked pad without letting Unreal shift the stock infantry
+capsule. The vehicle hull must still clear the pad before deployment
+and boarding. Once the host verifies possession it sends the pilot
+the vehicle type, instance and team until the first seat confirmation.
+If the model is late, the Starter can fit a temporary mesh to the
+pilot's acknowledged vehicle pawn. This only works for a recent order
+from that player's terminal. A replicated model replaces the local one.
+Older builds still use the ordinary replicated model. Update both sides
+to get the full fix.
+
+The host supplies each vehicle's identity. The Starter confirms the
+occupant's seat every five seconds, including while a menu is open
+after boarding. If the vehicle never appears or the client loses it for
+15 seconds, the host attempts a safe exit. An obstructed exit retries
+until there is room.
+
+The prompt shows deployment and boarding progress. If a request fails,
+check for a flag, base power, pad clearance, team limits and cooldown.
+The driver and passenger see their current hull health alongside speed.
+A missing health reading clears after 12 seconds. A destroyed vehicle
+stops while the host looks for a clear way out. Give trapped riders room.
+
+When the optional model cache still contains an older station pack, a
+vehicle join prepares the announced versions even for an unchanged map.
+The previous cache remains usable on other maps. If an open menu holds
+conflicting files, exit the menu session before retrying.
+
+The pilot polls movement every game frame while focused. Observers,
+passengers and players on foot keep the regular interval. A blocked
+turn leaves the last clear heading available for a reverse turn.
+
+On deployment the Starter waits up to 1.25 seconds for the exact replicated
+vehicle. When a local infantry model exposes its jet ignition effect, the
+Starter plays a separate one-shot effect at the new craft. Late joins do
+not replay deployment. Front, back, left and right hits drive the published
+Grav Cycle damage shapes. These cues do not change collision or health.
+
+The client waits for the local player state before starting the fleet.
+On controller replacement it can recover an already fitted replica with
+the same attachment, mesh, materials, transform and collision state.
+
+A purchase starts two team-coloured lights on the linked pad. They circle
+the piston ring and converge over 2.5 seconds. The .002 pad has no source
+animation clip. A local copy turns the centre ring once after all 112
+joints and a hidden test rotation pass. A failed check keeps the static
+mesh and lights. The actor and its collision stay fixed. A cancelled
+order restores the mesh immediately, even for observers. Late messages
+cannot cancel another purchase. Older hosts can send the pad ID alone.
+
+Vehicle audio follows the map's environmental sound selection. The
+Starter checks map overrides first. For TA-ENV it can also match 17
+station and vehicle events by the exact wave asset and source name.
+The December 20 test index marks TA-ENV as unreleased, so normal sync
+skips it. If a vehicle match requests TA audio and TA-ENV is missing,
+the Starter can use an already staged T2-ENV pack for vehicles only.
+It uses the Outrider engine and boost for the Grav Cycle, the tank for
+the Beowulf and the Shrike for the Shrike. It also recognizes the mount,
+dismount and Shrike blaster cues. The map's own choices take priority.
+No extra download is requested. Other map sounds and music stay as authored.
+
+A mounted shot starts at the reported muzzle and follows the firing hull.
+Missing station, boarding, exit and weapon cues can use short retail sounds
+already in memory. A silent client can still use the vehicles. Continuous
+engine sounds require a compatible environmental sound pack.
+
+When a compatible sound pack is available, test with two clients. Listen
+for startup only on deployment, idle and fast engines as the craft moves,
+boost while driving and a single explosion on destruction. A clean exit
+should stop the engine without an explosion. A late join should hear
+the running engines without repeating the station sounds.
+
+Native rendering, handling, audio and health delivery are pending.
+Check the charge lights, ignition effect and Grav Cycle deformation
+on a second screen. Both tank guns currently follow the hull.
+
+Earlier cooks (TA-VEH up to 2026.12.20.001, TA-BASE up to 2026.12.21.001) had
+displaced parts in the cooked tank, terminal and pad vertices: Unreal applied
+each bone's bind twice. The Starter repaired them in render copies. TA-VEH
+2026.12.21.001 and TA-BASE 2026.12.21.002 are cooked from FBX whose bind
+equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal holds
+every mesh as TA drew it. The Starter now mounts every cooked file exactly
+as published, and the terminal keeps its own drawing bounds (its edge at
+Y = -52.29 is inside them). The runtime pose check still runs before they appear.
+A hidden vehicle mesh keeps refreshing seat bones when supported, and
+showing it leaves its attached riders' visibility alone.
+
+Offline comparison against a corrected UE 5.3 cook matched all 24,474
+oriented triangles, both UV sets and surface normals. Check the turret,
+side engines and material lighting in motion, including the mirrored panels.
+When moving to a corrected pack, retire its pinned layout and retest
+the paired host and Starter pins, gun mounts and fresh and warm joins.
+
+On a fatal hit or a vehicle destruction boundary the host sends one
+wreck notice. With the full Starter kit, look for one large fireball,
+an expanding pressure ring and a trail of rising smoke. Check both a
+rider and a distant spectator. The blast uses the last observed position
+of that hull. A viewer who never saw the vehicle has no position to use.
+Normal exits play no wreck effect.
+
+The short, non-colliding breakup still waits for the hull to leave.
+A blocked ejection keeps the real hull and skips the duplicate shell.
+Older kits without the optional effect retain their flash and breakup.
+
+The reference for #968 is Longwater's dry carrier strike in
+`TheSill/Source/Longwater/SillEffectsTrial.inl` (yard, frame 112).
+`SillEffects.inl` supplies the ignition, vent and soot timing.
+`SillPressure.inl` and `SillShock.h` supply the wave profile. The Starter
+draws it at half scale, with a 28.5 m core and a 49 m wave radius over
+1.18 s. A translucent rim replaces the original refractive surface.
+Smoke fades out by 10.26 s. Up to eight local effects can coexist.
+There is no added force, damage, collision or camera motion.
+
+The same receipt picks one of three positional reports from Longwater's
+`TheSill/Source/Longwater/SillMix.h`. The original
+`SillAudio::FClip::BakeWarhead(EBlast::Carrier, seed)` uses seeds 12650,
+12963 and 13276. To regenerate just those sounds, use the build command
+in `tools/export_vehicle_blast.cpp` with the team's original source.
+The exporter layers short pitch shifts and early reflections of each
+take into its initial crack and pressure hit. The late air wash falls
+away under the thunder. Each 2.75 s mono WAV is 24 kHz PCM16 and plays
+as one voice. No music, scene mix or third-party recording is included.
+
+The Starter opens the clip paused through WmfMedia, using the game mixer.
+The sound starts at the wreck with a 15 m core and fades out by 140 m.
+Up to four reports can play at once. An unavailable decoder or a wait
+longer than 450 ms leaves playback to the existing map cue if present.
+Once playback starts there is no second cue. Check sound and frame time
+in the full Windows and Linux kits, including a spectator near the wreck.
+
+The full release ships `runtime-fixes/vehicle_blast.lua`, two PNG sheets
+and `vehicle_blast_1.wav` through `vehicle_blast_3.wav` together.
+The incremental update file list is unchanged.
+To rebuild the textures from the original team's generator outputs,
+run `node tools/convert_vehicle_blast.mjs <path-to-TheSill/Saved/VFX>`
+with Node 22.2 or later. The converter checks both source hashes and
+retains all 64 frames of `Blast.tga` and only the smoke, collar, glint
+and ignition cells (5, 6, 7 and 14) of `Impact.tga`. It halves texture
+dimensions and softens the glint edge for the 5.3 translucent material.
+No Unreal 5.8 packages ship with the client.
+
+The station and pad models start hidden. The Starter checks each bone
+against its reference pose before displaying the model. A rejected mesh
+leaves collision and the station service in place.
+
+For the Shrike, have an observer watch both rear engines during climb,
+level flight and descent. Their exhaust should angle down, return to
+neutral and angle up respectively. The front pair stays fixed to avoid
+the hull. The client tests the rear joints on a hidden local mesh first.
+Look for VEHICLE_NOZZLES_READY in client diagnostics. If the pose cannot
+be verified or stops responding, VEHICLE_NOZZLES_STATIC reports the
+fallback. The seat anchor stays on the original model and the pawn keeps
+its own hull collision.
+
+# Private lobby speed caps (#599)
+
+During setup, the lobby leader can open **Lobby mutators → Gameplay** and
+choose a speed for Light, Medium and Heavy. Select a preset or type a whole
+number from 1 to 1,000 km/h, then press **Apply** or Enter. **Off** (zero)
+keeps the class's usual movement. All three start off. The settings follow
+the lobby's saved mutators and **Reset to defaults** clears them.
+
+The cap applies to total movement, including vertical speed. It preserves
+direction and never speeds up a player. Only supported private hosts show
+the controls. A paired host enforces limits and the Starter predicts them
+on the local player. Public and ranked matches keep their usual settings.
+
+# Skin Studio candidate (#588)
+
+Open **Armor > Skin Studio** to create, save and equip designs. All 18 starting
+weapons and the three armor classes have design slots. Use **Download or update
+skins** to install the [official library](OFFICIAL_SKINS.md), including the
+reviewed materials required for in-game rendering. The editor can save designs
+offline. Previews are approximate and use a sample if the model is missing.
+
+Personal designs start private. Checking the sharing option requests visibility
+in compatible matches where the server grants access. Owners can still use
+private designs when sharing is unavailable. Existing weapon finishes take
+precedence for their item. This candidate needs the versioned Starter release
+and the paired host change in T3BackEndServer#809 for match sharing. The live
+catalog and any purchase flow are outside this source change.
+
 # Starter weapon picker and retail loadout
 
 Armor > Weapons groups the native inventory under Light, Medium, and Heavy.
@@ -5,16 +300,24 @@ All lists the complete library and More previews contains models without a
 verified retail loadout slot. A number beside a weapon counts its distinct
 custom skins in the library, including preview-only variants.
 
-On Windows, choose an installed first-person finish and use **Save skin**.
+On Windows, choose an installed finish and use **Save skin**.
 Starter remembers one finish per weapon across armor classes and applies the
 saved finish when the matching weapon is used. Choosing the stock variant
 and pressing **Use stock skin** resets that weapon alone. Champion finishes
 stay local. The existing supported Light Spinfusor finishes can still be
 shared through compatible community matches.
 
+Download the official world materials before joining to see these finishes
+in third person. Light Spinfusor uses the native gun and hand socket.
+Champion and custom Thumper wraps follow the equipped weapon's skeleton.
+First-person projection stays on the view model. If the world materials are
+missing or fail verification the native third-person weapon remains visible.
+Studio designs use their own world material for armor and third-person guns.
+
 **Set starting weapon** can save a finish and set an item in one starting class
 loadout. Up to three slots in that class are retained. **Clear choices** resets
-all saved weapon and skin preferences. The native client checks starting items
+the starting loadouts and finishes on the Weapons tab. Skin Studio designs
+and selections are stored separately. The native client checks starting items
 against the inventory offered by the match before applying them.
 
 The verified Katabatic inventory offers 18 unique weapons across Light,
@@ -184,6 +487,12 @@ host cues. The fix for duplicate cues is tracked in frontend issue #60.
 # Play and ranked stats
 
 On a host that advertises ranked PUG support, Play offers a 7v7 queue.
+Choose a role before joining, or select Flex to fill an open seat. Use
+Update queued role to change your preference. Each team has two Cappers
+and one each of Medium Offense, Heavy Offense, Medium Defense, Light
+Defense and Heavy on Flag. With T3BackEndServer #1488 the queue shows
+preferences and the ballot shows your assigned role beside your team.
+The match waits for all 14 players to join the game (#1032).
 The launcher shows the automatically assigned teams, three-map ballot,
 winning map, and server-confirmed loading progress. Launch game verifies the
 selected room and map before connecting through the owned client session.
@@ -210,16 +519,38 @@ native death camera follows another player. This path leaves the view target,
 input, AFK policy, and respawn under native control. It restores presentation
 when the player respawns or the remote view ends.
 
-Spectators start with the chase camera. In open space the camera sits 5.8 m
+Spectators start with the chase camera. In open space the camera sits 7.324 m
 from a raised pivot and looks down at a steady angle. A world-static sweep
 selects a raised or shoulder angle when a nearby wall blocks the usual view.
+The camera retracts immediately. It waits for another 32 cm of clearance
+before switching back to the usual view near an obstruction. Chase follows
+the rendered mesh each game frame when supported, with a 20 ms timer fallback.
 The client writes the resulting pose directly to the camera because the
-spring arm socket can retain its initial position on a remote actor. Left
-click selects the next player and right click selects the
-previous player. F7 selects first person, F8 selects chase, and middle click
+spring arm socket can retain its initial position on a remote actor.
+
+If the game supplies no initial view, the observer starts with the first
+ready player. Left and right click move forward and back through team
+members in player ID order, including those respawning. A Starter without
+the native ID lookup uses a stable order based on player state instead.
+If the roster is unavailable, each click requests one native step. The
+spectator tracks the selected player's state through death and follows the
+replacement pawn once it is ready. A departure releases that selection.
+F7 selects first person, F8 selects chase, and middle click
 switches between them. Explicit perspective keys also refresh a cached camera
 when the controller already reports the requested mode. The selected perspective
 persists across target changes and respawns.
+
+**Optional spectator camera roll (#45)** starts off. While watching in either
+view, hold **Left Ctrl + Left Shift** and **Left** or **Right** to roll at
+90 degrees per second. Release to keep the angle. **Left Ctrl + Left Shift +
+Down** removes the offset, including in first person where the original
+eye roll remains. Changing targets, respawning or starting another match
+clears it. The controls need the game clock and keyboard input. They pause
+while the mouse cursor is shown. No settings are saved.
+
+Only the spectator's local lenses rotate. The HUD and minimap stay upright.
+Player and death cameras, aim, movement, gravity and hitboxes are unchanged.
+A rendered spectator check is pending.
 The spectator follows native mesh and material replacements and refreshes
 cosmetic overrides that arrive on the original material after the view opens.
 The observer HUD also suppresses the default “Text Block” beside “SKI TOGGLE”
@@ -260,12 +591,21 @@ returns home. It follows the current native HUD icon after a rebuild.
 
 # Community map lighting
 
-The client reduces the ambient skylight on the current cooked Minotaur,
-Beggar's Run TWL and Quagmire TWL 2026 maps. Quagmire also uses lighter fog
-starting 30 meters out. The change uses the loaded map's sky and fog actors.
-Base fixtures, emergency lighting, and the weapon materials retain their
-authored settings. A rebuild that changes the tuned properties takes precedence.
-The adjustment is a local candidate pending a rendered in-game comparison.
+A verified objectives descriptor may set `ambient_fill={sky=6,targetSky=3}`
+to reduce skylight intensity only when it still matches its cooked value.
+The optional `fog` table accepts pairs of cooked and target values for
+`FogDensity`, `StartDistance` and `FogMaxOpacity`. Every supplied value must
+match before any writes. Without this field the map keeps its cooked lighting.
+Re-export and republish older maps that need a lighting adjustment.
+
+Legacy snow requires all 48 local, nonreplicated, collision-free snowfall
+groups in the selected world. Authored weather takes precedence. The pinned
+compatibility files remain for older launchers pending backend #989.
+
+Two retail references remain under #738. Crossfire supplies the game's
+shared minimap render target. Drydock identifies the standalone bootstrap
+world where the launcher can start or retry a connection. Neither condition
+selects behavior for a conversion. In-game comparison is pending.
 
 # Community minimap capture
 
@@ -595,3 +935,16 @@ sensors. Radar stays online while any sensor still has power and is
 operational. The client also waits for all authored sensors before asking
 the native minimap binder to populate the sensor layer. The paired backend
 change is tracked in Tribes3-Modded/T3BackEndServer issue #38.
+
+## Vehicle observers (backend #932, Starter #258)
+
+The host retries the pad opening once with the same order number. It sends
+current vehicle positions and rotations to admitted observers. On a client
+without a bound replica, the verified TA model is visual only. It cannot
+grant a seat, receive hits or supply collision. A bound replica replaces it.
+Without updates the fallback expires after 1.5 seconds. Chase view suppresses
+the local first-person Spinfusor ammo and rail energy until camera release.
+
+Check both teams on Blueshift with matching builds. Verify pad opening,
+movement, parking, destruction, late join and restoration of first-person
+effects. Compare a true replica with the VEHICLE_OBSERVER draw log.

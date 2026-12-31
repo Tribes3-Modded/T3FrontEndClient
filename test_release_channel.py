@@ -1,4 +1,5 @@
 """The Stable/Beta switch (#154): channel choice, shortcuts, server filtering and content index selection."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import hashlib
 import json
 import os
@@ -392,10 +393,43 @@ class ShortcutChannel(unittest.TestCase):
         (folder / RELEASE_FILE).write_bytes(b'{}')
         self.assertIsNone(rc.shortcut_folder(self.base, 'test'))
 
+    def test_a_shortcut_explains_why_the_channel_cannot_switch(self):
+        from unittest.mock import Mock, patch
+        from desktop_launcher import Desktop
+        for room, game, busy, reason in (
+                ({}, 'idle', False, 'Leave your lobby before switching to Beta.'),
+                ({}, 'playing', True, 'Leave your lobby before switching to Beta.'),
+                (None, 'playing', False, 'Close TRIBES 3 before switching to Beta.'),
+                (None, 'playing', True, 'Close TRIBES 3 before switching to Beta.'),
+                (None, 'idle', True, 'Starter is busy. Wait for it to finish, then switch to Beta.')):
+            with self.subTest(reason=reason, busy=busy):
+                app = Mock(closing=False, room=room, controls_busy=busy, game_status=game)
+                with (patch('release_channel.chosen', return_value=None),
+                      patch('release_channel.launch_request', return_value='test'),
+                      patch('desktop_launcher.show_message') as message):
+                    Desktop.follow_launch_channel(app)
+                message.assert_called_once_with('Release channel', reason, parent=app.root)
+                app.show_release_progress.assert_called_once_with(reason)
+                app.start_release_switch.assert_not_called()
+
+    def test_a_shortcut_explains_a_refused_worker_start(self):
+        from unittest.mock import Mock, patch
+        from desktop_launcher import Desktop
+        app = Mock(closing=False, room=None, controls_busy=False, game_status='finished')
+        app.start_release_switch.return_value = False
+        with (patch('release_channel.chosen', return_value=None),
+              patch('release_channel.launch_request', return_value='stable'),
+              patch('desktop_launcher.show_message') as message):
+            Desktop.follow_launch_channel(app)
+        app.start_release_switch.assert_called_once()
+        reason = 'Starter is busy. Wait for it to finish, then switch to Stable.'
+        message.assert_called_once_with('Release channel', reason, parent=app.root)
+        app.show_release_progress.assert_called_once_with(reason)
+
     def test_the_starter_logs_its_channel_and_installs_a_missing_one_without_saving(self):
         from unittest.mock import Mock, patch
         from desktop_launcher import Desktop
-        app = Mock(closing=False)
+        app = Mock(closing=False, room=None, controls_busy=False, game_status='idle')
         app.start_release_switch.return_value = True
         app.install_shortcut_channel = Desktop.install_shortcut_channel.__get__(app)
         with (patch('release_channel.launch_channel', return_value='test'),
@@ -484,6 +518,43 @@ class ReleaseChannelSetting(unittest.TestCase):
         app.start_release_switch = Mock(return_value=True)
         return Desktop, app
 
+    def test_only_linux_and_proton_offer_updates_and_recheck_the_lobby_after_confirmation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder)
+            (package / 'linux-support.json').touch()
+            for platform, proton in (('win32', False), ('linux', False), ('win32', True)):
+                with self.subTest(platform=platform, proton=proton):
+                    for child in self.window.winfo_children():
+                        child.destroy()
+                    Desktop, app = self.desktop()
+                    if proton:
+                        app.embedded = SimpleNamespace(releases=SimpleNamespace(package=package))
+                    app.installed_release_versions = Mock(return_value='Stable')
+                    app.check_linux_release_update = Desktop.check_linux_release_update.__get__(app)
+                    with (patch('desktop_launcher.ROOT', package), patch.object(sys, 'platform', platform),
+                          patch('release_channel.current', return_value='stable')):
+                        Desktop.add_release_channel_setting(app, self.window)
+                    buttons = [w for w in self.widgets() if 'text' in w.keys() and w.cget('text') == 'Check for updates']
+                    self.assertEqual(len(buttons), int(proton or platform == 'linux'))
+                    if not buttons:
+                        continue
+
+                    def join_lobby(*args, **kwargs):
+                        app.room = {'code': 'ABC234'}
+                        return True
+
+                    with (patch('linux_release.available_update', return_value=STABLE_TAG) as lookup,
+                          patch('desktop_launcher.ask_yes_no', side_effect=join_lobby) as ask):
+                        buttons[0].invoke()
+                        check, checked = app.run_async.call_args.args
+                        checked(check())
+                    lookup.assert_called_once_with(package)
+                    ask.assert_called_once()
+                    app.start_release_switch.assert_not_called()
+                    self.assertTrue(any('Leave your lobby' in text for text in self.texts()))
+
     def test_switch_to_beta_restarts_in_the_newest_test_release(self):
         import tkinter as tk
         from unittest.mock import patch
@@ -497,7 +568,7 @@ class ReleaseChannelSetting(unittest.TestCase):
         beta.invoke()
         button = next(w for w in self.widgets() if isinstance(w, tk.Button) and w.cget('text').startswith('Switch to'))
         self.assertEqual(button.cget('text'), 'Switch to Beta and restart')
-        with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
+        with patch('desktop_launcher.ask_yes_no', return_value=True), \
                 patch('release_channel.switch', return_value=Path('folder')) as switch:
             button.invoke()
             name, install = app.start_release_switch.call_args.args
@@ -521,20 +592,69 @@ class ReleaseChannelSetting(unittest.TestCase):
             create.assert_called_once()
         self.assertIn('Created Start menu shortcuts for Phoenix Rising, Phoenix Rising (Test).', self.texts())
 
+    def stable_button(self, app):
+        import tkinter as tk
+        from unittest.mock import patch
+        from desktop_launcher import Desktop
+        with patch('release_channel.current', return_value='test'):
+            Desktop.add_release_channel_setting(app, self.window)
+        next(w for w in self.widgets() if isinstance(w, tk.Radiobutton) and w.cget('text') == 'Stable').invoke()
+        return next(w for w in self.widgets() if isinstance(w, tk.Button) and w.cget('text').startswith('Switch to'))
+
+    def assert_refused(self, app, reason):
+        from unittest.mock import patch
+        button = self.stable_button(app)
+        with patch('desktop_launcher.ask_yes_no') as ask, patch('desktop_launcher.show_message') as message:
+            button.invoke()
+        ask.assert_not_called()
+        app.start_release_switch.assert_not_called()
+        message.assert_called_once_with('Release channel', reason, parent=self.window)
+        self.assertIn(reason, self.texts())
+
+    def test_switch_while_the_game_is_running(self):
+        _, app = self.desktop()
+        app.game_status = 'playing'
+        self.assert_refused(app, 'Close TRIBES 3 before switching to Stable.')
+
+    def test_switch_while_starter_is_busy(self):
+        _, app = self.desktop()
+        app.controls_busy = True
+        self.assert_refused(app, 'Starter is busy. Wait for it to finish, then switch to Stable.')
+
+    def test_joining_a_lobby_during_confirmation_stops_the_switch(self):
+        from unittest.mock import patch
+        _, app = self.desktop()
+        button = self.stable_button(app)
+
+        def confirm(*args, **kwargs):
+            app.room = {}
+            return True
+
+        with (patch('desktop_launcher.ask_yes_no', side_effect=confirm),
+              patch('desktop_launcher.show_message') as message):
+            button.invoke()
+        app.start_release_switch.assert_not_called()
+        message.assert_called_once_with('Release channel', 'Leave your lobby before switching to Stable.',
+                                        parent=self.window)
+
+    def test_refused_worker_start_explains_that_starter_is_busy(self):
+        from unittest.mock import patch
+        _, app = self.desktop()
+        app.start_release_switch.return_value = False
+        button = self.stable_button(app)
+        with (patch('desktop_launcher.ask_yes_no', return_value=True),
+              patch('desktop_launcher.show_message') as message):
+            button.invoke()
+        app.start_release_switch.assert_called_once()
+        reason = 'Starter is busy. Wait for it to finish, then switch to Stable.'
+        message.assert_called_once_with('Release channel', reason, parent=self.window)
+
     def test_no_switch_from_a_lobby_or_without_a_release(self):
         import tkinter as tk
         from unittest.mock import patch
         Desktop, app = self.desktop()
         app.room = {'code': 'ABC234'}
-        with patch('release_channel.current', return_value='test'):
-            Desktop.add_release_channel_setting(app, self.window)
-        next(w for w in self.widgets() if isinstance(w, tk.Radiobutton) and w.cget('text') == 'Stable').invoke()
-        button = next(w for w in self.widgets() if isinstance(w, tk.Button) and w.cget('text').startswith('Switch to'))
-        with patch('desktop_launcher.messagebox.askyesno') as ask:
-            button.invoke()
-            ask.assert_not_called()
-        app.start_release_switch.assert_not_called()
-        self.assertTrue(any('Leave your lobby' in text for text in self.texts()))
+        self.assert_refused(app, 'Leave your lobby before switching to Stable.')
         for child in self.window.winfo_children():
             child.destroy()
         with patch('release_channel.current', return_value=None):

@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-14
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,22 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
+
+- [ ] #746 Retired-maps leftovers: fog branch, legacy-id branch, Blizzard loader, menu world in Rollercoaster
+
+- [ ] #738 Map-id conditions in client.lua: retail levels vs conversions (map-agnostic audit)
+
+- [ ] #642 Inventory station: play TA's Deploy on use
+
+- [ ] #786 Weather that follows the camera, with weather areas
+
+- [ ] #960 Support up to 64 lift zones per map
+
+- [ ] #943 Play TA cue graphs for placed map sound rows as TA does - in-game check on GS01 pending
+- [ ] #945 Map sounds give way to weapon and flag sounds - PR 947; in-game check on GS01 pending
+- [ ] #794 Name the Tribes 2 volcanic track as Tribes 2 does
+- [ ] #764 Team colour on tilted force fields, and larger fields - #766 on its way to test; in-game checks pending
 - [ ] #39 Bug (still present): saved sound levels not applied on join; sounds play at max until Settings is opened
 - [ ] #85 Per-map music hook: play the track named in the map's music field
 - [ ] #273 Map list: show map author credit on hover
@@ -35,8 +51,33 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 - [x] #383 Weather a map draws itself, under its own name: objectives entry weather_drawn (backend #598)
 - [ ] #469 Use a verified host sound mirror during store outages
+- [ ] #577 Regression: T2 Map Tool maps lost emergency lighting after the id change (DraftT2 name checks)
+- [x] #609 Stop old lift zones refunding jet energy after a map or pawn change
+- [ ] #630 Client: TA launchers (flingers) launch the local pawn - shared launchers.lua with the host (backend #883)
+- [ ] #760 Client: TA velocity zones (one-way launchers, brake zones) on the local pawn - host T3BackEndServer#1009
+- [ ] #613 Asset packs for source-game base objects and vehicles
+- [ ] #614 Asset packs step 1: read TA-BASE pack.json, build generator collision, draw model (client side of backend #857)
+- [ ] #629 Asset pack models are not drawn: install, stage and draw the skeletal TA-BASE models (part of #614)
+- [ ] #633 Skeletal asset pack models draw exploded: TA station and pad parts scattered (part of #614)
+- [ ] #627 Starter refuses maps with the TA vehicle station and pad (CLIENT_ROLES)
+- [ ] #710 Water splash and audio stop after the first ski-water crossing (8-argument trace call)
+- [ ] #807 Map sounds join the map objectives at preparation and would stop the map (backend #657)
+- [ ] #918 Map sounds: read zone sounds, skip only the row with an unknown field (backend #1300)
+- [ ] #901 Play a map's sound zones from sounds.json (room echo, underwater, the sound inside a zone)
+- [ ] #920 Play a map's reverb zones from preset numbers in the sound packs (design)
+- [ ] #922 Check kept sound objects by full name in every client sound player
+- [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
+- [ ] #930 TA team inventory stations: the Starter keeps and places them with their team (host + client, backend #1320)
+- [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
+- [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
+- [ ] #822 Asset packs: draw a vehicle pad with no station as dressing (TA Whiteout) (host + client, backend #1125)
+- [ ] #872 Asset packs: the Starter builds convex collision (paired with backend #1030)
+- [ ] #824 Asset packs: draw and block a placement's pack model variant (host + client, backend #1124)
+- [ ] T3BackEndServer#1220 Fog and liquid screens stay on (client)
 
 ## Progress log
+
+- 2026-12-29: #648 routes muzzle and impact cues from a checked turret to its local converted effects. Offline multicast tests cover separate positions, recoil and stale ownership. Rebuilt pack and native checks pending.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M5.
 - 2026-11-28: Restore tagged power-loss alarm blinking and reapply saved sound sliders at startup. Lua fixtures passed for timed alarms, initial travel, and settings mixer retries.
@@ -128,3 +169,93 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-13: Refs #97. Apply a verified lobby wall policy to tagged perimeter actors for players and spectators. Preserved cooked defaults. 89 tests passed, 3 skipped. Native match pending.
 - 2026-12-13: Refs #97. Include the actual default perimeter callback in the startup audio replay after #489 so the player-state tick remains covered.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#60. Apply a camera-based underwater room at 0.6 inside authored T2 water. Check independent loop playback, spectator transitions and cleanup. 70 audio tests and 22 contracts passed. Native listening pending.
+- 2026-12-17: #577 on dev/aoakeley: the client decides a Map Tool export from its objectives data (a verified editor_layout for this map's id, package and world, beside a top-level format=1 export or alone), never from the DraftT2NNN id pattern. Author-key T2 maps such as DMW_Katabatic_T2 and DMW_TWLKatabatic_T2 again get interior_power (emergency lighting), the client turret count and radars, and keep their top-level weather, emergency_lighting and hide_minimap. Hand-built and retail adapters are unchanged. New fixtures, the full client suite and the real v008/v011 Katabatic exports pass; in-game lighting not yet checked.
+- 2026-12-19: Refs #609. Stop predicting a lift refund after travel or loss of possession. Lua tests reproduced the stale refund with the previous observer and verify recovery with a single polling loop. Host policy is unchanged. Native check pending.
+- 2026-12-19: Refs #609 on dev/t24085, PR #610. The old observer failed all four travel and ownership simulations. The fix passed those, eight negative controls and 434 paired tests. Source verified. Dev travel, respawn and jet drain checks remain pending.
+- 2026-12-19: Refs #614. Asset packs step 1, client (branch asset-pack-step1-fe, not pushed): shared asset_pack_contract.py, community_transport.py, compare_map_packages.py and asset_pack_shapes.lua copied from backend #857; Starters send X-T3-Starter-Release; asset_packs.py verifies each announced pack.json by SHA-256 (cache, store, host) and builds the host's runtime rows; lua/client.lua builds the same generator collision on the replicated retail generator or stops the game; model drawn only for the announced version. Unit tests only; no native match, cook or release.
+- 2026-12-19: Refs #614. Client follows the shared pack_placements rule (asset_pack_shapes.lua re-copied from backend #857): a pack map that places no role its packs carry stops the game before join, as the host refuses it; the source_transform text heuristic is gone. REQUIRED follow-ups before #614 / step 1 is done (DMW, Dec 19): install the TA-BASE model (download, verify, stage) and draw the skeletal TA generator with its damage morphs; today only a static mesh path exists and nothing installs a model. Unit tests only; no game run.
+- 2026-12-19: Dec 19: asset-pack anchor tolerance set to 1 cm from Blueshift's TA generator numbers (0 cm drift); shared asset_pack_shapes.lua re-synced from the backend (#857). test_asset_packs 42 OK; no native run.
+- 2026-12-19: Dec 19: asset packs (#614, T3BackEndServer#857): shared asset_pack_contract.py and TA-BASE fixture synced from the backend contract follow-up (cylinder shape kind, morph_sets and parent_material fields, TA bone name back). PR #616. test_asset_packs 42 OK; no native run.
+- 2026-12-19: Dec 19: re-copied asset_pack_shapes.lua and pin from backend #863 (UE4SS component arrays read with :get(), native_element) and fixed the same bug in lua/client.lua draw_model's retail loop; test mock now UE4SS-shaped. Source checks only; T3BackEndServer#857 match rerun pending.
+- 2026-12-19: Shared asset_pack_shapes.lua re-copied from T3BackEndServer#857: the shapes copy the retail part that blocks the Pawn, the retail weapon hit box and mesh stop colliding, Pawn-overlap volumes keep overlaps only (dev/aoakeley). Unit guard with the real generator parts; in-game recheck pending.
+- 2026-12-19: Shared asset_pack_shapes.lua re-copied from T3BackEndServer#857: each pack shape also gets a weapon copy of the retail hit box so hitscan hits pass hit validation (dev/aoakeley). Unit guard with the real generator parts; in-game recheck pending.
+- 2026-12-19: Shared asset_pack_shapes.lua: an actor with no retail weapon hit box now stays retail (fail closed), as on the host (T3BackEndServer#864, dev/aoakeley). Unit tests only; in-game recheck pending.
+- 2026-12-19: Dec 19: shared asset_pack_contract.py copy for TA's vehicle station (T3BackEndServer#865): station and pad build their boxes, carry their cylinder unbuilt. test_asset_packs passes; nothing deployed.
+- 2026-12-19: Dec 19: client mirror of the plain pack actors for TA's vehicle station and pad (T3BackEndServer#865): built from asset_pack_actors once per world, as the host builds its copy. test_asset_packs passes; nothing deployed.
+- 2026-12-19: Dec 19: registry guard for the client's shared-contract copy (#621, PRs #616 #620): asset-pack-cylinder-carried with 5 guards; each fails with the change undone.
+- 2026-12-20: #627 (dev/aoakeley): the Starter refused maps whose TA-BASE carries the vehicle station and pad (CLIENT_ROLES was generator-only though #626's Lua builds them). CLIENT_ROLES now adds NO_RETAIL_ROLES; registry asset-pack-client-roles with 3 guards (revert-proved). Not yet verified in game.
+- 2026-12-20: Refs #614, #629. Client models (dev/aoakeley PR into test): the Starter installs a pack's cooked models from the store at exactly the announced version (hash-checked, in the background, never in front of a join), stages them with the session and draws the skeletal TA-BASE models on the generator and on the plain vehicle station and pad actors. Source checks and guard revert proofs only; not yet seen in game. Still open under #614: the generator damage morphs and animation (static pose only).
+- 2026-12-20: #630: client loads the shared launchers.lua (pinned, identical to backend #883) and launches the local pawn through a converted TA map's launchers, scaled by distance only; map rows carry launchers. Branch dev/aoakeley. Targeted tests on Blueshift's rows and 5 guard revert proofs pass; not run in game, Blueshift republish pending.
+- 2026-12-20: Refs #633, #614. Exploded TA station and pad models (GS01 Blueshift, test .003): source FBX/glTF and the cooked reference skeleton verified correct; the un-animated skeletal component was never posed. Fix (dev/aoakeley): force the reference pose on every skeletal pack model, keep it hidden until each bone matches the mesh's reference pose, remove it otherwise. Unit tests and revert proofs only; not yet seen in game.
+- 2026-12-20: Refs #633, #614. GS01 test .004/.005 (Blueshift): every skeletal pack model fell back to retail and the vehicle pad did not show, because retail has no SetForceRefPose (absent from TribesRivals.exe). Fix (dev/aoakeley): bind with SetSkinnedAssetAndUpdate(mesh, true), set the reflected bForceRefpose flag only as a guarded hint, keep the per-bone pose check mandatory; same in vehicle_scenery.lua. Retail stubs without SetForceRefPose, unit tests and revert proofs only; not yet seen in game.
+- 2026-12-21: Dec 21: opened #710: damnation_water.lua calls K2_LineTraceComponent with 8 of 9 parameters, stopping splash and water audio after the first ski-water crossing (read from code). Listed as the known exception in the #692 arity guard; fix follows as its own PR.
+- 2026-12-21: Dec 21: #710 fixed on dev/aoakeley: damnation_water.lua now passes all 9 K2_LineTraceComponent arguments; the arity guard's exception is removed and the water test fake refuses other counts. Unit tests only; splashes after a ski crossing not yet heard in game.
+- 2026-12-22: T3BackEndServer#978 (#738): the client drops its special cases for the retired 2026 editions and KatabaticMyrkwood (stock clouds, the Rollercoaster sand tile) with the host's community_maps copies (retired-bundled-maps).
+- 2026-12-22: T3BackEndServer#978 (#738): the client drops the classic maps, the Beggars Run and Quagmire (2026) lighting profiles and the Rollercoaster (2026) desert home scenes; a saved desert scene opens the default home.
+- 2026-12-22: Velocity zones client side (#760, host T3BackEndServer#1009): the shared launchers.lua and the local-pawn observer take velocity_zones and the game clock; local only, not pushed. Client launcher tests and revert proofs pass; the jet limit is still open, and nothing is verified in game.
+- 2026-12-22: #764 (PR #766, after T3BackEndServer#1018): tilted force fields get their team colour, matched by their whole rotation; fields take halves up to 3500 cm, the host's limit; a field row the client can't use is left out on its own with one log line. Tested: 703 targeted tests, fix registry, Lua syntax, revert proofs. Nothing checked in game yet.
+- 2026-12-22: Client velocity zones (#760) merged with current test (fca3147); no conflicts, #766 touched no launcher or zone code. Targeted tests, the fix registry (141) and check_source pass. Local only until the push slot; zones stay off until the jet limit is read (T3BackEndServer#1009).
+- 2026-12-22: Client velocity zones (#760, PR #768): an error in a zone's part of a tick (the clock, GetGravityZ, MaxAcceleration) turns only the zones off and the local pawn's launchers keep running; shared launchers.lua and its contract hash updated with the backend's. Guard test_a_zone_error_leaves_the_launchers_running. Not run in game.
+- 2026-12-22: Launchers never read the pawn's velocity: only the zone step reads it and a zone scale reuses that reading; an unreadable velocity turns only the zones off and a launcher in the same tick still fires. Guards and revert proofs added; every test module that loads launchers.lua passes (dev/aoakeley, #1020/#768). Not verified in game. (client)
+- 2026-12-23: T3BackEndServer#657: shared copy of the map sound file contract (map_sounds.py and fixtures), pinned in shared-contracts.json. Validation only; the Starter does not read the file yet. Contract tests pass; branch dev/aoakeley; not released.
+- 2026-12-23: Dec 23: #794 names the Tribes 2 volcanic track t2-volcanic as Tribes 2 does; an old package's t2-volcano.mp3 still plays (branch reference/794-volcanic, not pushed). Unit tests only; not heard in game.
+- 2026-12-23: Dec 23: shared map_sounds.py extension from T3BackEndServer#657 (local on reference/657-sounds-extend): sounds heard everywhere, effect cues, box zones and hull planes, all optional. Contract tests only; nothing plays the file yet.
+- 2026-12-23: Dec 23: TA camera weather and weather zones in lua/weather.lua (#786, local on reference/786-camera-weather). The camera layers follow the camera, a zone stops the weather and starts its doorway emitters for the local player only, and maps never get two kinds of weather. Lua tests only, not played in game.
+- 2026-12-24: Dec 24: Tribes3-Modded/T3BackEndServer#657 playback step 1 (dev/aoakeley): the Starter sends X-T3-Map-Sounds: 1 and downloads a map's sounds.json like the minimap picture, so a failed download keeps the map; a bad sounds row refuses the manifest. Nothing plays the file yet (step 2); not deployed.
+- 2026-12-24: T3FrontEndClient#807 (T3BackEndServer#657 step 1 follow-up): client preparation now stages a map's sounds.json apart as map-sounds.json and records it as map_sounds, never as map objectives, which the launcher would have refused. Guard test and registry entry map-sounds-staged-apart; mutation checked. Not played in game; no published map has sounds.json yet.
+- 2026-12-24: T3BackEndServer#657 step 2 (local branch reference/657-step2, on top of #807): the launcher reads the staged map-sounds.json through the shared contract and gives the map's Lua row map_sounds; a new player beside pack_ambience plays placed emitters (continuous, once, repeat, event; everywhere rows flat) and stops every voice on a map change, lost controller or empty map (guard map-sounds-stop-on-map-change). Left-out rows are counted by reason. map_sounds.py is not yet in the player kit or update list (needs Releases); without it the map keeps today's sounds. Not played in game.
+- 2026-12-24: T3BackEndServer#657 step 2 (local reference/657-step2-play): map_sounds.py now ships in every Starter file list (release tree, player kit, desktop and dynamic builds, update ALLOWED), as Releases advised (no allow-ahead needed for versioned installs); the launcher's import bridge is gone and a built-kit test checks the module byte for byte. Review must-fix (zero playable rows keep today's ambients) and repeat gap on re-entry are in. Not played in game.
+- 2026-12-24: Dec 24: shared asset pack contract learns repair_station, the held repair_tool and neutral team 255; this Starter places station and neutral plain actors with their own model, never the vehicle scenery (#816, backend #1112), branch dev/aoakeley; targeted tests pass, nothing native checked.
+- 2026-12-24: Dec 24: the Starter draws each team's pack look (team_variants, team_materials, neutral 255) for retail placements and plain pack actors (#817, on #816), branch dev/aoakeley; targeted tests pass, nothing native checked.
+- 2026-12-24: Dec 24: this Starter skips the same bad plain pack actor the host skips (ASSET_PACK_ACTOR_SKIPPED), places the rest, and needs a real station pair for vehicles (T3BackEndServer#1117, branch dev/aoakeley after #818); targeted tests pass, nothing native checked.
+- 2026-12-24: Dec 24: a Starter-only spawn failure of a plain pack actor now draws its model on a bare actor without collision, so the player sees what the host blocks (T3BackEndServer#1117); targeted tests pass, nothing native checked.
+- 2026-12-24: Dec 24: as on the host, pack_placements counts the map's whole actor list, so a map whose only pack objects are skipped plays on (T3BackEndServer#1117).
+- 2026-12-24: Dec 24: a vehicle pad with no station, marked dressing (TA Whiteout), is placed and drawn as it stands and never joins the vehicle pads; same shared check as the host, #822 (backend #1125), branch dev/aoakeley; targeted tests pass, nothing native checked.
+- 2026-12-24: Starter side of T3BackEndServer#1124 (#824, local work-1124-client, not pushed): placements pass their model variant to the shared placement_shapes and show_model; asset_packs.py writes each variant's model with its own team looks; a missing variant keeps the retail look. Guards in test_asset_pack_model_variants. Not checked in game.
+- 2026-12-25: #872 (backend #1030): the Starter builds convex hulls at runtime through the shared asset_pack_contract.py and asset_pack_shapes.lua copies (ProceduralMeshComponent); fix asset-pack-convex-runtime with guards. Local branch reference/1030-convex; native check pending.
+- 2026-12-25: #872 (backend #1030): the Starter's copy reads the hull back and undoes to retail on a throw or empty cook (asset-pack-convex-built); hull rows carry bounds. Local commit.
+- 2026-12-25: #875 (backend paired): the Starter matches a pack actor at its source or its retail pose and, when the host fell back to retail for it, builds no pack collision and draws no model there (fix asset-pack-host-retail, ASSET_PACK_HOST_RETAIL); shared asset_pack_shapes.lua with host_pose. Local branch reference/875-two-poses on top of #872.
+- 2026-12-25: Fog and liquid screens stay on (T3BackEndServer#1220, dev/aoakeley): the client tick keeps the post-process materials setting on, logged and bounded; must-stay-active entry post-materials-stay-on with four guards and undo proofs. Targeted tests pass; nothing checked in game.
+- 2026-12-25: Fog and liquid screens stay on (T3BackEndServer#1220, dev/aoakeley), after review: each new world writes the setting through the console, so later lower-priority sources are refused; fifth guard and undo proof added. Targeted tests pass; nothing checked in game.
+- 2026-12-25: Fog and sky stay on (T3BackEndServer#1220, dev/aoakeley after #885): one keeper holds three view settings at their UE defaults, each with its own state, pcall and log bound; must-stay-active entry fog-and-sky-stay-on with five guards and undo proofs. Targeted tests pass; nothing checked in game.
+- 2026-12-25: T3BackEndServer#881, #1246: the Starter draws each team's own pack flag stand on its local stand (look only, no collision), draws TA team fields from a TA style pack when the map and pack carry them, and logs the scale of a retail field. Branch dev/aoakeley; source tests only, not in a match; needs the Map Tool rows and the TA pack build.
+- 2026-12-25: T3BackEndServer#1246: the inside tint of a tilted TA field (pitch_degrees, roll_degrees) is measured in the field's own frame. Branch dev/aoakeley; source tests only.
+- 2026-12-25: T3BackEndServer#1246: TA maps keep the retail shield in this Starter, even with a TA style pack; TA's graph-material look comes with the material_kind contract next. Branch dev/aoakeley; source tests only.
+- 2026-12-25: T3BackEndServer#1246: the Starter draws each styled field by its type's kind from the map's force_field_types: T2 frames as before, TA's material graph with unit UV and its viewer parameter set on each local spawn; unknown kinds stay retail. Branch dev/aoakeley; source tests only, not in a match.
+- 2026-12-25: T3BackEndServer#881: once the pack flag stand is drawn the retail stand's own mesh is hidden (look only; capture, trigger, icon and the flag untouched) and shown again if the pack stand goes; the stand search runs at most once a second, with a bounded number of draws a world. Branch dev/aoakeley; source tests only.
+- 2026-12-25: #643: the TA pack flag stand plays its team's Open when its flag is taken and Close when it is home (late joiners start in pose, no replay; read only; packs without clips stay still). Branch dev/aoakeley; source tests only, not played.
+- 2026-12-25: T3BackEndServer#1246: the TA field team look keeps no material between ticks (found again by name and address, forgotten on a map change) and waits for a late team; review points on #897. Branch dev/aoakeley; source tests only.
+- 2026-12-26: T3BackEndServer#657 TA map music: the Starter plays music_cues (battle by goal fraction, flag, death, won, lost, fades) from the TA-MUS pack with each cue's own gains (local reference/657-ta-music, not pushed). Source only; not run or heard in game.
+- 2026-12-26: #918 (backend T3BackEndServer#1300) on dev/aoakeley: the shared map_sounds.py now carries zone sounds and leaves out only a row with an unknown field; the Starter names the left-out rows. Contract and loading tests only; zone playback is #901; nothing played.
+- 2026-12-26: #901 on dev/aoakeley: the Starter plays a sounds.json zone's looping sound while the camera is inside the zone's hull (highest priority decides, fade_s, stops with the map, bounded check). Reverb waits: the T2-ENV and TA-ENV packs carry no reverb presets. Tests written; not run yet; nothing played.
+- 2026-12-26: #922 on dev/aoakeley: every client sound player (ambience, emitters, zones, underwater loops and reverb, match music) checks a kept engine object by full name before each use (#1248 rule). Found by reading; no crash traced to it. Guards with undo proofs; not played in a game.
+- 2026-12-26: #922 follow-up (Bots' #923 nits): the match music keeps its world by full name, and pause_retail pauses again a paused slot that now holds another component; guards with undo proofs. Local commit; goes up with the TA-BASE pin.
+- 2026-12-26: #930 on a local commit (not pushed): the shared asset_pack_contract.py and asset_pack_shapes.lua take backend #1320's bytes, so this Starter keeps TA's team inventory stations with their team as the host does; pins updated, guard test_team_stations_are_placed_as_on_the_host. Targeted tests and check_source --peer pass; no match.
+- 2026-12-27: #920 (T3BackEndServer#1333, Tribes3MapTool#764) on dev/aoakeley: a reverb zone plays with its ENV pack's reverb table (numbers from the game files); the zone player activates it on entry and clears it on leaving, at match end and on clear; a map whose zones carry reverb gets no second underwater room. A T2 map's built-in underwater room takes T2-ENV's UNDERWATER numbers from the table (today's numbers with an older pack). Guards run the published T2-ENV files (all 1,237) and TA-ENV folders (one file from each of 396) through download check, preparation, claim and the zone rows; the production Starter reads both packs with the table unchanged. Source tests only; nothing republished, not heard in game.
+- 2026-12-27: TA cue graphs for placed map rows (#943, dev/aoakeley): loops, concatenators, pitch clamp, no cue cap for placed rows, wave gain left to the asset (applied once), cue rows at the map sound priority; targeted tests and registry pass; not checked in game
+- 2026-12-27: Map sounds give way to game sounds (#945, PR 947, dev/aoakeley): placed map rows ask for a voice at priority 0.1 and their updates are spread over 8 staggered slices; targeted tests, registry and mutations pass; not checked in game (GS01: busy fight at the loudest spot, frame times)
+- 2026-12-27: 2026-12-27: T3FrontEndClient#948 Starter half: a MUS pack's checked music_mix scales every TA music track by its track_volume (TA's 0.4); no music_mix plays exactly as before; stinger_volume carried, stingers not played yet (dev/aoakeley, not pushed). Source tests only; not heard in game.
+- 2026-12-27: 2026-12-27: #952 Starter plays TA's flag stingers from a MUS pack's music_stingers (Friendly/Enemy per TrCTFMessage, stinger_volume, no duck or cut, one play per change, nothing old on join); dev/aoakeley. Local tests only; not heard in game.
+- 2026-12-27: #960 dev/t24085 reads 64 lift zones. All 11 lift tests passed, including the final piece. Match pending.
+- 2026-12-27: #949 dev/t24085 counts map voices from the last playback check and new starts. The Lua simulation previously reported four voices with two playing. No audio scheduling change or native run.
+- 2026-12-27: #963 dev/t24085 keeps independent T2 fields and applies their authored depth once. All 59 map and access tests passed. Scarabrae and Broadside still need a native run.
+- 2026-12-27: #822 and Tribes3MapTool#586 keep neutral inventory stations and dressing pads in the Starter catalog when a map has no legacy equipment placement. The real catalog and Lua source fixtures verify drawing, collision and role validation. Whiteout still needs a rebuilt map and in-game verification.
+- 2026-12-29: Refs #786 on dev/t24085. Hide camera layers and visible doorway effects for Weather Off without replacing their timers. Camera and packaged map tests passed with simulated actors. A rebuilt map still needs a match check.
+- 2026-12-29: Refs #642. Play the inventory station use animation once per accepted host visit. Paired with backend #1103. Simulated packet checks passed. In-game playback pending. Branch dev/t24085.
+- 2026-12-29: Refs #738 and #746. Use authored water markers and respect explicit map Lua when replacing retired entries. Offline checks passed for all three archive builders, old bundles and unique water actors. The wider map check remains open. Branch dev/t24085.
+- 2026-12-29: Refs #760. Scale the velocity at contact and isolate invalid launcher samples. Keep velocity zones disabled pending a measured limit. Branch dev/t24085.
+- 2026-12-29: Refs #776 and #816. Switch ordinary pack meshes on state changes. Admit supported repair stations while excluding held tools. Pack checks and native validation pending. Branch dev/t24085.
+- 2026-12-29: Refs #901. Apply room gains and filter fades to placed sounds and cue tracks. Name missing presets and hulls. Listening and level travel checks pending. Branch dev/t24085.
+- 2026-12-29: Refs #901 on dev/t24085. Confirm the two AudioComponent filter methods against the installed game and engine headers. Both names now pass the native list guard.
+- 2026-12-29: Refs #760 and T3BackEndServer#1009. Only the host applies a velocity zone when a pawn first appears inside. A returning client observer no longer brakes the same entry twice in simulation. Zones remain off pending the measured jet limit. Branch dev/t24085.
+- 2026-12-29: Refs #738 on dev/t24085. Read ambient fill from verified objectives and legacy snow from cooked actors. Recorded the retail render target and bootstrap exceptions. Offline descriptor and actor checks passed. Test-server catalog and rendered comparison pending.
+- 2026-12-29: #641 and #614 use matched TA generator panel morphs and scalar parameters on full destruction and repair. Offline tests only. Partial hits still need per-panel receipts and source thresholds via T3BackEndServer#857.
+- 2026-12-29: #641 with T3BackEndServer#857. Use measured generator notices for the five panel targets and ease full restoration using the source speed. Tested offline. Rebuilt pack and player check pending.
+- 2026-12-29: Refs #776 and #613 on dev/t24085. Bind fleet state meshes and play converted destruction one-shots only after observed damage. Test interrupted swaps and preserve explicit map opt-in for all four source games. Rebuilt pack and in-game checks pending.
+- 2026-12-29: Refs #613 and #785 on dev/t24085. Skip damaged optional models, retain verified TA manifests for offline use and require released T2 fleet files at preparation and join. Synthetic cache, manifest and staging checks only. Pack release and in-game verification pending.
+- 2026-12-29: Refs #614 on dev/t24085. Keep retail visuals and the shared collision when the optional generator mesh or class loader raises. Exercise load failures with simulated actors. Native verification pending.
+- 2026-12-29: Refs #760 and T3BackEndServer#1009. Read each pawn's current jet boost and movement multipliers for one-way and brake zones. Bound vertical thrust from the three build 14745312 armor curves. Unavailable readings skip only that pawn's zones. Offline checks passed. Paired play under delay remains pending. Branch dev/t24085.
+- 2026-12-29: T3BackEndServer#1424: the Starter leaves out a sound pack it can't place (path over Windows' limit) with SOUND_PACK_NOT_STAGED and the join goes on; places only the map's sound set; forgets packs the index no longer offers; a too-long asset pack model draws retail; a too-long map file stops with a plain error before copying. Local commit on dev/aoakeley; targeted tests and mutation checks pass; not in game.
+- 2026-12-30: T3BackEndServer#1466 (dev/aoakeley): shared verified_file_cache.py takes the host's new merged inventory limit of 262,144 files (was 65,536), so map ZIPs of the full TA conversions are accepted; guards added. Not yet verified in game.
+- 2026-12-30: T3FrontEndClient#1023 and T3BackEndServer#1467 on dev/t24085. Accept sound multipliers through 64 and isolate out-of-range rows and dependent triggers. Strict validation remains for writers. Offline checks cover volume 20 and invalid rows. Arx Novena listening remains pending.
+- 2026-12-30: #1012 paired turret aim (FE12). Blend TA look-at out on a verified idle signal and back on acquisition. Offline dispatcher and visible pose checks passed. Katabatic match pending.

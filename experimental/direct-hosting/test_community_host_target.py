@@ -18,7 +18,7 @@ class CommunityHostTargetTests(unittest.TestCase):
                                         https_port=18443, first_udp_port=18443, last_udp_port=18447,
                                         access_token='a' * 43))
         self.addCleanup(self.client.close)
-        self.target = dict(id='b' * 32, address='1.1.1.1', port=19043, map='HighOctane2026',
+        self.target = dict(id='b' * 32, address='1.1.1.1', port=19043, map='Katabatic',
                            contentHash='c' * 64, communityHost=True,
                            udpGrant=dict(id='d' * 32, key='e' * 64, matchId='b' * 32,
                                          expires=int(time.time()) + 60, port=19043))
@@ -607,7 +607,7 @@ class CommunityHostTargetTests(unittest.TestCase):
     def test_private_match_uses_assigned_worker_instead_of_coordinator(self):
         with patch('direct_client.UdpClient') as udp:
             udp.return_value.port = 59321
-            result = self.client._validated_target(self.target, 'HighOctane2026')
+            result = self.client._validated_target(self.target, 'Katabatic')
         self.assertEqual(result['endpoint'], '127.0.0.1:59321')
         udp.assert_called_once_with('1.1.1.1', self.target['udpGrant'])
         self.assertEqual(self.client.request_headers()['X-Community-Host'], '1')
@@ -617,4 +617,4 @@ class CommunityHostTargetTests(unittest.TestCase):
                               (self.target, {'public': True}), (self.target, {'spectator': True}),
                               (dict(self.target, communityHost=False), {})):
             with self.subTest(target=target, flags=flags), self.assertRaises(CommunityError):
-                self.client._validated_target(target, 'HighOctane2026', **flags)
+                self.client._validated_target(target, 'Katabatic', **flags)

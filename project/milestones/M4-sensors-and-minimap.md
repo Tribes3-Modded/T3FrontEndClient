@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-12-16
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,8 @@ The client radar and minimap show what the host's sensors and power state allow.
 
 ## Issues
 
+- [ ] #1037 Keep the playfield-centred minimap background visible
+
 - [ ] #34 Minimap flag icons at home, while carried, and after a drop
 - [ ] #52 Duplicate minimap flags and stale player chevron colors during a match
 - [ ] #510 Minimap opens zoomed in 1.5x on Map Tool maps (zoom factor not frame-relative)
@@ -26,8 +28,11 @@ The client radar and minimap show what the host's sensors and power state allow.
 - [ ] #556 HUD minimap follows the player on Map Tool maps (clamped to the play area)
 - [ ] #560 HUD minimap follow is smooth (per-frame loop instead of the 1 s tick)
 - [ ] #569 HUD minimap radar sensor and turret icons stay on their actors while the minimap follows the player
+- [ ] #586 Keep the visible HUD radar and its border aligned on newer maps
 
 ## Progress log
+
+- 2026-12-30: #1037 on dev/t24085. Keep the playfield-centred minimap background visible. 50 radar tests passed. Native map appearance pending.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M4.
 - 2026-11-28: Branch issue-34-minimap-flags restores native CTF minimap flag reconciliation from the reviewed HUD fix. The live Windows r101 and Linux r33 Lua matched main and both lacked this code. Focused Lua tests covered home, carry, drop, return and actor replacement. Signed rollout and in-game visual confirmation remain pending.
@@ -53,3 +58,8 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-16: #556: HUD minimap follows the local pawn on Map Tool maps, clamped to the play area; full-screen map unchanged (dev/aoakeley PR). 4 new radar projection tests pass; not verified in game.
 - 2026-12-16: #560: HUD minimap follow moved to a per-frame loop (was the 1 s client tick, visible jumps); falls back to the 1 s follow on error (dev/aoakeley PR). 4 new radar projection tests pass; not verified in game.
 - 2026-12-16: #569: HUD minimap radar sensor and turret icons stay on their actors while the minimap follows the player (static icon layers are measured once and shifted by the follow translation only when the game does not move them). dev/aoakeley; radar projection tests pass; not yet verified in game.
+- 2026-12-18: dev/t24085 #584 guards both radar flags during carry, detachment, death and actor replacement. The Lua match tick refreshed the minimap across simulated travel. All 62 focused checks passed. In-game radar verification remains pending.
+- 2026-12-18: On dev/t24085, #586 aligns the frame to the laid-out HUD and fills gaps around rectangular art with the existing native capture. Local Lua tests cover the geometry, zoom, follow, and fallback. In-game check pending on retail and new maps.
+- 2026-12-18: #586 follow-up on dev/t24085. Mirror the map image's rendered position on the terrain behind cropped art. Three new Lua tests reproduced the gap and passed after the fix. Checked both layers over 3,120 simulated frames across 26 cached map descriptors. Native visual check pending.
+- 2026-12-18: Refs #586. Use the measured HUD footprint to bound scrolling and restore map art and terrain after a same-scale reset. The new tests reproduced exposed corners and stale slots before the fix and pass after it. Native visual check pending.
+- 2026-12-21: Refs #592. Interface saves a live HUD choice between player follow and the fixed playfield center. Use authored coordinates or the native capture origin and preserve full-screen pan. Verified both launch paths, switching and icon projection with 67 offline checks. Live retail and custom map checks pending.

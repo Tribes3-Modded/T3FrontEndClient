@@ -57,7 +57,7 @@ local menu, worldKey, networkWorld, drawn, settled
 local lastState, lastReply, pendingJoin, departure
 local activePage
 local showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll
-local pages = {play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
+local pages = {stream=true, play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
 local lastError, drawAttempts, inputPending = nil, 0, true
 local viewportWidth, viewportHeight, viewportScale
 local readyToLoadAfter = 0
@@ -65,6 +65,8 @@ local retailMatch, lastRetailMatch
 -- The Starter page the player left for a match (the lobby or Live matches); the menu reopens on it.
 local returnPage
 local keyHandlers = {}
+-- One native projectile creation hook per game process (it can't be removed); it calls only the current match's handlers.
+local projectileNotifyHooked = false
 
 -- The same process travels to a match, including spectator joins. Only change
 -- settings we can read back and restore. Do not write GameUserSettings.ini.
@@ -182,21 +184,309 @@ local function style_navigation(page)
     end
 end
 
+-- A reader can briefly lock panel-page.txt on Windows. Retry only the latest
+-- resolved page, never the click that toggled it, even during match travel.
+local pendingPage
+local function publish_panel_page()
+    if not pendingPage then return end
+    local path = STARTER_PANELS .. "/panel-page.txt"
+    local pending = path .. ".tmp"
+    local file = io.open(pending, "wb")
+    if not file then return end
+    local written = file:write(pendingPage, "\n")
+    if not file:close() or not written then return end
+    os.remove(path)
+    if os.rename(pending, path) then pendingPage = nil end
+end
+
 local function select_page(page)
     if not STARTER_PANELS then return end
     if page == "public" then page = "play" end
     if page == activePage then page = "home" end
-    local path = STARTER_PANELS .. "/panel-page.txt"
-    local pending = path .. ".tmp"
-    local file = assert(io.open(pending, "wb"))
-    file:write(page, "\n")
-    file:close()
-    os.remove(path)
-    assert(os.rename(pending, path))
-    activePage = page
+    activePage, pendingPage = page, page
+    publish_panel_page()
     if page ~= "match" then style_navigation(page) end
     menu.LineupLabels:SetVisibility((page == "home" or page == "armor") and 4 or 2)
     report("MENU_PAGE|" .. page)
+end
+
+-- FIX(lobby-view-summary) #351: the Starter publishes only a short room caption, never join details.
+-- Depends on: a new label for each owned menu and the same v1 snapshot consumed by the UE 5.8 preview.
+local captionLabel, captionTime, captionValue
+local function lobby_caption(now)
+    local file = io.open(STARTER_PANELS .. "/lobby-view-v1.txt", "rb")
+    if not file then return "" end
+    local raw = file:read(65) or ""
+    file:close()
+    if #raw > 64 then return "" end
+    local untilTime, text = raw:match("^(%d+)|([A-Za-z0-9 /]+)$")
+    local expires = tonumber(untilTime)
+    if expires and now < expires and expires <= now + 7 then
+        local phase, count = text:match("^([A-Za-z]+)  /  ([1-9]%d?%d?) players?$")
+        if phase == "Lobby" or phase == "Ready" or phase == "Finished" or phase == "Starting" then
+            if text == phase .. "  /  " .. count .. (count == "1" and " player" or " players") then return text end
+        end
+    end
+    return ""
+end
+
+local function refresh_caption()
+    if not STARTER_PANELS then return end
+    local now = os.time()
+    if captionTime == now then return end
+    captionTime = now
+    local text = lobby_caption(now)
+    if not valid(captionLabel) then
+        if text == "" then return end
+        local tree = menu.WidgetTree
+        local class = StaticFindObject("/Script/UMG.TextBlock")
+        if not valid(tree) or not valid(tree.RootWidget) or not valid(class) then return end
+        local label = StaticConstructObject(class, tree)
+        if not valid(label) then return end
+        label:SetVisibility(4)
+        label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=1})
+        label:SetShadowOffset({X=1,Y=1})
+        label:SetText(FText(""))
+        local slot = tree.RootWidget:AddChildToCanvas(label)
+        local point = {X=.6,Y=.027}
+        slot:SetAnchors({Minimum=point, Maximum=point})
+        slot:SetAlignment({X=.5,Y=.5})
+        slot:SetAutoSize(true)
+        slot:SetPosition({X=0,Y=0})
+        captionLabel, captionValue = label, nil
+    end
+    if text ~= captionValue then
+        captionLabel:SetText(FText(text))
+        captionValue = text
+    end
+end
+
+-- FIX(capture-lobby-controls) #351
+-- Depends on: the per-launch panel folder and a fresh Starter view. Only the Starter resolves a row into an action.
+local streamView
+local streamLabels = {}
+for label in ([[
+Public|Public vote|Lobbies|Private|Servers|Working|Connecting to server|Lobby unavailable|No matches available
+Next matches|Previous matches|Join by code|Create lobby|Cancel creation|Cancel start|Cancelling
+Lock after start - On|Lock after start - Off|Join Phoenix|Join Diamond Sword|Start match|Join game
+Your team - Phoenix|Your team - Diamond Sword|Phoenix # / Diamond Sword # / Waiting #
+Copy lobby code|Code copied|New setup|Stop match|Exit lobby
+Server selection unavailable|No listed servers|Finish current activity to switch|Refreshing servers
+Refresh servers|Next servers|Previous servers|Public lobby unavailable|Checking public lobby|Public lobby
+Match in progress|Preparing public match|Voting for next round|Loading next round|Players # / #
+Join public match|Rejoin public match|Join queue|Join team A|Join team B|Leave queue|Leave public match
+Queue position # / #|Joining public match|Leaving public match
+]]):gmatch("[^|\n]+") do streamLabels[label] = true end
+for _, phase in ipairs({"Setup","Starting","Ready","Finished","Stopped","Failed"}) do
+    streamLabels[phase], streamLabels[phase .. " - Leader"] = true, true
+end
+for _, region in ipairs({"", " - Primary", " - US East", " - US West", " - US Central", " - Europe", " - Japan"}) do
+    local label = "Server #" .. region
+    streamLabels[label], streamLabels[label .. " - Connected"] = true, true
+end
+for _, mode in ipairs({"CTF","TDM","Arena","Other"}) do
+    streamLabels["Mode - " .. mode] = true
+    for _, verb in ipairs({"Join lobby", "Join match", "Rejoin", "Closed"}) do
+        local label = verb .. " # - " .. mode .. " - # / #"
+        streamLabels[label], streamLabels["Remote " .. label] = true, true
+    end
+end
+for _, mode in ipairs({"", " CTF", " TDM", " Arena"}) do
+    for _, votes in ipairs({" vote", " votes"}) do
+        local label = "Option #" .. mode .. " / #" .. votes
+        streamLabels[label], streamLabels[label .. " Selected"] = true, true
+    end
+end
+
+local function read_stream(now)
+    local file = io.open(STARTER_PANELS .. "/stream-v1.txt", "rb")
+    if not file then return end
+    local raw = file:read(769) or ""
+    file:close()
+    local expires, token, body = raw:match("^(%d+)|([0-9a-f]+)\n(.+\n)$")
+    if not expires or #raw > 768 or #token ~= 24 or not tonumber(expires)
+        or tonumber(expires) <= now or tonumber(expires) > now + 7 then return end
+    local rows = {}
+    for line in body:gmatch("([^\n]*)\n") do
+        local kind, text = line:match("^([SAC])|([A-Za-z0-9 /%-]+)$")
+        if not text or #text > 48 or text:find("%d%d%d%d") or not streamLabels[(text:gsub("%d+", "#"))]
+            or (kind == "C") ~= (text == "Join by code") then return end
+        rows[#rows+1] = {kind=kind, text=text}
+    end
+    if #rows >= 5 and #rows <= 12 then return token, rows end
+end
+
+local function stream_send(token, index, code)
+    local path = STARTER_PANELS .. "/stream-action-v1.txt"
+    local file = io.open(path .. ".tmp", "wb")
+    if not file then return false end
+    local written = file:write(token, "|", tostring(index), "|", code, "\n")
+    if file:close() and written and os.rename(path .. ".tmp", path) then return true end
+    os.remove(path .. ".tmp")
+    return false
+end
+
+-- A Slate checkbox latches even a click shorter than one menu poll. The face behind it draws the button.
+local function stream_widgets()
+    local tree, view = menu.WidgetTree, {buttons={}}
+    local function make(name)
+        local class = StaticFindObject("/Script/UMG." .. name)
+        assert(valid(class))
+        local item = StaticConstructObject(class, tree)
+        assert(valid(item))
+        return item
+    end
+    view.layer = make("CanvasPanel")
+    local function place(item, left, top, right, bottom)
+        local slot = view.layer:AddChildToCanvas(item)
+        slot:SetAnchors({Minimum={X=left,Y=top}, Maximum={X=right,Y=bottom}})
+        slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        slot:SetZOrder(20)
+        item:SetVisibility(1)
+    end
+    local function button(left, top, right, bottom)
+        local face, text, hit = make("Border"), make("TextBlock"), make("CheckBox")
+        text:SetColorAndOpacity({SpecifiedColor={R=.96,G=.97,B=1,A=1},ColorUseRule=0})
+        face:AddChild(text)
+        face:SetHorizontalAlignment(2)
+        face:SetVerticalAlignment(2)
+        place(face, left, top, right, bottom)
+        place(hit, left, top, right, bottom)
+        hit:SetRenderOpacity(.001)
+        return {face=face, text=text, hit=hit}
+    end
+    view.back = make("Border")
+    view.back:SetBrushColor({R=.006,G=.014,B=.025,A=.96})
+    place(view.back, .27, .068, .965, .951)
+    view.switch = button(.738, .083, .946, .149)
+    view.hint = button(.288, .083, .73, .149)
+    for index=1,12 do
+        if index <= 4 then
+            local x = .288 + (index - 1) * .166
+            view.buttons[index] = button(x, .165, x+.160, .233)
+        else
+            local y = .25 + (index-5)*.085
+            view.buttons[index] = button(.288, y, .946, y+.074)
+        end
+    end
+    local root = tree.RootWidget:AddChildToCanvas(view.layer)
+    root:SetAnchors({Minimum={X=0,Y=0},Maximum={X=1,Y=1}})
+    root:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+    root:SetZOrder(20)
+    view.layer:SetVisibility(4)
+    return view
+end
+
+local function stream_button(button, label, enabled, selected)
+    if not label and not button.label then return false end
+    local hit, face = button.hit, button.face
+    local pushed = hit:IsChecked()
+    if pushed then hit:SetIsChecked(false) end
+    if not label then
+        face:SetVisibility(1)
+        hit:SetVisibility(1)
+        button.label = nil
+        return false
+    end
+    local changed = label ~= button.label
+    if changed then
+        button.label = label
+        button.text:SetText(FText(label))
+    end
+    local hot = enabled and (hit:IsHovered() or hit:HasKeyboardFocus())
+    local style = hot and "hot" or selected and "current" or enabled and "idle" or "disabled"
+    if style ~= button.style then
+        face:SetBrushColor(hot and {R=.72,G=.23,B=.024,A=1}
+            or selected and {R=.39,G=.114,B=.014,A=1}
+            or enabled and {R=.036,G=.108,B=.168,A=1} or {R=.012,G=.028,B=.046,A=1})
+        button.style = style
+    end
+    face:SetVisibility(3)
+    hit:SetVisibility(enabled and 0 or 1)
+    return enabled and not changed and pushed
+end
+
+local function stream_code(view)
+    if not view.code then
+        local tree = menu.WidgetTree
+        local class = StaticFindObject("/Script/UMG.EditableTextBox")
+        assert(valid(class))
+        local box = StaticConstructObject(class, tree)
+        assert(valid(box))
+        box:SetIsPassword(true)
+        box:SetHintText(FText("Lobby code"))
+        local slot = view.layer:AddChildToCanvas(box)
+        slot:SetAnchors({Minimum={X=.309,Y=.746}, Maximum={X=.925,Y=.838}})
+        slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        slot:SetZOrder(21)
+        view.code = box
+    end
+    view.code:SetText(FText(""))
+    view.code:SetVisibility(0)
+    view.code:SetKeyboardFocus()
+end
+
+local function refresh_stream(active)
+    if not STARTER_PANELS or not valid(menu) then return end
+    if not streamView then
+        if activePage ~= "home" and activePage ~= "stream" then return end
+        streamView = stream_widgets()
+    end
+    local view = streamView
+    local open = activePage == "stream"
+    if not open and activePage ~= "home" and not view.open then
+        view.layer:SetVisibility(1)
+        view.switch.label = nil
+        return
+    end
+    view.layer:SetVisibility(4)
+    view.open = open
+    view.back:SetVisibility(open and 3 or 1)
+    if stream_button(view.switch, open and "Back home" or activePage == "home" and "Stream Play", active) then
+        select_page(open and "home" or "stream")
+        return
+    end
+    local token, rows
+    if open and active then token, rows = read_stream(os.time()) end
+    local changed = token ~= view.token or not active
+    if changed then
+        view.token, view.wait, view.message, view.entering = token, nil, nil, nil
+        if view.code then
+            view.code:SetText(FText(""))
+            view.code:SetVisibility(1)
+        end
+    end
+    local message = not token and "Connecting to Starter" or view.wait and "Working"
+        or view.message or "Stream Play"
+    stream_button(view.hint, open and message, false)
+    local selected
+    for index, button in ipairs(view.buttons) do
+        local row = rows and rows[index]
+        local enabled = row and row.kind ~= "S" and not view.wait
+        if stream_button(button, row and row.text, enabled, index <= 4 and row and row.kind == "S")
+            and not changed then selected = index end
+    end
+    if not selected then return end
+    local code = ""
+    if rows[selected].kind == "C" then
+        if not view.code or not view.entering or view.entering ~= token then
+            stream_code(view)
+            view.entering, view.message = token, "Enter code then Join by code"
+            return
+        end
+        code = string_value(view.code:GetText())
+        if #code ~= 6 or code:find("[^A-Za-z2-9]") then
+            view.message = "Use six letters or digits 2-9"
+            return
+        end
+    end
+    if view.code then
+        view.code:SetText(FText(""))
+        view.code:SetVisibility(1)
+        view.entering = nil
+    end
+    view.wait = stream_send(token, selected, code)
+    if not view.wait then view.message = "Try again" end
 end
 
 local function load_menu_class()
@@ -234,7 +524,7 @@ local function redraw()
     pcall(function() menu:ForceLayoutPrepass() end)
 end
 
-local function update_viewport(pc)
+local function update_viewport(pc, detached)
     local size = layout:GetViewportSize(pc)
     local scale = layout:GetViewportScale(pc)
     if size.X <= 1 or size.Y <= 1 or scale <= 0 then
@@ -242,7 +532,11 @@ local function update_viewport(pc)
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         return
     end
-    if size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then return end
+    if detached then
+        menu:AddToViewport(100)
+    elseif size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then
+        return
+    end
 
     menu:SetDesiredSizeInViewport({X=size.X/scale,Y=size.Y/scale})
     menu:SetPositionInViewport({X=0,Y=0}, false)
@@ -272,6 +566,48 @@ local function focus_menu(pc)
         if not ok and reason ~= lastInputError then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
         lastInputError = reason
     end
+end
+
+-- FIX(menu-focus-recovery) #593: Alt+Tab can leave the same viewport dimensions and a visible cursor.
+-- Depends on: PanelWindow publishing inactive or a fresh active:<generation> beside panel-page.txt.
+-- A minimized game may miss the entire inactive period, so compare the generation as a string.
+local focusStamp, menuController, skipFocusPoll
+local function menu_focus()
+    if not STARTER_PANELS then return end
+    local file = io.open(STARTER_PANELS .. "/menu-focus.txt", "rb")
+    if not file then return focusStamp end
+    local value = file:read(48)
+    file:close()
+    if value == "inactive" or (value and value:match("^active:%d+$")) then return value end
+    return focusStamp
+end
+
+local function update_menu_input(pc)
+    local owner = pc:GetAddress()
+    local replaced = menuController and menuController ~= owner
+    local previous = focusStamp
+    -- Poll at the normal 80 ms menu cadence even when armor input runs twice as fast.
+    local needsInput = replaced or inputPending or not viewportWidth or not pc.bShowMouseCursor
+    if not skipFocusPoll or (focusStamp ~= "inactive" and needsInput) then
+        focusStamp = menu_focus()
+        skipFocusPoll = rotateShowcase ~= nil
+    else
+        skipFocusPoll = false
+    end
+    local active = focusStamp ~= "inactive"
+    if previous ~= focusStamp or (active and replaced) then
+        viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+        inputPending = true
+        if rotateShowcase then rotateShowcase(layout, 0, false, active and replaced and pc or nil) end
+    end
+    if not active then return false end
+    if replaced and menu.SetOwningPlayer then menu:SetOwningPlayer(pc) end
+    menuController = owner
+    local wasSized = viewportWidth
+    update_viewport(pc, not menu:IsInViewport())
+    if wasSized and not viewportWidth and rotateShowcase then rotateShowcase(layout, 0, false) end
+    focus_menu(pc)
+    return true
 end
 
 local function open_menu(pc)
@@ -487,6 +823,16 @@ local profileOptions = {
     },
 }
 
+-- FIX(native-inheritance-menu) #550
+-- Depends on: the six SavedSettingsConfig category names read by client.lua.
+-- The panel exchanges whole percent steps. The game keeps fractional values.
+profileOptions.inheritance = {}
+for _, category in ipairs({"Spinfusor","BoltLauncher","Chaingun","Thumper","PlasmaGun","Honorfusor"}) do
+    for _, axis in ipairs({"Forward","Lateral"}) do
+        table.insert(profileOptions.inheritance, {category..axis.."Inheritance","Float",100,100})
+    end
+end
+
 local function apply_profile(pc, payload, section)
     local options = assert(profileOptions[section])
     local settings, factory, saved = profile_context(pc)
@@ -504,6 +850,10 @@ local function apply_profile(pc, payload, section)
         local source = saved(section == "controls")
         for i, option in ipairs(options) do
             local value = source[option[1]]
+            if section == "inheritance" and i%2 == 0 then
+                -- #548 skips an absent forward key and treats absent lateral as zero.
+                if fields[i-1] == "xxx" then value = nil else value = value or "0" end
+            end
             local property = properties[option[1]]
             -- These typed options are direct ValGameUserSettings config fields.
             -- Do not invent factory keys or edit a conflicting saved override.
@@ -681,6 +1031,10 @@ local menuOverride, nextFullscreenCheck = nil, 0
 -- cover them even when the buttons and the panels both receive clicks.
 -- Change the live viewport only. Keep the player's mode and match size in
 -- GameUserSettings, including during a fullscreen preview.
+-- FIX(starter-panels-over-fullscreen) #571, #572: while the Starter menu is open an exclusive Fullscreen
+-- viewport becomes borderless at the desktop size, and the player's saved mode returns on match travel.
+-- Depends on: STARTER_PANELS; GetFullscreenMode()==0 meaning exclusive; match_display() running on both
+-- travel paths; r.SetRes taking a "wf" (windowed fullscreen) target.
 local function borderless_menu(pc, settings)
     local ok, size = pcall(function() return settings:GetDesktopResolution() end)
     if not ok or not size or size.X <= 1 or size.Y <= 1 then size = settings:GetScreenResolution() end
@@ -816,7 +1170,7 @@ local function check_graphics(pc)
     if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
     nextGraphicsCheck = os.time() + 1
     local message, prefix
-    for _, section in ipairs({"display", "graphics", "audio", "voice", "hud", "camera", "controls"}) do
+    for _, section in ipairs({"display", "graphics", "audio", "voice", "hud", "camera", "controls", "inheritance"}) do
         message = read(section .. "-request.txt")
         if message then prefix = section; break end
     end
@@ -845,37 +1199,255 @@ local function check_graphics(pc)
     assert(os.rename(path .. ".tmp", path))
 end
 
+-- FIX(match-world-stop) #833: what outlives a match's world is only the retail home's own code: its tick (schedule),
+-- the key and projectile creation dispatchers and the map-load stop below, plus the engine's default objects (the input
+-- settings). Every timer, hook, frame call, key handler and projectile creation handler a match runtime registers belongs to
+-- the world it runs in. The gate closes when the engine starts loading the next map, before the old world is torn
+-- down, so no match code touches that world's objects afterwards: not even an "is it valid" check, which reads the
+-- object's own memory. A dropped callback is logged once by the part that registered it; the last one that ran is
+-- named in the stop line, so a crash after it points at code that still ran.
+-- The shipped UE4SS runtime has its map-load hook switched off (HookLoadMap = 0), so the stop that works is the
+-- gate's own world check: once a match is in its world, every callback first reads the current world from the game
+-- viewport, which outlives every map, and stops the match when it is not the match's world any more.
+-- Depends on: the game viewport's World property following the engine's current world; match runtimes reaching the
+-- callback APIs only through env. The map-load hook and the menu tick's world change check are extra, earlier or
+-- later stops.
+local function callback_part(callback)
+    local info = debug and debug.getinfo and debug.getinfo(callback, "S")
+    if not info then return "?" end
+    local source = tostring(info.short_src or info.source or "?"):gsub("\\", "/"):match("([^/]*)$") or "?"
+    source = source:gsub("^match%-%x+%.lua$", "client.lua")
+    return source .. ":" .. tostring(info.linedefined or "?")
+end
+
+local function report_dropped(match)
+    local parts = {}
+    for part, count in pairs(match.dropped or {}) do parts[#parts+1] = part .. "=" .. count end
+    if #parts == 0 then return end
+    table.sort(parts)
+    report("RETAIL_MATCH_CALLBACKS_DROPPED|" .. table.concat(parts, ";"))
+end
+
+-- Count a callback the gate dropped, by the part that registered it; the first drop of each part is logged.
+local function note_dropped(match, part)
+    match.dropped = match.dropped or {}
+    local count = (match.dropped[part] or 0) + 1
+    match.dropped[part] = count
+    if count == 1 then
+        report("RETAIL_MATCH_CALLBACK_DROPPED|part=" .. part .. "|reason="
+               .. tostring(match.worldGone or (match.returning and "returning") or "finished"))
+    end
+end
+
+-- FIX(match-world-stop) #833: the current world, read from the game viewport. The viewport is made once per game
+-- process and its World follows the engine's current world through every map load (null while one is between
+-- worlds), so this never reads a freed world. 0 means no world; nil means it cannot be read. The world itself is
+-- returned too, so its name can be read: it is the current, live world.
+-- Depends on: UGameViewportClient's reflected World property.
+local viewportClient
+local function current_world_address()
+    if not valid(viewportClient) then
+        viewportClient = FindFirstOf and FindFirstOf("GameViewportClient")
+        if not valid(viewportClient) then return nil end
+    end
+    local world = viewportClient.World
+    if not valid(world) then return 0 end
+    return world:GetAddress(), world
+end
+
+-- Who a world is beyond its address, which a later world can reuse once the engine frees this one: its full name and
+-- its net driver's. A client match world has its own net driver, named with a number no other object in this game
+-- process gets, so the same map loaded again at the same address is still another world. The engine also shuts that
+-- driver down first when it tears the world down, before the world's actors go.
+-- Depends on: UWorld's reflected NetDriver property, cleared by the engine's net driver shutdown.
+local function world_identity(world)
+    local driver = world.NetDriver
+    return world:GetFullName() .. "|" .. (valid(driver) and driver:GetFullName() or "none")
+end
+
+-- The match's own world, read when it enters it: its address and identity. The viewport's world must be the
+-- player's: if it cannot be read or disagrees, the check is left off for this match and the menu says so.
+local function match_world(pc)
+    local address, current = current_world_address()
+    local ok, world = pcall(function() return pc:GetWorld() end)
+    if address and address ~= 0 and ok and valid(world) and world:GetAddress() == address then
+        local named, name = pcall(world_identity, current)
+        if named and type(name) == "string" and name ~= "" then return address, name end
+    end
+    report("RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE")
+end
+
+-- Anything but the match's own world counts as left: no world (0), a new or half-loaded one, a world at the same
+-- address with another identity (a freed world's address can be reused), the match world once its net driver is
+-- shut down, and a viewport that cannot be read any more (nil), since it could be read when the match entered.
+-- Movement hooks can run hundreds of times a frame, so a "still in" answer is reused within one tick of os.clock
+-- (one millisecond) and read again after it. "Left" is never reused. A map load takes far longer than that between
+-- the viewport letting go of the old world and the engine freeing it.
+local now = os.clock
+local inWorld, inWorldAt
+local function world_left(match)
+    if not match.worldAddress then return false end
+    local at = now()
+    if inWorld == match.worldAddress and inWorldAt == at then return false end
+    local address, world = current_world_address()
+    -- A world whose identity cannot be read counts as left too, like one that cannot be found.
+    local named, identity = false, nil
+    if address == match.worldAddress then named, identity = pcall(world_identity, world) end
+    if address ~= match.worldAddress or not named or identity ~= match.worldName then
+        inWorld = nil
+        return true
+    end
+    inWorld, inWorldAt = address, at
+    return false
+end
+
+-- FIX(match-world-stop) #833: called by the gate's world check, the map-load hook or the menu tick.
+-- Only flags and log lines: it must never call into the engine or raise into the map load.
+-- Depends on: owned() checking match.worldGone; a match that has not reached its world yet (connected) keeps running
+-- through the load that takes it there.
+local function stop_match_world(reason)
+    local match = retailMatch
+    if not match or not match.connected or match.worldGone then return end
+    local thread = "?"
+    if IsInGameThread then
+        local ok, inGame = pcall(IsInGameThread)
+        if ok then thread = inGame and "game" or "other" end
+    end
+    report("RETAIL_MATCH_WORLD_STOP|before|reason=" .. reason .. "|last=" .. tostring(match.last or "none")
+           .. "|thread=" .. thread)
+    match.worldGone = reason
+    report("RETAIL_MATCH_WORLD_STOP|after|reason=" .. reason)
+end
+
 local function install_match_runtime(match)
     local env = setmetatable({}, {__index=_G})
     local hooks = {}
-    local function owned(callback)
+    -- stopped is what a dropped callback returns: true ends a LoopAsync loop and a new-object notification.
+    local function owned(callback, kind, stopped)
         if not callback then return nil end
+        local part = callback_part(callback) .. " " .. kind
         return function(...)
-            if retailMatch == match then return callback(...) end
+            if retailMatch == match and not match.returning and not match.worldGone then
+                if not world_left(match) then
+                    match.last = part
+                    return callback(...)
+                end
+                stop_match_world("world_left")
+            end
+            note_dropped(match, part)
+            return stopped
         end
     end
     env.RegisterHook = function(path, before, after)
         local pre, post
-        if after then pre, post = RegisterHook(path, owned(before), owned(after))
-        else pre, post = RegisterHook(path, owned(before)) end
+        if after then pre, post = RegisterHook(path, owned(before, "hook"), owned(after, "hook"))
+        else pre, post = RegisterHook(path, owned(before, "hook")) end
         hooks[#hooks+1] = {path, pre, post}
         return pre, post
     end
+    -- A service can retire its own hook before the match ends. Keep it for cleanup only if removal failed.
+    env.UnregisterHook = function(path, pre, post)
+        for i, hook in ipairs(hooks) do
+            if hook[1] == path and hook[2] == pre and hook[3] == post then
+                local result = UnregisterHook(path, pre, post)
+                if result ~= false then table.remove(hooks, i) end
+                return result
+            end
+        end
+    end
+    -- A process-wide key binding must not keep the last match and its world alive between joins.
+    match.keys = {}
     env.RegisterKeyBind = function(key, callback)
         if not keyHandlers[key] then
             RegisterKeyBind(key, function(...)
-                local handler = keyHandlers[key]
+                local current = retailMatch
+                local handler = current and current.keys and current.keys[key]
                 if handler then return handler(...) end
             end)
+            keyHandlers[key] = true
         end
-        keyHandlers[key] = owned(callback)
+        match.keys[key] = owned(callback, "key")
     end
-    env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback)) end
+    env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback, "game_thread")) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
-        return ExecuteInGameThreadWithDelay(delay, owned(callback))
+        return ExecuteInGameThreadWithDelay(delay, owned(callback, "timer"))
+    end
+    -- The other schedulers UE4SS offers. Match code uses none today; a module that starts to is gated all the same.
+    -- The gate is checked when a callback starts: one already running off the game thread is not stopped by it.
+    -- FIX(projectile-launch-visual) #1007: the shipped runtime disables begin-play callbacks.
+    -- Depends on: one process notification forwarding only to the active match.
+    if NotifyOnNewObject then
+        env.NotifyOnNewObject = function(class, callback)
+            if class ~= "/Script/Valhalla.ValProjectile" then
+                return NotifyOnNewObject(class, owned(callback, "new_object", true))
+            end
+            match.projectileNotify = match.projectileNotify or {}
+            match.projectileNotify[#match.projectileNotify+1] = callback
+            if projectileNotifyHooked then return end
+            NotifyOnNewObject(class, function(...)
+                -- Package loading can construct a projectile default object off the game thread.
+                if IsInGameThread then
+                    local ok, inGame = pcall(IsInGameThread)
+                    if not ok or not inGame then return end
+                end
+                local current = retailMatch
+                for _, handler in ipairs(current and current.projectileNotify or {}) do
+                    if retailMatch ~= current or current.returning or current.worldGone then
+                        if current and current.worldGone then note_dropped(current, "new_projectile") end
+                        return
+                    end
+                    -- One failing handler must not skip the others in the hook every later match shares.
+                    local ok, why = pcall(handler, ...)
+                    if not ok and not current.projectileNotifyFailed then
+                        current.projectileNotifyFailed = true
+                        report("RETAIL_MATCH_PROJECTILE_ERROR|detail=" .. tostring(why):gsub("[\r\n|]", " "):sub(1, 200))
+                    end
+                end
+            end)
+            projectileNotifyHooked = true
+        end
+    end
+    if LoopAsync then
+        env.LoopAsync = function(delay, callback) return LoopAsync(delay, owned(callback, "loop", true)) end
+    end
+    if ExecuteWithDelay then
+        env.ExecuteWithDelay = function(delay, callback) return ExecuteWithDelay(delay, owned(callback, "delay")) end
+    end
+    if ExecuteAsync then
+        env.ExecuteAsync = function(callback) return ExecuteAsync(owned(callback, "async")) end
+    end
+    -- FIX(retail-match-frame-callbacks) #833: per-frame chains and projectile creation handlers belong to one match, like
+    -- its timers and hooks. Ungated, a finished match's frame chains kept running and its projectile creation handler kept
+    -- receiving the next match's actors, both holding the finished match's world, controller and widgets.
+    -- Depends on: check_retail_match marking the match as returning before opening home, and clearing
+    -- retailMatch on arrival. The match runtime and its modules resolve the callback APIs through env.
+    if ExecuteInGameThreadAfterFrames then
+        env.ExecuteInGameThreadAfterFrames = function(frames, callback)
+            return ExecuteInGameThreadAfterFrames(frames, owned(callback, "frame"))
+        end
     end
     env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
+    -- FIX(vehicle-seat-input) #859
+    -- Depends on: each match owning its travel setup and releasing it on cancellation and failed travel.
+    match.prepareExit = function(pc)
+        local prepare = rawget(env, "PhoenixPrepareVehicleExit")
+        if prepare then pcall(prepare, pc) end
+    end
+    match.stopInput = function()
+        local stop = rawget(env, "PhoenixStopVehicleExit")
+        if stop then pcall(stop) end
+    end
+    -- FIX(player-camera-roll) #45: release this match's optional effect before timer callbacks are cancelled.
+    -- Depends on: the match environment owning its own PhoenixStopPlayerRoll function.
+    match.stopRoll = function()
+        local close = rawget(env, "PhoenixStopPlayerRoll")
+        if close then pcall(close) end
+    end
     match.cleanup = function()
+        -- After the world is gone, forget only: the roll effect lived on that world's camera. The exit key is a
+        -- row in the engine's default input settings, which outlive every world, so it is still removed.
+        if not match.worldGone then match.stopRoll() end
+        match.stopInput()
         for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
     end
     assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
@@ -885,26 +1457,170 @@ local function finish_retail_match(state)
     local match = retailMatch
     retailMatch, networkWorld, departure = nil, false, nil
     if match.cleanup then match.cleanup() end
+    report_dropped(match)
     write_match_state(match, state)
     report("RETAIL_MATCH_" .. state)
 end
 
-local function check_retail_match(pc, standalone)
+-- FIX(public-mode-vote) #981
+-- Depends on: retail Escape handling and the Starter checking the active seat before showing the roster.
+-- Do not take a key from gameplay or change the page to which the player returns.
+local function pause_roster(pc)
+    if not pc.bShowMouseCursor then return false end
+    local class = "WidgetBlueprintGeneratedClass /Game/UI/RallyHereUpdates/Shared/Scenes/UI_Scene_Menu_RH_v2.UI_Scene_Menu_RH_v2_C"
+    for _, widget in ipairs(FindAllOf("UI_Scene_Menu_RH_v2_C") or {}) do
+        if valid(widget) and widget:GetClass():GetFullName() == class
+            and widget:IsVisible() and widget:IsTopViewRoute() then
+            local owner, world = widget:GetOwningPlayer(), widget:GetWorld()
+            if valid(owner) and valid(world) and owner:GetAddress() == pc:GetAddress()
+                and world:GetAddress() == pc:GetWorld():GetAddress() then return true end
+        end
+    end
+    return false
+end
+
+local function update_pause_page(pc, match)
+    if not STARTER_PANELS then return end
+    local ok, open = pcall(pause_roster, pc)
+    local page = ok and open and "roster" or "match"
+    if page ~= (match.pausePage or "match") then
+        match.pausePage, pendingPage = page, page
+        publish_panel_page()
+    end
+end
+
+-- The fixed, non-interactive label never takes keyboard or mouse focus. No player or host text is rendered.
+local function clear_mode_hint(match)
+    local label = match.hintLabel
+    match.hintLabel = nil
+    if valid(label) then label:RemoveFromParent() end
+end
+
+local function mode_hint(pc, match)
+    local now = os.time()
+    if match.hintAt == now then return end
+    match.hintAt = now
+    local id, kind, expires = (read("mode-hint.txt") or ""):match("^([a-f0-9]+)|([a-z]+)|(%d+)\n$")
+    local text = ({ready="Esc  ·  Public roster and voting", open="Vote open  ·  Press Esc to vote",
+                   passed="Vote passed  ·  Change applies next round"})[kind]
+    if not text or id ~= match.id or tonumber(expires) <= now or tonumber(expires) > now + 30 then
+        clear_mode_hint(match)
+        return
+    end
+    local world = pc:GetWorld()
+    local canvas = StaticFindObject("/Script/UMG.CanvasPanel")
+    local labelClass = StaticFindObject("/Script/UMG.TextBlock")
+    if valid(world) and valid(canvas) and valid(labelClass) then
+        for _, overlay in ipairs(FindAllOf("UI_Game_Overlays_C") or {}) do
+            if valid(overlay) and overlay:GetFullName():find("/Engine/Transient.", 1, true)
+                and valid(overlay:GetWorld()) and overlay:GetWorld():GetAddress() == world:GetAddress()
+                and valid(overlay:GetOwningPlayer()) and overlay:GetOwningPlayer():GetAddress() == pc:GetAddress() then
+                local child = valid(overlay.Flags) and overlay.Flags or overlay.Players
+                for _ = 1, 12 do
+                    if not valid(child) then break end
+                    child = child:GetParent()
+                    if valid(child) and child:IsA(canvas) then
+                        local label = match.hintLabel
+                        if not valid(label) or not valid(label:GetParent())
+                            or label:GetParent():GetAddress() ~= child:GetAddress() then
+                            clear_mode_hint(match)
+                            label = StaticConstructObject(labelClass, overlay)
+                            if not valid(label) then return end
+                            match.hintLabel = label
+                            label:SetVisibility(4)
+                            label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=1})
+                            label:SetShadowOffset({X=2,Y=2})
+                            local slot = child:AddChildToCanvas(label)
+                            local point = {X=.5,Y=.80}
+                            slot:SetAnchors({Minimum=point, Maximum=point})
+                            slot:SetAlignment({X=.5,Y=.5})
+                            slot:SetAutoSize(true)
+                            slot:SetPosition({X=0,Y=0})
+                        end
+                        label:SetText(FText(text))
+                        return
+                    end
+                end
+            end
+        end
+    end
+    clear_mode_hint(match)
+end
+
+-- A match that loads another match world without going home gets a fresh runtime there, exactly once. The
+-- Starter still sees one match: its state stays PLAYING.
+local function restart_match_world(worldKey, pc)
+    local old = retailMatch
+    retailMatch = nil
+    if old.cleanup then old.cleanup() end
+    report_dropped(old)
+    -- A failed load can leave the old world in place: say so, since its roll effect was not cleaned up.
+    if worldKey and worldKey == old.worldKey then report("RETAIL_MATCH_WORLD_KEPT") end
+    local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage}
+    match.worldAddress, match.worldName = match_world(pc)
+    retailMatch = match
+    local ok, why = pcall(install_match_runtime, match)
+    if not ok then
+        report("RETAIL_MATCH_SETUP_ERROR|" .. tostring(why))
+        finish_retail_match("FAILED")
+        return
+    end
+    report("RETAIL_MATCH_WORLD_CHANGED")
+end
+
+local function check_retail_match(pc, standalone, worldKey)
     if retailMatch then
+        -- The late stop: the map-load stop did not run (its hook is missing or failed), so the gate closes only now.
+        if retailMatch.connected and not retailMatch.worldGone and worldKey and retailMatch.worldKey
+            and worldKey ~= retailMatch.worldKey then
+            stop_match_world("world_changed")
+        end
         if standalone and (retailMatch.connected or retailMatch.returning) then
             finish_retail_match("RETURNED")
-        elseif not standalone and not retailMatch.connected then
+        elseif retailMatch.returning then
+            return
+        elseif retailMatch.worldGone then
+            -- FIX(match-rotation-wait) #833: following the host to its next map, the engine shuts the old world's
+            -- net driver down and keeps that world running while it connects (about a second). The match is stopped
+            -- there; its fresh runtime waits for a world with a net driver, the next match world.
+            -- Depends on: the viewport's current world (current_world_address); an unreadable viewport restarts
+            -- as before.
+            local address, world = current_world_address()
+            if address == 0 or (world and not valid(world.NetDriver)) then return end
+            restart_match_world(worldKey, pc)
+            return
+        elseif read("match-cancel.txt") == retailMatch.id .. "\n" then
+            -- #833, #981: stop match work before travel, including the pause and hint polls below.
+            retailMatch.returning = true
+            if retailMatch.stopRoll then retailMatch.stopRoll() end
+            if retailMatch.stopInput then retailMatch.stopInput() end
+            if retailMatch.pausePage == "roster" then pendingPage = "match" end
+            open_menu(pc)
+            return
+        elseif not standalone and not retailMatch.connected and worldKey ~= retailMatch.homeKey then
+            -- FIX(match-world-stop) #833: while the client connects, the home world it leaves from already reports a
+            -- client net mode. The match is in its world only once the world is not home.
+            -- Depends on: homeKey recorded when the match is requested.
             retailMatch.connected = true
+            retailMatch.worldKey = worldKey
+            retailMatch.worldAddress, retailMatch.worldName = match_world(pc)
             write_match_state(retailMatch, "PLAYING")
             report("RETAIL_MATCH_ENTERED")
+        elseif not standalone and not retailMatch.connected and not retailMatch.connecting then
+            -- FIX(match-join-progress) #833: home is connecting to the match. The Starter gives a join that has
+            -- started connecting its own, longer time to load the match map.
+            -- Depends on: phoenix_retail_start.py reading CONNECTING from the match state file.
+            retailMatch.connecting = true
+            write_match_state(retailMatch, "CONNECTING")
+            report("RETAIL_MATCH_CONNECTING")
         elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
             finish_retail_match("FAILED")
         end
     end
     if retailMatch then
-        if not retailMatch.returning and read("match-cancel.txt") == retailMatch.id .. "\n" then
-            retailMatch.returning = true
-            open_menu(pc)
+        if retailMatch.connected and not standalone then
+            update_pause_page(pc, retailMatch)
+            pcall(mode_hint, pc, retailMatch)
         end
         return
     end
@@ -915,7 +1631,7 @@ local function check_retail_match(pc, standalone)
     if not id or #id ~= 32 or id == lastRetailMatch then return end
     restore_display(pc)
     lastRetailMatch = id
-    retailMatch = {id=id, started=os.time()}
+    retailMatch = {id=id, started=os.time(), homeKey=worldKey}
     local ok, error = pcall(install_match_runtime, retailMatch)
     if not ok then
         report("RETAIL_MATCH_SETUP_ERROR|" .. tostring(error))
@@ -931,15 +1647,31 @@ local function check_retail_match(pc, standalone)
     menu_graphics(pc, false)
     match_display()
     report("RETAIL_MATCH_TRAVEL_REQUESTED")
+    if retailMatch.prepareExit then retailMatch.prepareExit(pc) end
     gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
 end
 
+-- FIX(match-world-stop) #833: the first line in each new world is written before the menu calls anything on that
+-- world's objects, and a match that has left its world is stopped here too. A crash with this line and no WORLD
+-- line after it is in the menu's first calls; without it, it is before the menu ran in that world.
+-- Depends on: current_world_address reading only the game viewport.
+local seenWorld
+local function note_world_loaded()
+    local address = current_world_address()
+    if address == nil or address == seenWorld then return end
+    seenWorld = address
+    report(address == 0 and "WORLD_LOADED|none" or "WORLD_LOADED")
+    if retailMatch and not retailMatch.worldGone and world_left(retailMatch) then stop_match_world("world_left") end
+end
+
 local function tick()
+    publish_panel_page()
     system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     gameplay = gameplay or StaticFindObject("/Script/Engine.Default__GameplayStatics")
     widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     layout = layout or StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
     if not (valid(system) and valid(gameplay) and valid(widgets) and valid(layout)) then return end
+    note_world_loaded()
     local pc
     for _, controller in ipairs(FindAllOf("PlayerController") or {}) do
         if valid(controller) and controller:IsLocalPlayerController() then
@@ -956,7 +1688,9 @@ local function tick()
     local standalone = system:IsStandalone(pc)
     if key ~= worldKey then
         worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
+        streamView = nil
         drawAttempts, inputPending = 0, true
+        focusStamp, menuController, skipFocusPoll = nil, nil, false
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))
@@ -965,7 +1699,7 @@ local function tick()
         menu_graphics(pc, false)
         match_display()
     end
-    check_retail_match(pc, standalone)
+    check_retail_match(pc, standalone, key)
     if retailMatch then return end
     if not standalone then
         if not networkWorld then report("MATCH_WORLD_ENTERED") end
@@ -1014,6 +1748,7 @@ local function tick()
         tree.RootWidget = canvas
         candidate:AddToViewport(100)
         menu = candidate
+        captionLabel, captionTime, captionValue, streamView = nil, nil, nil, nil
         if LOGO and valid(menu.HomeLogoImage) then
             local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
             if valid(rendering) then
@@ -1055,16 +1790,19 @@ local function tick()
         redraw()
     end
 
-    update_viewport(pc)
-    focus_menu(pc)
-    local fullscreenOk, fullscreenError = pcall(ensure_menu_display, pc)
-    if not fullscreenOk then
-        nextFullscreenCheck = os.time() + 60
-        report("DISPLAY_FULLSCREEN_ERROR|" .. tostring(fullscreenError))
+    -- Keep the display trial timeout, travel and request pump independent of menu focus.
+    if update_menu_input(pc) then
+        local fullscreenOk, fullscreenError = pcall(ensure_menu_display, pc)
+        if not fullscreenOk then
+            nextFullscreenCheck = os.time() + 60
+            report("DISPLAY_FULLSCREEN_ERROR|" .. tostring(fullscreenError))
+        end
     end
     check_graphics(pc)
     if rotateShowcase and viewportWidth then
-        rotateShowcase(layout, viewportWidth / viewportScale, activePage == "home" or activePage == "armor")
+        local dragging = rotateShowcase(layout, viewportWidth / viewportScale,
+                                        activePage == "home" or activePage == "armor")
+        if dragging then skipFocusPoll = false end
     end
     if updateShowcase and os.time() >= nextShowcasePoll then
         nextShowcasePoll = os.time() + 1
@@ -1096,6 +1834,16 @@ local function tick()
         end
     end
 
+    pcall(refresh_caption)
+    if streamView ~= false then
+        local ok = pcall(refresh_stream, focusStamp ~= "inactive" and viewportWidth ~= nil)
+        if not ok then
+            if streamView then pcall(function() streamView.layer:RemoveFromParent() end) end
+            report("STREAM_PLAY_UNAVAILABLE")
+            if activePage == "stream" then select_page("home") end
+            streamView = false
+        end
+    end
     local state = read("menu-state.txt")
     if state and state ~= lastState then
         local status, rows = "", {}
@@ -1171,6 +1919,19 @@ local function schedule()
         end
         schedule()
     end)
+end
+
+-- FIX(match-world-stop) #833: the map-load stop is registered once per game process, before any match. It runs only
+-- in a UE4SS runtime with HookLoadMap on; the shipped one has it off, and the gate's world check does the stop.
+-- Depends on: UE4SS calling it on the game thread inside UEngine::LoadMap, before the old world's teardown.
+if RegisterLoadMapPreHook then
+    local ok, why = pcall(RegisterLoadMapPreHook, function()
+        pcall(stop_match_world, "load_map")
+        -- Return nothing: a value returned from this hook would replace the engine's own map load.
+    end)
+    report(ok and "RETAIL_MATCH_WORLD_STOP_READY" or "RETAIL_MATCH_WORLD_STOP_UNAVAILABLE|" .. tostring(why))
+else
+    report("RETAIL_MATCH_WORLD_STOP_UNAVAILABLE|missing")
 end
 
 report("BRIDGE_LOADED")

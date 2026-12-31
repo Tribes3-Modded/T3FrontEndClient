@@ -206,6 +206,25 @@ class SyncGitHub(unittest.TestCase):
             self.assertIn('project_milestones.py sync-github',
                           (ROOT / path).read_text(encoding='utf-8'))
 
+    def test_rewrite_writes_lf_on_every_platform(self):
+        path = Path(self.dir.name) / 'M2-lf.md'
+        path.write_bytes(SAMPLE.encode('utf-8'))
+        milestone = pm.parse(path)
+        calls = []
+        real_write = Path.write_text
+
+        def spy(self_path, data, *args, **kwargs):
+            calls.append(kwargs.get('newline'))
+            return real_write(self_path, data, *args, **kwargs)
+
+        with unittest.mock.patch.object(Path, 'write_text', spy), \
+                unittest.mock.patch.object(pm, 'ROOT', Path(self.dir.name)):
+            pm.rewrite(milestone, lambda text: pm.append_log(text, 'Logged on Windows.', today=date(2026, 12, 20)))
+        raw = path.read_bytes()
+        self.assertIn(b'\n', raw)
+        self.assertNotIn(b'\r\n', raw)
+        self.assertEqual(calls, ['\n'])
+
 
 class MilestoneTrailer(unittest.TestCase):
     KNOWN = {'M0', 'M2'}
@@ -220,10 +239,9 @@ class MilestoneTrailer(unittest.TestCase):
         found = ccm.problems(EXPLAINED + '\nMilestone: M9\n', self.KNOWN)
         self.assertTrue(any('Unknown milestone M9' in f for f in found))
 
-    def test_trailer_does_not_count_as_explanation(self):
-        message = 'Adjust lobby timeout\n\nShort body.\n\nMilestone: ' + ' '.join(['M2'] * 20)
-        self.assertTrue(any('explanation has 2 words' in f
-                            for f in ccm.problems(message, self.KNOWN)))
+    def test_a_subject_and_a_milestone_are_enough(self):
+        # The explanation belongs in the pull request, as in the other repositories (T3BackEndServer#1002).
+        self.assertEqual(ccm.problems('Hold the queue\n\nMilestone: M1\n', {'M1'}), [])
 
     def test_no_tracker_skips_the_rule(self):
         self.assertEqual(ccm.problems(EXPLAINED, None), [])

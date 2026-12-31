@@ -1,4 +1,5 @@
 """The versioned Starter build: no community maps or credentials, installable by the release installer."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
@@ -26,6 +27,8 @@ def base_zip(extra=None):
               '.starter-update/previous/x': b'state', 'desktop_launcher.py': b'old = 1\n', 'client.py': b'old = 1\n',
               'lua/snowblind_weather.lua': b'-- retail map runtime', 'lib/dynamic_destination.py': b'old = 1\n',
               'lib/community_maps.py': b'frozen = 1\n',
+              'community_transport.py': b'old = 1\n', 'map_sync_contract.py': b'old = 1\n',  # boundary_controls needs these
+              'player_names.py': b'old = 1\n',
               **(extra or {})}
     manifest = {'build_id': 'base', 'community_maps': NATIVE + ['Stonehenge2026'],
                 'map_runtime': {name: RUNTIME for name in NATIVE + ['Stonehenge2026']},

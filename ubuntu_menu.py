@@ -268,7 +268,9 @@ def apply_switch(root, switch, report, *, releases=None, environ=None):
     report(f'Preparing {name}…')
     channel = switch['channel'] or ('stable' if switch['release'] == STABLE else None)
     if channel is not None:
-        folder = releases.switch_channel(root, channel, progress=progress)
+        # FIX(linux-same-channel-update) T3FrontEndClient#788: surface failures on explicit channel switches.
+        # Depends on: switch_channel surfacing lookup errors in strict mode and run_native displaying them.
+        folder = releases.switch_channel(root, channel, progress=progress, strict=bool(switch['channel']))
     else:
         folder = releases.stage(root, switch['release'], progress=progress)
     releases.select(root, folder)

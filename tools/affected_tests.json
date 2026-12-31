@@ -1,0 +1,8 @@
+{
+  "test_roots": [
+    ".",
+    "experimental/direct-hosting",
+    "tools/bot_training"
+  ],
+  "new_test_guard": "test_hidden_windows.py"
+}

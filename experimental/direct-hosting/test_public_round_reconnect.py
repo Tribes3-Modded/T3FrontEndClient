@@ -1,3 +1,4 @@
+import gc
 import sys
 import json
 import tempfile
@@ -14,6 +15,47 @@ from direct_client import CommunityError, DirectClient, DirectGame, PublicCTFPan
 from steam_identity import SteamIdentityError
 
 
+class PublicHoverTest(unittest.TestCase):
+    def test_open_team_and_play_tips_follow_host_polls(self):
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.tk = Mock()
+        panel.team_lists = {}
+        panel.empty_roster = Mock()
+        panel.team_buttons = {'auto': Mock(), 'blue': Mock()}
+        panel.team_reasons = {}
+        panel.tooltip = None
+        panel.play_now = Mock()
+        panel.play_now.winfo_rootx.return_value = 10
+        panel.play_now.winfo_width.return_value = 100
+        panel.tk.Toplevel.return_value.winfo_reqwidth.return_value = 80
+
+        def refresh(reason):
+            panel.render_teams({'joinChoices': dict.fromkeys(panel.team_buttons, reason)}, True)
+
+        refresh('Wait 10s')
+        button = panel.team_buttons['blue']
+        for widget in (button, panel.play_now):
+            widget.winfo_rooty.return_value = 10
+            widget.winfo_height.return_value = 30
+        button.cget.return_value = 'disabled'
+        panel.show_team_reason(button, 'blue')
+        refresh('Wait 8s')
+        panel.tk.Label.return_value.configure.assert_called_with(text='Wait 8s')
+        refresh(None)
+        self.assertIsNone(panel.tooltip)
+        refresh('Wait 5s')
+        panel.show_play_help(SimpleNamespace(widget=panel.play_now))
+        refresh('Wait 3s')
+        label = panel.tk.Label.return_value
+        self.assertTrue(label.configure.call_args.kwargs['text'].endswith('Wait 3s'))
+        refresh(True)
+        self.assertIn('unavailable', label.configure.call_args.kwargs['text'])
+        refresh(None)
+        self.assertNotIn('Wait', label.configure.call_args.kwargs['text'])
+        self.assertIn('automatic team balance', label.configure.call_args.kwargs['text'])
+        self.assertEqual(panel.tk.Toplevel.call_count, 2)
+
+
 class PublicTargetWaitTest(unittest.TestCase):
     def test_cold_public_round_gets_a_seat_after_old_deadline(self):
         now = 0
@@ -24,7 +66,7 @@ class PublicTargetWaitTest(unittest.TestCase):
 
         def state():
             return {'team': 'blue', 'id': 'public', 'round': 1,
-                    'map': 'HighOctane2026', 'target': {'grant': True} if now >= 60 else None}
+                    'map': 'Katabatic', 'target': {'grant': True} if now >= 60 else None}
 
         lobby = SimpleNamespace(public_state=state, lock=threading.Lock(),
                                 _validated_target=Mock(return_value={'endpoint': 'loopback'}))
@@ -75,6 +117,9 @@ class PublicNameTest(unittest.TestCase):
         root = tk.Tk()
         root.geometry('660x480+0+0')
         root.attributes('-alpha', 0)
+        # Collect this test's Tk objects on the main thread once the root is gone. Left to the cyclic collector,
+        # they can be freed on a later test's worker thread, and Tcl aborts ("Tcl_AsyncDelete ... wrong thread").
+        self.addCleanup(gc.collect)
         self.addCleanup(root.destroy)
         from desktop_launcher import Desktop
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), embedded=False, closing=True,
@@ -130,7 +175,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
         (root / 'lib/owned_native_session.py').write_text('')
         (root / 'package-manifest.json').write_text(json.dumps({'startup_contract': 'verified-child-map-v1'}))
         self.current = ('public-server', 1)
-        self.map = 'HighOctane2026'
+        self.map = 'Katabatic'
         self.calls = []
         self.launched = {}
         self.closing = threading.Event()
@@ -140,7 +185,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
                                 public_join=lambda name: self.calls.append(('join', name)),
                                 public_leave=lambda: self.calls.append(('leave', None)))
         self.game = DirectGame(lobby, root, root / 'source', root / 'workspace', root / 'control',
-                               catalog_loader=lambda _: {'HighOctane2026': 'a'*64, 'Stonehenge2026': 'a'*64})
+                               catalog_loader=lambda _: {'Katabatic': 'a'*64, 'Drydock': 'a'*64})
         self.game.owner.run_owned_job = self.run_owned_job
         self.addCleanup(self.finish)
 
@@ -170,7 +215,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
     def begin_rotation(self):
         self.assertEqual(self.game.start_public('Player'), 'starting')
         self.current = ('public-server', 2)
-        self.map = 'Stonehenge2026'
+        self.map = 'Drydock'
         results = []
         thread = threading.Thread(target=lambda: results.append(self.game.continue_public(self.current)))
         thread.start()
@@ -195,7 +240,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(self.game.public_round, self.current)
         self.assertTrue(self.successor_started.wait(5))
         argv = self.launched[self.current]
-        self.assertEqual(argv[argv.index('--expected-map') + 1], 'Stonehenge2026')
+        self.assertEqual(argv[argv.index('--expected-map') + 1], 'Drydock')
         self.assertIn('--show-flag-indicators', argv)
         self.assertEqual(self.calls[:4], [('join', 'Player'), ('process', ('public-server', 1)),
                                           ('cleaned', ('public-server', 1)), ('join', 'Player')])

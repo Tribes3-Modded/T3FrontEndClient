@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+from time import time_ns
 import unittest
 from unittest.mock import patch
 
@@ -36,7 +37,8 @@ class BulkReceiptTest(unittest.TestCase):
     def tearDown(self): self.temp.cleanup()
     def store(self): return BulkReceipts(self.package, self.workspace, clock=lambda:self.stamp[0])
     def cache(self):
-        cache = VerifiedFileCache(); cache.receipts = self.store(); return cache
+        # Hashed a minute after writing, as on a server (#1348 racy rule).
+        cache = VerifiedFileCache(wall=lambda: time_ns() + 60_000_000_000); cache.receipts = self.store(); return cache
     def test_second_owner_reuses_bytes_only_while_identity_and_age_match(self):
         first = self.cache(); expected = first.digest(self.asset); first.receipts.flush()
         second = self.cache(); self.assertEqual(second.digest(self.asset), expected)
@@ -85,7 +87,7 @@ class BulkReceiptTest(unittest.TestCase):
         files=[self.asset.with_name(str(i)+'.ubulk')for i in range(3)]
         for path in files:path.write_bytes(b'asset');first.digest(path)
         first.receipts.flush()
-        second=VerifiedFileCache(max_entries=1);second.receipts=self.store()
+        second=VerifiedFileCache(max_entries=1,wall=lambda: time_ns() + 60_000_000_000);second.receipts=self.store()
         for path in files:second.digest(path)
         self.assertEqual(second.snapshot()['entries'],1)
 
