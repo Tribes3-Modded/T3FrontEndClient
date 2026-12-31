@@ -959,38 +959,73 @@ def check_local_play_request(request, maps, caps):
     return matches[0], mode
 
 
-def local_play_steps(client, name, request):
+def bot_units(caps):
+    """What the lobby's bot number means on this host, in the page's own words (#1085)."""
+    return 'Fill to (per team)' if caps.get('lobbyBotFill') is True else 'Total bots'
+
+
+LOCAL_PLAY_STEPS = {'check': 'checking the map and mode', 'create': 'creating the lobby', 'map': 'choosing the map',
+                    'bots': 'setting the bots', 'score': 'setting the score limit', 'team': 'taking a team',
+                    'start': 'starting the match'}
+
+
+def local_play_steps(client, name, request, *, log=print):
     """The one Local Play path inside the private lobby (#1085): check the request, create the lobby with its map and
     mode, set the bots, take a team when the host did not give one (T3BackEndServer#1592), and start the match.
-    Returns the room; the Starter's automatic join then puts the player in."""
+    Returns the room; the Starter's automatic join then puts the player in.
+
+    FIX(local-play-options) #1085: every outcome writes a LOCAL_PLAY line to the launcher log, and a refused step
+    stops the path with the step named (the first kit run lost --bots 12 to a silent refusal: the host's team size
+    was 7). Depends on: the host refusing botCount above its team size; nothing after a refused step being sent."""
     from map_sync_contract import SESSION_VERSION
-    caps = client.capabilities()
-    maps = client.server_maps
-    if maps is None:
-        raise CommunityError('This local host does not list its maps. Update the Starter.')
-    map_id, mode = check_local_play_request(request, maps, caps)
-    options = {}
-    if mode != 'ctf':
-        options['mode'] = mode
-    if map_id is not None and (mode != 'ctf' or caps.get('mapSessionSync') == SESSION_VERSION):
-        options['map_id'] = map_id
-    room = client.create(name, **options)
-    if map_id is not None and room.get('map') != map_id:
-        room = client.action('map', map=map_id)
-    if request['bots'] is not None:
-        if caps.get('matchRulesEnabled') is not True:
-            raise CommunityError('This local host has no bot setting.')
-        room = client.action('rules', botCount=request['bots'])
-    if request.get('score') is not None:
-        if caps.get('matchLimitsEnabled') is not True:
-            raise CommunityError('This local host has no score limit setting.')
-        minutes = (room.get('matchLimits') or {}).get('matchMinutes')  # the time limit stays as it is
-        room = client.action('rules', matchLimits={'scoreLimit': request['score'], 'matchMinutes': minutes})
-    me = next((player for player in room.get('players', ()) if player.get('id') == room.get('playerId')), {})
-    if me.get('team') not in ('blue', 'red'):
-        room = client.action('team', team='blue')
-    if request['start']:
-        room = client.action('start')
+    step = 'check'
+    units = 'bots'
+    try:
+        caps = client.capabilities()
+        units = bot_units(caps)
+        maps = client.server_maps
+        if maps is None:
+            raise CommunityError('This local host does not list its maps. Update the Starter.')
+        map_id, mode = check_local_play_request(request, maps, caps)
+        options = {}
+        if mode != 'ctf':
+            options['mode'] = mode
+        if map_id is not None and (mode != 'ctf' or caps.get('mapSessionSync') == SESSION_VERSION):
+            options['map_id'] = map_id
+        step = 'create'
+        room = client.create(name, **options)
+        if map_id is not None and room.get('map') != map_id:
+            step = 'map'
+            room = client.action('map', map=map_id)
+        if request['bots'] is not None:
+            step = 'bots'
+            if caps.get('matchRulesEnabled') is not True:
+                raise CommunityError('This local host has no bot setting.')
+            room = client.action('rules', botCount=request['bots'])
+        if request.get('score') is not None:
+            step = 'score'
+            if caps.get('matchLimitsEnabled') is not True:
+                raise CommunityError('This local host has no score limit setting.')
+            minutes = (room.get('matchLimits') or {}).get('matchMinutes')  # the time limit stays as it is
+            room = client.action('rules', matchLimits={'scoreLimit': request['score'], 'matchMinutes': minutes})
+        me = next((player for player in room.get('players', ()) if player.get('id') == room.get('playerId')), {})
+        if me.get('team') not in ('blue', 'red'):
+            step = 'team'
+            room = client.action('team', team='blue')
+        if request['start']:
+            step = 'start'
+            room = client.action('start')
+    except Exception as exc:
+        log(f'LOCAL_PLAY|failed|step={step}|{exc}', flush=True)
+        if step == 'bots':
+            raise CommunityError(f'Local Play stopped while setting the bots: --bots {request["bots"]} is the lobby\'s '
+                                 f'{units} number, and this host refused it: {exc} Use a smaller --bots. The lobby '
+                                 'is open; set the bots there and select Start match.') from exc
+        raise CommunityError(f'Local Play stopped while {LOCAL_PLAY_STEPS[step]}: {exc}') from exc
+    rules = room.get('rules') or {}
+    log(f'LOCAL_PLAY|ready|map={room.get("map")}|mode={room.get("matchMode", mode)}|bots={rules.get("botCount", 0)}'
+        f'|units={units}|score={(room.get("matchLimits") or {}).get("scoreLimit")}'
+        f'|start={isinstance(room.get("match"), dict)}', flush=True)
     return room
 
 

@@ -114,6 +114,8 @@ class CheckRequestTest(unittest.TestCase):
 
 
 class FakeLocalClient:
+    team_slots = 7  # a host with 14 match slots, like the first kit run's PC
+
     def __init__(self, *, team=None, caps=CAPS):
         self.caps, self.calls, self.server_maps, self.team = caps, [], MAPS, team
 
@@ -134,6 +136,8 @@ class FakeLocalClient:
 
     def action(self, operation, **data):
         self.calls.append((operation, data))
+        if operation == 'rules' and data.get('botCount', 0) > self.team_slots:  # lobby_controller's own check
+            raise CommunityError(f'Players and bots must fit within the {2 * self.team_slots} match slots.')
         if operation == 'team':
             self.team = data['team']
         if operation == 'start':
@@ -178,6 +182,39 @@ class StepsTest(unittest.TestCase):
         with self.assertRaises(CommunityError) as caught:
             local_play_steps(client, 'Tester', request(bots=2))
         self.assertIn('no bot setting', str(caught.exception))
+
+
+class KitRunTest(unittest.TestCase):
+    """The first kit run (Dec 31): --bots 12 on a host whose teams take 7 was refused without a word."""
+
+    def test_bots_above_the_team_size_stop_with_the_reason_and_a_log_line(self):
+        """Guard for local-play-options: a refused step is named, logged, and nothing after it is sent."""
+        lines = []
+        client = FakeLocalClient(caps={**CAPS, 'lobbyBotFill': True})
+        with self.assertRaises(CommunityError) as caught:
+            local_play_steps(client, 'Tester', request(map='Drydock', bots=12, score=3,
+                                     start=True), log=lambda line, **_: lines.append(line))
+        text = str(caught.exception)
+        self.assertIn('--bots 12 is the lobby\'s Fill to (per team) number', text)
+        self.assertIn('must fit within the 14 match slots', text)
+        self.assertIn('set the bots there and select Start match', text)
+        self.assertEqual(lines, ['LOCAL_PLAY|failed|step=bots|Players and bots must fit within the 14 match slots.'])
+        self.assertEqual([call[0] for call in client.calls][-1], 'rules')  # no score, team or start after it
+
+    def test_a_finished_path_logs_what_it_set(self):
+        lines = []
+        local_play_steps(FakeLocalClient(), 'Tester', request(bots=7, start=True),
+                         log=lambda line, **_: lines.append(line))
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('LOCAL_PLAY|ready|'), lines[0])
+        self.assertIn('|start=True', lines[0])
+
+    def test_any_step_failure_is_logged(self):
+        lines = []
+        with self.assertRaises(CommunityError):
+            local_play_steps(FakeLocalClient(), 'Tester', request(map='Nowhere'),
+                             log=lambda line, **_: lines.append(line))
+        self.assertTrue(lines and lines[0].startswith('LOCAL_PLAY|failed|step=check|'), lines)
 
 
 class ReadyTextTest(unittest.TestCase):
