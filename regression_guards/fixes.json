@@ -10851,6 +10851,26 @@
         "test_client_tick_spread.SharedSearchTests.test_guard_an_error_in_a_stage_still_ends_the_sharing"
       ],
       "in_game": "pending (#1059): checked with client-tick-spread."
+    },
+    {
+      "id": "client-tick-lookups",
+      "issues": [
+        1061
+      ],
+      "summary": "Read the game state name once per lookup or music update. Share a flag stand search only within one HUD refresh when no stands change.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "State and music checks read the current game state again on every call.",
+        "The two stand checks run together. Spawning or removing a local stand, a skipped check or a failed search leaves no snapshot for binding."
+      ],
+      "guards": [
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_one_name_read_per_state_lookup_even_after_travel",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_guard_stand_search_is_shared_only_until_a_change",
+        "test_ta_music_cues.PlaybackTests.test_guard_one_name_read_for_music_routes_cues_and_stingers"
+      ],
+      "in_game": "Pending #1061. Compare frame times, music and flag markers on both maps and after travel."
     }
   ],
   "replaced": [

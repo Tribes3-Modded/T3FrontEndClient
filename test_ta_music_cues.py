@@ -183,6 +183,15 @@ for _,name in ipairs({'Low','High','Flag','Death','Win'}) do
  local path='/Game/Community/Test/'..name..'.'..name
  sounds[path]=wave(path,bus)
 end
+function add_other_maps()
+    name_reads=0
+    local name=gs:GetFullName()
+    function gs:GetFullName() name_reads=name_reads+1;return name end
+    function travel_away() name='/Other:GameState' end
+    for i=1,64 do
+        mapDefinitions[i]={world='/Away'..i..':',music_cues={},music_cue_sounds={},music_stinger_sounds={}}
+    end
+end
 local test=mapDefinitions.test
 test.music_route,test.music_candidates=nil,nil
 test.music_cues={intensity={by='goal_fraction',score='own',medium=0.3333,high=0.6666},fade_s={out=1,['in']=0.2,flag=0}}
@@ -289,6 +298,14 @@ class PlaybackTests(unittest.TestCase):
         lua = LuaRuntime()
         self.tick = lua.execute(PLAYBACK + CUE_PRELUDE + loader + body + 'return update_match_music')
         self.env = lua.globals()
+
+    def test_guard_one_name_read_for_music_routes_cues_and_stingers(self):
+        self.env.add_other_maps()
+        self.step()
+        self.assertEqual(self.env.name_reads, 1)
+        self.env.travel_away()
+        self.assertIsNone(self.step())
+        self.assertEqual(self.env.name_reads, 2)
 
     def step(self):
         self.tick(self.env.pc, self.env.gs)
