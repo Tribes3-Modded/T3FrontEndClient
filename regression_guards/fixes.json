@@ -10635,6 +10635,23 @@
       "in_game": "Pending: with vehicles on and a vehicle setting changed, switch between maps with and without vehicle stations and between modes. No window opens, and the choices are back on the map with vehicles."
     },
     {
+      "id": "movement-limit-lifetime",
+      "issues": [
+        1039
+      ],
+      "summary": "Release destroyed movement components during play. Keep originals for valid bodies through temporary roster gaps.",
+      "code": [
+        "runtime-fixes/movement_limits.lua"
+      ],
+      "depends_on": [
+        "The host and Starter share the movement limits module. Its existing poll runs while custom limits or speed caps apply. IsValid rejects destroyed components."
+      ],
+      "guards": [
+        "test_movement_limits.StarterMovementLimits.test_guard_retired_components_are_released_during_the_match"
+      ],
+      "in_game": "Pending match memory comparison across respawns with custom limits or speed caps enabled."
+    },
+    {
       "id": "player-movement-limits",
       "issues": [
         1039
