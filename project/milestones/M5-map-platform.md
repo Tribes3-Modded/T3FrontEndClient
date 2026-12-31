@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-30
+- Updated: 2026-12-31
 - Target: not set
 - Repos: client, backend
 
@@ -17,6 +17,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 ## Issues
 
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
+- [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
+- [ ] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
 
 - [ ] #746 Retired-maps leftovers: fog branch, legacy-id branch, Blizzard loader, menu world in Rollercoaster
 
@@ -259,3 +261,5 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-30: T3BackEndServer#1466 (dev/aoakeley): shared verified_file_cache.py takes the host's new merged inventory limit of 262,144 files (was 65,536), so map ZIPs of the full TA conversions are accepted; guards added. Not yet verified in game.
 - 2026-12-30: T3FrontEndClient#1023 and T3BackEndServer#1467 on dev/t24085. Accept sound multipliers through 64 and isolate out-of-range rows and dependent triggers. Strict validation remains for writers. Offline checks cover volume 20 and invalid rows. Arx Novena listening remains pending.
 - 2026-12-30: #1012 paired turret aim (FE12). Blend TA look-at out on a verified idle signal and back on acquisition. Offline dispatcher and visible pose checks passed. Katabatic match pending.
+- 2026-12-31: #1053 (dev/aoakeley, local): map_sync logs one MAP_TIME line per map (time per step: lock, package, server, store, verify, read, write, hash, install, ledger, disk space) and a MAP_IMPORT line per ZIP import, to find the slow step of the 10-minute Linux import. Offline tests only; needs a Linux player's log from the next test release.
+- 2026-12-31: #1053 (dev/aoakeley, local): the cache ledger is written 500 files at a time instead of one commit with a disk flush per file. Measured on a Windows PC with 5,000 files from the real map ZIP: 13.8 s to 4.1 s (ledger 9.65 s to 0.05 s). Not proven for Linux until the reporting player tries the next test release.

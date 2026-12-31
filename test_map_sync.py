@@ -1,4 +1,5 @@
 from base64 import b64decode
+from contextlib import contextmanager
 import gzip
 import hashlib
 from http.client import HTTPResponse
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
+import threading
 from threading import Thread
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -1000,6 +1002,92 @@ class MapSyncTest(unittest.TestCase):
         self.assertFalse(self.sync.cleanup_requested.is_set())
         self.assertFalse((self.root.parent / 'unrelated.txt').exists())
         self.assertFalse(list(self.root.rglob('*.tmp')))
+
+    def test_zip_import_logs_each_maps_time_per_step(self):
+        """Guard for map-step-times (T3FrontEndClient#1053): the ZIP import says where each map's time goes."""
+        import io
+        from contextlib import redirect_stdout
+        name = 'Outpost'
+        self.sync.start(2, session_version=3)
+        fingerprint = self.remote['maps'][name]
+        remote = dict(self.remote, format=3, community_maps=[name], map_definitions={}, objectives=[], runtime=[])
+        previous = {'id': name, 'label': name, 'contentHash': fingerprint, 'manifestHash': 'a'*64,
+                    'hasObjectives': False}
+        archive = self.root / 'Timed.zip'
+        payload = self.sync.session_path(sha256_bytes(b'new') + '.asset')
+        with ZipFile(archive, 'w') as output:
+            output.writestr('map-catalog.json', encode({'maps': {name: fingerprint}}))
+            output.writestr(MAP_ARCHIVE_ASSETS + payload.name, b'new')
+        log = io.StringIO()
+        with (patch.object(self.sync, 'map_index', return_value=[previous]),
+              patch.object(self.sync, '_session_document', return_value=remote),
+              patch.object(self.sync, '_download', side_effect=AssertionError('Unexpected download')),
+              redirect_stdout(log)):
+            self.assertEqual(self.sync.import_map_archive(archive)['installed'], [name])
+        lines = [line for line in log.getvalue().splitlines() if line.startswith('MAP_TIME|')]
+        self.assertEqual(len(lines), 1, log.getvalue())
+        fields = lines[0].split('|')
+        self.assertEqual(fields[1:4], [name, 'zip', 'ok'])
+        values = dict(field.split('=', 1) for field in fields[4:])
+        self.assertGreaterEqual(int(values['files']), 1)
+        for step in ('total', 'lock', 'package', 'verify', 'read', 'write', 'hash', 'install', 'ledger'):
+            self.assertIn(step, values)
+            float(values[step])
+        self.assertRegex(log.getvalue(), r'(?m)^MAP_IMPORT\|maps=1\|seconds=[0-9.]+\|installed=1\|')
+
+    def test_step_times_count_worker_threads_and_say_cancelled(self):
+        from map_sync import StepTimes
+        import io
+        from contextlib import redirect_stdout
+        log = io.StringIO()
+        with redirect_stdout(log), self.assertRaises(map_sync.CommunityError):
+            with self.sync._map_times('Outpost', 'join'):
+                times = self.sync._times()
+                worker = threading.Thread(target=lambda: self._timed_in(times))
+                worker.start()
+                worker.join()
+                self.sync.cancelled.set()
+                self.sync._check_cancelled()
+        line = log.getvalue().strip()
+        self.assertTrue(line.startswith('MAP_TIME|Outpost|join|cancelled|'), line)
+        self.assertIn('|server=', line)
+        self.assertIsNone(self.sync._times(), 'the next map starts its own line')
+        clock = iter((10.0, 12.5)).__next__
+        times = StepTimes('A', 'zip', clock=clock)
+        times.add('read', 1.25)
+        times.placed(7)
+        self.assertEqual(times.line('ok'), 'MAP_TIME|A|zip|ok|total=2.50|files=1|bytes=7|read=1.25')
+
+    def test_zip_files_go_into_the_ledger_in_batches(self):
+        """Guard for map-ledger-batches (#1053): one ledger commit per file took 8 to 10 minutes per map on Linux."""
+        archive_path = self.root / 'Many.zip'
+        rows = []
+        with ZipFile(archive_path, 'w') as output:
+            for number in range(1200):
+                data = b'file %d' % number
+                sha = sha256_bytes(data)
+                output.writestr(MAP_ARCHIVE_ASSETS + sha + '.asset', data)
+                rows.append({'sha256': sha, 'bytes': len(data), 'path': f'content/Maps/Community/Many/F{number}.uasset'})
+        commits = []
+        ledger = self.sync._store_ledger
+
+        @contextmanager
+        def counted(**options):
+            with ledger(**options) as db:
+                yield db
+            commits.append(options)
+
+        with ZipFile(archive_path) as archive, patch.object(self.sync, '_store_ledger', counted):
+            self.assertTrue(self.sync._cache_archive_cooked_map(archive, rows))
+        self.assertLessEqual(len([options for options in commits if options.get('create')]), 4)
+        with ledger() as db:
+            recorded = {sha for sha, in db.execute('SELECT sha FROM assets')}
+        self.assertEqual(recorded, {row['sha256'] for row in rows}, 'every placed file is in the ledger')
+        self.assertEqual(self.sync._ledger_pending, [])
+
+    def _timed_in(self, times):
+        with self.sync._working_for(times), self.sync._timed('server'):
+            pass
 
     def test_zip_restores_retained_map_without_replacing_the_current_receipt(self):
         name = 'Outpost'
