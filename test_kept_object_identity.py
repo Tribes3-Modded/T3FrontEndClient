@@ -9,6 +9,7 @@ no names. The tests run the real Lua with a fake engine whose slots can be freed
 The retail home names the part of the match runtime that started last in one small file, and the Starter keeps the
 match's events when the game ends with an error, so the next report of a crash can say where it was (#1537, #1538).
 """
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from pathlib import Path
 import re
 import tempfile
