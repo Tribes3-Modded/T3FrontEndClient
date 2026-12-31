@@ -10675,6 +10675,33 @@
         "test_kept_object_identity.KeptMatchEventsTests.test_guard_a_game_that_ends_with_an_error_keeps_them"
       ],
       "in_game": "pending (#1538): the next crash report names the part."
+    },
+    {
+      "id": "map-sound-assets-kept",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. A Lua reference does not keep an engine object, so a map sound's wave was collected after it played and its next play loaded its package again on the game thread, inside the once-a-second client tick (a frame of about 20 ms, about once a second on maps with placed sounds). Each sound asset the map sounds, zones, ambience and splashes load is now held by the Sound property of one idle, unattached AudioComponent on the match's game state, so it loads once per match. Holders never play or activate. The game state belongs to one world (a client never carries it into the next map, unlike its PlayerController), so the holders go with it; when another game state takes over, every old holder still valid lets go of its sound and is destroyed, and a new set and count start. At 512 holders no more are made, named once by MAP_SOUNDS_KEEP_FULL, and further sounds load as before; a failed holder stops keeping until the next game state, and any other fault in keeping is named once and never stops the sound.",
+      "code": [
+        "lua/damnation_water.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Every sound damnation_water.lua plays going through asset_loader, which hands each SoundBase it returns to sound_keeper with the factory's current game state.",
+        "UAudioComponent.Sound holding a strong engine reference; the client's game state not being carried across a map change.",
+        "valid() refusing a kept game state or holder once it is gone (kept-object-identity); client.lua passing keep to configure_water."
+      ],
+      "guards": [
+        "test_map_sound_assets_kept.SoundKeeperTests.test_guard_a_sound_loads_once_per_match",
+        "test_map_sound_assets_kept.SoundKeeperTests.test_guard_proof_without_the_holders_every_collection_reloads",
+        "test_map_sound_assets_kept.SoundKeeperTests.test_guard_holders_never_play",
+        "test_map_sound_assets_kept.SoundKeeperTests.test_guard_a_new_game_state_starts_a_new_set",
+        "test_map_sound_assets_kept.SoundKeeperTests.test_guard_two_worlds_leave_no_holder_from_the_first",
+        "test_map_sound_assets_kept.SoundKeeperTests.test_guard_a_fault_in_keeping_never_stops_the_sound",
+        "test_map_sound_assets_kept.SoundKeeperTests.test_guard_the_cap_stops_new_holders_until_a_new_game_state",
+        "test_map_sound_assets_kept.SoundKeeperWiringTests.test_guard_the_factory_keeps_on_the_game_state"
+      ],
+      "in_game": "pending (#1059): FlushAsyncLoading lines in a match fall to almost none after the first minute; single frame times compared."
     }
   ],
   "replaced": [

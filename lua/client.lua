@@ -2030,8 +2030,11 @@ local configure_base_lighting=(function()
   end
  end
 end)()
+-- FIX(map-sound-assets-kept) T3FrontEndClient#1059: the map sounds hold each sound they load for the match; keep
+-- lets them tell a gone game state or holder from a new object in its slot.
+-- Depends on: keep and valid from kept-object-identity, defined above.
 local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({
-    valid=valid,report=report,descriptors=mapDefinitions,signature=signature,load_asset=load_community_asset})
+    valid=valid,keep=keep,report=report,descriptors=mapDefinitions,signature=signature,load_asset=load_community_asset})
 -- FIX(t2-lighting-from-map-data) #577, #137: emergency lighting follows the descriptor's interior_power and
 -- the replicated generators, never the map id.
 -- Depends on: client_entry.py giving Map Tool exports their interior_power from editor_layout (map data,
