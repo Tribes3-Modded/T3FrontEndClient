@@ -10702,6 +10702,61 @@
         "test_map_sound_assets_kept.SoundKeeperWiringTests.test_guard_the_factory_keeps_on_the_game_state"
       ],
       "in_game": "pending (#1059): FlushAsyncLoading lines in a match fall to almost none after the first minute; single frame times compared."
+    },
+    {
+      "id": "client-tick-spread",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. The once-a-second client tick ran every step in one frame (about 9 ms in that frame, about once a second). It now runs in eight stages in the same order, each 15 ms (STAGE_GAP_MS) after the one before, so normal frames fall between them: join, game state and view settings, controller, asset packs and movement; server label, perimeter, weather and lighting; force fields, water and map sounds, lightning, skins and the spectator branch; speed cap, ski, enemy ping and notices; native spectator view, music and shield preview; score bar and rounds goal; flag HUD and generator icons; shock lance to the loadout request. A later stage runs only for the newest round while the game state, controller, world and player state are the kept objects (otherwise the rest waits a second and the post-match escape is disarmed); pawn-ready, driving and session-ready are read again at each stage, so a changing pawn never holds the later stages back, and a round that starts while stages of the last one still wait runs all its stages at once (named once); a stage still counted 2 s after the last was queued counts as lost (named once), so one dropped callback never keeps rounds whole. View settings stay first in stage 1, every second. Without a delay call the round runs at once. The search for a standalone game mode runs only without a client game state, and the retail-music pause asks IsPlaying right after valid.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "keep_view_settings staying right after the game state check in stage 1, every second, also when the rest of a round is skipped (post-materials-stay-on, fog-and-sky-stay-on).",
+        "Kept-object identity (keep, valid) across the milliseconds between stages.",
+        "schedule() setting tickFrames to next_stage only while no stage waits, ExecuteInGameThreadWithDelay(STAGE_GAP_MS, fn) running fn on a later frame, and a stage error stopping the runtime as a tick error does."
+      ],
+      "guards": [
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_the_round_runs_in_eight_stages_in_the_same_order",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_view_settings_stay_first_after_the_game_state",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_view_settings_run_every_round_even_when_the_rest_is_skipped",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_a_later_stage_skips_when_the_controller_is_gone",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_a_changing_pawn_never_holds_the_later_stages_back",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_an_old_round_never_runs_after_a_new_one",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_a_round_run_at_once_is_whole_and_ends_the_waiting_one",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_a_round_that_stops_early_still_ends_a_waiting_one",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_post_match_escape_stays_armed_between_stages",
+        "test_client_tick_spread.ClientTickSpreadTests.test_guard_no_game_mode_search_with_a_client_game_state",
+        "test_client_tick_spread.ScheduleTests.test_guard_a_round_runs_at_once_while_stages_of_the_last_one_wait",
+        "test_client_tick_spread.ScheduleTests.test_guard_a_stage_error_stops_the_runtime",
+        "test_client_tick_spread.ScheduleTests.test_guard_a_stage_that_never_fires_does_not_hold_rounds_at_once",
+        "test_client_tick_spread.ScheduleTests.test_guard_the_schedule_wiring",
+        "test_client_tick_spread.MusicPauseTests.test_guard_the_music_pause_asks_is_playing_first"
+      ],
+      "in_game": "pending (#1059): FPS counter in a recording on the test server; no single frame of about 9 ms once a second, and every once-a-second effect (HUD, flags, music, radar, post-match escape) still updates."
+    },
+    {
+      "id": "client-tick-shared-searches",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. FindAllOf walks every engine object, and one round of the client tick searched the same classes many times. While the stages of one round run, the first search for a class in SHARED_SEARCHES is kept for the round (each object through keep), and every later search in that round gets a copy holding only the objects valid() still accepts: the snapshot the round used when it ran in one frame, so an object that appears during the round is seen a second later, as before. Only classes the client never creates are listed (TopFlagStand, minimap captures, audio components, mesh actors and force fields are not). Between stages and for every other class each search is the engine's own.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "client-tick-spread starting a fresh set for each round and wrapping each stage in shared_searches.",
+        "keep and valid (kept-object-identity) telling a gone object from a new one in its slot.",
+        "No class in SHARED_SEARCHES being spawned or created by this client."
+      ],
+      "guards": [
+        "test_client_tick_spread.SharedSearchTests.test_guard_a_round_shares_listed_searches_as_valid_copies",
+        "test_client_tick_spread.SharedSearchTests.test_guard_a_new_round_searches_again",
+        "test_client_tick_spread.SharedSearchTests.test_guard_only_listed_classes_and_only_inside_a_stage",
+        "test_client_tick_spread.SharedSearchTests.test_guard_an_error_in_a_stage_still_ends_the_sharing"
+      ],
+      "in_game": "pending (#1059): checked with client-tick-spread."
     }
   ],
   "replaced": [

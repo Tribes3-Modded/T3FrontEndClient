@@ -93,6 +93,45 @@ local function keep(o)
     if ok and type(name)=='string' then keptNames[o]={name=name,ok=true,epoch=kept_epoch()} end
     return o
 end
+-- FIX(client-tick-shared-searches) T3FrontEndClient#1059: FindAllOf walks every engine object, and one round of the
+-- client tick searched the same classes many times over. While the stages of one round run, the first search for a
+-- class in SHARED_SEARCHES is kept for the round (each object through keep), and every later search in that round
+-- gets a copy holding only the objects valid() still accepts. That is the snapshot the round used when it ran in one
+-- frame: an object that appears during the round is seen by the next one, a second later, as before. Only classes
+-- this client never creates are listed. Between stages (engine-tick hooks, other callbacks), and for every other
+-- class, each search is the engine's own.
+-- Depends on: client-tick-spread starting a fresh set for each round; keep and valid (kept-object-identity) telling
+-- a gone object from a new one in its slot; no listed class being spawned by this client (TopFlagStand, minimap
+-- captures, audio components, mesh actors and force fields are left out).
+local engineFindAllOf=FindAllOf
+local SHARED_SEARCHES={
+    ValPlayerController=true,ValGameState=true,TopGameMode_Topaz=true,TopPickup_Flag=true,TargetPoint=true,
+    AmbientSound=true,UI_Game_Scoreboard_C=true,UI_Game_Overlays_C=true,UI_Game_Map_C=true,UI_Game_MiniMap_C=true,
+    WBP_Game_ScoreBar_CTF_C=true,WBP_Game_ScoreBar_TDM_C=true,BP_Objective_RadarSensor_C=true,
+    BP_Topaz_BaseTurret_C=true,TeamState=true,ValMinimapManager=true,
+}
+local sharedSearches,roundSearches=nil,{}
+FindAllOf=function(name,...)
+    if not sharedSearches or select('#',...)>0 or not SHARED_SEARCHES[name] then return engineFindAllOf(name,...) end
+    local found=sharedSearches[name]
+    if found==nil then
+        found={}
+        for _,o in ipairs(engineFindAllOf(name) or {}) do found[#found+1]=keep(o) end
+        sharedSearches[name]=found
+    end
+    local copy={}
+    for _,o in ipairs(found) do if valid(o) then copy[#copy+1]=o end end
+    if #copy>0 then return copy end
+end
+-- Runs one stage of the client tick with the round's searches shared; fresh starts a new round's set. An error still
+-- reaches the caller.
+local function shared_searches(stage,fresh)
+    if fresh then roundSearches={} end
+    sharedSearches=roundSearches
+    local ok,why=pcall(stage)
+    sharedSearches=nil
+    if not ok then error(why,0) end
+end
 -- FIX(vehicle-pawn-team) T3BackEndServer#1120, #820: the team of a player's pawn. A ValCharacter answers itself; any
 -- other pawn answers with the PlayerState that possesses it. That is the rule, not a vehicle rule: a driven hull (a
 -- plain Character with no GetTeamId) gives its driver's team, a spectator pawn the spectator's, a possessed seat its
@@ -9194,11 +9233,15 @@ local update_match_music=(function()
     end
 
     -- The game's own music on the same bus pauses while a map's own track plays.
+    -- FIX(client-tick-spread) T3FrontEndClient#1059: IsPlaying is asked right after valid, so an idle component
+    -- (most of them, and every sound holder of map-sound-assets-kept) costs one call. The same checks, all reads.
+    -- Depends on: AudioComponent:IsPlaying() being a plain read.
     local function pause_retail(keep, fading)
         for _,component in ipairs(FindAllOf('AudioComponent') or {}) do
-            if valid(component) and not same_object(component,keep) and not same_object(component,fading)
+            if valid(component) and component:IsPlaying()
+                and not same_object(component,keep) and not same_object(component,fading)
                 and same_object(component:GetWorld(),held_object(world))
-                and not held_object(paused[component:GetAddress()]) and component:IsPlaying() then
+                and not held_object(paused[component:GetAddress()]) then
                 local sound=component.Sound
                 if valid(sound) and valid(sound.SoundSubmixObject)
                     and sound.SoundSubmixObject:GetFullName()=='SoundSubmix '..busPath then
@@ -10753,7 +10796,30 @@ local thirdPersonSki=(function()
     end
 end)()
 
+-- FIX(client-tick-spread) T3FrontEndClient#1059: the once-a-second round ran every step in one frame (about 9 ms
+-- in that frame). It now runs in eight stages, in the same order, each STAGE_GAP_MS after the one before (a few
+-- normal frames between them): (1) join, game state and view settings, controller, asset packs, sound settings and
+-- movement; (2) server label, perimeter, weather, base and interior lighting; (3) force fields, water and map sounds,
+-- lightning, skins and the whole spectator branch; (4) speed cap, ski, enemy ping and notices; (5) the native
+-- spectator view, music and shield preview; (6) score bar and rounds goal; (7) flag HUD and generator icons; (8)
+-- shock lance to the loadout request. A later stage runs only for the newest round and while the game state,
+-- controller, world and player state are still the kept objects; otherwise the rest waits for the next second.
+-- Pawn-ready, driving and session-ready are read again at each stage, so a changing pawn never holds the later
+-- stages back. A round that starts while stages of the one before are still waiting runs all of its stages at once,
+-- so a slow game never starves them (named once, CLIENT_TICK_CATCH_UP); a stage still counted 2 s after the last was
+-- queued counts as lost (named once, CLIENT_TICK_STAGES_LOST), so one dropped callback never keeps rounds whole.
+-- tickFrames, set by schedule(), puts a stage on a later frame; without it (tests and any direct call) the whole
+-- round runs at once, as before.
+-- Depends on: keep_view_settings staying right after the game state check in stage 1, every second, also when the
+-- rest of a round is skipped (post-materials-stay-on, fog-and-sky-stay-on); kept-object identity (keep, valid);
+-- schedule() setting tickFrames and stopping on a stage error as on a tick error.
+local tickFrames,tickRound,stagesWaiting,stageQueuedAt=nil,0,0,0
+local stagesLostReported,catchUpReported=false,false
+local STAGE_GAP_MS=15
 local function client_tick(sys)
+    local next_frame=tickFrames or function(stage) return stage() end
+    tickRound=(tickRound or 0)+1 -- first, so any newer round, even one that stops early, ends a waiting one
+    local round=tickRound
     if vehicleExit then vehicleExit.arrival() end
     local function suspend_match_services(keepFleet)
         if playerRoll then pcall(playerRoll) end
@@ -10766,9 +10832,14 @@ local function client_tick(sys)
         update_match_music(nil,nil)
         refresh_match_server_label(nil,nil)
     end
+    local armed=postMatchEscapeActive
     postMatchEscapeActive=false -- disarm callbacks during travel and early returns
+    -- FIX(client-tick-spread): only a standalone map has a game mode on this side. A client's game state (one without
+    -- authority) means a network match, where the search finds nothing, so it runs only without one.
+    -- Depends on: state() finding the client's own game state; only a standalone world having a game mode here.
     if not externalTravel and joined and os.time()-lastJoin>=30 then
-        local modes=FindAllOf('TopGameMode_Topaz') or {}
+        local clientState=state()
+        local modes=(not clientState or clientState:HasAuthority()) and FindAllOf('TopGameMode_Topaz') or {}
         if #modes==1 and valid(modes[1]) and modes[1]:GetFullName():find('/Game/Maps/Active/Drydock/Arena_Drydock_P.Arena_Drydock_P:',1,true) and sys:IsStandalone(modes[1]) then
             joined=false;report('RECONNECTING_TO_FIXED_SERVER')
         end
@@ -10829,6 +10900,26 @@ local function client_tick(sys)
         observe_launchers(nil,nil)
         observe_movement_limits(nil,nil)
     end
+    postMatchEscapeActive=armed -- as it was until the last stage decides again
+    local keptState,keptController,keptWorld,keptPlayer
+    local deferred=tickFrames~=nil
+    if deferred then
+        keptState,keptController,keptWorld,keptPlayer=keep(gs),keep(pc),keep(world),keep(pc.PlayerState)
+    end
+    local function same_round()
+        if not deferred then return true end -- one call, nothing changed in between
+        if not (round==tickRound and valid(keptState) and valid(keptController) and valid(keptWorld) and valid(keptPlayer)
+            and same_object(pc:GetWorld(),world) and same_object(pc.PlayerState,keptPlayer)) then
+            postMatchEscapeActive=false
+            return false
+        end
+        driving=vehicleMap and valid(pc.Pawn) and pc.Pawn:GetClass():GetFullName()=='Class /Script/Engine.Character'
+        pawnReady=SPECTATOR_ROLE=="player" and not driving and valid(pc.Pawn) and pc.Pawn.bInitialized==true
+        sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
+        return true
+    end
+    -- Stage 2 (client-tick-spread).
+    return next_frame(function() if not same_round() then return end
     reconcile_score_bar('server_label',function()
         if same_object(world,gs:GetWorld()) then refresh_match_server_label(pc,world)
         else refresh_match_server_label(nil,nil) end
@@ -10837,6 +10928,8 @@ local function client_tick(sys)
     configure_weather(gs,pc)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)
+    -- Stage 3 (client-tick-spread).
+    return next_frame(function() if not same_round() then return end
     configure_force_field_colors(gs)
     configure_water(gs,pc)
     local lightningMap=same_object(world,gs:GetWorld()) and lightning_client.observe(pc,gs)
@@ -10856,6 +10949,8 @@ local function client_tick(sys)
         if not spectatorRuntime then spectatorRuntime=assert(loadfile(@@SPECTATOR_RUNTIME@@))()({valid=valid,scope=scope,signature=signature,report=report,lease_id=SPECTATOR_LEASE,watch_id=SPECTATOR_WATCH,material_factory=assert(loadfile(@@SPECTATOR_MATERIAL_RUNTIME@@))()})end
         spectatorRuntime.tick(pc,ps,gs);return
     end
+    -- Stage 4 (client-tick-spread).
+    return next_frame(function() if not same_round() then return end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
     if same_object(world,gs:GetWorld()) then
         if predictSpeedCap then predictSpeedCap(pc,world,gs) end
@@ -10869,6 +10964,8 @@ local function client_tick(sys)
     reconcile_score_bar('notices',function()
         if same_object(world,gs:GetWorld()) then refresh_match_notices(pc,ps) end
     end)
+    -- Stage 5 (client-tick-spread).
+    return next_frame(function() if not same_round() then return end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()
             if not nativeSpectatorPresentation then
@@ -10886,8 +10983,12 @@ local function client_tick(sys)
     end
     update_match_music(pc,gs)
     configure_shield_wall_preview()
+    -- Stage 6 (client-tick-spread).
+    return next_frame(function() if not same_round() then return end
     reconcile_score_bar('refresh',function() refresh_ctf_score_bar(pc,ps,gs) end)
     reconcile_score_bar('rounds_goal',function() refresh_rounds_goal(pc,gs) end)
+    -- Stage 7 (client-tick-spread).
+    return next_frame(function() if not same_round() then return end
     local team=ps.r_TeamId
     local world=pc:GetWorld()
     if (team==1 or team==2) and same_object(world,gs:GetWorld()) then
@@ -10907,6 +11008,9 @@ local function client_tick(sys)
     else
         generatorIconRepairs={}
     end
+    -- Stage 8 (client-tick-spread).
+    return next_frame(function() if not same_round() then return end
+    postMatchEscapeActive=false
     if not shockLanceVisualFailed then
         local ok,why=pcall(configure_shock_lance)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end
@@ -10953,21 +11057,46 @@ local function client_tick(sys)
     assert(chosen~=nil)
     signature("/Script/Valhalla.PlayerLoadoutComponent:RequestLoadout",{{"LoadoutId","IntProperty",0}})
     r.selectionAttempted=true;plc:RequestLoadout(chosen);report("LOADOUT_REQUESTED|"..chosen)
+    end) end) end) end) end) end) end) -- stages 8 to 2
 end
 local schedule
 schedule=function()
     if stopped then return end
     assert(nextHandle==nil)
     local owned
+    local function fail(why)
+        if vehicleExit then vehicleExit.stop() end
+        stopped=true;update_match_music(nil,nil);report("RUNTIME_ERROR|"..tostring(why))
+    end
+    -- client-tick-spread: a later stage runs STAGE_GAP_MS later with the round's searches shared, and stops the
+    -- runtime on an error as the round itself does. Without the delay call the stage runs at once. While stages of
+    -- an earlier round still wait, a new round runs all of its stages at once.
+    local function next_stage(stage)
+        local queued=pcall(ExecuteInGameThreadWithDelay,STAGE_GAP_MS,function()
+            stagesWaiting=math.max(0,stagesWaiting-1) -- a late stage after a reset leaves the count exact
+            if stopped then return end
+            local ok,why=pcall(function() scope();shared_searches(stage) end)
+            if not ok then fail(why) end
+        end)
+        if not queued then return stage() end
+        stagesWaiting,stageQueuedAt=stagesWaiting+1,os.time()
+    end
     local function callback()
         if stopped then return end
         local ok,why=pcall(function()
             assert(owned~=nil and owned==nextHandle);nextHandle=nil
-            client_tick(scope())
+            -- A stage still counted 2 s after the last was queued never fired (dropped at a travel, say): count it
+            -- gone, named once, so rounds do not run at once for good.
+            if stagesWaiting>0 and os.time()-stageQueuedAt>2 then
+                if not stagesLostReported then stagesLostReported=true;report('CLIENT_TICK_STAGES_LOST|count='..stagesWaiting) end
+                stagesWaiting=0
+            end
+            if stagesWaiting>0 and not catchUpReported then catchUpReported=true;report('CLIENT_TICK_CATCH_UP') end
+            tickFrames=stagesWaiting==0 and next_stage or nil
+            shared_searches(function() client_tick(scope()) end,true)
             schedule()
         end)
-        if not ok and vehicleExit then vehicleExit.stop() end
-        if not ok then stopped=true;update_match_music(nil,nil);report("RUNTIME_ERROR|"..tostring(why)) end
+        if not ok then fail(why) end
     end
     local ok,handle=pcall(ExecuteInGameThreadWithDelay,1000,callback)
     if not ok or type(handle)~="number" or handle%1~=0 then
