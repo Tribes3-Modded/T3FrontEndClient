@@ -16,7 +16,7 @@ If this install has no Local Play host, the entry stays visible but disabled, wi
 The measuring and test kits start a Local Play match with start options:
 
 ```
-"Start Phoenix Rising.bat" --local-play --map <map id or name> --mode ctf|tdm|arena --bots <0-12> --start
+"Start Phoenix Rising.bat" --local-play --map <map id or name> --mode ctf|tdm|arena --bots <0-12> --score <0-50> --start
 ```
 
 | Option | What it does |
@@ -25,6 +25,7 @@ The measuring and test kits start a Local Play match with start options:
 | `--map` | A map installed for Local Play, by its id or its name. Without it the host's default map is used. |
 | `--mode` | `ctf` (default), `tdm` or `arena`. The full names ("Team Deathmatch") work too. |
 | `--bots` | The lobby's bot setting, 0 to 12, the same number as the lobby's bots box. Without it the lobby keeps its setting. |
+| `--score` | The score limit, 1 to 50, or 0 for none; the time limit stays as it is. Not for Arena, which is won by rounds. Without it the lobby keeps its setting. |
 | `--start` | Starts the match once the lobby is ready, and the Starter joins you. Without it the lobby waits for you. With no `--bots` and no bots kept by the lobby, the Local Play window says the match has no bots. |
 
 Options also take the `--map=Katabatic` form. They apply to that one launch and are never saved.

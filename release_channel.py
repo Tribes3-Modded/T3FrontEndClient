@@ -278,15 +278,16 @@ def channel_argument(args):
 LOCAL_PLAY_ENV = 'PHOENIX_LOCAL_PLAY'
 LOCAL_PLAY_MODES = {'ctf': 'ctf', 'capture the flag': 'ctf', 'tdm': 'tdm', 'team deathmatch': 'tdm',
                     'arena': 'ta_arena', 'ta_arena': 'ta_arena', 'arena (tribes: ascend)': 'ta_arena'}
-LOCAL_PLAY_VALUES = ('--map', '--mode', '--bots')
+LOCAL_PLAY_VALUES = ('--map', '--mode', '--bots', '--score')
 MAX_LOCAL_PLAY_BOTS = 12  # the lobby's own limit (community_transport.MAX_LOBBY_BOTS)
+MAX_LOCAL_PLAY_SCORE = 50  # the lobby's own limit (community_transport.MAX_SCORE_LIMIT); 0 means unlimited
 
 
 def local_play_argument(args):
-    """Split ``--local-play`` and its options (``--map``, ``--mode``, ``--bots``, ``--start``) from the others.
+    """Split ``--local-play`` and its options (``--map``, ``--mode``, ``--bots``, ``--score``, ``--start``).
 
     Returns (request or None, the other arguments). The request is a dict with map (id or name, or None for the
-    host's default), mode (a mode code), bots (or None to leave the lobby's setting) and start. Every wrong value
+    host's default), mode (a mode code), bots and score (or None to leave the lobby's setting) and start. Every wrong value
     raises ValueError with a message for the player."""
     args, rest, found, flags = list(args), [], {}, set()
     while args:
@@ -321,7 +322,14 @@ def local_play_argument(args):
         if not bots.isdigit() or not 0 <= int(bots) <= MAX_LOCAL_PLAY_BOTS:
             raise ValueError(f'--bots needs a number from 0 to {MAX_LOCAL_PLAY_BOTS}.')
         bots = int(bots)
-    return {'map': game_map, 'mode': mode, 'bots': bots, 'start': '--start' in flags}, rest
+    score = found.get('--score')
+    if score is not None:
+        if mode == 'ta_arena':
+            raise ValueError('--score does not apply to Arena, which is won by rounds.')
+        if not score.isdigit() or not 0 <= int(score) <= MAX_LOCAL_PLAY_SCORE:
+            raise ValueError(f'--score needs a number from 1 to {MAX_LOCAL_PLAY_SCORE}, or 0 for no limit.')
+        score = int(score)
+    return {'map': game_map, 'mode': mode, 'bots': bots, 'score': score, 'start': '--start' in flags}, rest
 
 
 def launch_channel():

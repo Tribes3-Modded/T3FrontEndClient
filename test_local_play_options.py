@@ -15,11 +15,11 @@ from release_channel import LOCAL_PLAY_ENV, channel_argument, local_play_argumen
 SOURCE = (HERE / 'experimental/direct-hosting/src/direct_client.py').read_text(encoding='utf-8')
 MAPS = {'DMW_Katabatic_TA': 'Katabatic', 'DMW_Arena1_TA': 'Arena One', 'Drydock': 'Drydock'}
 CAPS = {'lobbyModes': {'ctf': ['DMW_Katabatic_TA', 'Drydock'], 'ta_arena': ['DMW_Arena1_TA'], 'tdm': []},
-        'matchRulesEnabled': True, 'mapSessionSync': None}
+        'matchRulesEnabled': True, 'matchLimitsEnabled': True, 'mapSessionSync': None}
 
 
 def request(**changes):
-    return {'map': None, 'mode': 'ctf', 'bots': None, 'start': False, **changes}
+    return {'map': None, 'mode': 'ctf', 'bots': None, 'score': None, 'start': False, **changes}
 
 
 class OptionsTest(unittest.TestCase):
@@ -30,6 +30,10 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(found, request(map='Katabatic', mode='ta_arena', bots=6, start=True))
         self.assertEqual(rest, ['--channel', 'test', '--classic'])
         self.assertEqual(channel_argument(rest)[0], 'test')
+
+    def test_score_limit(self):
+        self.assertEqual(local_play_argument(['--local-play', '--score', '3'])[0], request(score=3))
+        self.assertEqual(local_play_argument(['--local-play', '--score=0'])[0], request(score=0))
 
     def test_no_local_play(self):
         self.assertEqual(local_play_argument(['--classic']), (None, ['--classic']))
@@ -46,7 +50,10 @@ class OptionsTest(unittest.TestCase):
                  ('--local-play', '--bots', 'many'): 'from 0 to 12',
                  ('--local-play', '--map'): '--map needs a value',
                  ('--local-play', '--map', '--start'): '--map needs a value',
-                 ('--local-play', '--bots', '1', '--bots=2'): 'given twice'}
+                 ('--local-play', '--bots', '1', '--bots=2'): 'given twice',
+                 ('--local-play', '--score', '51'): 'from 1 to 50, or 0 for no limit',
+                 ('--local-play', '--mode', 'arena', '--score', '3'): 'does not apply to Arena',
+                 ('--score', '3'): '--score works only with --local-play'}
         for args, text in cases.items():
             with self.subTest(args=args), self.assertRaises(ValueError) as caught:
                 local_play_argument(list(args))
@@ -57,6 +64,8 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(take_local_play_request(environ), request(map='Drydock'))
         self.assertIsNone(take_local_play_request(environ))  # a restart of the window does not repeat it
         self.assertIsNone(take_local_play_request({LOCAL_PLAY_ENV: '{"map": 1}'}))
+        old = {'map': None, 'mode': 'ctf', 'bots': 2, 'start': True}  # written before --score
+        self.assertEqual(take_local_play_request({LOCAL_PLAY_ENV: json.dumps(old)}), request(bots=2, start=True))
 
 
 class LaunchWiringTest(unittest.TestCase):
@@ -114,7 +123,8 @@ class FakeLocalClient:
 
     def room(self, **changes):
         room = {'code': 'ABC234', 'playerId': 'p1', 'map': 'DMW_Katabatic_TA',
-                'players': [{'id': 'p1', 'team': self.team}]}
+                'players': [{'id': 'p1', 'team': self.team}],
+                'matchLimits': getattr(self, 'room_limits', {'scoreLimit': None, 'matchMinutes': None})}
         room.update(changes)
         return room
 
@@ -145,6 +155,12 @@ class StepsTest(unittest.TestCase):
         client = FakeLocalClient()  # CTF on a host without map session sync: the create takes no map
         local_play_steps(client, 'Tester', request(map='Drydock'))
         self.assertEqual(client.calls[1:3], [('create', 'Tester', {}), ('map', {'map': 'Drydock'})])
+
+    def test_score_limit_keeps_the_time_limit(self):
+        client = FakeLocalClient(team='blue')
+        client.room_limits = {'scoreLimit': None, 'matchMinutes': 20}
+        local_play_steps(client, 'Tester', request(score=3))
+        self.assertEqual(client.calls[-1], ('rules', {'matchLimits': {'scoreLimit': 3, 'matchMinutes': 20}}))
 
     def test_a_placed_player_keeps_the_team_and_no_start_waits(self):
         client = FakeLocalClient(team='red')  # T3BackEndServer#1592: the host placed the player

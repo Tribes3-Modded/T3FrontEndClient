@@ -53,7 +53,7 @@ try:
             def local_play_request():
                 """--local-play and its options (#1085): carried to the Starter for this launch and its restarts.
                 A wrong value stops here, and the message box says what is wrong."""
-                if not any(item.split('=')[0] in ('--local-play', '--map', '--mode', '--bots', '--start')
+                if not any(item.split('=')[0] in ('--local-play', '--map', '--mode', '--bots', '--score', '--start')
                            for item in sys.argv[1:]):
                     return
                 try:

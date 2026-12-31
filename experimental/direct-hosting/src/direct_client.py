@@ -908,7 +908,9 @@ def take_local_play_request(environ=os.environ):
         request = json.loads(text)
     except ValueError:
         request = None
-    if not isinstance(request, dict) or set(request) != {'map', 'mode', 'bots', 'start'}:
+    if isinstance(request, dict):
+        request.setdefault('score', None)  # a request from before --score
+    if not isinstance(request, dict) or set(request) != {'map', 'mode', 'bots', 'score', 'start'}:
         print('Local Play start options ignored: unreadable request.')
         return None
     return request
@@ -979,6 +981,11 @@ def local_play_steps(client, name, request):
         if caps.get('matchRulesEnabled') is not True:
             raise CommunityError('This local host has no bot setting.')
         room = client.action('rules', botCount=request['bots'])
+    if request.get('score') is not None:
+        if caps.get('matchLimitsEnabled') is not True:
+            raise CommunityError('This local host has no score limit setting.')
+        minutes = (room.get('matchLimits') or {}).get('matchMinutes')  # the time limit stays as it is
+        room = client.action('rules', matchLimits={'scoreLimit': request['score'], 'matchMinutes': minutes})
     me = next((player for player in room.get('players', ()) if player.get('id') == room.get('playerId')), {})
     if me.get('team') not in ('blue', 'red'):
         room = client.action('team', team='blue')
