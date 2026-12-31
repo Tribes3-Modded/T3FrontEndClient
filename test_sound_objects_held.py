@@ -184,7 +184,7 @@ class HeldMusicObjectTests(unittest.TestCase):
         config = Path(temp.name) / 'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('local function scope()')]
+        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
         begin = source.index('local update_match_music=(function()')
         body = source[begin:source.index('local shieldWallPreviewChecked', begin)]
         body = body.replace('@@MAP_SOUNDTRACK@@', 'nil').replace('@@MUSIC_SETTINGS@@', json.dumps(config.as_posix()))

@@ -291,7 +291,7 @@ class PlaybackTests(unittest.TestCase):
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         self.config = config
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('local function scope()')]
+        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
         start = source.index('local update_match_music=(function()')
         body = source[start:source.index('local shieldWallPreviewChecked', start)]
         body = body.replace('@@MAP_SOUNDTRACK@@', 'nil').replace('@@MUSIC_SETTINGS@@', json.dumps(config.as_posix()))

@@ -10878,6 +10878,101 @@
         "test_ta_music_cues.PlaybackTests.test_guard_one_name_read_for_music_routes_cues_and_stingers"
       ],
       "in_game": "Pending #1061. Compare frame times, music and flag markers on both maps and after travel."
+    },
+    {
+      "id": "client-scope-once",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. scope() runs in every frequent job (about 1,000 times a second) and rebuilt the 500-character command line, its trimmed copy and the library name on each call. The owned command line is now checked once per runtime; the game thread check still runs on every call.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "A process's command line never changing while it runs.",
+        "The checked KismetSystemLibrary default object staying valid; valid() on it is checked on every call."
+      ],
+      "guards": [
+        "test_frequent_job_garbage.ScopeTest.test_guard_the_command_line_is_read_once"
+      ],
+      "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
+    },
+    {
+      "id": "client-lua-generational-gc",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. In Lua's default incremental mode one step at the end of each cycle freed the whole cycle's garbage, about the size of the live heap (6.8 to 7 MB, 3.4 to 3.9 times a second), and the frame that ran it paid 3 to 6 ms. The client sets generational mode (minor 10, major 100) when it loads: minor collections free young garbage in small pieces, and major collections still bound the heap. It reports LUA_GC with the previous mode.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Lua 5.4's collectgarbage('generational', minor, major); UE4SS ships Lua 5.4.7.",
+        "No client code relying on when Lua runs a __gc or clears a weak table."
+      ],
+      "guards": [
+        "test_frequent_job_garbage.CollectorTest.test_guard_the_client_sets_generational_mode",
+        "test_frequent_job_garbage.CollectorTest.test_guard_no_frame_frees_the_whole_heap_and_the_heap_stays_bounded"
+      ],
+      "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
+    },
+    {
+      "id": "flag-marker-hook-garbage",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. The flag marker placement runs after every native UpdatePosition_Vector, two to three times a frame. It now makes no garbage it can avoid: reads are a pcall without a new closure, a widget's kind comes from its class object (kept through keep, so a reused slot is read again) instead of the class name, the owning player is read once, and screen points and lifts are numbers. One hook body and one target table serve every call.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "keep and valid (kept-object-identity).",
+        "flag-marker-hook-per-match: one hook per runtime whose handler is replaced.",
+        "place() only reading the target table during the call."
+      ],
+      "guards": [
+        "test_frequent_job_garbage.FlagMarkerHookGarbageTest.test_guard_placement_allocates_little_and_reads_no_class_name"
+      ],
+      "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
+    },
+    {
+      "id": "minimap-follow-garbage",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. The HUD minimap follow runs every frame. It builds a translation table only to write one, pins the static icons a second time only after it moved the view (the same frame's second pass repeated the first), reuses the kept icon set while the canvas holds the same children, and its pcall bodies are made once.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The per-frame follow loop (#560).",
+        "minimap-sensor-icons-follow (#569) and radar-follow-footprint (#586).",
+        "A rebuilt icon set having different children or a kept slot that is no longer valid."
+      ],
+      "guards": [
+        "test_frequent_job_garbage.MinimapFollowGarbageTest.test_guard_the_follow_allocates_little_per_frame"
+      ],
+      "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
+    },
+    {
+      "id": "weapon-input-garbage",
+      "issues": [
+        1059
+      ],
+      "summary": "T3FrontEndClient issue. The weapon input pulse runs 40 times a second. The gun classes are checked by name when found and then kept, the pawn is kept instead of named each pulse, one scan function and one grant list serve every pulse, and the reload grants are listed only when the weapon changed, the only time they are used. client.lua embeds runtime-fixes/weapon_input.lua byte for byte again.",
+      "code": [
+        "runtime-fixes/weapon_input.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "keep and valid (kept-object-identity) reading a kept object's name again after an engine collection.",
+        "client.lua passing keep to weaponInputFactory."
+      ],
+      "guards": [
+        "test_frequent_job_garbage.WeaponInputGarbageTest.test_guard_a_steady_pulse_reads_no_names_and_checks_no_reloads",
+        "test_frequent_job_garbage.WeaponInputGarbageTest.test_client_embeds_the_module"
+      ],
+      "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
     }
   ],
   "replaced": [
