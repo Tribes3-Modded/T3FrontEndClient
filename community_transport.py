@@ -946,7 +946,7 @@ class CommunityClient:
                     raise CommunityError('Invalid setup lobby list.')
                 seen.add(item['id'])
                 result.append(dict(item, setup=True, canSpectate=False))
-            # FIX(lobby-browser-state) #1054: say when a listed match or lobby is between two states.
+            # FIX(lobby-browser-state) T3FrontEndClient#1054: say when a listed match or lobby is between two states.
             # Depends on: the optional matchStates and lobbyStates of the server, by listed id. A server without them
             # and a state this Starter doesn't know show the row as before.
             for name, known in (('matchStates', LISTED_MATCH_STATES), ('lobbyStates', LISTED_LOBBY_STATES)):
