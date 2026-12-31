@@ -88,6 +88,7 @@ class LocalPlayWiringTest(unittest.TestCase):
 
     def test_the_entry_starts_the_host_and_opens_it_when_ready(self):
         play = method('play_local')
+        self.assertLess(play.index('self.refresh_local_controls()'), play.index('local_play_action('))
         self.assertIn('local_play_action(self.local_host, enabled=self.local_play_enabled())', play)
         self.assertIn('self.start_local_host(open_when_ready=True)', play)
         self.assertIn('self.open_local_host()', play)

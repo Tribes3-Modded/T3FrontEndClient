@@ -5738,6 +5738,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             self.start_local_host()
         def play_local(self):
             """The Local Play entry (#1085): today's steps by itself, with plain status lines."""
+            self.refresh_local_controls()  # clears a host whose start failed, so the entry starts a new one
             action = local_play_action(self.local_host, enabled=self.local_play_enabled())
             if action == 'open':
                 if self.local_desktop is not None:
