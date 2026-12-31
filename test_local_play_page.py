@@ -4,12 +4,13 @@ import shutil
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'experimental/direct-hosting/src'))
 from community_transport import CommunityError  # noqa: E402
-from direct_client import (LOCAL_PLAY_FILE, check_local_play_request, local_play_steps, map_choices,  # noqa: E402
-                           read_local_play, save_local_play)
+from direct_client import (LOCAL_PLAY_FILE, LocalPlayPage, check_local_play_request, local_play_steps,  # noqa: E402
+                           map_choices, read_local_play, save_local_play)
 from test_local_play_options import CAPS, MAPS, FakeLocalClient, request  # noqa: E402
 
 SOURCE = (HERE / 'experimental/direct-hosting/src/direct_client.py').read_text(encoding='utf-8')
@@ -75,6 +76,65 @@ class SameNameTest(unittest.TestCase):
         self.assertTrue(lines[-1].startswith('LOCAL_PLAY|ready|'), lines)
 
 
+class Var:
+    def __init__(self, value=''):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class Box:
+    def __init__(self):
+        self.options = {'state': 'readonly'}
+
+    def configure(self, **options):
+        self.options.update(options)
+
+    def cget(self, name):
+        return self.options[name]
+
+
+class ScoreChoiceTest(unittest.TestCase):
+    """The page's own methods on stand-in widgets: the player's score pick is what Start keeps (#1085 review)."""
+
+    def page(self, path):
+        page = LocalPlayPage.__new__(LocalPlayPage)
+        page.path, page.desktop = path, SimpleNamespace(play_local=lambda request: page.sent.append(request))
+        page.sent, page.map_ids, page.kept_score = [], {}, 'Map default'
+        page.map_name, page.mode_label, page.bots, page.score = Var(), Var(), Var('4'), Var()
+        page.map_box, page.score_box = Box(), Box()
+        page.host = {'maps': {}, 'teamSize': 7, 'units': 'Fill to (per team)'}
+        return page
+
+    def choose(self, page, mode):
+        page.mode_label.set(LocalPlayPage.MODE_LABELS[mode])
+        page.offer_maps()
+
+    def test_a_pick_survives_mode_changes_and_arena_and_is_saved(self):
+        """Guard for local-play-page: CTF pick 25 stays through TDM and Arena, and Start saves it."""
+        path = Path(tempfile.mkdtemp()) / LOCAL_PLAY_FILE
+        self.addCleanup(shutil.rmtree, path.parent, ignore_errors=True)
+        page = self.page(path)
+        self.choose(page, 'ctf')
+        page.score.set('25')
+        self.choose(page, 'tdm')
+        self.assertEqual(page.score.get(), '25')
+        self.choose(page, 'ta_arena')
+        self.assertEqual((page.score.get(), page.score_box.cget('state')), ('Map default', 'disabled'))
+        page.start()
+        self.assertIsNone(page.sent[-1]['score'])  # Arena sends no score
+        self.assertEqual(read_local_play(path)['choices']['score'], 25)  # but keeps the pick
+        self.choose(page, 'ctf')
+        self.assertEqual(page.score.get(), '25')
+        page.score.set('3')
+        page.start()
+        self.assertEqual((page.sent[-1]['score'], read_local_play(path)['choices']['score']), (3, 3))
+
+
 class TeamSizeTest(unittest.TestCase):
     def test_more_bots_than_the_host_takes_stop_before_any_lobby(self):
         """Guard for lobby-team-size: the host's reported team size caps the bots before a lobby is made."""
@@ -111,12 +171,6 @@ class PageWiringTest(unittest.TestCase):
         self.assertIn('self.bots_box.configure(to=size or 12)', opened)
         self.assertIn('min(choices[\'bots\'], size or 12)', opened)
 
-    def test_arena_keeps_the_last_score_for_the_other_modes(self):
-        page = SOURCE[SOURCE.index('class LocalPlayPage:'):]
-        offer = page[page.index('    def offer_maps(self, keep=None):'):][:1400]
-        self.assertIn("self.score.set('Map default' if arena else self.kept_score)", offer)
-        start = page[page.index('    def start(self):'):][:700]
-        self.assertIn('kept = self.kept_score', start)
 
     def test_every_page_switch_hides_the_page(self):
         show = SOURCE[SOURCE.index('        def show_panel(self, name):'):][:1500]

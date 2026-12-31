@@ -1180,8 +1180,8 @@ class LocalPlayPage:
             current = names[0]
         self.map_name.set(current or '')
         arena = code == 'ta_arena'
-        if arena and str(self.score_box.cget('state')) != 'disabled':
-            self.kept_score = self.score.get()  # back when the mode changes again
+        if str(self.score_box.cget('state')) != 'disabled':
+            self.kept_score = self.score.get()  # the player's pick survives a mode change and Arena
         self.score_box.configure(state='disabled' if arena else 'readonly')
         self.score.set('Map default' if arena else self.kept_score)
 
@@ -1197,7 +1197,8 @@ class LocalPlayPage:
 
     def start(self):
         request = self.request()
-        kept = self.kept_score  # Arena sends no score but keeps the last one for the other modes
+        # Arena sends no score but keeps the last one for the other modes.
+        kept = self.kept_score if request['mode'] == 'ta_arena' else self.score.get()
         choices = dict(request, score=None if kept == 'Map default' else 0 if kept == 'Unlimited' else int(kept))
         try:
             save_local_play(self.path, choices=choices)
