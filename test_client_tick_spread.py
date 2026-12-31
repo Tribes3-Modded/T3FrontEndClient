@@ -1,4 +1,4 @@
-"""The once-a-second client tick runs in four stages one frame apart, with shared searches (T3FrontEndClient#1059).
+"""The once-a-second client tick runs in eight stages 15 ms apart, with shared searches (T3FrontEndClient#1059).
 
 Fixes: client-tick-spread, client-tick-shared-searches. These run the real client_tick and FindAllOf code from
 lua/client.lua with recording fakes for every step it calls.
@@ -127,6 +127,26 @@ class ClientTickSpreadTests(unittest.TestCase):
 
     def steps(self, lua):
         return list(lua.eval('steps').values())
+
+    def test_guard_one_name_read_per_state_lookup_even_after_travel(self):
+        lookup = SOURCE[SOURCE.index('local allowedMaps='):SOURCE.index('local markerService=nil')]
+        LuaRuntime().execute(r'''
+local mapDefinitions={}
+for i=1,64 do mapDefinitions[i]={name=i,world='/Level'..i..':'} end
+local calls,path=0,'/Level64:State'
+local gs={GetFullName=function() calls=calls+1;return path end}
+local rows={gs}
+local function FindAllOf(name) assert(name=='ValGameState');return rows end
+local function valid(o) return o==gs end
+''' + lookup + r'''
+assert(state()==gs and calls==1)
+path='/Foreign:State'
+assert(state()==nil and calls==2)
+path='/Level1:State'
+assert(state()==gs and calls==3)
+rows={gs,gs}
+assert(state()==nil and calls==3)
+''')
 
     def test_guard_the_round_runs_in_eight_stages_in_the_same_order(self):
         at_once = self.steps(self.lua('client_tick({})', defer=False))

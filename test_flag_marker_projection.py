@@ -395,6 +395,31 @@ assert(made==2,'each local stand is reported once')
 return true
 ''')
 
+    def test_guard_stand_search_is_shared_only_until_a_change(self):
+        self.run_lua(r'''
+local search=FindAllOf
+local reads=0
+FindAllOf=function(class)
+    if class~='TopFlagStand' then return search(class) end
+    reads=reads+1
+    return {table.unpack(f.stands)} -- engine results do not grow when we spawn a stand
+end
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+tick(1)
+assert(reads==2 and overlay.standBinds==1 and #overlay.FlagStands.items==2)
+reads=0
+for i=5,124 do tick(i) end
+assert(reads==120,'expected one scan per steady refresh, got '..reads)
+local server=f.stand(0)
+tick(125)
+assert(reads==122 and f.spawned[1].invalid and f.spawned[2].invalid and not server.invalid)
+tick(126)
+assert(reads==123)
+return true
+''')
+
     def test_retail_map_stands_are_left_alone(self):
         self.run_lua(r'''
 f.flag(1);f.flag(2);f.stand(1);f.stand(2)

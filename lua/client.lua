@@ -2348,9 +2348,13 @@ for name,row in pairs(mapDefinitions)do
 end
 local function state()
     local all=FindAllOf("ValGameState") or {};if #all~=1 or not valid(all[1]) then return nil end
-    local recognized=false;for _,entry in ipairs(allowedMaps) do if all[1]:GetFullName():find(entry.world,1,true) then recognized=true end end
-    if not recognized then return nil end
-    return all[1]
+    -- FIX(client-tick-lookups) #1061: read the engine name once per lookup, even with a large catalog.
+    -- Depends on: the game state keeping its name during this synchronous search. Read it again after travel.
+    local name=all[1]:GetFullName()
+    for _,entry in ipairs(allowedMaps) do
+        if name:find(entry.world,1,true) then return all[1] end
+    end
+    return nil
 end
 local markerService=nil
 local inputService=nil
@@ -4796,9 +4800,9 @@ local function flag_marker_policy(env)
         return stale or (actors[1] and not bound[1]) or (actors[2] and not bound[2])
     end
 
-    local function flag_stands(world)
+    local function flag_stands(world,snapshot)
         local teams={}
-        for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+        for _,stand in ipairs(snapshot or FindAllOf('TopFlagStand') or {}) do
             if valid(stand) and same_object(stand:GetWorld(),world) then
                 local team=stand.TeamNum
                 if (team~=1 and team~=2) or teams[team] then return end
@@ -4878,8 +4882,11 @@ local function flag_marker_policy(env)
         -- doubled them.
         -- Depends on: map-tool-local-flag-stands; FindAllOf('TopFlagStand') seeing the level's stands; TeamNum
         -- never being read here, as the host writes it on the server only.
+        -- FIX(client-tick-lookups) #1061: the adjacent HUD binding can reuse this search until a stand changes.
+        -- Depends on: both checks running in this callback. Never share stands across frames or a spawn/removal.
+        local snapshot=FindAllOf('TopFlagStand') or {}
         local mapStands=false
-        for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+        for _,stand in ipairs(snapshot) do
             if valid(stand) and same_object(stand:GetWorld(),world)
                 and not same_object(stand,localStands.byTeam[1])
                 and not same_object(stand,localStands.byTeam[2]) then
@@ -4889,40 +4896,44 @@ local function flag_marker_policy(env)
         end
         for team in pairs(localStands.byTeam) do
             if mapStands or not valid(localStands.byTeam[team]) then
+                snapshot=nil
                 remove_local_stand(team)
                 if mapStands then report('FLAG_STAND_LOCAL_REPLACED|team='..team) end
             end
         end
-        if mapStands then return end
+        if mapStands then return snapshot end
         for team,at in pairs(listed_stands(gs)) do
             if not localStands.byTeam[team] then
+                snapshot=nil
                 localStands.byTeam[team]=keep(spawn_local_stand(pc,team,at))
                 report(('FLAG_STAND_LOCAL|team=%d|at=%.0f,%.0f,%.0f'):format(team,at.X,at.Y,at.Z))
             end
         end
+        return snapshot
     end
 
     -- During replication either native canvas may fail independently. Keep
     -- its retry delay local to that canvas and overlay.
     local function guarded(state,action,...)
         if state.retryAt and os.time()<state.retryAt then return end
-        local ok,why=pcall(action,...)
+        local ok,result=pcall(action,...)
         if ok then
             state.retryAt=nil
+            return result
         else
             state.retryAt=os.time()+3
             if not state.reported then
                 state.reported=true
-                report('OPTIONAL_FLAG_MARKER_ERROR|'..state.name..'|'..tostring(why):sub(1,500))
+                report('OPTIONAL_FLAG_MARKER_ERROR|'..state.name..'|'..tostring(result):sub(1,500))
             end
         end
     end
 
     local standSeen={} -- local stand address -> last held state passed to it (#526)
-    local function refresh_stands(overlay,world,now)
+    local function refresh_stands(overlay,world,now,snapshot)
         local stands=overlay.FlagStands
         if valid(stands) and (not standRetry or now>=standRetry) then
-            local actors=flag_stands(world)
+            local actors=flag_stands(world,snapshot)
             standRetry=now+0.5
             if actors and needs_binding(stands,standClass,actors) then
                 standRetry=now+3
@@ -5249,8 +5260,8 @@ local function flag_marker_policy(env)
         if not valid(overlay) then return end
 
         local now=gs:GetServerWorldTimeSeconds()
-        guarded(localStandState,ensure_local_stands,pc,world,gs,now)
-        guarded(standState,refresh_stands,overlay,world,now)
+        local snapshot=guarded(localStandState,ensure_local_stands,pc,world,gs,now)
+        guarded(standState,refresh_stands,overlay,world,now,snapshot)
         guarded(pickupState,refresh_pickups,overlay,world,now,gs,ps.r_TeamId)
     end
 
@@ -9655,8 +9666,10 @@ local update_match_music=(function()
                                          {{'ReturnValue','BoolProperty',0}})
             end
             local ended=matchEndSupported and gs:HasMatchEnded()
+            -- client-tick-lookups: routes, cues and stingers inspect the same state in this update.
+            local fullname
             if soundtrack and not ended and phase=='GamePhase.GameplayStartPhase' then
-                local fullname=gs:GetFullName()
+                fullname=gs:GetFullName()
                 for _,row in pairs(mapDefinitions) do
                     if (row.music_route or row.music_candidates) and fullname:find(row.world,1,true) then
                         selected=row
@@ -9666,9 +9679,13 @@ local update_match_music=(function()
             end
             local gain=math.max(0,math.min(1,music or 1))
             -- A map with its own music states (music_cues) plays only those, in every phase of its match.
+            local function matches(row)
+                fullname=fullname or gs:GetFullName()
+                return fullname:find(row.world,1,true)
+            end
             local cueRow
             for _,row in pairs(mapDefinitions) do
-                if row.music_cue_sounds and row.music_cues and gs:GetFullName():find(row.world,1,true) then
+                if row.music_cue_sounds and row.music_cues and matches(row) then
                     cueRow=row
                     break
                 end
@@ -9682,7 +9699,7 @@ local update_match_music=(function()
             end
             local stingerRow
             for _,row in pairs(mapDefinitions) do
-                if row.music_stinger_sounds and gs:GetFullName():find(row.world,1,true) then
+                if row.music_stinger_sounds and matches(row) then
                     stingerRow=row
                     break
                 end

@@ -17,6 +17,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 ## Issues
 
 - [ ] #1059 Game force-loads an asset about once a second during a match
+- [ ] #1061 Measure the once-a-second client checks and cut repeated work
 - [ ] #1060 Placed map sounds update once a second, not every frame
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
@@ -267,3 +268,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-31: #1053 (dev/aoakeley, local): the cache ledger is written 500 files at a time instead of one commit with a disk flush per file. Measured on a Windows PC with 5,000 files from the real map ZIP: 13.8 s to 4.1 s (ledger 9.65 s to 0.05 s). Not proven for Linux until the reporting player tries the next test release.
 - 2026-12-31: T3FrontEndClient#1059, part 1 (dev/aoakeley): map sounds keep each sound asset they load for the match (one idle holder component per sound on the match's game state, released with it, capped at 512), so a wave no longer loads again on the game thread after each garbage collection. Guards in test_map_sound_assets_kept; checked by tests only, not yet in a match.
 - 2026-12-31: T3FrontEndClient#1059 part 2: the once-a-second client tick runs in eight stages 15 ms apart in the same order (later stages read the pawn again; a round started while stages wait runs at once), shares FindAllOf per round, filtered by valid(), for classes the client never creates, searches for a standalone game mode only without a client game state, and asks IsPlaying first in the music pause (client-tick-spread, client-tick-shared-searches; dev/aoakeley). Verified: lupa guards with undo proofs and the tick test files. Not verified: frame times in a match.
+- 2026-12-31: T3FrontEndClient#1061 (dev/t24085). State and music checks read the world name once per lookup. Flag markers reuse the same search until stands change. In Lua tests 120 steady updates made 120 stand searches instead of 240. Match timing and player checks remain open.
