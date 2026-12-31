@@ -27,6 +27,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
 - [ ] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
 - [ ] #1057 Record verified map files that have no download record
+- [ ] #1081 Ubuntu Starter with Snap Steam: two game-files folders (unverified)
 
 - [ ] #746 Retired-maps leftovers: fog branch, legacy-id branch, Blizzard loader, menu world in Rollercoaster
 
@@ -279,3 +280,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-31: PR #1078 follow-up (#1074): field colours run in stage 3 again while no pawn is ready (spectator, respawn screen, driving), with their own search; an error in the style or access pass still clears the shared list. 3 guards added, both undo proofs fail without the fix; 93 client.lua test modules pass. Not run in game.
 - 2026-12-31: #1052 (dev/aoakeley, PR after #1058): a Store map download keeps a fixed part file, so a Starter restart continues it; the join screen shows files, MB and speed and names a stall after 15 s; launcher.log gets MAP_DOWNLOAD and MAP_PROGRESS lines. Offline tests only; the retry after a stuck download is still the existing Join game button.
 - 2026-12-31: #1052 review follow-up (dev/aoakeley, local): the progress watcher is joined before the files' step returns, so it never writes over a later status; day-old part files are removed from both map caches; resumed and restarted bytes are counted right in the shown MB. test_map_sync only.
+- 2026-12-31: #1052 (dev/aoakeley, local): each start logs one SOURCE_CHECK line: the base-game check was reused, or every reason it was not, with a count per identity value (dev, ino, size, mtime, ctime). Logging only, no rule changed; offline tests on Windows, waiting for a Linux player's log.
