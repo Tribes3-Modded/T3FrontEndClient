@@ -196,8 +196,10 @@ end
 
 
 class RetailFlagOverlayTest(unittest.TestCase):
-    def run_lua(self, case, scale=None, *, enabled=True, size_file=None):
+    def run_lua(self, case, scale=None, *, enabled=True, size_file=None, mutate=None):
         source = SOURCE.read_text(encoding='utf-8')
+        if mutate:
+            source = mutate(source)
         start = source.index('local function flag_marker_placement(env)')
         end = source.index('local shockLanceVisualFailed', start)
         adapter = source[start:end]
@@ -1324,7 +1326,7 @@ end
 class FlagMarkerPlacementTest(unittest.TestCase):
     """#416: marker size and the home-stand lift on the probed retail widgets."""
 
-    def placement(self, body, scale=1.0, size_file=None):
+    def placement(self, body, scale=1.0, size_file=None, mutate=None):
         RetailFlagOverlayTest.run_lua(self, PLACEMENT + r'''
 f.overlay();tick(1)
 assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..@@SIZE@@,
@@ -1333,7 +1335,7 @@ assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_posi
 assert(f.hooks[root..'UpdatePosition_Vector'] and not f.hooks[root..'UpdatePosition'],
     'the game only calls UpdatePosition_Vector')
 assert(#errors==0)
-''' + body + '\nassert(#errors==0)\nreturn true', scale=scale, size_file=size_file)
+''' + body + '\nassert(#errors==0)\nreturn true', scale=scale, size_file=size_file, mutate=mutate)
 
     def test_home_stand_icon_clears_its_flag_at_every_size_view_and_ui_scale(self):
         for quarter in (1, 2, 3, 4):
@@ -1410,21 +1412,46 @@ assert(widget.Container.translationWrites==writes,'an unchanged lift is rewritte
 
     def test_size_scales_the_container_about_the_point_the_game_places(self):
         self.placement(r'''
-f.resetScale=true
 local flag,target=home({X=4200,Y=0,Z=0})
 local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
 local moving=placed_widget('UI_Game_Overlay_FlagObjective',world_flag({X=3000,Y=100,Z=0}))
 for _=1,3 do
     update(stand,target);update(moving,{X=3000,Y=100,Z=0})
-    assert(drawn(stand)==0.25 and drawn(moving)==0.25,'size lost after a native reset')
+    assert(drawn(stand)==0.25 and drawn(moving)==0.25,'size not applied')
 end
 assert(stand.pivot.X==0 and stand.pivot.Y==0)
 assert(moving.pivot.X==0.5 and moving.pivot.Y==1)
-f.resetScale=false
-local writes=moving.scaleWrites
-update(moving,{X=3000,Y=100,Z=0})
-assert(moving.scaleWrites==writes,'size is rewritten only after a reset')
 ''', scale=0.25)
+
+    # FIX(flag-marker-size-once) guards (#1074): a moving flag icon is sized once; later placements neither set its
+    # size nor read its render transform. A new widget is sized on its first placement.
+    SIZE_ONCE = r'''
+local moving=placed_widget('UI_Game_Overlay_FlagObjective',world_flag({X=3000,Y=100,Z=0}))
+local container=moving.Container
+local transform=rawget(container,'RenderTransform')
+rawset(container,'RenderTransform',nil)
+local reads=0
+setmetatable(container,{__index=function(_,key) if key=='RenderTransform' then reads=reads+1;return transform end end})
+update(moving,{X=3000,Y=100,Z=0})
+assert(drawn(moving)==0.25 and moving.scaleWrites==1)
+local first=reads
+for _=1,5 do update(moving,{X=3000,Y=100,Z=0}) end
+assert(moving.scaleWrites==1,'the size was set again')
+f.moreReads=reads-first
+local again=placed_widget('UI_Game_Overlay_FlagObjective',world_flag({X=3100,Y=100,Z=0}))
+update(again,{X=3100,Y=100,Z=0})
+assert(drawn(again)==0.25,'a new widget was not sized')
+'''
+
+    def test_guard_the_size_is_set_once_per_widget(self):
+        self.placement(self.SIZE_ONCE + "\nassert(f.moreReads==0,'the size was checked on every placement')", scale=0.25)
+
+    def test_undo_proof_the_size_is_read_on_every_placement_without_the_fix(self):
+        self.placement(self.SIZE_ONCE + "\nassert(f.moreReads==5,f.moreReads)", scale=0.25,
+                       mutate=lambda source: source.replace(
+                           '        if done and done.scale==markerScale and valid(done.widget) then return end\n',
+                           "        local s=container.RenderTransform.Scale\n"
+                           "        if s.X==markerScale and s.Y==markerScale then return end\n", 1))
 
     def test_size_changed_during_a_match_applies_without_rejoining(self):
         # DMW Dec 14 (#491): 25% in the Starter did nothing to the match he was playing.

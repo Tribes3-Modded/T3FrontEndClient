@@ -2334,7 +2334,7 @@ local configure_force_field_colors=(function()
   material:SetVectorParameterValue(parameter,{R=color[1],G=color[2],B=color[3],A=previous.A})
  end
 
- return function(gs)
+ return function(gs,find)
   local world=gs:GetWorld()
   if not valid(world) then return end
   if not current or not same(current.world,world) or not same(current.gs,gs) then
@@ -2349,7 +2349,7 @@ local configure_force_field_colors=(function()
   end
   if not current.gates then return end
   local parameter=FName('Outline_Color')
-  for _,actor in ipairs(FindAllOf(class) or {}) do
+  for _,actor in ipairs((find or FindAllOf)(class) or {}) do
    local ok,why=pcall(color_actor,actor,world,current.gates,parameter)
    if not ok and not current.reported then
     current.reported=true
@@ -3528,6 +3528,13 @@ local refresh_rounds_goal=(function()
         local world=pc:GetWorld()
         if not (valid(bar) and valid(goal) and same_object(bar:GetWorld(),world) and same_object(bar:GetOwningPlayer(),pc)) then
             draw_notice(nil);draw('clock',nil)
+            -- FIX(tdm-bar-not-on-ctf) T3FrontEndClient#1074: a match that shows the CTF score bar has no TDM bar, so the
+            -- TDM bar is not searched for (a walk of every engine object every fourth second) while this world's CTF
+            -- bar is bound. Without a CTF bar (TDM, Arena, or before the HUD is built) the search runs as before.
+            -- Depends on: refresh_ctf_score_bar (client-tick stage 6, before this call) keeping scoreBars to the bars
+            -- of this world and controller; the retail HUD never showing both bars in one match.
+            local ctfBar=scoreBars[1]
+            if valid(ctfBar) and same_object(ctfBar:GetWorld(),world) then return end
             if delay>0 then delay=delay-1;return end
             delay=3
             find(pc,world)
@@ -4017,6 +4024,10 @@ local ctfFlagHud=(function()
         return '?'
     end
     local function hidden_line(icon,component,row,roster)
+        -- FIX(team-hidden-after-cap) T3FrontEndClient#1074: once the match's team lines are full, no line can be
+        -- written, so the sight trace and the marker reads that only feed a line stop too.
+        -- Depends on: team_line's cap (TEAM_LINES_MAX, teamLineCount) being the only way a line is written.
+        if teamLineCount>=TEAM_LINES_MAX then return end
         local pc,now=roster.pc,os.clock()
         if not valid(pc) or (hiddenNext[row.state] or 0)>now then return end
         hiddenNext[row.state]=now+1
@@ -4602,14 +4613,23 @@ local function flag_marker_placement(env)
     end
 
     -- The size can change during a match (#491), so 100% also restores the native scale.
-    local function apply_size(container,slot,markerScale,transform)
+    -- FIX(flag-marker-size-once) T3FrontEndClient#1074: the size is set once per widget and size, not checked on
+    -- every placement. The game never writes Container's render scale (it places the icon through the slot), so a
+    -- size once set stays. A new widget, a reused one in a freed slot, or a new size sets it again.
+    -- Depends on: keep and valid (kept-object-identity) telling a new widget from the one sized; retail writing only
+    -- Container's slot (#416 probe), never its render scale.
+    local sized={} -- widget address -> {widget=the kept widget, scale=the size set on it}
+    local function apply_size(widget,container,slot,markerScale)
         markerScale=markerScale or 1
-        local scale=transform and read(transform,'Scale')
-        if scale and read(scale,'X')==markerScale and read(scale,'Y')==markerScale then return end
-        if not scale and markerScale==1 then return end
-        local pivot=slot:GetAlignment()
-        container:SetRenderTransformPivot({X=pivot.X,Y=pivot.Y})
-        container:SetRenderScale({X=markerScale,Y=markerScale})
+        local address=widget:GetAddress()
+        local done=sized[address]
+        if done and done.scale==markerScale and valid(done.widget) then return end
+        if done or markerScale~=1 then
+            local pivot=slot:GetAlignment()
+            container:SetRenderTransformPivot({X=pivot.X,Y=pivot.Y})
+            container:SetRenderScale({X=markerScale,Y=markerScale})
+        end
+        sized[address]={widget=remember(widget),scale=markerScale}
     end
 
     local top={X=0,Y=0,Z=0} -- the flag top, rewritten by each flag_top call and only read in that placement
@@ -4707,9 +4727,9 @@ local function flag_marker_placement(env)
         local container=read(widget,'Container')
         local slot=valid(container) and read(container,'Slot')
         if not valid(slot) then unavailable(kind=='flag' and 'UI_Game_Overlay_FlagObjective_C' or 'UI_Game_Overlay_FlagBase_C','Container');return end
-        local transform=read(container,'RenderTransform')
-        apply_size(container,slot,markerScale,transform)
+        apply_size(widget,container,slot,markerScale)
         if kind~='stand' or type(target)~='table' or type(target.X)~='number' then return end
+        local transform=read(container,'RenderTransform')
         -- Lift with Container's render translation, as the size uses its render scale.
         -- The game owns Container's slot position and can rewrite it after this update,
         -- which undid the earlier slot lift at range (#416); retail never sets this
@@ -6506,20 +6526,42 @@ local function receive_force_field_rules(_,text)
  report('FORCE_FIELD_RULES_RECEIVED|players='..tostring(players or '')..'|shots='..tostring(shots or '')
         ..(flags and '|flags='..flags or ''))
 end
+-- FIX(force-field-one-search) T3FrontEndClient#1074: the field colours, styles and access each searched every engine
+-- object for the fields, up to three walks a tick. observe_markers now runs all three in one synchronous call and the
+-- first of them to ask searches once for all; any other class, and any search outside that call, is the engine's own.
+-- The client's own shield preview is a field too, so this is not a round-long shared search (client-tick-shared-searches).
+-- Without a ready pawn observe_markers doesn't run, and stage 3 colours with its own search.
+-- Depends on: the three passes running back to back in observe_markers with nothing between them that spawns or
+-- destroys a field; each pass skipping fields it does not own as before.
+local fieldSearch=nil
+local function find_fields(name,...)
+ if name~='BP_Deployed_ForceField_C' or not fieldSearch or select('#',...)>0 then return FindAllOf(name,...) end
+ if fieldSearch.found==nil then fieldSearch.found=FindAllOf(name) or false end
+ return fieldSearch.found or nil
+end
 mirrorFieldEnv={valid=valid,report=report,descriptors=mapDefinitions,rules=forceFieldRules,
- find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end}
+ find=find_fields,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end}
 local mirror_field_access=force_field_access(mirrorFieldEnv)
 
 local style_force_fields=force_field_styles({valid=valid,keep=keep,report=report,descriptors=mapDefinitions,
- load=load_community_asset,find=FindAllOf,object=StaticFindObject,now=os.clock,
+ load=load_community_asset,find=find_fields,object=StaticFindObject,now=os.clock,
  library=function()
   return loaded('/Script/Engine.Default__KismetMaterialLibrary','KismetMaterialLibrary /Script/Engine.Default__KismetMaterialLibrary')
  end})
 
 local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
- style_force_fields(gs,pc)
- mirror_field_access(gs,pc)
+ -- force-field-one-search: the three field passes share one search; it ends before anything else runs.
+ fieldSearch={}
+ local colored,why=pcall(configure_force_field_colors,gs,find_fields)
+ -- The shared list never outlives this call, an error included: the scheduled searches in mirrorFieldEnv search again.
+ local passed,failed=pcall(function()
+  style_force_fields(gs,pc)
+  mirror_field_access(gs,pc)
+ end)
+ fieldSearch=nil
+ if not passed then error(failed,0) end
+ if not colored then error(why,0) end
  if not assetPacks.vehicles(gs) then
   assetPacks.tick(gs,pc)
  end
@@ -11094,7 +11136,9 @@ local function client_tick(sys)
     configure_draft_interior_lighting(gs)
     -- Stage 3 (client-tick-spread).
     return next_frame(function() if not same_round() then return end
-    configure_force_field_colors(gs)
+    -- force-field-one-search: without a ready pawn (a spectator, the respawn screen, a driver) observe_markers doesn't
+    -- run, so the colours run here with their own search.
+    if not pawnReady then configure_force_field_colors(gs) end
     configure_water(gs,pc)
     local lightningMap=same_object(world,gs:GetWorld()) and lightning_client.observe(pc,gs)
     if starterWeaponSkin and same_object(world,gs:GetWorld()) then

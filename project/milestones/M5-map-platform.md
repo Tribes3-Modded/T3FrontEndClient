@@ -18,6 +18,10 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 - [ ] #1059 Game force-loads an asset about once a second during a match
 - [ ] #1061 Measure the once-a-second client checks and cut repeated work
+- [ ] #1072 Client script creates about 25 MB of unneeded data a second: find the cause
+- [ ] #1073 Performance review: client jobs that run every frame or many times a second
+- [ ] #1074 Performance review: once-a-second checks that set the same thing again
+- [ ] #1076 Flag stand icon: kept lift is keyed by a per-read object, so it is never found
 - [ ] #1060 Placed map sounds update once a second, not every frame
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
@@ -270,3 +274,5 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-31: T3FrontEndClient#1059 part 2: the once-a-second client tick runs in eight stages 15 ms apart in the same order (later stages read the pawn again; a round started while stages wait runs at once), shares FindAllOf per round, filtered by valid(), for classes the client never creates, searches for a standalone game mode only without a client game state, and asks IsPlaying first in the music pause (client-tick-spread, client-tick-shared-searches; dev/aoakeley). Verified: lupa guards with undo proofs and the tick test files. Not verified: frame times in a match.
 - 2026-12-31: T3FrontEndClient#1061 (dev/t24085). State and music checks read the world name once per lookup. Flag markers reuse the same search until stands change. In Lua tests 120 steady updates made 120 stand searches instead of 240. Match timing and player checks remain open.
 - 2026-12-31: T3FrontEndClient#1059 part 3 (garbage and collection, dev/aoakeley): the frequent jobs (flag marker placement, minimap follow, weapon input, scope) allocate far less per call, and Lua collects in generational mode so no frame frees the whole heap. Guards in test_frequent_job_garbage count bytes per call with fakes and fail without the change. Not yet checked in game; a comparison timing run needs the user's yes. Stage 8 split and water setup follow in a later PR.
+- 2026-12-31: #1074, branch dev/aoakeley: four checks that did work for nothing are removed: the TDM bar search on CTF maps, the #1138 sight trace after its log cap, the second and third force field search a tick, and the marker size check on every placement. Guards proven by undoing each fix; not checked in game.
+- 2026-12-31: PR #1078 follow-up (#1074): field colours run in stage 3 again while no pawn is ready (spectator, respawn screen, driving), with their own search; an error in the style or access pass still clears the shared list. 3 guards added, both undo proofs fail without the fix; 93 client.lua test modules pass. Not run in game.

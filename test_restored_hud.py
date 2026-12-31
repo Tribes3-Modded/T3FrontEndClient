@@ -400,6 +400,32 @@ return {foe=foeIcon.CachedTeamRelation,mate=mateIcon.CachedTeamRelation,foeWrite
         lines = self.neutral_markers_while_riding(0, turrets_back, turret)['reports'].split(';')
         self.assertTrue([l for l in lines if l.startswith('HUD_TEAM_SKIP|') and '|team=2|' in l], lines)
 
+    # FIX(team-hidden-after-cap) guards (#1074): with the match's team lines full, an enemy in sight is not traced.
+    TRACE = ("pc.PlayerCameraManager={GetCameraLocation=function() return {X=0,Y=0,Z=0} end};"
+             "function foe.PawnPrivate:K2_GetActorLocation() return {X=1000,Y=0,Z=0} end;"
+             "function foeIcon:GetVisibility() return 2 end;function foeIcon:GetRenderOpacity() return 1 end;"
+             "function pc:LineOfSightTo() f.reports[#f.reports+1]='TRACED';return true end")
+
+    @staticmethod
+    def full_lines(source):
+        old = 'local TEAM_LINES_MAX=96'
+        assert source.count(old) == 1
+        return source.replace(old, 'local TEAM_LINES_MAX=0', 1)
+
+    def traced(self, mutate):
+        return self.neutral_markers_while_riding(self.RIGHT, mutate, self.TRACE)['reports'].split(';').count('TRACED')
+
+    def test_guard_no_sight_trace_once_the_team_lines_are_full(self):
+        self.assertEqual(self.traced(self.full_lines), 0)
+        self.assertGreater(self.traced(None), 0, 'below the cap the enemy is still traced')
+
+    def test_undo_proof_the_trace_runs_after_the_cap_without_the_fix(self):
+        def undo(source):
+            old = '        if teamLineCount>=TEAM_LINES_MAX then return end\n        local pc,now=roster.pc,os.clock()\n'
+            self.assertEqual(source.count(old), 1)
+            return self.full_lines(source.replace(old, '        local pc,now=roster.pc,os.clock()\n', 1))
+        self.assertGreater(self.traced(undo), 0)
+
     def test_the_lines_are_capped(self):
         source = SOURCE.read_text(encoding='utf-8')
         self.assertIn('local TEAM_LINES_MAX=96', source)
