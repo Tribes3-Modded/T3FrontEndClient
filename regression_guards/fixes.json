@@ -4286,13 +4286,14 @@
       "issues": [
         648
       ],
-      "summary": "The client's station cook is TA-BASE 2026.12.29.004 exactly as published (pack.json 6ce581ca, store manifest f7fdf940, 72 station files; earlier 2026.12.26.002, pack.json c1978433), paired with TA-VEH 2026.12.29.004 (pack.json 8b7257c4, store manifest 45e94d63, 128 hull files plus 14 Decals files; earlier 2026.12.26.001, pack.json fd4fdf34): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
+      "summary": "The client's station cook is TA-BASE 2026.12.29.004 exactly as published (pack.json 6ce581ca, store manifest f7fdf940, 72 station files; earlier 2026.12.26.002, pack.json c1978433), paired with TA-VEH 2026.12.31.001 (pack.json 1e64faaf, store manifest c08b54ef, 162 hull and rider files plus 14 Decals files; earlier 2026.12.29.004, pack.json 8b7257c4, and 2026.12.26.001, pack.json fd4fdf34): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
       "code": [
+        "asset_pack_contract.py",
         "vehicle_assets.py",
         "runtime-fixes/vehicle_mounts.lua"
       ],
       "depends_on": [
-        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.29.004 and TA-VEH 2026.12.29.004 with the same pack.json sha256.",
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.29.004 and TA-VEH 2026.12.31.001 with the same pack.json sha256.",
         "Tribes3MapTool fbx-bind-equals-time-0 (#460): the packs' FBX bind equal to each bone's time-0 transform, so Unreal cooks the meshes as TA drew them (checked by asset_pack_skin_probe on both builds)."
       ],
       "guards": [
@@ -4306,7 +4307,7 @@
         "test_vehicle_assets.VehicleAssetsTests.test_both_station_exports_mount_as_published_without_changing_gameplay",
         "test_asset_packs.PlainActorClientTest.test_the_rebuilt_terminal_keeps_its_own_render_bounds"
       ],
-      "in_game": "pending: TA-BASE 2026.12.29.004 and TA-VEH 2026.12.29.004 on the test store; check the terminal, pad and Beowulf drawn whole with no repair on a Starter of the release that ships these pins, with Blueshift, and every station weapon mounted."
+      "in_game": "pending: TA-BASE 2026.12.29.004 and TA-VEH 2026.12.31.001 on the test store; check the terminal, pad and Beowulf drawn whole with no repair on a Starter of the release that ships these pins, with Blueshift, and every station weapon mounted."
     },
     {
       "id": "asset-pack-turret-receiver",
@@ -7709,7 +7710,7 @@
         "runtime-fixes/vehicle_mounts.lua"
       ],
       "depends_on": [
-        "TA-VEH 2026.12.29.004's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
+        "TA-VEH 2026.12.31.001's skeletons for the pivots (vehicle_mounts.lua's digest); the body on the hull at zero, yaw -90.",
         "vehicle_view.lua's place(), look(), flight() and clearance() all measuring from boomFor's pivot and boomArm."
       ],
       "guards": [
@@ -9171,7 +9172,7 @@
       "issues": [
         "T3BackEndServer#944"
       ],
-      "summary": "The Starter's vehicle cook is TA-VEH 2026.12.29.004 as published: its Effects/ folder is skipped by name (each cook carries its own skipped folders; the station cook keeps TA-BASE's other roles), and an unknown folder still refuses the cook. Playback reads Effects/ from the installed pack that client_preparation stages in full. Without this skip the published manifest refuses the whole vehicle cook, so no match could stage vehicles.",
+      "summary": "The Starter's vehicle cook is TA-VEH 2026.12.31.001 as published: its Effects/ folder is skipped by name (each cook carries its own skipped folders; the station cook keeps TA-BASE's other roles), and an unknown folder still refuses the cook. Playback reads Effects/ from the installed pack that client_preparation stages in full. Without this skip the published manifest refuses the whole vehicle cook, so no match could stage vehicles.",
       "code": [
         "vehicle_assets.py"
       ],
@@ -9184,14 +9185,14 @@
         "test_vehicle_assets.VehicleVersionTests.test_guard_the_vehicle_cook_skips_effects_by_name_only",
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook"
       ],
-      "in_game": "pending: TA-VEH 2026.12.29.004 on the test store; a vehicles-on match on GS01 stages and mounts the vehicles with a Starter carrying this."
+      "in_game": "pending: TA-VEH 2026.12.31.001 on the test store; a vehicles-on match on GS01 stages and mounts the vehicles with a Starter carrying this."
     },
     {
       "id": "ta-veh-decals-mounted",
       "issues": [
         "T3BackEndServer#1417"
       ],
-      "summary": "The Starter's vehicle cook mounts TA-VEH 2026.12.29.004's Decals/ folder with the hulls (14 cooked files). vehicle_shot.lua loads each weapon's decal.material from /Game/Community/AssetPacks/TA/VEH/Decals/; COOKED admits the pack's hyphenated decal-* names. Effects/ stays skipped. Without this the published manifest refuses the cook, or a cook that dropped Decals would leave hit decals without their materials.",
+      "summary": "The Starter's vehicle cook mounts TA-VEH 2026.12.31.001's Decals/ folder with the hulls (14 cooked files). vehicle_shot.lua loads each weapon's decal.material from /Game/Community/AssetPacks/TA/VEH/Decals/; COOKED admits the pack's hyphenated decal-* names. Effects/ stays skipped. Without this the published manifest refuses the cook, or a cook that dropped Decals would leave hit decals without their materials.",
       "code": [
         "vehicle_assets.py"
       ],
@@ -9204,7 +9205,7 @@
         "test_vehicle_assets.VehicleVersionTests.test_guard_the_vehicle_cook_mounts_published_decals",
         "test_vehicle_assets.PreparedPublishedPacksTests.test_guard_the_whole_published_packs_prepare_and_mount"
       ],
-      "in_game": "pending: TA-VEH 2026.12.29.004 on the test store; a vehicles-on match shows hit decals from the pack materials."
+      "in_game": "pending: TA-VEH 2026.12.31.001 on the test store; a vehicles-on match shows hit decals from the pack materials."
     },
     {
       "id": "prepared-pack-other-folders",
@@ -9226,7 +9227,7 @@
         "test_vehicle_assets.PreparedPublishedPacksTests.test_guard_a_prepared_game_still_refuses_unknown_folders_extra_files_and_changed_bytes",
         "test_vehicle_assets.PreparedPublishedPacksTests.test_guard_vehicles_off_on_then_a_game_without_the_pack_joins"
       ],
-      "in_game": "pending: a vehicles-on match on GS01 with TA-VEH 2026.12.29.004 installed by the background installer, joined with a Starter carrying this."
+      "in_game": "pending: a vehicles-on match on GS01 with TA-VEH 2026.12.31.001 installed by the background installer, joined with a Starter carrying this."
     },
     {
       "id": "leftover-pack-other-folders",

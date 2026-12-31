@@ -55,6 +55,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] T3BackEndServer#1288 Vehicles: the rider's body rides on its seat (host + client)
 - [ ] T3BackEndServer#1316 Pin TA-VEH 2026.12.26.001 on the host and the Starter (host + client)
 - [ ] T3BackEndServer#1417 Pin TA-BASE and TA-VEH 2026.12.29.004 on the host and the Starter (host + client)
+- [ ] T3BackEndServer#1590 Pin TA-VEH 2026.12.31.001 on the host and the Starter (host + client)
 - [ ] T3BackEndServer#1377 Vehicles: first-person view after leaving a vehicle
 - [ ] #938 Joining with vehicles on fails: Prepared vehicle folder changed
 - [ ] #968 Large explosion, expanding wave, smoke and positional sound on a confirmed wreck
@@ -260,3 +261,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-30: #1005 on dev/t24085. Link vehicle-pack-notifies to the pad socket data and placement checks, including the no-socket mesh and rollback tests. No runtime change.
 - 2026-12-31: T3BackEndServer#1255. Cancelling a vehicle order clears its active pad effects and prevents later cues. A successful boarding lets its effects finish. Offline checks cover both paths and delayed clips. GameServer01 verification is pending.
 - 2026-12-31: T3BackEndServer#1463. Let a player set the driver and passenger keys in Starter settings for the next match. F1 and F2 remain the defaults. Profile, handoff, request and prompt tests passed offline. Check both defaults and custom keys on GS01.
+- 2026-12-31: T3BackEndServer#1590 on dev/aoakeley: Starter pins TA-VEH 2026.12.31.001 (Map Tool 1fffc6ee): the vehicle cook mounts 176 files, 34 of them the riders' sitting clips and their small meshes beside the Grav Cycle and Shrike. Nothing plays them yet (T3BackEndServer#1452). Not checked in game.

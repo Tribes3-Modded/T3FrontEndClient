@@ -854,11 +854,13 @@ def role_gameplay(role, entry):
 
 # The station-origin fleet requires this verified pair. An unrelated vehicle pack
 # cannot acquire another game's hull, input mapping or socket semantics.
-# TA-VEH 2026.12.29.004 (Map Tool 43bdfb59, built by asset_pack_build.py): adds Decals/ for the weapon hit
-# materials named in pack.json. Its pack.json bytes hash to this sha256. Earlier 2026.12.26.001 (pack.json
+# TA-VEH 2026.12.31.001 (Map Tool 1fffc6ee, built by asset_pack_build.py): adds the riders' sitting clips (model.rider,
+# gameplay.seats[].pose), each weapon's muzzle_socket and TA's damage effect steps; meshes, skeletons, sockets and
+# collision are 2026.12.29.004's. Its pack.json bytes hash to this sha256. Earlier 2026.12.29.004 (pack.json 8b7257c4)
+# added Decals/ for the weapon hit materials named in pack.json; 2026.12.26.001 (pack.json
 # fd4fdf34) added model.driven, model.effects and gameplay.seats; 2026.12.21.001 first wrote each bone's bind
 # equal to its time-0 transform (Map Tool #460, fbx-bind-equals-time-0).
-TA_VEHICLE_PACK = ('2026.12.29.004', '8b7257c4fa23fb42ffc6982b650904d7d90a75b34e057732275ec398380ff942')
+TA_VEHICLE_PACK = ('2026.12.31.001', '1e64faaf510ec9fe8be0c9c3e44bc62dca795537b7bf2d4676962968004ed4c4')
 # TA-BASE 2026.12.29.004 (Map Tool 43bdfb59, built by asset_pack_build.py from a clean checkout). Its pack.json
 # bytes hash to this sha256. Published to the store without an index row; the release that carries this pin lists
 # it on the test index. Earlier 2026.12.26.002 (pack.json c1978433).
