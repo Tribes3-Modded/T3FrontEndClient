@@ -994,7 +994,7 @@ def local_play_steps(client, name, request, *, log=print, learn=None):
         if learn is not None:  # the Local Play page offers what this host has, next time it opens
             try:
                 learn(caps, maps)
-            except OSError as exc:
+            except Exception as exc:  # best effort: an odd host list never stops the match
                 log(f'LOCAL_PLAY|facts not saved|{exc}', flush=True)
         map_id, mode = check_local_play_request(request, maps, caps)
         options = {}
@@ -1072,8 +1072,10 @@ def read_local_play(path):
     game_map = choices.get('map') if isinstance(choices.get('map'), str) and choices['map'].strip() else None
     size = host.get('teamSize') if type(host.get('teamSize')) is int and 1 <= host['teamSize'] <= 12 else None
     maps = host.get('maps') if isinstance(host.get('maps'), dict) else {}
-    maps = {code: sorted(str(name) for name in names) for code, names in maps.items()
-            if code in ('ctf', 'tdm', 'ta_arena') and isinstance(names, list) and names}
+    maps = {code: [[pair[0], pair[1]] for pair in names
+                   if isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair)]
+            for code, names in maps.items() if code in ('ctf', 'tdm', 'ta_arena') and isinstance(names, list)}
+    maps = {code: pairs for code, pairs in maps.items() if pairs}
     units = host.get('units') if host.get('units') in ('Fill to (per team)', 'Total bots') else 'Fill to (per team)'
     return {'choices': {'map': game_map, 'mode': mode, 'bots': bots, 'score': score, 'start': True},
             'host': {'teamSize': size, 'maps': maps, 'units': units}}
@@ -1089,10 +1091,12 @@ def save_local_play(path, *, choices=None, caps=None, maps=None):
         offered = {}
         for code in ('ctf', 'tdm', 'ta_arena'):
             names = modes.get(code)
+            # [id, label] pairs: names may repeat (a map's identity is its id), so the page keeps the id behind each.
             if isinstance(names, list):
-                offered[code] = sorted({maps[name] for name in names if name in maps})
-            elif code == 'ctf':
-                offered[code] = sorted(set(maps.values()))
+                ids = {name for name in names if isinstance(name, str) and name in maps}
+            else:
+                ids = set(maps) if code == 'ctf' else set()
+            offered[code] = sorted(([name, str(maps[name])] for name in ids), key=lambda pair: (pair[1], pair[0]))
         saved['host'] = {'teamSize': caps.get('lobbyTeamSize') if type(caps.get('lobbyTeamSize')) is int else None,
                          'maps': {code: names for code, names in offered.items() if names},
                          'units': bot_units(caps)}
@@ -1102,6 +1106,14 @@ def save_local_play(path, *, choices=None, caps=None, maps=None):
 # FIX(local-play-page) #1085: the page opens with the last choices and the host's own maps and team size; Start saves
 # the choices and runs the one Local Play path. Depends on: play_local(request); local_play_steps' learn hook writing
 # what the host offered; show_panel hiding the page before pages that return early.
+def map_choices(pairs):
+    """{shown name: map id} for the page's map list: the name, or "name (id)" where two maps share a name."""
+    counts = {}
+    for _name, label in pairs:
+        counts[label] = counts.get(label, 0) + 1
+    return {(label if counts[label] == 1 else f'{label} ({name})'): name for name, label in pairs}
+
+
 class LocalPlayPage:
     """The Local Play page (#1085): map, mode, bots and score, opening with the last choices; Start runs the one
     Local Play path into the match. The bots stop at this PC's team size once the host has reported it."""
@@ -1140,7 +1152,7 @@ class LocalPlayPage:
         self.score_box.grid(row=4, column=1, sticky='w', padx=(10, 0), pady=4)
         self.start_button = desktop.button(self.panel, 'Start', self.start, True)
         self.start_button.pack(anchor='w', pady=(14, 0))
-        self.host = {}
+        self.host, self.map_ids, self.kept_score = {}, {}, 'Map default'
 
     def open(self):
         saved = read_local_play(self.path)
@@ -1153,21 +1165,25 @@ class LocalPlayPage:
         self.mode_label.set(self.MODE_LABELS[choices['mode']])
         self.bots.set(str(min(choices['bots'], size or 12)))
         score = choices['score']
-        self.score.set('Map default' if score is None else 'Unlimited' if score == 0 else str(score))
+        self.kept_score = 'Map default' if score is None else 'Unlimited' if score == 0 else str(score)
+        self.score.set(self.kept_score)
         self.offer_maps(choices['map'])
 
     def offer_maps(self, keep=None):
         code = self.mode_code()
-        names = self.host['maps'].get(code, []) if self.host else []
+        self.map_ids = map_choices(self.host['maps'].get(code, []) if self.host else [])
+        names = list(self.map_ids)
         self.map_box.configure(values=names)
         current = keep if keep is not None else self.map_name.get()
+        current = next((shown for shown, name in self.map_ids.items() if name == current), current)  # a saved id
         if names and current not in names:
             current = names[0]
         self.map_name.set(current or '')
         arena = code == 'ta_arena'
+        if arena and str(self.score_box.cget('state')) != 'disabled':
+            self.kept_score = self.score.get()  # back when the mode changes again
         self.score_box.configure(state='disabled' if arena else 'readonly')
-        if arena:
-            self.score.set('Map default')
+        self.score.set('Map default' if arena else self.kept_score)
 
     def mode_code(self):
         return next((code for code, label in self.MODE_LABELS.items() if label == self.mode_label.get()), 'ctf')
@@ -1175,13 +1191,16 @@ class LocalPlayPage:
     def request(self):
         score = self.score.get()
         game_map = self.map_name.get().strip()
+        game_map = self.map_ids.get(game_map, game_map)  # the id behind the name; typed text as it is
         return {'map': game_map or None, 'mode': self.mode_code(), 'bots': int(self.bots.get() or 0),
                 'score': None if score == 'Map default' else 0 if score == 'Unlimited' else int(score), 'start': True}
 
     def start(self):
         request = self.request()
+        kept = self.kept_score  # Arena sends no score but keeps the last one for the other modes
+        choices = dict(request, score=None if kept == 'Map default' else 0 if kept == 'Unlimited' else int(kept))
         try:
-            save_local_play(self.path, choices=request)
+            save_local_play(self.path, choices=choices)
         except OSError as exc:
             print('Local Play choices not saved:', exc, flush=True)
         self.desktop.play_local(request)
