@@ -35,7 +35,7 @@ stops the launch with a message saying what is wrong. The map and mode are then 
 for Local Play and the modes allowed for that map. A map or mode that isn't there stops before any lobby is made,
 and the Local Play window lists what is allowed.
 
-**Launcher log.** Every Local Play start writes one line to `launcher.log`: `LOCAL_PLAY|ready|map=…|bots=…|score=…|start=…`, or `LOCAL_PLAY|failed|step=…|reason` naming the step the host refused.
+**Launcher log.** Every Local Play start writes one line to `launcher.log`: `LOCAL_PLAY|ready|map=…|bots=…|score=…|start=…`, or `LOCAL_PLAY|failed|step=…|reason` naming the step the host refused. A lost connection or an ended session is handled as anywhere else in the Starter.
 
 **One path.** The Local Play entry, the start options and (later) the Local Play page's Start button all run the
 same steps: start the host, create the lobby with the map and mode, set the bots, take a team, start the match, and

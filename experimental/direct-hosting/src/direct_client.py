@@ -1017,11 +1017,12 @@ def local_play_steps(client, name, request, *, log=print):
             room = client.action('start')
     except Exception as exc:
         log(f'LOCAL_PLAY|failed|step={step}|{exc}', flush=True)
-        if step == 'bots':
-            raise CommunityError(f'Local Play stopped while setting the bots: --bots {request["bots"]} is the lobby\'s '
-                                 f'{units} number, and this host refused it: {exc} Use a smaller --bots. The lobby '
-                                 'is open; set the bots there and select Start match.') from exc
-        raise CommunityError(f'Local Play stopped while {LOCAL_PLAY_STEPS[step]}: {exc}') from exc
+        text = (f'Local Play: the host refused --bots {request["bots"]} ({exc}). The lobby is open: set the bots '
+                'there and select Start match.' if step == 'bots'
+                else f'Local Play stopped while {LOCAL_PLAY_STEPS[step]}: {exc}')
+        # The error keeps its class and code: a lost connection or an invalid session keeps the window's own handling.
+        kind = type(exc) if isinstance(exc, CommunityError) else CommunityError
+        raise kind(text, getattr(exc, 'code', None)) from exc
     rules = room.get('rules') or {}
     log(f'LOCAL_PLAY|ready|map={room.get("map")}|mode={room.get("matchMode", mode)}|bots={rules.get("botCount", 0)}'
         f'|units={units}|score={(room.get("matchLimits") or {}).get("scoreLimit")}'

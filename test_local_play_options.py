@@ -7,7 +7,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'experimental/direct-hosting/src'))
-from community_transport import CommunityError  # noqa: E402
+from community_transport import CommunityConnectionError, CommunityError  # noqa: E402
 import direct_client  # noqa: E402
 from direct_client import check_local_play_request, local_play_steps, take_local_play_request  # noqa: E402
 from release_channel import LOCAL_PLAY_ENV, channel_argument, local_play_argument  # noqa: E402
@@ -195,9 +195,9 @@ class KitRunTest(unittest.TestCase):
             local_play_steps(client, 'Tester', request(map='Drydock', bots=12, score=3,
                                      start=True), log=lambda line, **_: lines.append(line))
         text = str(caught.exception)
-        self.assertIn('--bots 12 is the lobby\'s Fill to (per team) number', text)
-        self.assertIn('must fit within the 14 match slots', text)
+        self.assertIn('the host refused --bots 12 (Players and bots must fit within the 14 match slots.)', text)
         self.assertIn('set the bots there and select Start match', text)
+        self.assertLess(len(text), 160)  # one status line
         self.assertEqual(lines, ['LOCAL_PLAY|failed|step=bots|Players and bots must fit within the 14 match slots.'])
         self.assertEqual([call[0] for call in client.calls][-1], 'rules')  # no score, team or start after it
 
@@ -208,6 +208,26 @@ class KitRunTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith('LOCAL_PLAY|ready|'), lines[0])
         self.assertIn('|start=True', lines[0])
+
+    def test_a_lost_connection_keeps_its_class_and_code(self):
+        """Guard for local-play-options: the window's own handling of a lost host or an invalid session still runs."""
+        class Dropping(FakeLocalClient):
+            def action(self, operation, **data):
+                if operation == 'start':
+                    raise CommunityConnectionError('The local host stopped answering.', 'gone')
+                return super().action(operation, **data)
+        with self.assertRaises(CommunityConnectionError) as caught:
+            local_play_steps(Dropping(team='blue'), 'Tester', request(start=True), log=lambda *a, **k: None)
+        self.assertEqual(caught.exception.code, 'gone')
+        self.assertIn('starting the match', str(caught.exception))
+
+    def test_an_invalid_session_keeps_its_code(self):
+        class Invalid(FakeLocalClient):
+            def capabilities(self):
+                raise CommunityError('Sign in again.', 'session_invalid')
+        with self.assertRaises(CommunityError) as caught:
+            local_play_steps(Invalid(), 'Tester', request(), log=lambda *a, **k: None)
+        self.assertEqual(caught.exception.code, 'session_invalid')
 
     def test_any_step_failure_is_logged(self):
         lines = []

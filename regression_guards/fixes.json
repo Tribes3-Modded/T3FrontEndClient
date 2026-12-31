@@ -22,6 +22,7 @@
         "test_local_play_options.CheckRequestTest.test_wrong_map_or_mode_lists_what_is_allowed",
         "test_local_play_options.StepsTest.test_the_one_path_in_order",
         "test_local_play_options.KitRunTest.test_bots_above_the_team_size_stop_with_the_reason_and_a_log_line",
+        "test_local_play_options.KitRunTest.test_a_lost_connection_keeps_its_class_and_code",
         "test_local_play_options.ReadyTextTest.test_a_start_without_bots_says_so",
         "test_local_play_options.OneOwnerTest.test_leaving_local_play_stops_the_host_it_started"
       ],
