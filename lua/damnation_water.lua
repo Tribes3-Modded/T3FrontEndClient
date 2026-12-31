@@ -373,7 +373,7 @@ local function splash_tier(profile,speed,direction)
     return 'easy'
 end
 
-local function asset_loader(valid,report,load_asset)
+local function asset_loader(valid,report,load_asset,keep_sound)
     load_asset=load_asset or LoadAsset
     local unavailable={}
     return function(path, expected)
@@ -387,9 +387,70 @@ local function asset_loader(valid,report,load_asset)
             local ok,loaded=pcall(load_asset,path)
             asset=ok and loaded or nil
         end
-        if valid(asset) and asset:IsA(class) then return asset end
+        if valid(asset) and asset:IsA(class) then
+            if keep_sound and expected=='/Script/Engine.SoundBase' then keep_sound(path,asset) end
+            return asset
+        end
         unavailable[key]=true
         report('LIQUID_ASSET_UNAVAILABLE|'..path)
+    end
+end
+
+-- FIX(map-sound-assets-kept) T3FrontEndClient#1059: a Lua reference does not keep an engine object. A wave nothing
+-- else holds was collected after it played, and its next play loaded its package again on the game thread, inside
+-- the once-a-second client tick (about 20 ms in that frame, once a second on maps with placed sounds). Each sound
+-- this module loads is held by the Sound property of one idle AudioComponent on the match's game state, so it loads
+-- once per match. A holder is never played and never active, so it takes no voice. The game state belongs to one
+-- world (a client never carries it into the next map, unlike its PlayerController), so the holders go with it when
+-- the map changes or the match ends. When another game state takes over, every old holder that is still the same
+-- object lets go of its sound and is destroyed, and the new one starts a new set and a new count. At
+-- MAX_KEPT_SOUNDS holders no more are made (named once): further sounds load as before. A failed holder stops
+-- keeping until the next game state. Any other fault in keeping never stops the sound. Faults are named once.
+-- Depends on: every sound this module plays going through asset_loader; UAudioComponent.Sound being a strong
+-- reference; valid() refusing a kept object once it is gone (kept-object-identity).
+local MAX_KEPT_SOUNDS=512
+local function sound_keeper(valid,report,keep)
+    keep=keep or function(o) return o end
+    local holders,owner,count,full,failed={},nil,0,false,false
+    local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+    local function holds(component,asset) return valid(component) and same(component.Sound,asset) end
+    local function release()
+        for _,holder in pairs(holders) do
+            if valid(holder) then
+                pcall(holder.SetSound,holder,nil)
+                pcall(holder.K2_DestroyComponent,holder,holder)
+            end
+        end
+        holders,owner,count,full,failed={},nil,0,false,false
+    end
+    local broken=false
+    local function unavailable(err)
+        if not broken then broken=true;report('MAP_SOUNDS_KEEP_UNAVAILABLE|'..tostring(err):sub(1,200)) end
+    end
+    local function keep_one(gs,path,asset)
+        if not valid(gs) or not valid(asset) then return end
+        if not same(owner,gs) then release();owner=keep(gs) end
+        if failed or holds(holders[path],asset) then return end
+        if count>=MAX_KEPT_SOUNDS then
+            if not full then full=true;report('MAP_SOUNDS_KEEP_FULL|count='..count) end
+            return
+        end
+        local ok,component=pcall(function()
+            local c=gs:AddComponentByClass(StaticFindObject('/Script/Engine.AudioComponent'),true,
+                {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+            assert(valid(c) and same(c:GetOwner(),gs),'sound_holder_unavailable')
+            c.bAutoActivate=false
+            c:SetSound(asset)
+            assert(holds(c,asset) and not c:IsPlaying(),'sound_holder_not_set')
+            return c
+        end)
+        if not ok then failed=true;unavailable(component);return end
+        holders[path],count=keep(component),count+1
+    end
+    return function(gs,path,asset)
+        -- Keeping never stands in the way of the sound itself: any other fault is named and the sound plays.
+        local ok,err=pcall(keep_one,gs,path,asset)
+        if not ok then unavailable(err) end
     end
 end
 
@@ -1661,21 +1722,22 @@ end
 
 local function factory(env)
     local valid, report = env.valid, env.report
-    local current_world,current_pc
+    local current_world,current_pc,current_state
     local next_discovery,discovery_deadline
     local clear_loops,room
     local function clear_underwater()
         if room then room(nil) end
         if clear_loops then clear_loops() end
     end
-    local load=asset_loader(valid,report,env.load_asset)
+    local keep_sound=sound_keeper(valid,report,env.keep)
+    local load=asset_loader(valid,report,env.load_asset,function(path,asset) keep_sound(current_state,path,asset) end)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
     local map_sounds,clear_map_sounds=map_sound_player(env,load)
     local map_zones,clear_map_zones=map_zone_player(env,load)
     local ambient_error_reported,map_sounds_error_reported,map_zones_error_reported=false,false,false
     return function(game_state,pc)
-        current_pc=pc
+        current_pc,current_state=pc,game_state
         if not game_state then
             clear_ambience();clear_map_sounds();clear_map_zones();clear_underwater()
             ambient_error_reported,map_sounds_error_reported,map_zones_error_reported=false,false,false

@@ -16,6 +16,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #1059 Game force-loads an asset about once a second during a match
+- [ ] #1060 Placed map sounds update once a second, not every frame
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
 - [ ] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
@@ -263,3 +265,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-30: #1012 paired turret aim (FE12). Blend TA look-at out on a verified idle signal and back on acquisition. Offline dispatcher and visible pose checks passed. Katabatic match pending.
 - 2026-12-31: #1053 (dev/aoakeley, local): map_sync logs one MAP_TIME line per map (time per step: lock, package, server, store, verify, read, write, hash, install, ledger, disk space) and a MAP_IMPORT line per ZIP import, to find the slow step of the 10-minute Linux import. Offline tests only; needs a Linux player's log from the next test release.
 - 2026-12-31: #1053 (dev/aoakeley, local): the cache ledger is written 500 files at a time instead of one commit with a disk flush per file. Measured on a Windows PC with 5,000 files from the real map ZIP: 13.8 s to 4.1 s (ledger 9.65 s to 0.05 s). Not proven for Linux until the reporting player tries the next test release.
+- 2026-12-31: T3FrontEndClient#1059, part 1 (dev/aoakeley): map sounds keep each sound asset they load for the match (one idle holder component per sound on the match's game state, released with it, capped at 512), so a wave no longer loads again on the game thread after each garbage collection. Guards in test_map_sound_assets_kept; checked by tests only, not yet in a match.
