@@ -1,9 +1,13 @@
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 import os
 import time
+from itertools import count
 from pathlib import Path
+from queue import SimpleQueue
 from tempfile import TemporaryDirectory
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,9 +23,7 @@ from release_installs import STARTER_PAGE_ENV
 class UnrealStarter(unittest.TestCase):
     def test_home_scene_selection_and_fallback(self):
         import phoenix_retail_start as retail
-        from community_maps import BY_ID
-        from phoenix_retail_package import DESERT_MAP, DESERT_PACKAGE, read_scene, save_scene
-        self.assertEqual(BY_ID[DESERT_MAP].package, DESERT_PACKAGE)
+        from phoenix_retail_package import HOME_SCENES, read_scene, save_scene
         with TemporaryDirectory() as folder, patch.object(retail, '_store_map') as store, patch.object(retail, 'tell'):
             root = Path(folder)
             self.assertEqual(read_scene(root), 'default')
@@ -29,35 +31,44 @@ class UnrealStarter(unittest.TestCase):
             self.assertEqual(read_scene(root), 'default')
             with self.assertRaises(ValueError):
                 save_scene(root, 'unknown')
-            store.return_value = (DESERT_PACKAGE,)
-            for key in ('bridge', 'oasis'):
-                save_scene(root, key)
-                self.assertEqual(retail._home_map(root, root, 'home', read_scene(root)), (DESERT_PACKAGE,))
-                store.assert_called_with(root, root, DESERT_MAP)
-            for unavailable in (RuntimeError('missing'), ('/Game/Wrong',)):
-                store.side_effect = [unavailable, ('/Game/Home',)]
-                self.assertEqual(retail._home_map(root, root, 'home', 'bridge'), ('/Game/Home',))
-                store.assert_called_with(root, root, 'home')
+            save_scene(root, 'default')
+            self.assertEqual(read_scene(root), 'default')
+            with patch.object(Path, 'replace', side_effect=PermissionError) as replace:
+                with self.assertRaises(PermissionError):
+                    save_scene(root, 'default')
+                replace.assert_called_once()
+            self.assertFalse(list(root.glob('*.tmp')))
+            # A scene saved by an older client, and no longer offered, reads as the default home.
+            for retired in ('bridge', 'oasis'):
+                self.assertNotIn(retired, HOME_SCENES)
+                (root / 'home-scene.txt').write_text(retired, encoding='ascii')
+                self.assertEqual(read_scene(root), 'default')
+            store.return_value = ('/Game/Home',)
+            for scene in ('default', 'bridge'):
+                self.assertEqual(retail._home_map(root, root, 'home', scene), ('/Game/Home',))
+                store.assert_called_with(root, root, 'home', 'Air Arena')  # #929: the label for its message
             store.side_effect = OSError('failed')
             with self.assertRaises(OSError):
                 retail._home_map(root, root, 'home', 'default')
 
     def test_scene_changes_camera_without_replacing_travel_package(self):
         import phoenix_retail_start as retail
-        from phoenix_retail_package import DESERT_PACKAGE
         write = Mock()
         with TemporaryDirectory() as folder, patch.dict('sys.modules', {
                 'client': SimpleNamespace(write_launcher_script=write), 'client_support': SimpleNamespace(REL='bin')}):
             game = Path(folder).resolve()
             (game / 'Topaz/Content').mkdir(parents=True)
-            for scene, package, key in (('bridge', DESERT_PACKAGE, '"bridge"'), ('oasis', DESERT_PACKAGE, '"oasis"'),
-                                        ('bridge', '/Game/Home', 'nil')):
-                artifact = game / (scene + key.replace('"', ''))
+            for scene, package in (('bridge', '/Game/Home'), ('default', '/Game/Community/PhoenixMenu/PhoenixOasis')):
+                artifact = game / (scene + package.replace('/', '_'))
                 artifact.mkdir()
                 retail._stage_home(Path(__file__).parent, game, artifact, package, {}, scene=scene)
                 script = write.call_args.args[1]
                 self.assertIn('local MENU_MAP = ' + json.dumps(package), script)
-                self.assertIn('[' + key + ' or MENU_MAP]', script)
+                self.assertIn('[nil or MENU_MAP]', script)
+        # The camera rig is chosen by the travel package itself.
+        scenes = (Path(__file__).parent / 'lua/phoenix_retail_scenes.lua').read_text(encoding='utf-8')
+        for package in ('/Game/Community/PhoenixMenu/PhoenixOasis', '/Game/Community/PhoenixMenu/PhoenixBridge'):
+            self.assertIn('["' + package + '"]=', scenes)
 
     def test_retail_start_preserves_saved_screen_mode_and_vsync(self):
         import phoenix_retail_start as retail
@@ -95,6 +106,10 @@ class UnrealStarter(unittest.TestCase):
 
     def host_menu(self, run, command, root, env, artifact):
         self.assertEqual(command[0], str(self.root / MENU_EXECUTABLE))
+        # The standalone test PAK boots its own world. RetailMenu takes a separate path (#746).
+        self.assertEqual(command[1], '/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P'
+                                     '?game=/Script/TribesRecovered.RecoveredFrontEndGameMode')
+        self.assertIn('-PhoenixFrontEnd', command)
         self.assertEqual(root, self.root)
         self.assertEqual(env[RECONNECT_SERVER_ENV], self.server_id)
         self.assertIn('-fullscreen', command)
@@ -147,6 +162,37 @@ class UnrealStarter(unittest.TestCase):
         self.assertEqual(list(exchange.iterdir()), [])
         with self.assertRaisesRegex(ValueError, 'loopback admission proxy'):
             session.travel('192.0.2.1:19003', '', self.root)
+
+    def join_cancelled_at(self, phases):
+        """Seconds after the match request at which the Starter asks home to cancel, or None. phases(t) is the state."""
+        import phoenix_retail_start
+        exchange = self.root / f'exchange-{len(list(self.root.iterdir()))}'
+        exchange.mkdir()
+        session = RetailSession(self.root, self.root, exchange, 'owned command')
+        match_id = 'b' * 32
+        session.artifacts = self.root / match_id
+        now, cancelled = [0], []
+
+        def wait(_):
+            now[0] += 1
+            if phases(now[0]):
+                (exchange / f'match-{match_id}.txt').write_text(phases(now[0]) + '\n')
+            if (exchange / 'match-cancel.txt').exists() and not cancelled:
+                cancelled.append(now[0] - 1)
+            return bool(cancelled) or now[0] > 400
+
+        with (patch.object(phoenix_retail_start.time, 'monotonic', lambda: now[0]),
+              patch.object(session.stopped, 'wait', side_effect=wait)):
+            session.travel('127.0.0.1:19003', 'match runtime', self.root)
+        return cancelled[0] if cancelled else None
+
+    def test_a_join_that_is_loading_the_match_map_gets_longer_but_a_stuck_one_still_ends(self):
+        # Home never starts connecting: cancelled after 90 seconds, as before.
+        self.assertEqual(self.join_cancelled_at(lambda t: ''), 91)
+        # Connecting and loading the match map on a slow PC: not cancelled at 90, still ended if it never loads.
+        self.assertEqual(self.join_cancelled_at(lambda t: 'CONNECTING' if t > 5 else ''), 241)
+        # In the match world in time: never cancelled.
+        self.assertIsNone(self.join_cancelled_at(lambda t: 'CONNECTING' if t < 150 else 'PLAYING'))
 
     def test_incompatible_or_failed_fullscreen_menu_reports_the_failure(self):
         self.ready = False
@@ -232,6 +278,234 @@ class UnrealStarter(unittest.TestCase):
                 panels.position(desktop, 42, page)
                 self.assertEqual(panels.moves.put.call_args_list, [move] * 3)
 
+    def panel_session(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.request = self.root / 'panel-page.txt'
+        panels.status_file = self.root / 'panel-status.txt'
+        panels.request.write_bytes(b'play\n')
+        panels.hwnd, panels.parent, panels.game_pid = 7, 42, 1234
+        panels.page, panels.placement, panels.retail_session = None, None, Mock()
+        panels.moves, panels.user, panels.stopped = SimpleQueue(), Mock(), Mock()
+        panels.stopped.is_set.return_value = False
+        user = panels.user
+        user.GetForegroundWindow.return_value = 42
+        user.GetAncestor.side_effect = lambda hwnd, _: 42 if hwnd == 12 else hwnd
+        user.GetWindowThreadProcessId.side_effect = lambda hwnd, _: 5 if hwnd in (7, 13) else 6
+        user.IsWindowVisible.return_value = True
+        user.IsIconic.return_value = False
+        user.GetParent.return_value = 42
+        user.GetDpiForWindow.return_value = 96
+        user.GetWindowDpiAwarenessContext.return_value = -4
+        user.GetThreadDpiAwarenessContext.return_value = -4
+
+        def bounds(_, rect):
+            rect._obj.right, rect._obj.bottom = 1920, 1080
+            return True
+
+        user.GetClientRect.side_effect = bounds
+        desktop = Mock(settings_window=None)
+        desktop.fullscreen_status.winfo_reqheight.return_value = 35
+        return panels, desktop
+
+    @patch("phoenix_menu_panels.time", wraps=time)
+    def test_alt_tab_hides_panels_and_restores_the_same_page(self, clock):
+        from phoenix_menu_panels import atomic_bytes
+
+        # Poll past the asynchronous positioning grace period.
+        clock.monotonic.side_effect = count()
+
+        panels, desktop = self.panel_session()
+        marker = self.root / 'menu-focus.txt'
+        navigate = Mock()
+        panels.start(desktop, navigate, 42)
+        tick = desktop.schedule_ui.call_args.args[1]
+        show = panels.moves.get_nowait()
+        self.assertIsNotNone(show[1])
+
+        def read_applied_position(_, rect):
+            left, top, width, height = show[1]
+            rect._obj.left, rect._obj.top = left, top
+            rect._obj.right, rect._obj.bottom = left + width, top + height
+            return True
+
+        # Dequeuing the initial move stands in for the Windows surface worker applying it.
+        panels.user.GetWindowRect.side_effect = read_applied_position
+        with patch('phoenix_menu_panels.atomic_bytes', wraps=atomic_bytes) as write:
+            for hwnd in (7, 12, 13, 42):  # panel, owned dialog, Tk dropdown, game
+                panels.user.GetForegroundWindow.return_value = hwnd
+                tick()
+            self.assertTrue(panels.moves.empty())
+            write.assert_not_called()
+            panels.user.GetForegroundWindow.return_value = 99  # unrelated app, game still visible
+            tick()
+            self.assertEqual(panels.moves.get_nowait(), (7, None, None))
+            self.assertEqual(marker.read_bytes(), b'inactive')
+            panels.user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 7
+            desktop.fullscreen_status.winfo_reqheight.return_value = 90
+            tick()
+            self.assertTrue(panels.moves.empty())
+            self.assertEqual(write.call_count, 1)
+            panels.user.GetForegroundWindow.return_value = 42
+            # Windows may already have restored the popup at the wrong place.
+            panels.user.IsWindowVisible.side_effect = None
+            tick()
+            tick()
+            self.assertEqual(panels.moves.get_nowait(), show)
+            self.assertTrue(panels.moves.empty())
+            self.assertRegex(marker.read_bytes(), rb'^active:\d+$')
+            self.assertEqual(write.call_count, 2)
+        navigate.assert_called_once_with(desktop, 'play')
+        panels.user.SetForegroundWindow.assert_not_called()
+
+    def test_panel_worker_uses_measured_coordinates_on_scaled_displays(self):
+        for monitor_dpi in (96, 120, 144, 168, 192):
+            for left, top in ((0, 0), (110, 90), (-2100, -80)):
+                with self.subTest(dpi=monitor_dpi, origin=(left, top)):
+                    panels, desktop = self.panel_session()
+                    user = panels.user
+                    # The replacement game window and worker are DPI unaware.
+                    # Tk still measures in per-monitor physical coordinates.
+                    user.GetWindowDpiAwarenessContext.return_value = -1
+                    user.GetDpiForWindow.return_value = 96  # unaware regardless of monitor
+                    worker_context = -1
+                    actual = []
+
+                    def switch_context(context):
+                        nonlocal worker_context
+                        previous, worker_context = worker_context, context
+                        return previous
+
+                    def origin(_, point):
+                        point._obj.x, point._obj.y = left, top
+                        return True
+
+                    def place(hwnd, after, x, y, w, h, flags):
+                        scale = monitor_dpi / 96 if worker_context == -1 else 1
+                        actual.append(tuple(round(v * scale) for v in (x, y, w, h)))
+                        return True
+
+                    user.ClientToScreen.side_effect = origin
+                    user.SetThreadDpiAwarenessContext.side_effect = switch_context
+                    user.SetWindowPos.side_effect = place
+                    panels.position(desktop, 42, 'play')
+                    panels.moves.put(None)
+                    panels.move_surface()
+                    self.assertEqual(actual, [(left + 451, top + 59, 1421, 993)])
+
+    def test_panel_repairs_external_drift_with_unchanged_game_bounds(self):
+        panels, desktop = self.panel_session()
+        actual = [451, 59, 1872, 1052]
+
+        def bounds(hwnd, rect):
+            self.assertEqual(hwnd, panels.hwnd)
+            r = rect._obj
+            r.left, r.top, r.right, r.bottom = actual
+            return True
+
+        panels.user.GetWindowRect.side_effect = bounds
+        with patch('phoenix_menu_panels.time.monotonic', return_value=0) as clock:
+            def poll(at):
+                clock.return_value = at
+                panels.position(desktop, 42, 'play')
+                panels.moves.put(None)
+                panels.move_surface()
+                return panels.user.SetWindowPos.call_count
+
+            self.assertEqual(poll(0), 1)
+            self.assertEqual(poll(1), 1)
+            actual[:] = [677, 89, 2809, 1579]  # externally displaced and resized
+            self.assertEqual(poll(2), 2)
+            self.assertEqual(poll(2.1), 2)  # asynchronous move still settling
+            self.assertEqual(panels.user.SetWindowPos.call_args.args[2:6], (451, 59, 1421, 993))
+            actual[:] = [450, 60, 1872, 1053]  # fractional scaling rounding
+            self.assertEqual(poll(3), 2)
+            actual[2] += 350  # size alone can drift too
+            self.assertEqual(poll(4), 3)
+            for tick in range(1, 31):
+                poll(4 + tick / 10)
+            self.assertLessEqual(panels.user.SetWindowPos.call_count, 6)
+            panels.user.SetForegroundWindow.assert_not_called()
+
+    def test_panel_worker_rechecks_focus_and_dpi(self):
+        panels, desktop = self.panel_session()
+        user = panels.user
+
+        def drain():
+            panels.moves.put(None)
+            panels.move_surface()
+
+        panels.position(desktop, 42, 'play')
+        user.GetForegroundWindow.return_value = 99
+        drain()  # Alt+Tab between measuring and posting the move.
+        user.SetWindowPos.assert_not_called()
+        user.ShowWindowAsync.assert_called_once_with(7, 0)
+        user.GetForegroundWindow.return_value = 42
+        panels.hide_surface()
+        panels.position(desktop, 42, 'play')
+        user.GetDpiForWindow.return_value = 144
+        panels.position(desktop, 42, 'play')
+        drain()  # Only the latest move should survive, even at identical dimensions.
+        user.SetThreadDpiAwarenessContext.assert_called_once_with(-4)
+        user.SetWindowPos.assert_called_once()
+        self.assertTrue(user.SetWindowPos.call_args.args[-1] & 0x0010)  # SWP_NOACTIVATE
+        user.ShowWindowAsync.assert_called_once()
+        user.GetDpiForWindow.return_value = 96
+        panels.position(desktop, 42, 'play')
+        self.assertFalse(panels.moves.empty())
+        panels.request.write_bytes(b'match\n')
+        drain()
+        user.SetWindowPos.assert_called_once()
+        self.assertEqual(user.ShowWindowAsync.call_count, 2)
+        user.SetForegroundWindow.assert_not_called()
+
+    def test_match_rehides_restored_popup_and_background_cannot_take_keys(self):
+        panels, desktop = self.panel_session()
+        user, navigate = panels.user, Mock()
+        panels.keeps_focus = True
+        user.GetWindowLongW.return_value = 0
+        panels.request.write_bytes(b'match\n')
+        panels.start(desktop, navigate, 42)
+        tick = desktop.schedule_ui.call_args.args[1]
+        self.assertEqual(panels.moves.get_nowait(), (7, None, None))
+        user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 7
+        tick()
+        self.assertTrue(panels.moves.empty())
+        user.IsWindowVisible.side_effect = None
+        tick()  # owner restored a visible panel while still playing
+        self.assertEqual(panels.moves.get_nowait(), (7, None, None))
+        panels.request.write_bytes(b'')  # transient gap while swapping pages
+        tick()
+        self.assertEqual(panels.moves.get_nowait(), (7, None, None))
+        self.assertEqual((self.root / 'menu-focus.txt').read_bytes(), b'inactive')
+        field = Mock(winfo_class=lambda: 'Entry', cget=lambda _: 'normal')
+        panels.clicked(SimpleNamespace(widget=field))
+        user.GetForegroundWindow.return_value = 99
+        panels.request.write_bytes(b'code\n')
+        tick()
+        panels.clicked(SimpleNamespace(widget=field))
+        navigate.assert_not_called()
+        desktop.code_entry.focus_set.assert_not_called()
+        field.focus_force.assert_not_called()
+        user.SetForegroundWindow.assert_not_called()
+        panels.retail_session = None
+        with patch('phoenix_menu_panels.atomic_bytes') as write:
+            panels.publish_focus(True)
+            write.assert_not_called()
+
+    def test_focus_retry_and_fresh_generation_when_lua_sleeps_through_alt_tab(self):
+        panels, _ = self.panel_session()
+        marker = self.root / 'menu-focus.txt'
+        with patch('phoenix_menu_panels.atomic_bytes', side_effect=PermissionError):
+            panels.publish_focus(False)
+        panels.publish_focus(False)
+        self.assertEqual(marker.read_bytes(), b'inactive')
+        with patch('phoenix_menu_panels.time.monotonic_ns', side_effect=(123, 456)):
+            panels.publish_focus(True)
+            self.assertEqual(marker.read_bytes(), b'active:123')
+            panels.publish_focus(False)
+            panels.publish_focus(True)
+            self.assertEqual(marker.read_bytes(), b'active:456')
+
     def test_replaced_game_window_reattaches_the_same_menu(self):
         panels = PanelWindow.__new__(PanelWindow)
         panels.request = self.root / 'panel-page.txt'
@@ -241,6 +515,8 @@ class UnrealStarter(unittest.TestCase):
         panels.user, panels.stopped, panels.position = Mock(), Mock(), Mock()
         panels.stopped.is_set.return_value = False
         panels.user.IsIconic.return_value = False
+        panels.moves = Mock()
+        panels.user.GetForegroundWindow.return_value = 52
         panels.user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 42
         panels.user.GetParent.side_effect = lambda hwnd: 52 if panels.user.SetWindowLongPtrW.called else 42
         panels.menu_window = Mock(side_effect=[None, 52])
@@ -269,6 +545,7 @@ class UnrealStarter(unittest.TestCase):
         panels.stopped.is_set.return_value = False
         panels.user.IsIconic.return_value = False
         panels.user.GetParent.return_value = 42
+        panels.user.GetForegroundWindow.return_value = 42
         panels.page = None
         desktop, navigate = Mock(), Mock()
         panels.request.write_bytes(b'home\n')
@@ -378,7 +655,7 @@ class UnrealStarter(unittest.TestCase):
         from phoenix_menu_panels import MA_NOACTIVATE, WM_ACTIVATE, WM_MOUSEACTIVATE
 
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         root.update_idletasks()
         panels = PanelWindow(self.root / 'panel-page.txt', Mock(), set())
@@ -421,7 +698,7 @@ class UnrealStarter(unittest.TestCase):
         for linux in (True, False):
             with self.subTest(linux=linux):
                 game = tk.Tk()  # stands in for the game's window
-                self.addCleanup(game.destroy)
+                cleanup_tk_root(self, game)
                 game.geometry('960x620')
                 game.update()
                 root = tk.Toplevel(game)
@@ -442,6 +719,8 @@ class UnrealStarter(unittest.TestCase):
 
         panels = PanelWindow.__new__(PanelWindow)
         panels.user, panels.hwnd, panels.parent, panels.keeps_focus = Mock(), 7, 42, True
+        panels.page = 'code'
+        panels.user.GetForegroundWindow.return_value = 7
         style = {'value': 0x80 | WS_EX_NOACTIVATE}
         panels.user.GetWindowLongW.side_effect = lambda *_: style['value']
         panels.user.SetWindowLongW.side_effect = lambda _hwnd, _index, value: style.update(value=value)
@@ -637,8 +916,8 @@ class UnrealStarter(unittest.TestCase):
                      self.assertRaisesRegex(OSError, 'exited with code 3'):
                     close_starter_after_menu(self.root, host=self.host_menu)  # the game ran: not a fallback
                 with patch('phoenix_retail_start.start', side_effect=NativeResourceBusy('busy')), \
-                     self.assertRaises(NativeResourceBusy):
-                    close_starter_after_menu(self.root, host=self.host_menu)  # its own message, as before
+                     self.assertRaisesRegex(NativeResourceBusy, 'Map Tool map build'):
+                    close_starter_after_menu(self.root, host=self.host_menu)
                 (self.root / 'RetailMenu/package.json').unlink()
                 (self.root / 'RetailMenu').rmdir()
 
@@ -790,7 +1069,7 @@ class MenuGameFolder(unittest.TestCase):
         self.assertEqual(prune_menu_runs(self.runs, self.runs / ('f' * 32), keep=0), 0)
         self.assertTrue((outside / 'keep.txt').is_file())
 
-    def start_menu(self):
+    def start_menu(self, *, gate=None, finish=None):
         from contextlib import contextmanager, nullcontext
         import phoenix_retail_start
         from client_support import REL
@@ -815,11 +1094,18 @@ class MenuGameFolder(unittest.TestCase):
             executable.parent.mkdir(parents=True, exist_ok=True)
             executable.write_bytes(b'game')
 
-        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept, *, fullscreen_default):
+        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept, *, fullscreen_default, verified_files):
+            self.assertIsInstance(verified_files, tuple)
             self.assertTrue((game / REL / 'TribesRivals.exe').is_file())
             self.sessions.append(kept)
             started.append((game / REL / 'TribesRivals.exe', artifact))
             (game / 'left-by-the-session.txt').write_text('home map')
+            if len(started) <= getattr(self, 'relaunches', 0):
+                # The menu closed its game to free a file from the last match (#663).
+                (artifact / phoenix_retail_start.RELAUNCH).write_text('{}')
+                return {'status': 'cancelled_by_owner_request', 'exit_code': 1}, False
+            if finish:
+                return finish(artifact), False
             return {'status': 'terminal', 'exit_code': 0}, False
 
         @contextmanager
@@ -838,13 +1124,46 @@ class MenuGameFolder(unittest.TestCase):
               patch('client_support.discover_game', return_value=self.source),
               patch('client_support.verify_game',
                     return_value=({'files': [{'bytes': 9_000_000_000}, {'bytes': 234_141_681}]}, {}, 'verified')),
-              patch('native_resource_gate.native_resources', return_value=nullcontext()),
+              patch('native_resource_gate.native_resources', return_value=gate or nullcontext()),
               patch('player_profile.apply_queued_retail_import', return_value=None) as queued,
               patch('player_profile.ProfileSession', profile),
               patch('player_profile.retail_slate_override', return_value=lambda: None),
               patch('client_preparation.stage', stage)):
             self.assertTrue(phoenix_retail_start.start(self.root, Mock()))
         return started[0]
+
+    def test_retail_switch_waits_for_gate_release(self):
+        from contextlib import contextmanager
+        from phoenix_menu_panels import run_fullscreen_panels
+        events = []
+        folder = self.top / 'beta'
+
+        @contextmanager
+        def gate():
+            events.append('acquired')
+            yield
+            events.append('released')
+            if fail:
+                raise OSError('cleanup failed')
+
+        def finish(artifact):
+            with (patch('phoenix_menu_panels.PanelWindow', return_value=Mock(restart=(folder, 'target'))),
+                  patch('phoenix_menu_panels.packaged_armor_suits', return_value=[])):
+                return run_fullscreen_panels(lambda *_: dict(status='terminal', exit_code=0),
+                                             [], self.root, {}, artifact, retail_session=Mock())
+
+        def launch(path, *, reconnect_server):
+            events.append((path, reconnect_server))
+
+        with patch('release_installs.launch_install', side_effect=launch):
+            fail = False
+            self.start_menu(gate=gate(), finish=finish)
+            self.assertEqual(events, ['acquired', 'released', (folder, 'target')])
+            events.clear()
+            fail = True
+            with self.assertRaisesRegex(OSError, 'cleanup failed'):
+                self.start_menu(gate=gate(), finish=finish)
+            self.assertEqual(events, ['acquired', 'released'])
 
     def test_two_starts_run_the_same_executable_and_nothing_is_removed_when_the_menu_closes(self):
         left = self.workspace / 'client-0123456789ab/game'  # staged by a Starter from before this change
@@ -871,6 +1190,24 @@ class MenuGameFolder(unittest.TestCase):
         self.assertEqual([path.name for path in self.workspace.iterdir() if path.name.startswith('client-')],
                          ['client-0123456789ab'])
         self.assertEqual(sum(line.startswith('START_TIME|game-files-staged|') for line in self.lines), 2)
+
+    def test_a_game_closed_to_free_a_stale_match_file_starts_again_without_restarting_the_starter(self):
+        # #663: a stale community file was still open, so the menu closed its game; the start goes on by itself.
+        self.relaunches = 1
+        self.start_menu()
+        self.assertEqual(len(self.sessions), 2)
+        self.assertIsNotNone(self.sessions[0])
+        self.assertEqual(self.sessions[0].game, self.sessions[1].game)  # the same kept game and executable
+        self.assertEqual(sum(line.startswith('Session: ') for line in self.lines), 2)  # staged again, game closed
+        self.assertEqual(sum(line.startswith('MENU_RELAUNCH|') for line in self.lines), 1)
+
+    def test_a_game_that_exits_without_a_relaunch_request_still_ends_the_start(self):
+        import phoenix_retail_start
+        self.relaunches = 0
+        self.start_menu()
+        self.assertEqual(len(self.sessions), 1)
+        self.assertFalse(any(line.startswith('MENU_RELAUNCH|') for line in self.lines))
+        self.assertFalse(phoenix_retail_start.relaunched(self.top))
 
     def test_the_player_is_told_once_per_start_why_a_real_copy_of_the_game_is_kept(self):
         from client_preparation import StableGame

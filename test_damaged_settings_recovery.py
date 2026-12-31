@@ -3,6 +3,7 @@
 Every such file is written as temporary, flush, fsync, replace, so a crash leaves the old bytes or the new
 ones. A file damaged anyway (by the game, the disk or an older Starter) is restored from its one last good
 copy, or rebuilt when there is none: it never blocks every start."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import contextlib
 import importlib.util
 import io
@@ -235,12 +236,37 @@ class DamagedProjectileSettingsTests(unittest.TestCase):
 class StableStarterAfterRepairTests(unittest.TestCase):
     """The affected player starts the Beta Starter once, then returns to Stable on the same folder (#427)."""
 
+    # The stable release players had when #427 was reported, which still had the NUL lockout. Pinned to its tag:
+    # origin/production moved on and now has the fix, so the lockout assertion below no longer held there.
+    LOCKED_OUT_STABLE = 'v2026.12.11.017'
+
+    # FIX(stable-recovery-ci) #730
+    # Depends on: the Windows checks job fetching the affected tag before discovery.
+    LOCKED_OUT_COMMIT = '8d5530ce0e166d584afc8569c88de51483288844'
+
+    def test_ci_rejects_a_missing_or_moved_recovery_tag(self):
+        with patch.dict(os.environ, REQUIRE_STABLE_RECOVERY='1'):
+            with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'git')):
+                with self.assertRaisesRegex(AssertionError, 'CI requires the historical tag'):
+                    self.stable_profiles()
+            with patch.object(subprocess, 'run') as git:
+                git.return_value.stdout = '0' * 40
+                with self.assertRaises(AssertionError):
+                    self.stable_profiles()
+                git.assert_called_once()
+
     def stable_profiles(self):
         try:
-            source = subprocess.run(['git', 'show', 'origin/production:player_profile.py'], capture_output=True,
-                                    cwd=Path(__file__).parent, check=True).stdout
+            revision = subprocess.run(
+                ['git', 'rev-parse', '--verify', f'refs/tags/{self.LOCKED_OUT_STABLE}^{{commit}}'],
+                capture_output=True, cwd=Path(__file__).parent, check=True, text=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError):
-            self.skipTest('origin/production is not available in this checkout.')
+            if os.environ.get('REQUIRE_STABLE_RECOVERY') == '1':
+                self.fail(f'CI requires the historical tag {self.LOCKED_OUT_STABLE}.')
+            self.skipTest(f'Tag {self.LOCKED_OUT_STABLE} is not available in this checkout.')
+        self.assertEqual(revision, self.LOCKED_OUT_COMMIT)
+        source = subprocess.run(['git', 'show', f'{revision}:player_profile.py'],
+                                capture_output=True, cwd=Path(__file__).parent, check=True).stdout
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / 'stable_player_profile.py'

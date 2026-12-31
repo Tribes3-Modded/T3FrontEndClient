@@ -1,3 +1,4 @@
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import os
 from pathlib import Path
 import subprocess
@@ -352,10 +353,23 @@ class Shipped(unittest.TestCase):
 @unittest.skipUnless(os.name == 'nt', 'the window is a Windows window')
 class OnWindows(unittest.TestCase):
     def test_it_finds_this_test_among_the_running_programs(self):
+        import ctypes
+        from ctypes import wintypes
+
+        # A Windows venv can expose its launcher as sys.executable even when a different image is running.
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        get_image = kernel.GetModuleFileNameW
+        get_image.argtypes = (wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD)
+        get_image.restype = wintypes.DWORD
+        image = ctypes.create_unicode_buffer(32768)
+        length = get_image(None, image, len(image))
+        self.assertTrue(0 < length < len(image), 'Could not read the current Windows process image')
+        expected = Path(image.value).name.casefold()
+
         desktop = starting_popup.Desktop(os.getpid())
         self.assertTrue(desktop.owner_running())
         self.assertFalse(desktop.told_to_close())
-        self.assertEqual(desktop.program(os.getpid()), Path(sys.executable).name.casefold())
+        self.assertEqual(desktop.program(os.getpid()), expected)
         self.assertIsInstance(desktop.windows(), list)
 
     def test_windows_draws_the_picture_the_words_and_the_version_into_one_bitmap(self):

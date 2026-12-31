@@ -1,7 +1,7 @@
 # M7: Stats, demos and achievements (client side)
 
 - Status: in progress
-- Updated: 2026-12-13
+- Updated: 2026-12-22
 - Target: not set
 - Repos: client, backend
 
@@ -31,3 +31,4 @@ Players see match results, career and ranked stats in the Starter, earn achievem
 - 2026-12-13: Refs #443. Select seasons independently for Ranked and Pubs with consistent personal and bot results.
 - 2026-12-13: Refs #443. Show sortable mid-air kills and personal records when advertised. Missing observations stay blank. Per-weapon stats and live checks remain.
 - 2026-12-13: Refs #443. Add sortable aggregate retail base repair and destruction columns and personal records on supporting servers. Individual asset attribution remains separate.
+- 2026-12-22: T3BackEndServer#780 (dev/t24085) Pubs mode and map selectors with scoped bests and bot results. Requires backend #976. Dev playtest pending.

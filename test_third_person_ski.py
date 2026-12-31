@@ -152,3 +152,44 @@ f.start()
 assert(#f.errors==1 and #f.scheduled==0)
 return true
 ''')
+
+    # FIX(third-person-ski-vehicle-pawn) T3BackEndServer#1377: the boarding from the GS01 test-v2026.12.30.003 log.
+    # On foot in third person the poll runs; the ride's pawn (a plain Engine.Character) reads its missing fields as
+    # UE4SS TrivialObjects, which are truthy and can't be called. The poll stops without an error, and on foot again it
+    # starts and skis as before.
+    BOARDING = r'''
+local trivial=setmetatable({},{__call=function() error("attempt to call a TrivialObject value (method 'IsAlive')") end})
+local ride={Controller=f.pc,world=f.world,bInitialized=trivial,IsAlive=trivial}
+function ride:GetWorld() return self.world end
+f.start()
+assert(#f.scheduled==1)
+f.pc.Pawn=ride
+f.pulse()
+'''
+
+    def test_guard_a_ride_pawn_stops_the_poll_without_an_error(self):
+        self.run_lua(self.BOARDING + r'''
+assert(#f.errors==0,f.errors[1])
+assert(#f.scheduled==0)
+f.pc.Pawn=f.pawn1
+f.pawn1.CharacterMovement.skiing=true
+f.start()
+f.pulse()
+f.pulse()
+assert(f.anim1.CharProxy.bIsSkiing and #f.errors==0,'ski pose off after the ride')
+return true
+''')
+
+    def test_guard_fails_without_the_fix(self):
+        source = SOURCE.read_text(encoding='utf-8')
+        fixed = 'or pawn.bInitialized~=true or not pawn:IsAlive() then'
+        self.assertEqual(source.count(fixed), 1)
+        undone = source.replace(fixed, 'or not pawn.bInitialized or not pawn:IsAlive() then')
+        self.assertNotEqual(undone, source)
+        start = undone.index('local thirdPersonSki=(function()')
+        end = undone.index('local function client_tick(sys)', start)
+        wrapper = 'function f.start() thirdPersonSki(pc,f.world) end\n'
+        result = LuaRuntime().execute(FIXTURE + undone[start:end] + wrapper + self.BOARDING + r'''
+return #f.errors
+''')
+        self.assertEqual(result, 1, 'the boarding guard would pass without the fix')

@@ -32,24 +32,51 @@ def content_identity(value):
     return value[:4]
 
 
+# FIX(hash-cache-racy-files) #1348: file times move in clock ticks (a few ms on Linux, about 15 ms on Windows), so a
+# file written, hashed and rewritten with the same size within one tick keeps its identity. A hash is kept only for a
+# file whose modified and changed times are both more than RACY_NS away from the moment hashing started (git's "racy"
+# rule); such a file is hashed again on its next use. A time far ahead (kept from an archive made in another time zone)
+# is not racy: a rewrite now would move it.
+# Depends on: identity() returning (device, inode, size, modified ns, changed ns) and the wall clock reading the same
+# time base as the file times.
+RACY_NS = 2_000_000_000
+
+
+def racy(value, hashed_at_ns):
+    """True when a file with this identity may still change within its current clock tick."""
+    return any(abs(changed - hashed_at_ns) <= RACY_NS for changed in (value[3], value[4]))
+
+
 MAX_PACKAGE_FILES = 20_000
-MAX_MERGED_HOST_FILES = 65_536
+# FIX(host-map-inventory-headroom) #1466: the host's merged map inventory (host package, every installed map and the
+# shared asset packs) is capped so a bad package cannot make the host or the Starter walk an unbounded list; it does
+# not size any buffer, file or message. 65,536 was too small once the Map Tool's full TA conversions landed (Dec 30:
+# Crossfire 6,053 files, Bella Omega 7,947; the test index's released maps and packs came to 70,036 distinct files),
+# and GameServer01 refused Crossfire on every sync. 262,144 is about twice what every map on both channels is
+# expected to need once Drydock, Blueshift and the T2 republish are rebuilt the same way. Memory and hashing time grow
+# with the files a host really carries, not with this number. The Starter's map ZIP checks read the same constant.
+# Depends on: this file staying byte for byte the same in T3FrontEndClient (shared-contracts.json).
+MAX_MERGED_HOST_FILES = 262_144
 MAX_PACKAGE_MANIFEST_BYTES = 8 * 1024 * 1024
 
 class VerifiedFileCache:
-    def __init__(self, *, max_entries=MAX_PACKAGE_FILES, max_age_seconds=86400, clock=time.monotonic):
+    def __init__(self, *, max_entries=MAX_PACKAGE_FILES, max_age_seconds=86400, clock=time.monotonic,
+                 wall=time.time_ns):
         if type(max_entries) is not int or not 1 <= max_entries <= MAX_MERGED_HOST_FILES:
             raise ValueError('Invalid digest cache entry bound.')
         if not 0 < max_age_seconds <= 86400:
             raise ValueError('Invalid digest cache lifetime.')
         self.max_entries, self.max_age_seconds, self.clock = max_entries, max_age_seconds, clock
+        self.wall = wall
+        self.racy_files = 0
         self._entries, self._lock = OrderedDict(), threading.RLock()
         self.hits = self.bytes_hashed = self.files_hashed = 0
         self.receipts = None
         self.receipt_hits = 0
 
-    def digest(self, value, *, force=False, archive_progress=None):
-        path = Path(value).resolve(strict=True)
+    def digest(self, value, *, force=False, archive_progress=None, resolved=False):
+        # resolved=True: the caller found the path through PackageTree.member, which is what resolve() returns.
+        path = Path(value) if resolved else Path(value).resolve(strict=True)
         # The resolved path remains in the key: another hardlink is not proof of
         # the caller-selected source path. stat follows resolve, on every use.
         key = str(path)
@@ -77,6 +104,7 @@ class VerifiedFileCache:
                     return old[1]
                 before = current
             self._entries.pop(key, None)
+            hashed_at = self.wall()
             for attempt in range(2):
                 with path.open('rb') as stream:
                     # Windows stat and fstat can disagree about ctime. Check
@@ -99,9 +127,12 @@ class VerifiedFileCache:
                 # bytes. A write with the original mtime can look the same.
                 # Read once more under the new identity before caching it.
                 before = after
-            self._entries[key] = (before, result, self.clock())
-            if self.receipts is not None:
-                self.receipts.put(path, before, result)
+            if racy(before, hashed_at):
+                self.racy_files += 1  # neither kept nor written as a receipt: hashed again on its next use
+            else:
+                self._entries[key] = (before, result, self.clock())
+                if self.receipts is not None:
+                    self.receipts.put(path, before, result)
             while len(self._entries) > self.max_entries:
                 self._entries.popitem(last=False)
             self.files_hashed += 1
@@ -168,8 +199,97 @@ def archive_progress(line):
     return f'Checking game archive ({int(match[1])}%)' if match else None
 
 
-def digest(path, *, force=False):
-    return _PROCESS_CACHE.digest(path, force=force)
+def digest(path, *, force=False, resolved=False):
+    return _PROCESS_CACHE.digest(path, force=force, resolved=resolved)
+
+
+class PackageTree:
+    """Find package members under a resolved root with one directory listing per folder (#1328).
+
+    Path.resolve(strict=True) is slow per file on Windows, and checking a map with many asset pack files that
+    way made Start time out. member() takes a path only when every part of it is a
+    plain folder or regular file in its parent's listing: no link, no junction, nothing outside the root. Then
+    root/<the names on disk> is exactly the path resolve() returns. For anything else it returns None and the
+    caller resolves as before, so a link, a short name or a missing file is judged the same way as always."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self._folders = {}
+
+    @staticmethod
+    def _key(name):
+        return name.lower() if os.name == 'nt' else name
+
+    def _listing(self, parts):
+        found = self._folders.get(parts)
+        if found is None:
+            found = {}
+            try:
+                with os.scandir(self.root.joinpath(*parts)) as entries:
+                    for entry in entries:
+                        # Two names one key (case-sensitive folders on Windows): leave both to resolve().
+                        key = self._key(entry.name)
+                        found[key] = None if key in found else entry
+            except OSError:
+                pass
+            self._folders[parts] = found
+        return found
+
+    def member(self, relative):
+        """(path as resolve() gives it, its DirEntry) for a plain regular file, else None."""
+        names = relative.split('/')
+        actual = ()
+        for index, name in enumerate(names):
+            entry = self._listing(actual).get(self._key(name))
+            # Only the exact name: lower() is not NTFS's own comparison (Kelvin sign, case-sensitive folders),
+            # so any other spelling is left to resolve(), which judges it the way Windows does.
+            if entry is None or entry.name != name or name in ('', '.', '..'):
+                return None
+            try:
+                if entry.is_symlink() or entry.is_junction():
+                    return None
+                plain = (entry.is_file(follow_symlinks=False) if index == len(names) - 1
+                         else entry.is_dir(follow_symlinks=False))
+            except OSError:
+                return None
+            if not plain:
+                return None
+            actual += (entry.name,)
+        return self.root.joinpath(*actual), entry
+
+    def walk(self, top):
+        """Yield (relative parts, DirEntry) for every entry below top, depth first, from the same listings."""
+        pending = [tuple(top)]
+        while pending:
+            parts = pending.pop()
+            listing = self._listing_or_raise(parts)
+            for entry in listing:
+                yield parts + (entry.name,), entry
+                try:
+                    if (not entry.is_symlink() and not entry.is_junction()
+                            and entry.is_dir(follow_symlinks=False)):
+                        pending.append(parts + (entry.name,))
+                except OSError:
+                    pass
+
+    def _listing_or_raise(self, parts):
+        """Every entry of one folder; an unreadable folder raises, as os.walk's onerror did."""
+        with os.scandir(self.root.joinpath(*parts)) as entries:
+            listed = list(entries)
+        found = {}
+        for entry in listed:
+            key = self._key(entry.name)
+            found[key] = None if key in found else entry
+        self._folders.setdefault(parts, found)
+        return listed
+
+
+def member_size_is(path, expected):
+    """True when the file is still a regular file of the expected size, from a fresh stat.
+
+    Never from the listing: NTFS updates a folder listing's size lazily, for example after a write through
+    another hard link, so the listing can show the old size of a changed file."""
+    return identity(path)[2] == expected
 
 
 def metrics():
@@ -207,6 +327,10 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False,
         if total:
             progress(0, total)
     seen = set()
+    # FIX(package-check-no-resolve-per-file) #1328: one listing per folder instead of resolve() per file.
+    # Depends on: PackageTree.member returning None for links, junctions and unmatched names, so those still
+    # take resolve(strict=True) and the containment check below.
+    tree = PackageTree(root)
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get('path'), str):
             raise ValueError('Invalid package inventory entry.')
@@ -223,10 +347,16 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False,
             raise ValueError('Invalid package member digest.')
         if skip_cooked and name.startswith('content/'):
             continue  # Session staging verifies the selected cooked assets against their map manifest.
-        path = root.joinpath(*rel.parts).resolve(strict=True)
-        if root not in path.parents or identity(path)[2] != size:
-            raise ValueError('Missing, escaped or changed package file: ' + name)
-        if digest(path, force=force) != expected:
+        found = tree.member(name)
+        if found is not None:
+            path = found[0]
+            if not member_size_is(path, size):
+                raise ValueError('Missing, escaped or changed package file: ' + name)
+        else:
+            path = root.joinpath(*rel.parts).resolve(strict=True)
+            if root not in path.parents or identity(path)[2] != size:
+                raise ValueError('Missing, escaped or changed package file: ' + name)
+        if digest(path, force=force, resolved=found is not None) != expected:
             raise ValueError('Package file failed verification: ' + name)
         if progress is not None:
             done += 1

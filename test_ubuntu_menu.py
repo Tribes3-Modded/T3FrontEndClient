@@ -1,4 +1,5 @@
 """The Linux Starter opens a test release in the in-game menu through Steam Proton, or says why not."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 import os
 from pathlib import Path
@@ -636,6 +637,43 @@ class StarterDesktopInsideProton(Folder):
             with patch('release_installs.switch_release', return_value='folder') as switch:
                 self.assertEqual(Desktop.install_server_release(desktop, TAG, None), 'folder')
             switch.assert_called_once()
+
+    def test_linux_same_channel_check_only_restarts_after_confirming_a_new_release(self):
+        menu = ubuntu_menu.ProtonMenu(self.request(), self.top)
+        Desktop, desktop = self.desktop(SimpleNamespace(releases=menu))
+        desktop.room = None
+        desktop.controls_busy = desktop.closing = False
+        desktop.game_status = 'idle'
+        desktop.run_async = Mock(return_value=True)
+        desktop.start_release_switch = Mock(return_value=True)
+        desktop.install_server_release = lambda tag, report: Desktop.install_server_release(desktop, tag, report)
+        settings = Mock()
+        notice = Mock()
+
+        with (patch('linux_release.available_update') as update,
+              patch('desktop_launcher.ask_yes_no') as ask):
+            Desktop.check_linux_release_update(desktop, menu.package, settings, notice)
+            check, checked = desktop.run_async.call_args.args
+            update.return_value = None
+            checked(check())
+            notice.set.assert_called_with('Your Linux Starter is up to date on this channel.')
+            update.side_effect = OSError('offline')
+            checked(check())
+            notice.set.assert_called_with('Could not check for Linux Starter updates. offline')
+            ask.assert_not_called()
+
+            update.side_effect = None
+            update.return_value = TAG
+            ask.return_value = False
+            checked(check())
+            desktop.start_release_switch.assert_not_called()
+            settings.destroy.assert_not_called()
+            ask.return_value = True
+            checked(check())
+            offered_tag, install = desktop.start_release_switch.call_args.args
+            self.assertEqual(offered_tag, TAG)
+            self.assertEqual(install(None), {'release': TAG})
+            settings.destroy.assert_called_once()
 
     def panels(self, releases):
         import phoenix_menu_panels

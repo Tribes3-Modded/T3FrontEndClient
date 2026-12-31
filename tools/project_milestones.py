@@ -189,7 +189,9 @@ def set_status(text, status, today=None):
 
 
 def rewrite(m, change):
-    m.path.write_text(change(m.path.read_text(encoding='utf-8')), encoding='utf-8')
+    # FIX(milestone-tool-lf) Tribes3-Modded/T3BackEndServer#873
+    # Depends on: Path.write_text(..., newline='\n') writing LF bytes on every platform, including Windows.
+    m.path.write_text(change(m.path.read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
     print(f'Updated {m.path.relative_to(ROOT)}')
 
 
@@ -426,7 +428,7 @@ def sync_project(cli, repo, owner, milestones, current, title=PROJECT_TITLE):
             if issue in current and issue not in present:
                 cli.call('project', 'item-add', number, '--owner', owner, '--url',
                          f'https://github.com/{repo}/issues/{issue}', write=True)
-                print(f'Added #{issue} to the Project')
+                print(f'{"Would add" if cli.dry_run else "Added"} #{issue} to the Project')
     return 0
 
 

@@ -1,8 +1,12 @@
 """Exercise the production minimap binding with generated community map rows."""
 
 from pathlib import Path
+import math
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import player_profile
 
 from lupa.lua54 import LuaRuntime
 
@@ -66,6 +70,7 @@ local contracts=releaseRadarBlueprintContracts
 local radarWidgetClass=object('Radar widget class')
 function StaticFindObject(path)
     if path=='/Game/UI/Components/Game/UI_Game_Minimap_Radar.UI_Game_Minimap_Radar_C' then return radarWidgetClass end
+    if path=='/Script/UMG.Image' then return object('Image') end
     if path=='/Script/ValhallaUI.Default__UILibrary' then return lib end
     if path=='/Script/Engine.Default__GameplayStatics' then return api end
     if path=='/Script/Engine.Default__KismetRenderingLibrary' then
@@ -108,6 +113,7 @@ widget.Material=object('Map material')
 local function slot()
     local s={}
     function s:SetPosition(value) self.position=value end
+    function s:GetPosition() return self.position or {X=0,Y=0} end
     function s:SetSize(value) self.size=value;self.writes=(self.writes or 0)+1 end
     function s:GetSize() return self.size or {X=0,Y=0} end
     function s:GetAutoSize() return self.automatic or false end
@@ -117,7 +123,38 @@ local function slot()
     return s
 end
 widget.MapTexture={Brush={ResourceObject=widget.Material},Slot=slot()}
+widget.MapTexture.RenderTransform={Translation={X=0,Y=0}}
+function widget.MapTexture:SetRenderTranslation(t)
+    if f.fail_translation and self==f.terrain then error('terrain unavailable') end
+    self.RenderTransform.Translation={X=t.X,Y=t.Y}
+    self.moves=(self.moves or 0)+1
+end
+local rotator=object('MapRotator')
+function rotator:GetOuter() return widget end
+function widget.MapTexture:GetParent() return rotator end
+function widget.MapTexture.Slot:GetZOrder() return -9 end
+function StaticConstructObject(class,tree)
+    assert(class:GetFullName()=='Image' and tree==widget)
+    if f.fail_underlay then error('optional layer unavailable') end
+    local img=object('Captured terrain')
+    img.RenderTransform={Translation={X=0,Y=0}}
+    img.SetRenderTranslation=widget.MapTexture.SetRenderTranslation
+    function img:SetBrushFromMaterial(material) self.material=material end
+    function img:SetVisibility(value) self.visibility=value end
+    function img:GetParent() return self.parent end
+    function img:RemoveFromParent() self.parent=nil; f.terrain=nil end
+    return img
+end
+function rotator:AddChildToCanvas(img)
+    assert(not f.terrain)
+    f.terrain=img
+    img.parent=self
+    img.Slot=slot()
+    function img.Slot:SetZOrder(value) self.z=value end
+    return img.Slot
+end
 function widget.MapTexture:SetBrushFromTexture(texture,matchSize)
+    if f.brush_lost then return end
     assert(not matchSize)
     self.Brush.ResourceObject=texture
 end
@@ -147,9 +184,12 @@ end
 function widget:UpdateTranslation(delta,interpolate)
     assert(delta==0 and not interpolate)
     self.CachedMapTranslation=self.TargetTranslation
+    -- Retail translates the image itself, not its parent canvas.
+    self.MapTexture:SetRenderTranslation(self.CachedMapTranslation)
 end
 function widget:UpdateTexture()
     self.refreshes=(self.refreshes or 0)+1
+    if f.brush_lost then return end
     self.MapTexture:SetVisibility(4)
     self.EmptyTexture:SetVisibility(1)
     self.MapTexture.Brush.ResourceObject=self.Material
@@ -292,6 +332,28 @@ function f.set_pawn(x,y)
     function pawn:K2_GetActorLocation() return {X=x,Y=y,Z=0} end
     pc.Pawn=pawn
 end
+function f.layout(width,height,scale,angle,dpi)
+    local slate=object('Slate')
+    function StaticFindObject(path)
+        if path=='/Script/UMG.Default__SlateBlueprintLibrary' then return slate end
+        if path=='/Game/UI/Components/Game/UI_Game_Map.UI_Game_Map_C:BindTurrets' then
+            return object('Function '..path)
+        end
+        return stored_find(path)
+    end
+    local box=wrapper.RetainerBox_0
+    function box:GetCachedGeometry() return self end
+    function rotator:GetCachedGeometry() return self end
+    function slate:GetLocalSize(g) assert(g==box);return f.point(width,height) end
+    function slate:LocalToAbsolute(g,p)
+        assert(g==box);return f.point(21+p.X*dpi,66+p.Y*dpi)
+    end
+    function slate:AbsoluteToLocal(g,p)
+        assert(g==rotator)
+        local c,s=math.cos(math.rad(angle)),math.sin(math.rad(angle))
+        return f.point(512+(c*p.X+s*p.Y)/(dpi*scale),512+(-s*p.X+c*p.Y)/(dpi*scale))
+    end
+end
 function f.make_fullscreen()
     local other=object('fullscreen root')
     function other:GetClass() return object('WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_FullscreenMap.UI_Game_FullscreenMap_C') end
@@ -332,7 +394,362 @@ class RadarProjectionTest(unittest.TestCase):
         self.lua = lua
         start = SOURCE.index('local function community_radar_group(')
         end = SOURCE.index('local releaseRadarRuntime=releaseRadarRuntimeFactory(', start)
-        return lua.execute(SOURCE[start:end] + FIXTURE)
+        code = SOURCE[start:end]
+        if hasattr(self, 'preference'):
+            lua.globals().preference = self.preference.as_posix()
+            lua.execute('clock=0; os.clock=function() return clock end')
+            code = code.replace('local minimapCenterFile=nil', 'local minimapCenterFile=preference')
+        return lua.execute(code + FIXTURE)
+
+    def private_settings(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch('player_profile.user_profile_root', return_value=Path(folder)))
+        self.preference = player_profile.minimap_center_path()
+
+    def test_live_hud_center_switch_keeps_icon_projection_and_restores_follow(self):
+        self.private_settings()
+        for layer in ('RadarSensors', 'Turrets'):
+            with self.subTest(layer=layer):
+                player_profile.save_minimap_center('player')
+                f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+                self.lua.eval(self.STATIC_LAYER_TREE)(f, False, False)
+                f.add_teams()
+                f.add_radars()
+                f.set_pawn(10000, 2000)
+                self.assertTrue(f.tick())
+                w = f.widget
+                self.assertAlmostEqual(w.CachedMapTranslation.X, -10000*w.MapScale)
+                if layer == 'Turrets':
+                    w.Turrets, w.RadarSensors = w.RadarSensors, None
+                for now, mode, pawn, center in (
+                        (0.3, 'playfield', (12000, 7000), (1500, -4000)),
+                        (0.6, 'playfield', (-25000, -9000), (1500, -4000)),
+                        (0.9, 'player', (60000, 3000), (46500, 3000))):
+                    player_profile.save_minimap_center(mode)
+                    self.lua.globals().clock = now
+                    f.set_pawn(*pawn)
+                    self.assertEqual(f.next_frame(), 1)
+                    self.assertAlmostEqual(w.CachedMapTranslation.X, -center[0]*w.MapScale)
+                    self.assertAlmostEqual(w.CachedMapTranslation.Y, -center[1]*w.MapScale)
+                    self.assert_icons_on_their_sensors(f, mode)
+
+    def test_retail_center_uses_capture_origin_or_zero_and_keeps_native_zoom(self):
+        self.private_settings()
+        for x, y, bound in ((2300, -8300, True), (-400, 9600, False), (0, 0, False)):
+            player_profile.save_minimap_center('playfield')
+            f = self.fixture('Katabatic', 'Katabatic', 'Arena_Katabatic_P', 172000,
+                             retail=True, radar_count=0)
+            w = f.widget
+            w.UpdateSublevel(w)
+            if x:
+                f.add_map_capture()
+                if bound:
+                    w.MinimapCapture = f.captures[1]
+                f.captures[1].SceneCaptureComponent2D = self.lua.table(
+                    OrthoWidth=172000, K2_GetComponentLocation=lambda _: f.point(x, y))
+            before = (w.MapScale, w.DefaultZoom, w.CachedZoom)
+            f.set_pawn(10000, 2000)
+            self.assertTrue(f.tick())
+            f.set_pawn(23000, -7000)
+            f.next_frame()
+            self.assertIsNotNone(w.CachedMapTranslation, 'native HUD did not apply the selected center')
+            self.assertAlmostEqual(w.CachedMapTranslation.X, -x*w.MapScale)
+            self.assertAlmostEqual(w.CachedMapTranslation.Y, -y*w.MapScale)
+            if not bound:
+                self.assertIsNone(w.MinimapCapture)
+            player_profile.save_minimap_center('player')
+            self.lua.globals().clock = 1
+            f.next_frame()
+            self.assertAlmostEqual(w.CachedMapTranslation.X, -23000*w.MapScale)
+            self.assertEqual((w.MapScale, w.DefaultZoom, w.CachedZoom), before)
+            self.assertEqual((f.spawns, f.requests), (0, 0))
+
+    def test_minimap_center_persists_and_does_not_change_fullscreen_pan(self):
+        self.private_settings()
+        self.assertEqual(player_profile.load_minimap_center(), 'player')
+        self.preference.write_bytes(b'playfield garbage')
+        self.assertEqual(player_profile.load_minimap_center(), 'player')
+        player_profile.save_minimap_center('playfield')
+        with self.assertRaises(player_profile.ProfileError):
+            player_profile.save_minimap_center('other')
+        self.assertEqual(player_profile.load_minimap_center(), 'playfield')
+        f = self.fixture(*MAPS[-1], minimap="{center={1300,-500},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(f.widget.CachedMapTranslation.X, -1300*f.widget.MapScale)
+        f = self.fixture(*MAPS[-1], minimap="{center={1300,-500},extent={90000,60000}}")
+        f.make_fullscreen()
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.widget.TargetTranslation = f.point(42, 57)
+        player_profile.save_minimap_center('player')
+        self.lua.globals().clock = 1
+        self.assertTrue(f.tick())
+        self.assertEqual((f.widget.TargetTranslation.X, f.widget.TargetTranslation.Y), (42, 57))
+        self.assertEqual(len(f.queued), 0)
+
+    def test_hud_fills_uncovered_terrain_without_stretching_map_or_zoom(self):
+        # Rectangular art and older square art with a frame margin, in world units.
+        for width, height, art_width, art_height in (
+            (30129, 36035, 30129, 36035), (110000, 110000, 100000, 100000)
+        ):
+            with self.subTest(width=width):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{center={-2354,1164},extent={%s,%s},zoom={default=1},image_file='valid.png',"
+                    "image_bounds={{%s,%s},{%s,%s}}}" % (
+                        width, height, -2354-art_width/2, 1164-art_height/2,
+                        -2354+art_width/2, 1164+art_height/2)
+                ))
+                f.widget.DefaultZoom = 1.5
+                f.set_pawn(-1000, 3000)
+                self.assertTrue(f.tick())
+                self.assertIsNotNone(f.terrain)
+                w, terrain = f.widget, f.terrain
+                art, base = w.MapTexture.Slot, terrain.Slot
+                self.assertEqual(terrain.material.GetAddress(terrain.material), w.Material.GetAddress(w.Material))
+                self.assertEqual((terrain.visibility, base.z), (3, -11))
+                self.assertAlmostEqual(w.CachedZoom * w.DefaultZoom, 1)
+                self.assertIsNone(f.frame.size)
+                for axis, center, span in (('X', -2354, art_width), ('Y', 1164, art_height)):
+                    self.assertAlmostEqual(base.size[axis] * w.CachedZoom, 1024)
+                    self.assertAlmostEqual(art.size[axis], span * w.MapScale)
+                    self.assertAlmostEqual(base.position[axis], center * w.MapScale)
+                    self.assertAlmostEqual(art.position[axis], base.position[axis])
+                f.set_pawn(3500, -1000)
+                f.next_frame()
+                self.assertTrue(f.tick())
+                self.assertEqual((base.writes, f.requests), (1, 1))
+                self.assertAlmostEqual(w.TargetTranslation.X, -3500 * w.MapScale)
+
+    def cropped_hud(self):
+        return self.fixture(*MAPS[-1], minimap=(
+            "{center={1500,-4000},extent={60000,100000},image_file='valid.png',"
+            "image_bounds={{-28500,-54000},{31500,46000}}}"
+        ))
+
+    def test_fixed_hud_keeps_only_authored_background_across_switch_and_reset(self):
+        self.private_settings()
+        player_profile.save_minimap_center('playfield')
+        f = self.cropped_hud()
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        for now, mode, terrain in ((0, 'playfield', 1), (.3, 'player', 3), (.6, 'playfield', 1)):
+            player_profile.save_minimap_center(mode)
+            self.lua.globals().clock = now
+            self.assertEqual(f.next_frame(), 1)
+            self.assertEqual(f.terrain.visibility, terrain)
+            if mode == 'playfield':
+                w.MapTexture.Brush.ResourceObject = w.Material
+                w.EmptyTexture.visibility = 0
+                f.brush_lost = True
+                self.assertEqual(f.next_frame(), 1)
+                f.brush_lost = False
+                self.assertEqual(f.next_frame(), 1)
+                self.assertEqual(w.EmptyTexture.visibility, 1)
+                image = w.MapTexture.Brush.ResourceObject
+                self.assertEqual(image.GetFullName(image), 'valid.png')
+            self.assertTrue(f.tick())
+            self.assertEqual(f.terrain.visibility, terrain)
+
+    def test_visible_hud_corners_stay_on_terrain_during_follow_and_alt_tab(self):
+        # Synthetic Slate geometry in local units, independent of desktop DPI.
+        # A raised zoom, a rotated rectangle and an off-centre map must all work.
+        for art in ("", ",image_file='valid.png',image_bounds={{-28500,-54000},{31500,46000}}"):
+            with self.subTest(art=art):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{center={1500,-4000},extent={60000,100000}" + art + "}"
+                ))
+                f.set_pawn(1500, -4000)
+                self.assertTrue(f.tick())
+                w = f.widget
+                for width, height, scale, angle, dpi in (
+                    (320, 320, .75, 0, 1), (420, 260, .90, 35, 1.5), (300, 340, 1.5, 90, 2)
+                ):
+                    f.layout(width, height, scale, angle, dpi)
+                    self.assertTrue(f.tick())
+                    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+                    for dx, dy in ((0, 0), (750, -2000), (-30000, -50000), (30000, 50000),
+                                   (-30000, 50000), (30000, -50000)):
+                        f.set_pawn(1500 + dx, -4000 + dy)
+                        self.assertEqual(f.next_frame(), 1)
+                        layer = f.terrain if art else w.MapTexture
+                        for u in (-width / 2, width / 2):
+                            for v in (-height / 2, height / 2):
+                                for axis, pixel in (('X', c*u + s*v), ('Y', -s*u + c*v)):
+                                    origin = layer.Slot.position[axis] + layer.RenderTransform.Translation[axis]
+                                    self.assertLessEqual(abs(pixel / scale - origin),
+                                                         layer.Slot.size[axis] / 2 + 1e-5)
+                        if abs(dx) < 1000:
+                            self.assertAlmostEqual(w.TargetTranslation.X, -(1500+dx)*w.MapScale)
+                            self.assertAlmostEqual(w.TargetTranslation.Y, -(-4000+dy)*w.MapScale)
+                    # Minimize reports zero size. Keep the last usable footprint until restore.
+                    before = w.TargetTranslation.Y
+                    f.layout(0, 0, scale, angle, dpi)
+                    self.assertTrue(f.tick())
+                    self.assertAlmostEqual(w.TargetTranslation.Y, before)
+                self.assertEqual(f.requests, 1)
+                self.assertAlmostEqual(w.MapScale, 1024/100000)
+
+    def test_hud_remeasures_on_rotation_and_delayed_zoom_between_ticks(self):
+        f = self.cropped_hud()
+        f.layout(320, 320, 1, 0, 1)
+        f.set_pawn(-28500, -54000)
+        self.assertTrue(f.tick())
+        w = f.widget
+
+        def margin():
+            return (f.terrain.Slot.size.Y / 2 - f.terrain.Slot.position.Y
+                    - w.MapTexture.RenderTransform.Translation.Y)
+
+        self.assertAlmostEqual(margin(), 160)
+        w.CachedMapRotationAngle = 45
+        f.layout(320, 320, 1, 45, 1)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertAlmostEqual(margin(), 160 * math.sqrt(2))
+        # A Slate geometry cache may trail a change by one paint.
+        w.CachedZoom = .75
+        f.next_frame()
+        f.layout(320, 320, .75, 45, 1)
+        f.next_frame()
+        self.assertAlmostEqual(margin(), 160 * math.sqrt(2) / .75)
+
+    def test_missing_terrain_keeps_the_visible_hud_inside_the_remaining_png(self):
+        f = self.cropped_hud()
+        f.fail_underlay = True
+        f.layout(320, 320, .75, 0, 1)
+        f.set_pawn(-28500, -54000)
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        for x, y in ((-28500, -54000), (31500, 46000)):
+            f.set_pawn(x, y)
+            self.assertEqual(f.next_frame(), 1)
+            image = f.widget.MapTexture
+            for axis in ('X', 'Y'):
+                origin = image.Slot.position[axis] + image.RenderTransform.Translation[axis]
+                self.assertLessEqual(abs(origin) + 160/.75, image.Slot.size[axis]/2 + 1e-5)
+        # Losing the PNG restores the full capture, including the available pan.
+        f.brush_lost = True
+        image.Brush.ResourceObject = None
+        self.assertTrue(f.tick())
+        self.assertIsNone(image.Brush.ResourceObject)
+        f.brush_lost = False
+        self.assertTrue(f.tick())
+        self.assertEqual(image.Brush.ResourceObject.GetFullName(image.Brush.ResourceObject), 'Map material')
+        f.next_frame()
+        self.assertAlmostEqual(image.RenderTransform.Translation.X, -(1500*f.widget.MapScale + 512 - 160/.75))
+
+    def test_hud_restores_reset_art_and_terrain_slots_at_the_same_scale(self):
+        f = self.cropped_hud()
+        f.set_pawn(0, 0)
+        self.assertTrue(f.tick())
+        layers = (f.widget.MapTexture, f.terrain)
+        expected = [(img.Slot.size.X, img.Slot.size.Y, img.Slot.position.X) for img in layers]
+        for img in layers:
+            img.Slot.SetSize(img.Slot, f.point(10, 10))
+            img.Slot.SetPosition(img.Slot, f.point(100, 100))
+        self.assertTrue(f.tick())
+        for img, old in zip(layers, expected):
+            self.assertEqual((img.Slot.size.X, img.Slot.size.Y, img.Slot.position.X), old)
+            self.assertEqual(img.Slot.writes, 3)
+        self.assertTrue(f.tick())
+        self.assertEqual(f.terrain.Slot.writes, 3)
+
+    def test_cropped_hud_terrain_tracks_rendered_art_each_frame_and_on_respawn(self):
+        f = self.cropped_hud()
+        w = f.widget
+
+        def check_layers():
+            for axis in ('X', 'Y'):
+                self.assertAlmostEqual(f.terrain.RenderTransform.Translation[axis],
+                                       w.MapTexture.RenderTransform.Translation[axis])
+
+        f.set_pawn(10000, -2000)
+        self.assertTrue(f.tick())
+        check_layers()
+        for x, y in ((20000, 3600), (-12000, -5000), (80000, -80000)):
+            f.set_pawn(x, y)
+            self.assertEqual(f.next_frame(), 1)
+            check_layers()
+        moves = f.terrain.moves
+        self.assertEqual(f.next_frame(), 1)
+        self.assertEqual(f.terrain.moves, moves)
+        f.set_pawn(None, None)
+        self.assertEqual(f.next_frame(), 0)
+        self.assertTrue(f.tick())
+        check_layers()
+        f.set_pawn(-5000, 3000)
+        self.assertTrue(f.tick())
+        check_layers()
+        self.assertEqual(f.terrain.Slot.writes, 1)
+
+    def test_default_radar_mirrors_native_translation_without_steering_the_map(self):
+        f = self.cropped_hud()
+        w = f.widget
+        w.DefaultRadar = True
+        f.set_pawn(4000, 1000)
+        self.assertTrue(f.tick())
+        w.MapTexture.RenderTransform.Translation = f.point(37, -23)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertEqual((f.terrain.RenderTransform.Translation.X, f.terrain.RenderTransform.Translation.Y),
+                         (37, -23))
+        self.assertIsNone(w.MapTexture.moves)
+        f.retire()
+        self.assertEqual(f.next_frame(), 0)
+
+    def test_terrain_translation_failure_keeps_the_png_and_follow_loop(self):
+        f = self.cropped_hud()
+        f.set_pawn(0, 0)
+        self.assertTrue(f.tick())
+        f.fail_translation = True
+        f.set_pawn(10000, -2000)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertIsNone(f.terrain)
+        f.set_pawn(-20000, 0)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertAlmostEqual(f.widget.MapTexture.RenderTransform.Translation.X, 20000*f.widget.MapScale)
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        self.assertEqual(sum(r.startswith('MINIMAP_TERRAIN_FALLBACK|') for r in f.reports.values()), 1)
+
+    def test_lost_brush_clears_terrain_before_native_placeholder_recovers(self):
+        f = self.fixture(*MAPS[-1], minimap=(
+            "{extent={100000,100000},image_file='valid.png',"
+            "image_bounds={{-40000,-50000},{40000,50000}}}"
+        ))
+        self.assertTrue(f.tick())
+        self.assertIsNotNone(f.terrain)
+        f.brush_lost = True
+        f.widget.MapTexture.Brush.ResourceObject = None
+        f.widget.EmptyTexture.visibility = 0
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        self.assertIsNone(f.widget.MapTexture.Brush.ResourceObject)
+        self.assertEqual(f.widget.EmptyTexture.visibility, 0)
+        f.brush_lost = False
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        material = f.widget.MapTexture.Brush.ResourceObject
+        self.assertEqual(material.GetFullName(material), 'Map material')
+
+    def test_hud_underlay_skips_full_coverage_fullscreen_and_handles_missing_image_class(self):
+        for case in ('covered', 'fullscreen', 'unavailable'):
+            with self.subTest(case=case):
+                size = 50000 if case == 'covered' else 35000
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{extent={100000,100000},image_file='valid.png',"
+                    "image_bounds={{-%d,-50000},{%d,50000}}}" % (size, size)
+                ))
+                if case == 'fullscreen':
+                    f.make_fullscreen()
+                f.fail_underlay = case == 'unavailable'
+                self.assertTrue(f.tick())
+                self.assertTrue(f.tick())
+                self.assertIsNone(f.terrain)
+                image = f.widget.MapTexture.Brush.ResourceObject
+                self.assertEqual(image.GetFullName(image), 'valid.png')
+                self.assertEqual(sum(line.startswith('MINIMAP_TERRAIN_FALLBACK|')
+                                     for line in f.reports.values()), int(f.fail_underlay))
 
     def test_authored_frame_and_png_share_the_native_world_projection(self):
         f = self.fixture(*MAPS[-1], minimap=(
@@ -514,6 +931,8 @@ function(f, inside, replace_on_move)
     function w:UpdateTranslation(d,i)
         update(self,d,i)
         local t=self.CachedMapTranslation
+        -- This alternate tree translates the shared panel instead of its image.
+        self.MapTexture:SetRenderTranslation({X=0,Y=0})
         panel.RenderTransform.Translation={X=t.X,Y=t.Y}
         if replace_on_move and #layer.icons>0 then place(self) end
     end

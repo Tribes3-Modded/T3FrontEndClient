@@ -218,7 +218,13 @@ function Showcase.start(world, controller, catalog, report, scene)
         return closest
     end
 
-    local function rotate_suit(layout, viewportWidth, enabled)
+    -- FIX(menu-focus-recovery) #593: a new controller in the same world inherits the existing lineup.
+    -- Depends on: update_menu_input releasing the old drag and passing the replacement controller.
+    local function rotate_suit(layout, viewportWidth, enabled, replacement)
+        if replacement then
+            controller = replacement
+            if valid(camera) then controller:SetViewTargetWithBlend(camera, 0, 0, 0, false) end
+        end
         local down = enabled and controller:IsInputKeyDown(mouseButton)
         if not down then
             if drag and drag.yaw ~= drag.startYaw then
@@ -240,6 +246,7 @@ function Showcase.start(world, controller, catalog, report, scene)
             end
         end
         held, lastX = true, mouse.X
+        return drag ~= nil
     end
 
     return update_suits, rotate_suit

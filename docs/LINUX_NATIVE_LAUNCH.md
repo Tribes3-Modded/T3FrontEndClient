@@ -70,8 +70,10 @@ hashes before setting the active release.
 3. Join a match under real Steam/Proton. For #218, cover an affected nested
    filesystem, leave the match, then switch listed servers and verify the new
    window can refresh and join without a stale callback. Dev .008 lists the
-   test environment. Exercise Tokyo or Palo Alto on a matching Stable build
-   when available. Installer verification alone leaves
+   test environment. Exercise Tokyo (nrt1) on a matching Stable build
+   when available. Exercise Palo Alto (pao1) on a matching Beta build:
+   pao1 is the Linux test (Beta) server and, with limited disk space,
+   runs only a subset of the test index. Installer verification alone leaves
    `gameplay_qualified` false.
 4. Install a Linux build that supports in-app updates. Open **Settings →
    Release channel** to switch between Stable and Beta. You can reuse the same

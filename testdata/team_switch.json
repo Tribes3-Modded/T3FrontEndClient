@@ -1,0 +1,8 @@
+{
+  "tag": "T3TeamSwitch",
+  "seconds": 4,
+  "events": [
+    {"name": "Rook", "side": 2, "payload": "1|B|Rook", "text": "Rook switched to Team B"},
+    {"name": "Rook", "side": 1, "payload": "2|A|Rook", "text": "Rook switched to Team A"}
+  ]
+}

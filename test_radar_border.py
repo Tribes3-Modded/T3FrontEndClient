@@ -24,6 +24,7 @@ local canvasClass,imageClass,texture=object(),object(),object()
 function StaticFindObject(path)
     return ({
         ['/Script/UMG.CanvasPanel']=canvasClass,
+        ['/Script/UMG.Default__SlateBlueprintLibrary']=fixture.slate,
         ['/Script/UMG.Image']=imageClass,
     })[path]
 end
@@ -84,6 +85,12 @@ function fixture.frame(owner,world)
     function frame:GetVisibility() return self.visibility or 0 end
     function retainer:GetParent() return canvas end
     function retainer:GetVisibility() return self.visibility or 0 end
+    fixture.slate=object()
+    function fixture.slate:GetLocalSize(geometry)
+        if self.invalid_result then return {} end
+        return geometry
+    end
+    function retainer:GetCachedGeometry() return {X=self.actual or 0,Y=self.actual or 0} end
     function retainer:GetDesiredSize() return {X=320,Y=320} end
     function map:GetVisibility() return self.visibility or 0 end
     retainer.Slot=object()
@@ -119,6 +126,26 @@ class RadarBorderTest(unittest.TestCase):
         frame.RetainerBox_0.Slot.width = 280
         fixture.refresh(fixture.pc, fixture.world)
         self.assertEqual((art.slot.offsets.Right, art.slot.offsets.Bottom, fixture.layouts), (280, 250, 2))
+
+    def test_auto_border_tracks_allocated_local_size_after_layout(self):
+        fixture = self.fixture()
+        frame = fixture.frame(fixture.pc, fixture.world)
+        fixture.refresh(fixture.pc, fixture.world)
+        art = frame.canvas.art
+        self.assertEqual(art.slot.offsets.Right, 320)
+        fixture.slate.invalid_result = True
+        fixture.refresh(fixture.pc, fixture.world)
+        self.assertEqual(art.slot.offsets.Right, 320)
+        fixture.slate.invalid_result = False
+        for actual in (270, 270, 350):
+            frame.RetainerBox_0.actual = actual
+            fixture.refresh(fixture.pc, fixture.world)
+            self.assertEqual((art.slot.offsets.Right, art.slot.offsets.Bottom), (actual, actual))
+        self.assertEqual((fixture.created, fixture.layouts, fixture.reports), (1, 3, 0))
+        frame.RetainerBox_0.Slot.custom = True
+        frame.RetainerBox_0.Slot.width = 420
+        fixture.refresh(fixture.pc, fixture.world)
+        self.assertEqual((art.slot.offsets.Right, art.slot.offsets.Bottom), (420, 250))
 
     def test_hiding_or_replacing_the_radar_removes_the_old_border(self):
         fixture = self.fixture()

@@ -1,0 +1,36 @@
+{
+  "skyforge-disc": {
+    "name": "Skyforge",
+    "design": {
+      "target": "weapon:1",
+      "base": "#14263C",
+      "accent": "#6CE9FF",
+      "metallic": 82,
+      "glow": 38,
+      "decal": "chevron"
+    }
+  },
+  "ember-thumper": {
+    "name": "Ember",
+    "requiresGrant": true,
+    "design": {
+      "target": "weapon:446",
+      "base": "#402133",
+      "accent": "#FF983C",
+      "metallic": 65,
+      "glow": 20,
+      "decal": "stripe"
+    }
+  },
+  "polar-light": {
+    "name": "Polar Light",
+    "design": {
+      "target": "armor:light",
+      "base": "#267675",
+      "accent": "#E1FFF5",
+      "metallic": 58,
+      "glow": 14,
+      "decal": "star"
+    }
+  }
+}

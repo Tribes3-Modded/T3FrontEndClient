@@ -8,7 +8,9 @@
 -- result is authoritative; the client applies the same rule to its own pawn so its predicted energy bar
 -- does not dip and snap back. Retail T3 lifts are native actors and never pass through this file.
 local POLL_MS=50
-local MAX_ZONES=16
+-- FIX(lift-zone-capacity) Keep every convex piece of a multi-part conduit.
+-- Depends on: identical host and Starter readers and the exporter limiting maps to 64 rows.
+local MAX_ZONES=64
 local MAX_PLANES=32
 local PLANE_TOLERANCE_CM=1
 local MAX_REFUND=20 -- energy per poll; native jet drain over 50 ms is a few points
@@ -124,6 +126,21 @@ return setmetatable(api,{__call=function(_,env)
   report('LIFT_ZONES|side='..side..'|zones='..#zones..'|skipped='..table.concat(skipped,','):sub(1,400))
   return hit
  end
+ -- FIX(lift-held-prediction) #811 T3FrontEndClient#724
+ -- Depends on: the host accepting jet intent or a pressed GA_Jetpack spec
+ -- before the movement active flag arrives. Other ability costs are not jets.
+ local function held(pawn,movement)
+  if movement.bWantsToJetpack==true then return true end
+  local system=pawn.AbilitySystemComponent
+  if not valid(system) then return false end
+  local pressed=false
+  system.ActivatableAbilities.Items:ForEach(function(_,item)
+   local spec=item:get()
+   if spec.InputPressed and valid(spec.Ability) and spec.Ability:GetClass():GetFullName()==
+      'BlueprintGeneratedClass /Game/Abilities/Devices/Jet_Pack/GA_Jetpack.GA_Jetpack_C' then pressed=true end
+  end)
+  return pressed
+ end
  local function tick_row(key,row)
   local pawn=row.pawn
   if not valid(pawn) or pawn:GetAddress()~=row.address or pawn:GetFullName()~=row.name then tracked[key]=nil;return end
@@ -133,6 +150,11 @@ return setmetatable(api,{__call=function(_,env)
   local p=pawn:K2_GetActorLocation()
   local zone=free_jet_zone(row.zones,p.X,p.Y,p.Z)
   local jetting=movement.bIsJetpackActive==true
+  if side=='client' and zone and not jetting then
+   -- Missing ability data during possession must not stop future polls.
+   local ok,pressed=pcall(held,pawn,movement)
+   jetting=ok and pressed
+  end
   local amount=refund(row,pawn:GetEnergy(),jetting,zone~=nil)
   if zone and zone~=row.zone then report('LIFT_ZONE_ENTER|side='..side..'|zone='..zone.id..'|pawn='..row.name) end
   row.zone=zone

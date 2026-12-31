@@ -113,9 +113,13 @@ def active_folder(root):
     base = base_folder(root)
     top = store(base)
     tag = _selected_tag(top)
-    if tag is None or tag == installed_tag(base):
+    if tag is None:
         return base
     target = top / RELEASES / tag
+    # FIX(linux-base-release-repair) T3FrontEndClient#991: A verified repair can share the bootstrap's release tag.
+    # Depends on: stage keeping the repair in releases/<tag> and _ready checking the inventory.
+    if tag == installed_tag(base) and (not target.is_dir() or _ready(base, tag)):
+        return base
     if _ready(target, tag):
         return target
     _, fallback = _newest_local(base, top, parse_tag(tag)[0])
@@ -136,18 +140,41 @@ def versions_text(root):
     return ' / '.join(descriptions)
 
 
+def has_linux_record(release):
+    return (isinstance(release, dict) and isinstance(release.get('assets'), list)
+            and any(isinstance(asset, dict) and asset.get('name') == INSTALL_RECORD
+                    and asset.get('state') == 'uploaded' for asset in release['assets']))
+
+
+def linux_listing():
+    """The release listing, read until both channels have a release with a Linux install record (#782)."""
+    # FIX(release-listing-pages) T3FrontEndClient#782: a stable release without a Linux record must not end the lookup.
+    # Depends on: switch_channel reading this listing, and newest_linux_tag filtering with has_linux_record.
+    return github_listing(keep=has_linux_record)
+
+
 def newest_linux_tag(channel, listing):
     """Only include releases whose Linux install record is published."""
     releases = json.loads(listing)
     if not isinstance(releases, list):
         raise InstallError('GitHub returned an unexpected Linux release list.')
-    available = [
-        release for release in releases if isinstance(release, dict)
-        and isinstance(release.get('assets'), list)
-        and any(isinstance(asset, dict) and asset.get('name') == INSTALL_RECORD
-                and asset.get('state') == 'uploaded' for asset in release['assets'])
-    ]
-    return newest_tag(channel, json.dumps(available))
+    return newest_tag(channel, json.dumps([release for release in releases if has_linux_record(release)]))
+
+
+def available_update(root, *, listing=linux_listing):
+    """Return a newer Linux release on the running release's channel, if one is published."""
+    # FIX(linux-same-channel-update) T3FrontEndClient#788: check the running channel before offering a restart.
+    # Depends on: Settings calling this lookup and installing only the verified Linux release it returns.
+    current = installed_tag(root)
+    if current is None:
+        raise InstallError('Could not identify the installed Linux Starter release.')
+    channel, version = parse_tag(current)
+    latest = newest_linux_tag(channel, listing())
+    if latest is None:
+        raise InstallError('No Linux Starter was found for this channel in the release list.')
+    if version_key(parse_tag(latest)[1]) > version_key(version):
+        return latest
+    return None
 
 
 def stage(root, tag, *, progress=None, fetch_record=_record, fetch=store_fetch, reserve_bytes=RESERVE_BYTES):
@@ -182,7 +209,7 @@ def select(root, folder):
     _select(top, tag)
 
 
-def switch_channel(root, channel, *, listing=github_listing, install=stage, progress=None):
+def switch_channel(root, channel, *, listing=linux_listing, install=stage, progress=None, strict=False):
     """Prepare the latest intact release of a player-selected channel."""
     checked(channel)
     base = base_folder(root)
@@ -190,13 +217,13 @@ def switch_channel(root, channel, *, listing=github_listing, install=stage, prog
     local_tag, local_folder = _newest_local(base, top, channel)
     try:
         tag = newest_linux_tag(channel, listing())
-        if tag is None and local_folder is None:
+        if tag is None and (strict or local_folder is None):
             raise InstallError('No Linux Starter has been published for this channel yet.')
         if tag is None or (local_tag and version_key(parse_tag(tag)[1]) <= version_key(parse_tag(local_tag)[1])):
             return local_folder
         return install(base, tag, progress=progress)
     except (OSError, ValueError, InstallError):
-        if local_folder is None:
+        if strict or local_folder is None:
             raise
         return local_folder
 

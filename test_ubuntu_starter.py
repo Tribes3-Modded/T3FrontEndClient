@@ -1,4 +1,5 @@
 """Verify the native Starter does not run Steam during startup."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from pathlib import Path
 from hashlib import sha256
 import json
@@ -14,6 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from player_profile import VEHICLE_KEYS
 from ubuntu_join_worker import serve, status, voice_preferences
 
 
@@ -108,8 +110,52 @@ class UbuntuStartupReleaseTests(unittest.TestCase):
 
 
 class UbuntuJoinWorkerTest(unittest.TestCase):
+    def check_cancelled_offer(self, *, during_setup):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = root/'joins'/'fixture'
+            directory.mkdir(parents=True)
+            request = dict(connection={}, code=None, token=None, player=None, role='public',
+                           queued_offer=True, direct_session='c'*32, team='auto', name='Pilot')
+            (directory/'claimed.json').write_text(json.dumps(request), encoding='utf-8')
+            cancel = directory/'cancel'
+            if not during_setup:
+                cancel.touch()
+
+            leave, close = Mock(), Mock()
+
+            class Lobby:
+                def __init__(self, *_args, **_kwargs):
+                    self.public_leave, self.close = leave, close
+
+                def capabilities(self):
+                    cancel.touch()
+                    return {}
+
+            def start(name, *, team, cancel):
+                self.assertTrue(cancel.is_set())
+                leave()  # DirectGame releases the stopped attempt.
+                return 'stopped'
+
+            game = SimpleNamespace(start_public=Mock(side_effect=start), snapshot=lambda: {'status': 'idle'},
+                                   thread=None, stop=Mock())
+            sync = SimpleNamespace(start=Mock(), cancelled=threading.Event())
+            direct = SimpleNamespace(DirectClient=Lobby, DirectGame=Mock(return_value=game))
+            with patch.dict(sys.modules, direct_client=direct, map_sync=SimpleNamespace(MapSync=Mock(return_value=sync))):
+                self.assertEqual(serve(directory, root, root, root, None), 0)
+            self.assertEqual(game.start_public.call_count, int(during_setup))
+            leave.assert_called_once_with()
+            close.assert_called_once_with()
+            self.assertEqual(json.loads((directory/'status.json').read_bytes())['status'], 'stopped')
+
+    def test_cancelled_offer_after_steam_claim_releases_before_launch(self):
+        self.check_cancelled_offer(during_setup=False)
+
+    def test_cancelled_offer_after_setup_reaches_game_as_stopped(self):
+        self.check_cancelled_offer(during_setup=True)
+
     def join(self, sync, caps, *, session=None, through_bridge=False, spectator=False,
-             public=False, team=None, flag_marker_percent=None, server_label=None):
+             public=False, team=None, flag_marker_percent=None, server_label=None, vehicle_key=None, budget=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root/'joins'/'fixture'
@@ -125,6 +171,10 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
                 request['direct_session'] = session
             if flag_marker_percent is not None:
                 request['flag_marker_percent'] = flag_marker_percent
+            if budget is not None:
+                request['network_budget'] = budget
+            if vehicle_key is not None:
+                request['vehicle_key'] = vehicle_key
             if server_label is not None:
                 request['match_server_label'] = server_label
             watch_id, watch_token = 'fixture-watch-id', 'T' * 32
@@ -153,7 +203,13 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
 
             def start(**_kwargs):
                 lobby = direct.DirectGame.call_args.args[0]
+                if budget is not None:
+                    expected = budget if type(budget) is int and budget in (500000, 750000) and not spectator else 0
+                    self.assertEqual(lobby.network_budget, expected)
+                    lobby.network_budget = -1
                 lobby.begin_game_attempt()
+                if budget is not None:
+                    self.assertEqual(lobby.network_budget, expected)
                 observed.append(lobby.direct_session)
 
             game = SimpleNamespace(start=Mock(side_effect=start), snapshot=lambda: {'status': 'finished'},
@@ -193,7 +249,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
             map_sync.assert_called_once_with(lobby, package, workspace)
             direct.DirectGame.assert_called_once_with(lobby, package, game_dir, workspace,
                                                     workspace/'direct-desktop-control', map_sync=sync,
-                                                    flag_marker_percent=flag_marker_percent or 100, weapon_state=directory.parent.parent)
+                                                    flag_marker_percent=flag_marker_percent or 100, weapon_state=directory.parent.parent,
+                                            vehicle_key=vehicle_key if vehicle_key in VEHICLE_KEYS else 'G')
             outcome = json.loads((directory/'status.json').read_bytes())
             if spectator:
                 game.start_spectating.assert_called_once_with(watch_id)
@@ -222,6 +279,14 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
         self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3})
         sync.start.assert_called_once_with(2)
 
+    def test_worker_uses_the_gui_network_budget_after_reset(self):
+        for rate in (500000, 750000, 0, '500000', 500000.0, -1):
+            with self.subTest(rate=rate):
+                sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
+                observed = self.join(sync, {'mapFileSync': 2}, session='c'*32, budget=rate)
+                # The worker catches launch failures. Demand the observation after both rate checks.
+                self.assertEqual(observed, ['c'*32, 'c'*32])
+
     def test_worker_keeps_the_gui_admission_through_game_start(self):
         sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
         session = 'c'*32
@@ -231,7 +296,14 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
     def test_proton_bridge_passes_cli_paths_and_flag_size_to_the_join_worker(self):
         sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
         self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_percent=75,
-                  server_label='Palo Alto (US West)')
+                  server_label='Palo Alto (US West)', vehicle_key='H')
+
+    def test_worker_passes_the_starters_vehicle_key_and_plays_an_unknown_one_with_g(self):
+        # T3FrontEndClient#859
+        for key in ('ThumbMouseButton', 'W', 7):
+            with self.subTest(key=key):
+                sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
+                self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, vehicle_key=key)
 
     def test_proton_worker_preserves_public_team_or_defaults_to_auto(self):
         for team in ('blue', 'red', 'auto', None):
@@ -272,6 +344,7 @@ class UbuntuHandoffTest(unittest.TestCase):
     def test_explicit_join_is_claimed_once_and_uses_separate_prefix(self):
         calls = []
         self.lobby.match_server_label = 'Palo Alto (US West)'
+        self.lobby.network_budget = 500000
         handoff = GameHandoff(self.lobby,self.state,launch=lambda argv,**_:calls.append(argv))
         self.assertEqual(handoff.snapshot()['status'],'idle')
         self.assertFalse(calls)
@@ -283,6 +356,7 @@ class UbuntuHandoffTest(unittest.TestCase):
         details = json.loads((request/'request.json').read_bytes())
         self.assertEqual(details['direct_session'], self.lobby.direct_session)
         self.assertEqual(details['flag_marker_percent'], 75)
+        self.assertEqual(details['network_budget'], 500000)
         self.assertEqual(details['match_server_label'], 'Palo Alto (US West)')
         self.assertEqual(self.lobby.direct_session, 'b'*32)
         argv = ['proton', 'run', 'original.exe', calls[0][-1]]

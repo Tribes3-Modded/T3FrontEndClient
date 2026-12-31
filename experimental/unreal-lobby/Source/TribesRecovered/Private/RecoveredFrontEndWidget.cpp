@@ -23,6 +23,8 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
+#include "Misc/DateTime.h"
+#include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Engine/Engine.h"
@@ -384,6 +386,31 @@ UButton* URecoveredFrontEndWidget::AddMenuButton(UVerticalBox* Box, const FText&
 void URecoveredFrontEndWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
     Super::NativeTick(Geometry, DeltaSeconds);
+    // FIX(lobby-view-summary) #351: an optional read-only view of the running Starter.
+    // Depends on: the per-session v1 caption. The preview never owns the retail page request.
+    if (LobbyCaption && (LobbyViewDelay -= DeltaSeconds) <= 0.f)
+    {
+        LobbyViewDelay = .5f;
+        FString Text, Raw, Deadline, Caption;
+        const int64 Size = IFileManager::Get().FileSize(*LobbyViewPath);
+        if (Size > 0 && Size <= 64 && FFileHelper::LoadFileToString(Raw, *LobbyViewPath)
+            && Raw.Split(TEXT("|"), &Deadline, &Caption) && Deadline.IsNumeric())
+        {
+            const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+            const int64 Until = FCString::Atoi64(*Deadline);
+            FString Phase, Count;
+            if (Until > Now && Until <= Now + 7 && Caption.Split(TEXT("  /  "), &Phase, &Count)
+                && (Phase == TEXT("Lobby") || Phase == TEXT("Starting") || Phase == TEXT("Ready") || Phase == TEXT("Finished")))
+            {
+                const int32 N = FCString::Atoi(*Count);
+                if (N >= 1 && N <= 999 && Count == FString::Printf(TEXT("%d player%s"), N, N == 1 ? TEXT("") : TEXT("s")))
+                {
+                    Text = Caption;
+                }
+            }
+        }
+        LobbyCaption->SetText(FText::FromString(Text));
+    }
     if (!StarterPanelPath.IsEmpty() && (PanelStatusDelay -= DeltaSeconds) <= 0.f)
     {
         PanelStatusDelay = .5f;
@@ -549,6 +576,22 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     StatusSlot->SetAutoSize(true);
     StatusSlot->SetPosition(FVector2D::ZeroVector);
     StatusSlot->SetZOrder(10);
+
+    // A preview opens this file only on explicit opt-in. Do not attach it to the retail control channel.
+    FString ViewDirectory;
+    if (FParse::Value(FCommandLine::Get(), TEXT("PhoenixLobbyView="), ViewDirectory) && !ViewDirectory.IsEmpty())
+    {
+        LobbyViewPath = FPaths::Combine(ViewDirectory, TEXT("lobby-view-v1.txt"));
+        LobbyCaption = PlayLabel(*WidgetTree, TEXT(""), 18.f, true);
+        LobbyCaption->SetVisibility(ESlateVisibility::HitTestInvisible);
+        AddTextShadow(*LobbyCaption);
+        UCanvasPanelSlot* ViewSlot = Canvas->AddChildToCanvas(LobbyCaption);
+        ViewSlot->SetAnchors(FAnchors(.6f, .027f));
+        ViewSlot->SetAlignment(FVector2D(.5f, .5f));
+        ViewSlot->SetAutoSize(true);
+        ViewSlot->SetPosition(FVector2D::ZeroVector);
+        ViewSlot->SetZOrder(10);
+    }
 
     for (int32 Class = 0; Class < PhoenixArmorClassCount; ++Class)
     {

@@ -36,8 +36,9 @@ except ImportError:  # Starter updates replace this file but not community_maps.
         if not isinstance(value, dict) or not value:
             raise ValueError('Invalid boundary settings.')
         return dict(value)
-from map_sync_contract import CATALOG_HEADER, CATALOG_VERSION, SESSION_HEADER, SESSION_VERSION, valid_sha, MINIMAP_HEADER, MINIMAP_VERSION
+from map_sync_contract import CATALOG_HEADER, CATALOG_VERSION, SESSION_HEADER, SESSION_VERSION, valid_sha, MINIMAP_HEADER, MINIMAP_VERSION, SOUNDS_HEADER, SOUNDS_VERSION
 from player_names import display_name
+from asset_pack_contract import validated_announcement
 
 MAX_LOBBY_BOTS = 12
 PRIVATE_ADMISSION_HEADER = 'X-T3-Private-Join'
@@ -45,12 +46,37 @@ MATCH_ROSTER_HEADER = 'X-T3-Match-Rosters'
 SETUP_LOBBIES_HEADER = 'X-T3-Setup-Lobbies'
 OPEN_LOBBIES_ROUTE = 'open-lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
+# The public lobby's waiting line (#982). A host that advertises capability PUBLIC_QUEUE accepts 'queue': true on
+# public-join for a full round, and shows the waiting player PUBLIC_QUEUE_FIELD in its public state, with 'state' one
+# of the PUBLIC_QUEUE_* values below. Older Starters never send 'queue' and keep the full-round refusal.
+PUBLIC_QUEUE = 'publicQueue'
+PUBLIC_QUEUE_FIELD = 'queue'
+PUBLIC_QUEUE_WAITING = 'waiting'
+PUBLIC_QUEUE_NEXT_MAP = 'next_map'
+PUBLIC_QUEUE_OFFERED = 'offered'
+PUBLIC_QUEUE_NO_SEAT = 'no_seat'
+PUBLIC_QUEUE_STATES = (PUBLIC_QUEUE_WAITING, PUBLIC_QUEUE_NEXT_MAP, PUBLIC_QUEUE_OFFERED, PUBLIC_QUEUE_NO_SEAT)
 WEATHER_HEADER = 'X-T3-Match-Weather'
+# The Starter's release (RELEASE.json), or 'source' for a source build. A host refuses Starters below an
+# asset pack's minClientVersion on maps that use packs (docs/ASSET_PACKS.md, #857); older Starters send none.
+STARTER_RELEASE_HEADER = 'X-T3-Starter-Release'
 
 DEFAULT_LOBBY_RULES = {'flagIndicators': True, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False}
 MAX_SCORE_LIMIT = 50
 MAX_MATCH_MINUTES = 60
 DEFAULT_MATCH_LIMITS = {'scoreLimit': None, 'matchMinutes': None}
+
+
+# A zero entry leaves that armor's native movement untouched.
+DEFAULT_SPEED_CAPS = {'light': 0, 'medium': 0, 'heavy': 0}
+MAX_SPEED_KMH = 1000
+
+
+def validated_speed_caps(value):
+    if (not isinstance(value, dict) or value.keys() != DEFAULT_SPEED_CAPS.keys()
+            or any(type(speed) is not int or not 0 <= speed <= MAX_SPEED_KMH for speed in value.values())):
+        raise ValueError(f'Enter a whole speed from 1 to {MAX_SPEED_KMH} km/h for each class, or 0 for no cap.')
+    return dict(value)
 
 
 def validated_match_limits(value):
@@ -172,7 +198,7 @@ def projectile_runtime_lua(runtime, *, directory=None, file=None):
             +'},keys={'+keys+'}'+source+'})\n')
 
 
-MAX_RULE_PRESET_BYTES = 8192
+MAX_RULE_PRESET_BYTES = 16384
 
 
 # Optional room.kickEnabled. POST /api/kick takes code, playerId and current matchId (null in setup).
@@ -184,14 +210,127 @@ CONNECT_GRACE_LIMITS = (60, 90, 120, 180, 300)
 CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'inGame': 'In game'}
 
 
+# FIX(gameplay-field) T3BackEndServer#992
+# Depends on: the host checking keys and values itself (its gameplay_settings.py); here only the shape is known.
+MAX_GAMEPLAY_SETTINGS = 1024
+# The settings list has its own request (T3BackEndServer#1321). The Starter sends this header with '1', or with the
+# SHA-256 of the list it has loaded; the host then leaves the list out of capabilities and offers it by SHA-256.
+SETTINGS_LIST_HEADER = 'X-T3-Settings-List'
+SETTINGS_LIST_CAPABILITY = 'gameplaySettingsList'
+SETTINGS_LIST_ROUTE = 'gameplay-settings'
+SETTINGS_LIST_BYTES = 512 * 1024
+GAMEPLAY_KEY = re.compile('[a-z][a-z0-9_]{0,47}')
+
+
+def validated_gameplay_choices(value):
+    """Check the shape of a lobby's gameplay choices ({key: value}, None for no changes) and return a copy.
+
+    The host's own settings list decides which keys and values exist (T3BackEndServer gameplay_settings.py), so a
+    Starter can carry a setting that is newer than itself."""
+    if value is None:
+        return {}
+    if (not isinstance(value, dict) or len(value) > MAX_GAMEPLAY_SETTINGS
+            or any(not isinstance(key, str) or GAMEPLAY_KEY.fullmatch(key) is None for key in value)
+            or any(type(item) is not bool and not (type(item) in (int, float) and abs(item) <= 1_000_000)
+                   and not (isinstance(item, str) and 0 < len(item) <= 32 and item.isprintable())
+                   for item in value.values())):
+        raise ValueError('Invalid gameplay settings.')
+    return dict(value)
+
+
+# FIX(client-rules) T3BackEndServer#992: match settings the Starter's own in-game script reads, such as how a vehicle
+# the player drives handles. {'<group>.<name>': the words it understands, () for a number or true/false}.
+# Depends on: a name or word being added here in the same change as the Lua code that reads it. The Starter sends this
+# list in CLIENT_RULES_HEADER, and the host refuses it only when the lobby changed a setting the Starter lacks.
+CLIENT_RULES_HEADER = 'X-T3-Client-Rules'
+CLIENT_RULES = {
+    'vehicle.handling': ('simple', 'full'), 'vehicle.grav_cycle_turn_control': ('view', 'keys', 'both'),
+    'vehicle.grav_cycle_turn_key_rate': (),
+    'vehicle.scout_flier_cap_reset': (), 'vehicle.scout_flier_turn_rate_reference': (),
+    'vehicle.scout_flier_empty_hover': (), 'vehicle.scout_flier_key_turn': (),
+    # FIX(beowulf-drive-rules) T3BackEndServer#1221 T3FrontEndClient#774. The tank needs all its drive numbers.
+    # Depends on: gameplay_settings.client_rules requiring these with Full handling in vehicle matches only.
+    **{'vehicle.assault_tank_' + name: () for name in (
+        'engine_torque', 'engine_damping', 'inside_track_torque', 'turn_in_place', 'gravity', 'gravity_scale',
+        'boost_multiplier', 'max_speed', 'energy_pool', 'boost_use', 'energy_recharge', 'dive_multiplier',
+        'mass', 'half_track', 'physics_step', 'solver_iterations',
+    )},
+    'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
+    # FIX(vehicle-station-permission) T3BackEndServer#991, T3FrontEndClient#751: advertise the host menu.
+    # Depends on: client_rules sending this even at the default and never requiring it from older clients.
+    'vehicle.station_busy_ms': (),
+    'vehicle.grav_cycle_view_down': (), 'vehicle.grav_cycle_view_up': (),
+    # FIX(vehicle-turret-turns) #944: a driver's turret look limits. Depends on: vehicle_hover.lua turns() reading them.
+    'vehicle.driver_turret_view_down': (), 'vehicle.driver_turret_view_up': (),
+    # FIX(vehicle-nose-aim) T3BackEndServer#1204: the nose follows the aim; sent in every vehicle match ('always').
+    # Depends on: gameplay_settings.py's three settings; vehicle_hover.lua reading them, with none meaning off.
+    'vehicle.grav_cycle_nose_follows_aim': ('on', 'off'),
+    'vehicle.grav_cycle_nose_aim_limit': (), 'vehicle.grav_cycle_nose_aim_rate': (),
+    'vehicle.guns': ('on', 'off'),
+    # FIX(vehicle-seat-switch) T3BackEndServer#1450: whether riders may change seats; sent in every vehicle match.
+    # Depends on: gameplay_settings.py marking vehicle_seat_switch 'always'; vehicle_client.lua sending seat words
+    # on 'on' only.
+    'vehicle.seat_switch': ('on', 'off'),
+    # FIX(player-movement-limits) T3BackEndServer#1494: the Starter sets the same jet and fall limits on its own pawn.
+    # Depends on: gameplay_settings.PLAYER_MOVEMENT_SETTINGS; client.lua starting movement_limits.lua with these.
+    'player.jet_speed_limit_kmh': (), 'player.fall_speed_limit_kmh': (), 'player.jet_brake': ('on', 'off'),
+    'player.ski_speed_limit_kmh': (), 'player.flag_speed_limit_kmh': (), 'player.flag_air_drag': ('on', 'off'),
+    # FIX(speed-caps-lift) T3BackEndServer#1494: this Starter lifts T3's own limits for an armor with a speed cap.
+    # Depends on: lobby_controller requiring it whenever an armor has a cap; never sent in a match's rules.
+    'player.speed_caps_lift': ('on',),
+}
+MAX_CLIENT_RULES = 256
+CLIENT_RULE_WORD = re.compile('[a-z][a-z0-9_]{0,31}')
+
+
+def client_rules_header(known):
+    """The rules a Starter knows as one header value: 'vehicle.drag,vehicle.control=none|mouse'."""
+    return ','.join(name + ('=' + '|'.join(words) if words else '') for name, words in sorted(known.items()))
+
+
+def read_client_rules_header(values):
+    """The rules a Starter says it knows. Nothing when the header is missing, repeated or malformed."""
+    if not isinstance(values, (list, tuple)) or len(values) != 1 or not values[0]:
+        return {}
+    known = {}
+    for part in values[0].split(','):
+        name, marked, words = part.partition('=')
+        group, dot, rule = name.partition('.')
+        words = tuple(words.split('|')) if marked else ()
+        if (not dot or GAMEPLAY_KEY.fullmatch(group) is None or GAMEPLAY_KEY.fullmatch(rule) is None or name in known
+                or any(CLIENT_RULE_WORD.fullmatch(word) is None for word in words)
+                or len(known) == MAX_CLIENT_RULES):
+            return {}
+        known[name] = words
+    return known
+
+
+def validated_client_rules(value):
+    """Check a match's clientRules ({group: {name: number, true/false or one word}}) and return a copy.
+
+    The values go into the game script, so nothing but these plain kinds may pass."""
+    if (not isinstance(value, dict) or not value
+            or any(not isinstance(group, str) or GAMEPLAY_KEY.fullmatch(group) is None
+                   or not isinstance(rules, dict) or not rules for group, rules in value.items())
+            or sum(map(len, value.values())) > MAX_CLIENT_RULES
+            or any(not isinstance(name, str) or GAMEPLAY_KEY.fullmatch(name) is None
+                   or type(item) is not bool and not (type(item) in (int, float) and abs(item) <= 1_000_000)
+                   and not (isinstance(item, str) and CLIENT_RULE_WORD.fullmatch(item))
+                   for rules in value.values() for name, item in rules.items())):
+        raise ValueError('Invalid match settings for the game script.')
+    return {group: dict(rules) for group, rules in value.items()}
+
+
 def validated_match_rule_preset(value):
-    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit'}
+    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit', 'speedCaps', 'gameplay'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
             or not (value.keys() & fields) or not value.keys() <= fields | {'version'}):
         raise ValueError('Invalid lobby rule set.')
     result = {'version': 1}
     if 'rules' in value:
         result['rules'] = validated_lobby_rules(value['rules'], partial=True)
+    if 'speedCaps' in value:
+        result['speedCaps'] = validated_speed_caps(value['speedCaps'])
     if 'matchLimits' in value:
         result['matchLimits'] = validated_match_limits(value['matchLimits'])
     if 'weather' in value:
@@ -201,6 +340,8 @@ def validated_match_rule_preset(value):
         result['weather'] = weather
     if 'boundary' in value:
         result['boundary'] = None if value['boundary'] is None else validated_boundary(value['boundary'])
+    if 'gameplay' in value:
+        result['gameplay'] = validated_gameplay_choices(value['gameplay'])
     if 'teamBalanceLimit' in value:
         limit = value['teamBalanceLimit']
         if type(limit) is not int or not 1 <= limit <= 12:
@@ -329,6 +470,8 @@ class CommunityClient:
         self.player_id = None
         self._watch_tokens = {}
         self.server_maps = None
+        # Set by the Starter to its release version (or 'source') once it can build asset pack gameplay data.
+        self.starter_release = None
         self.lock = threading.RLock()
 
     address_error = 'Lobby server must use Tailscale IPv4.'
@@ -337,12 +480,17 @@ class CommunityClient:
     def accepts_server_address(address):
         return address in ipaddress.ip_network('100.64.0.0/10')
 
+    # FIX(map-sounds-delivery) #657 The sounds header asks for map manifests that carry 'sounds' (and the minimap).
+    # Depends on: map_sync accepting the 'sounds' row in a map manifest.
     def request_headers(self):
         return {'Host': self.authority, 'Accept': 'application/json',
                 CATALOG_HEADER: str(CATALOG_VERSION), 'X-T3-Map-Labels': '1', PRIVATE_ADMISSION_HEADER: '1',
                 MATCH_ROSTER_HEADER: '1', SETUP_LOBBIES_HEADER: '1',
-                SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
-                WEATHER_HEADER: '1'}
+                SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION, SOUNDS_HEADER: SOUNDS_VERSION,
+                WEATHER_HEADER: '1',
+                SETTINGS_LIST_HEADER: self.settings_list[0] if self.settings_list else '1',
+                **({CLIENT_RULES_HEADER: client_rules_header(CLIENT_RULES)} if CLIENT_RULES else {}),
+                **({STARTER_RELEASE_HEADER: self.starter_release} if self.starter_release else {})}
 
     def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None, on_sent=None):
         headers = self.request_headers()
@@ -350,7 +498,8 @@ class CommunityClient:
         if data is not None:
             method = 'POST'
             body = json.dumps(data, ensure_ascii=True).encode('utf-8')
-            if len(body) > 4096:
+            limit = 8192 if path == 'weapon-finishes' and data.get('studio') is True else 16384 if path == 'rules' else 4096
+            if len(body) > limit:
                 raise CommunityError('Request is too large.')
             headers.update({'Content-Type':'application/json', 'Origin':self.origin})
             if lobby_token is not None:
@@ -362,7 +511,7 @@ class CommunityClient:
         source = (self.test_source, 0) if self.test_source else None
         # Starting revalidates the whole roster before allocating a match.
         # Give that bounded operation longer than ordinary lobby requests.
-        timeout = 30 if path == 'start' else 10
+        timeout = 30 if path == 'start' else .75 if path == 'vehicle-fire' else 10
         conn = PinnedHTTPSConnection(self.hostname, self.port, self.server_address, context=self.context,
                                      timeout=timeout, source_address=source)
         try:
@@ -370,8 +519,12 @@ class CommunityClient:
             if on_sent is not None:
                 on_sent()
             response = conn.getresponse()
-            raw = response.read(65537)
-            if len(raw) > 65536 or response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
+            studio = (path in ('weapon-finishes', 'spectator-weapon-finishes')
+                      and isinstance(data, dict) and data.get('studio') is True)
+            limit = (512 * 1024 if studio else SETTINGS_LIST_BYTES if path == SETTINGS_LIST_ROUTE and data is None
+                     else 65536)
+            raw = response.read(limit + 1)
+            if len(raw) > limit or response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
                 raise CommunityError('Invalid lobby response.')
             value = json.loads(raw)
             if not isinstance(value, dict):
@@ -385,6 +538,10 @@ class CommunityClient:
             room = value.get('room')
             if isinstance(room, dict) and 'matchLimits' in room:
                 validated_match_limits(room['matchLimits'])
+            if isinstance(room, dict) and 'speedCaps' in room:
+                validated_speed_caps(room['speedCaps'])
+            if isinstance(room, dict) and 'stationVehicles' in room and type(room['stationVehicles']) is not bool:
+                raise CommunityError('Invalid vehicle station setting.')
             return value
         except CommunityError:
             raise
@@ -403,7 +560,33 @@ class CommunityClient:
                                     if caps.get('mapFileSync') == CATALOG_VERSION else None)
             except (ValueError, KeyError) as exc:
                 raise CommunityError('Invalid server map catalog.') from exc
+            self._add_settings_list(caps)
             return caps
+
+    # FIX(settings-list-request) T3BackEndServer#1321: a list that can't load never stops a login.
+    # Depends on: the host naming the same SHA-256 in capabilities and in the list's own reply.
+    settings_list = None  # (SHA-256, rows) of the list this server last sent
+
+    def _add_settings_list(self, caps):
+        """Put the settings list into ``caps`` where an older host sends it, or mark that it could not load."""
+        offer = caps.get(SETTINGS_LIST_CAPABILITY)
+        if offer is None:
+            self.settings_list = None
+            return
+        wanted = offer.get('sha256') if isinstance(offer, dict) else None
+        if self.settings_list is None or self.settings_list[0] != wanted:
+            self.settings_list = None
+            try:
+                value = self._request(SETTINGS_LIST_ROUTE)
+            except CommunityError:
+                value = {}
+            if (isinstance(wanted, str) and re.fullmatch('[0-9a-f]{64}', wanted) and value.get('format') == 1
+                    and value.get('sha256') == wanted and isinstance(value.get('settings'), list)):
+                self.settings_list = wanted, value['settings']
+        if self.settings_list is None:
+            caps['gameplaySettingsFailed'] = True
+        else:
+            caps['gameplaySettings'] = self.settings_list[1]
 
     def map_label(self, name):
         if not isinstance(name, str):
@@ -534,6 +717,9 @@ class CommunityClient:
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')
+            if 'stationVehicles' in data and (operation != 'rules' or len(data) != 1
+                                              or type(data['stationVehicles']) is not bool):
+                raise CommunityError('Choose whether to enable vehicle stations.')
             payload = {'code': self.code, **data}
             try:
                 try:
@@ -623,6 +809,17 @@ class CommunityClient:
             if type(match['flagIndicators']) is not bool:
                 raise CommunityError('Invalid flag indicator policy.')
             target['flagIndicators'] = match['flagIndicators']
+        if not spectator and 'speedCaps' in match:
+            try:
+                target['speedCaps'] = validated_speed_caps(match['speedCaps'])
+            except ValueError as exc:
+                raise CommunityError('Invalid match speed caps.') from exc
+        if not spectator and 'clientRules' in match:
+            # A bad value refuses the match: dropping it would make this player and the host disagree (#992).
+            try:
+                target['clientRules'] = validated_client_rules(match['clientRules'])
+            except ValueError as exc:
+                raise CommunityError('Invalid match settings for the game script.') from exc
         if not spectator and 'projectileSettings' in match:
             if type(match['projectileSettings']) is not bool:
                 raise CommunityError('Invalid projectile settings capability.')
@@ -631,6 +828,12 @@ class CommunityClient:
             if type(match['weather']) is not bool:
                 raise CommunityError('Invalid match weather policy.')
             target['weather'] = match['weather']
+        if 'assetPacks' in match:
+            # The exact pack.json files this match plays with (docs/ASSET_PACKS.md, #857).
+            try:
+                target['assetPacks'] = validated_announcement(match['assetPacks'])
+            except ValueError as exc:
+                raise CommunityError('Invalid match asset packs.') from exc
         if 'minimapVisibility' in match:
             if match['minimapVisibility'] not in ('hidden', 'hidden_if_sensorless'):
                 raise CommunityError('Invalid match minimap policy.')

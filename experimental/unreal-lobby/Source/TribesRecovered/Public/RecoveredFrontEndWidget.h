@@ -51,6 +51,9 @@ private:
     void PublishPanelPage(const TCHAR* Override = nullptr);
     FString StarterHandoffPath;
     FString StarterPanelPath;
+    FString LobbyViewPath;
+    float LobbyViewDelay = 0.f;
+    UPROPERTY() TObjectPtr<UTextBlock> LobbyCaption;
     float PanelStatusDelay = 0.f;
     int32 ActivePage = 0;
     TArray<FMenuButtonMotion> MenuButtons;

@@ -9,7 +9,9 @@ import subprocess
 import zipfile
 from community_maps import declared_maps, options
 from build_dynamic_client import require_spectator_runtime, copy_spectator_runtime
-from tools.build_starter_update import bundled_client_entry
+from starter_update import ASSET_PACK_FILES, TA_MOVEMENT_FILES, VEHICLE_FILES
+from tools.match_runtime_files import RELEASE_ONLY
+from tools.build_starter_update import bundled_client_entry, source_payload
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / 'dynamic-client-development'
@@ -98,6 +100,20 @@ shell.Run command, 1, False
     return {name+'.vbs':script, name+'.bat':batch}
 
 
+# FIX(release-match-runtime-files) #660: the match runtime files besides the vehicle ones (copy_vehicle_runtime).
+# Depends on: tools/match_runtime_files.required, which the guard compares with this tuple.
+MATCH_RUNTIME = ('runtime-fixes/projectile_inheritance.lua', *TA_MOVEMENT_FILES,
+                 *(name for name in ASSET_PACK_FILES if name.startswith('runtime-fixes/')), *RELEASE_ONLY)
+
+
+def copy_vehicle_runtime(output):
+    # Pair the adapter with the files it loads even for a pre-station dynamic client.
+    for name in ('lua/client.lua', *VEHICLE_FILES):
+        destination = output / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(source_payload(ROOT, name))
+
+
 def main():
     global SOURCE, OUTPUT
     parser = argparse.ArgumentParser(description=__doc__)
@@ -153,9 +169,9 @@ def main():
         dest = OUTPUT.joinpath(*PurePosixPath(name).parts)
         dest.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(source,dest)
-    for name in ('server_access.py','server_access_contract.py','desktop_launcher.py','boundary_controls.py','community_transport.py','community_game.py','map_catalog.py','compare_map_packages.py','community_maps.py','steam_identity.py','player_names.py','runtime_health.py','startup_progress.py','community_starter.pyw','verified_file_cache.py','startup_timing.py','startup_paths.py','bulk_asset_cache.py','client_preparation.py','client_bootstrap.py','bulk_verification_receipts.py','map_sync.py','map_sync_contract.py','store_transfer.py','store_transfer.py',
+    for name in ('server_access.py','server_access_contract.py','desktop_launcher.py','boundary_controls.py','match_start_line.py','community_transport.py','community_game.py','map_catalog.py','compare_map_packages.py','community_maps.py','steam_identity.py','player_names.py','runtime_health.py','startup_progress.py','community_starter.pyw','verified_file_cache.py','startup_timing.py','startup_paths.py','bulk_asset_cache.py','client_preparation.py','client_bootstrap.py','bulk_verification_receipts.py','map_sync.py','map_sync_contract.py','map_sounds.py','store_transfer.py','store_transfer.py',
                  # Version awareness and the server group (T3BackEndServer#190, #205):
-                 'release_contract.py','code_sets.py','release_installs.py','release_channel.py','sound_packs.py','player_identity.py','server_group.py','store_address.py',
+                 'release_contract.py','code_sets.py','release_installs.py','release_channel.py','sound_packs.py','content_paths.py','asset_pack_contract.py','asset_packs.py','player_identity.py','server_group.py','store_address.py',
                  'map_info.py','map_details.py','CREDITS.md'):  # map credits (#273)
         shutil.copyfile(ROOT/name,OUTPUT/name)
     for name in ('starter_tls.py', 'third_party/certifi/ca-bundle.crt', 'third_party/certifi/LICENSE'):
@@ -170,10 +186,10 @@ def main():
     # stale generated CLI from its otherwise verified content source.
     (OUTPUT/'client.py').write_bytes(bundled_client_entry((ROOT/'client_entry.py').read_bytes(),
                                                          (ROOT/'lua/weather.lua').read_bytes()))
-    projectile_runtime = OUTPUT/'runtime-fixes/projectile_inheritance.lua'
-    projectile_runtime.parent.mkdir(exist_ok=True)
-    shutil.copyfile(ROOT/'runtime-fixes/projectile_inheritance.lua', projectile_runtime)
-    shutil.copyfile(ROOT/'runtime-fixes/lift_zones.lua', OUTPUT/'runtime-fixes/lift_zones.lua')
+    (OUTPUT/'runtime-fixes').mkdir(exist_ok=True)
+    for name in MATCH_RUNTIME:
+        shutil.copyfile(ROOT/name, OUTPUT/name)
+    copy_vehicle_runtime(OUTPUT)
     shutil.copyfile(ROOT/'map_soundtracks.py', OUTPUT/'map_soundtracks.py')
     copy_spectator_runtime(manifest, OUTPUT)
     shutil.copyfile(ROOT/'player_profile.py', OUTPUT/'player_profile.py')
@@ -216,8 +232,8 @@ The launcher uses an isolated game copy and profile; the original installation
 is a read-only input. Python and UE4SS are included with their license notices.
 
 This is a private experimental playtest. Bots and functional base systems remain
-under development. The clear and weather Snowblind variants are separate map
-options. Remote players and multiple populated matches still need testing.
+under development. Remote players and multiple populated matches still need
+testing.
 '''
     if args.playtest and manifest.get('spectator_contract')=='native-spectator-v1':
         readme+='''

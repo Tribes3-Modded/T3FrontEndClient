@@ -20,7 +20,7 @@ class FakeLobby:
         self.calls += 1
         if self.endpoint is None:
             raise CommunityError('The match is not ready yet.')
-        return {'endpoint':self.endpoint,'map':'Stonehenge','contentHash':'a'*64,'matchId':self.match_id}
+        return {'endpoint':self.endpoint,'map':'Katabatic','contentHash':'a'*64,'matchId':self.match_id}
 
 
 class CommunityGameTest(unittest.TestCase):
@@ -33,7 +33,7 @@ class CommunityGameTest(unittest.TestCase):
         source.mkdir()
         self.lobby = FakeLobby()
         self.game = CommunityGame(self.lobby, package, source, root/'workspace', root/'artifacts',
-                                  catalog_loader=lambda _: {'Stonehenge':'a'*64})
+                                  catalog_loader=lambda _: {'Katabatic':'a'*64})
 
     def tearDown(self):
         self.temp.cleanup()
@@ -138,6 +138,165 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('100.80.168.96:18818', captured['argv'])
         self.assertIn('--match-server-label=Palo Alto (US West)', captured['argv'])
         self.assertNotIn('-server', captured['argv'])
+        self.assertNotIn('--speed-caps', captured['argv'])
+
+    def network_retry(self, public, before, after):
+        from unittest.mock import Mock
+        game, lobby = self.game, self.lobby
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract': 'prepared-client-v1'}))
+        game.map_sync = Mock(session_enabled=True)
+        game._prepared_for_join = Mock(return_value={'path': 'prepared', 'sha256': 'a'*64})
+        game._retire_payload = Mock()
+        argv = []
+        game._run = lambda args, artifacts: argv.extend(args)
+        base = dict(lobby.match_target(), manifestHash='b'*64, grant='same')
+        if public:
+            base['publicRound'] = ('arena', 3)
+            lobby.public_map = lambda: dict(base, manifestHash='a'*64)
+            lobby.public_join = Mock()
+            lobby.public_leave = Mock()
+        targets = Mock(side_effect=[dict(base, **before), dict(base, **after)])
+        if public:
+            lobby.public_target = targets
+        else:
+            lobby.match_target = targets
+        self.assertEqual(game._start(public_name='Player' if public else None), 'starting')
+        game.thread.join(3)
+        self.assertEqual(targets.call_count, 2)
+        self.assertEqual(game._prepared_for_join.call_count, 2 if public else 1)
+        return argv
+
+    def test_network_retry_private_consumes_latest_grant_rate(self):
+        argv = self.network_retry(False, {}, dict(networkBudget=500000))
+        self.assertEqual(argv[argv.index('--match-network-rate') + 1], '500000')
+
+    def test_network_retry_public_remap_consumes_latest_grant_rate(self):
+        argv = self.network_retry(True, {}, dict(networkBudget=500000))
+        self.assertEqual(argv[argv.index('--match-network-rate') + 1], '500000')
+
+    def test_network_retry_public_remap_drops_unconfirmed_rate(self):
+        self.assertNotIn('--match-network-rate', self.network_retry(True, dict(networkBudget=750000), {}))
+
+    def test_network_retry_private_does_not_ignore_grant_change(self):
+        with self.assertRaisesRegex(CommunityError, 'match changed'):
+            self.network_retry(False, {}, dict(grant='replacement', networkBudget=500000))
+
+    def test_network_retry_public_keeps_endpoint_identity(self):
+        with self.assertRaisesRegex(CommunityError, 'round changed'):
+            self.network_retry(True, {}, dict(endpoint='another', networkBudget=500000))
+
+    def test_network_retry_public_keeps_round_identity(self):
+        with self.assertRaisesRegex(CommunityError, 'round changed'):
+            self.network_retry(True, {}, dict(publicRound=('arena', 4), networkBudget=500000))
+
+    def test_prepared_private_join_uses_verified_speed_caps(self):
+        game = self.game
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract': 'prepared-client-v1'}))
+        caps = {'light': 210, 'medium': 0, 'heavy': 135}
+        target = dict(self.lobby.match_target(), speedCaps=caps)
+        argv = []
+        game._prepared_for_join = lambda revision: {'path': 'prepared', 'sha256': 'a'*64}
+        game._run = lambda args, artifacts: argv.extend(args)
+        with patch.object(self.lobby, 'match_target', side_effect=[target, dict(target, endpoint='100.80.168.96:18819')]):
+            self.assertEqual(game.start(), 'starting')
+            game.thread.join(3)
+        self.assertIn('--prepared', argv)
+        self.assertIn('100.80.168.96:18819', argv)
+        self.assertEqual(json.loads(argv[argv.index('--speed-caps')+1]), caps)
+
+    def private_match_rules(self, **extra):
+        game, argv = self.game, []
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract': 'prepared-client-v1'}))
+        target = dict(self.lobby.match_target(), **extra)
+        game._prepared_for_join = lambda revision: {'path': 'prepared', 'sha256': 'a'*64}
+        game._run = lambda args, artifacts: argv.extend(args)
+        with patch.object(self.lobby, 'match_target', return_value=target):
+            self.assertEqual(game.start(), 'starting')
+            game.thread.join(3)
+        self.assertIn('--expected-map', argv)
+        return json.loads(argv[argv.index('--client-rules')+1]) if '--client-rules' in argv else None
+
+    def test_a_private_match_passes_the_settings_its_game_script_needs(self):
+        # client-rules (T3BackEndServer#992)
+        rules = {'vehicle': {'tilt_control': 'mouse', 'tilt_damping': 0.15}}
+        self.assertEqual(self.private_match_rules(clientRules=rules), rules)
+
+    def test_a_default_match_passes_no_settings_to_the_game_script(self):
+        self.assertIsNone(self.private_match_rules())
+
+    def test_vehicle_pins_replace_ordinary_preparation_even_on_the_same_map_revision(self):
+        from unittest.mock import Mock
+        from vehicle_assets import BASE_PACK, PACK
+
+        game = self.game
+        (game.package/'package-manifest.json').write_text('{"startup_contract":"prepared-client-v1"}')
+        run = game.workspace/'client-0123456789ab'
+        run.mkdir()
+        packs = dict(style='source_game_default', packs=[BASE_PACK, PACK])
+        target = dict(self.lobby.match_target(), assetPacks=packs)
+        self.lobby.match_target = lambda: target.copy()
+        self.lobby.vehicle_sender = lambda target: lambda *args: True
+        game.retail_session = Mock(stable=None)
+        game.map_sync = Mock()
+        game.map_sync.revision_for.return_value = 'r'
+        game.preparation_revision = 'r'
+        game.preparation_status = 'ready'
+        game.preparation_descriptor = {'path': str(run/'old.json'), 'sha256': '0'*64}
+        game._retire_payload = Mock()
+        game._run = Mock()
+        seen = []
+
+        def prepare(argv, _):
+            seen.append((game.map_sync.fetch_asset_packs.call_count, argv))
+            game.preparation_descriptor = {'path': str(run/'prepared.json'), 'sha256': 'a'*64}
+            game.preparation_status = 'ready'
+
+        game._prepare = prepare
+        self.assertEqual(game.start(), 'starting')
+        game.thread.join(3)
+        game.map_sync.fetch_asset_packs.assert_called_once_with(packs)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][0], 1)
+        for argv in (seen[0][1], game._run.call_args.args[0]):
+            self.assertEqual(json.loads(argv[argv.index('--asset-packs')+1]), packs)
+        self.assertIn(str(run/'prepared.json'), game._run.call_args.args[0])
+        self.assertIs(game.vehicle_actions.retail_session, game.retail_session)
+
+    def test_speed_cap_change_during_verification_never_starts_game(self):
+        target = self.lobby.match_target()
+        changed = dict(target, speedCaps={'light': 210, 'medium': 0, 'heavy': 135})
+        with patch.object(self.lobby, 'match_target', side_effect=[target, changed]):
+            with self.assertRaisesRegex(CommunityError, 'match changed'):
+                self.game.start()
+        self.assertIsNone(self.game.thread)
+
+    def test_retail_join_clears_legacy_weapon_overrides(self):
+        from unittest.mock import Mock
+        target = dict(self.lobby.match_target(), projectileSettings=True)
+        self.lobby.match_target = lambda: target.copy()
+        self.game.retail_session = Mock(stable=None)
+        self.game._run = Mock()
+        self.lobby.projectile_settings = Mock(return_value={})
+        with patch('player_profile.load_projectile_settings', side_effect=AssertionError('legacy read')):
+            self.game.start()
+        self.game.thread.join(2)
+        self.lobby.projectile_settings.assert_called_once_with('fixture', {})
+        self.assertNotIn('--projectile-inheritance', self.game._run.call_args.args[0])
+
+    def test_retail_rejoin_keeps_profile_already_accepted_for_this_match(self):
+        from unittest.mock import Mock
+        target = dict(self.lobby.match_target(), projectileSettings=True)
+        self.lobby.match_target = lambda: target.copy()
+        self.game.retail_session = Mock(stable=None)
+        self.game._run = Mock()
+        accepted = {'lightspinfusor': [35, 8]}
+        self.lobby.projectile_settings = Mock(return_value=accepted)
+        with patch('player_profile.load_projectile_settings', side_effect=AssertionError('legacy read')):
+            self.assertEqual(self.game.start(), 'starting')
+        self.game.thread.join(2)
+        self.lobby.projectile_settings.assert_called_once_with('fixture', {})
+        argv = self.game._run.call_args.args[0]
+        self.assertEqual(json.loads(argv[argv.index('--projectile-inheritance') + 1]), accepted)
 
     def test_projectile_settings_launch_uses_the_authenticated_host_response(self):
         import json
@@ -243,7 +402,7 @@ class CommunityGameTest(unittest.TestCase):
                     self.assertEqual(game.error, failure)
 
     def test_ranked_game_uses_the_fixed_room_target_and_owned_stop(self):
-        metadata = {'map': 'Stonehenge', 'matchId': 'a'*32, 'contentHash': 'a'*64}
+        metadata = {'map': 'Katabatic', 'matchId': 'a'*32, 'contentHash': 'a'*64}
         calls = []
 
         def target(room, game):
@@ -257,7 +416,7 @@ class CommunityGameTest(unittest.TestCase):
         self.assertEqual(self.lobby.calls, 0)
 
     def test_ranked_game_refuses_a_changed_match(self):
-        metadata = {'map': 'Stonehenge', 'matchId': 'a'*32, 'contentHash': 'a'*64}
+        metadata = {'map': 'Katabatic', 'matchId': 'a'*32, 'contentHash': 'a'*64}
         self.lobby.pug_target = lambda *args: dict(metadata, matchId='b'*32, endpoint=self.lobby.endpoint)
         with self.assertRaisesRegex(CommunityError, 'ranked match changed'):
             self.game.start_pug('room', metadata)
@@ -274,7 +433,7 @@ class CommunityGameTest(unittest.TestCase):
         game, lobby = self.game, self.lobby
         (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract':'prepared-client-v1'}))
         steps = []
-        target = lobby.match_target()
+        target = dict(lobby.match_target(), speedCaps={'light': 210, 'medium': 0, 'heavy': 135})
         lobby.public_map = lambda: target
         lobby.public_join = lambda name: steps.append(('reserve', name))
         lobby.public_target = lambda **_: target
@@ -284,11 +443,12 @@ class CommunityGameTest(unittest.TestCase):
         game.thread.join(3)
         self.assertEqual(steps[:2], ['prepare', ('reserve', 'Player')])
         self.assertIn('--public-session', steps[2])
+        self.assertNotIn('--speed-caps', steps[2])
 
     def test_selected_ui_map_cannot_launch_a_different_server_target(self):
         with patch.object(self.game.owner,'run_owned_job') as owner:
             with self.assertRaisesRegex(CommunityError,'selected map changed'):
-                self.game.start(expected_map='Snowblind')
+                self.game.start(expected_map='Drydock')
             owner.assert_not_called()
         self.assertEqual(self.game.snapshot()['status'],'failed')
 
@@ -316,7 +476,7 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('cleanup',result['error'])
 
     def test_mismatched_map_never_starts_game(self):
-        self.game.catalog_loader=lambda _: {'Stonehenge':'b'*64}
+        self.game.catalog_loader=lambda _: {'Katabatic':'b'*64}
         with self.assertRaises(CommunityError): self.game.start()
         self.assertEqual(self.game.snapshot()['status'],'failed')
         self.assertIsNone(self.game.thread)
@@ -324,7 +484,7 @@ class CommunityGameTest(unittest.TestCase):
     def test_changed_match_during_map_verification_never_starts_game(self):
         def load(_):
             self.lobby.match_id='replacement'
-            return {'Stonehenge':'a'*64}
+            return {'Katabatic':'a'*64}
         self.game.catalog_loader=load
         with self.assertRaises(CommunityError): self.game.start()
         self.assertEqual(self.game.snapshot()['status'],'failed')
@@ -337,7 +497,7 @@ class CommunityGameTest(unittest.TestCase):
         captured = {}
         def load(_):
             self.lobby.endpoint='100.80.168.96:18819'
-            return {'Stonehenge':'a'*64}
+            return {'Katabatic':'a'*64}
         def run(argv, cwd, env, artifacts, budget, cancellation_path):
             captured['argv'] = argv
             event.wait(5)
@@ -357,7 +517,7 @@ class CommunityGameTest(unittest.TestCase):
         def load(_):
             entered.set()
             release.wait(5)
-            return {'Stonehenge':'a'*64}
+            return {'Katabatic':'a'*64}
         self.game.catalog_loader = load
         self.game.owner.run_owned_job = lambda *a, **k: called.append(True)
         thread = threading.Thread(target=self.game.start)
@@ -400,7 +560,7 @@ class CommunityGameTest(unittest.TestCase):
         self.assertTrue(done.wait(2))
         self.assertIn('--no-weather', captured)
         self.game.wait(2)
-        self.assertEqual(captured[captured.index('--expected-map')+1], 'Stonehenge')
+        self.assertEqual(captured[captured.index('--expected-map')+1], 'Katabatic')
         self.assertEqual(captured[captured.index('--expected-content-hash')+1], 'a'*64)
 
     def test_saved_weapon_loadout_is_passed_into_the_owned_player_launch(self):
@@ -449,24 +609,24 @@ class CommunityGameTest(unittest.TestCase):
         from community_transport import CommunityClient
 
         client = CommunityClient('community.test', 18443, '100.101.0.1', {})
-        match = {'id': 'a' * 32, 'map': 'Stonehenge', 'contentHash': 'b' * 64,
+        match = {'id': 'a' * 32, 'map': 'Katabatic', 'contentHash': 'b' * 64,
                  'address': '100.80.168.96', 'port': 18818, 'role': 'spectator'}
         with patch('community_transport.destination', return_value=self.lobby.endpoint):
             for observer in (False, True):
                 with self.subTest(observer=observer):
-                    legacy = client._validated_target(match, 'Stonehenge', spectator=observer)
+                    legacy = client._validated_target(match, 'Katabatic', spectator=observer)
                     self.assertNotIn('minimapVisibility', legacy)
                     self.assertNotIn('boundaryWall', legacy)
                     for block in (True, False):
-                        target = client._validated_target(dict(match, boundaryWall=block), 'Stonehenge', spectator=observer)
+                        target = client._validated_target(dict(match, boundaryWall=block), 'Katabatic', spectator=observer)
                         self.assertIs(target['boundaryWall'], block)
                     with self.assertRaisesRegex(CommunityError, 'Invalid boundary wall'):
-                        client._validated_target(dict(match, boundaryWall=1), 'Stonehenge', spectator=observer)
-                    hidden = client._validated_target(dict(match, minimapVisibility='hidden'), 'Stonehenge',
+                        client._validated_target(dict(match, boundaryWall=1), 'Katabatic', spectator=observer)
+                    hidden = client._validated_target(dict(match, minimapVisibility='hidden'), 'Katabatic',
                                                       spectator=observer)
                     self.assertEqual(hidden['minimapVisibility'], 'hidden')
                     with self.assertRaisesRegex(CommunityError, 'Invalid match minimap policy'):
-                        client._validated_target(dict(match, minimapVisibility='yes'), 'Stonehenge',
+                        client._validated_target(dict(match, minimapVisibility='yes'), 'Katabatic',
                                                  spectator=observer)
 
     def test_host_minimap_policy_reaches_the_game_client(self):

@@ -8,7 +8,7 @@ import tarfile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 from build_linux_client import file_sha
-from map_sync import overlay
+from map_sync import overlay_with_runtime
 from map_sync_contract import map_catalog
 from community_maps import declared_definitions
 from starter_update import DIRECT_CHANNEL, INDEX, decode_index, encoded
@@ -62,13 +62,15 @@ def build(source, proof_path, output, *, feed=None, catalog=None, assets=None,
         with metadata.extractfile(prefix+'package-manifest.json') as payload:
             manifest = json.load(payload)
     if remote is not None:
-        cooked, origins, _, definitions = overlay(manifest, remote)
+        # FIX(portable-map-runtime-owner) #746: carry the verified runtime through to the final manifest.
+        # Depends on: overlay_with_runtime returning the ownership used to compute the host catalog.
+        cooked, origins, _, definitions, runtime = overlay_with_runtime(manifest, remote)
         removed.update(row['path'] for row in manifest['files']
                        if row['path'].startswith('content/') and row['path'] not in cooked)
         map_replacements = {path:row for path,row in cooked.items() if origins[path] != path}
         manifest.update(community_maps=remote['community_maps'], map_definitions=definitions,
                         shared_content=remote['shared_content'],
-                        map_runtime={name:manifest['map_runtime'].get(name, []) for name in remote['community_maps']},
+                        map_runtime=runtime,
                         files=[row for row in manifest['files'] if not row['path'].startswith('content/')]
                               + list(cooked.values()))
     if signed is not None:

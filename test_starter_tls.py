@@ -1,4 +1,5 @@
 """Exercise certificate retry on real HTTPS handshakes before any application request."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer

@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from build_linux_client import EXECUTABLE, MANIFEST, PLATFORM, ROOT, file_sha, verify_archive
 from direct_update_contract import ROUTE
-from map_sync import overlay
+from map_sync import overlay_with_runtime
 from map_sync_contract import CATALOG_VERSION, map_catalog
 from starter_update import DIRECT_CHANNEL, INDEX, decode_index, encoded, sha
 from tools.build_player_release import git
@@ -55,11 +55,13 @@ def build(source, source_sha, catalog_path, assets, feed, archive):
             raise ValueError('Expected an enrolled Direct Starter player archive.')
         if index['revision'] < manifest.get('starter_update_revision', 0):
             raise ValueError('Signed update is older than the ZIP.')
-        rows, origins, catalog, custom = overlay(manifest, remote)
+        # FIX(portable-map-runtime-owner) #746: carry the verified runtime through to the final manifest.
+        # Depends on: overlay_with_runtime returning the ownership used to compute the host catalog.
+        rows, origins, catalog, custom, runtime = overlay_with_runtime(manifest, remote)
         members = {name: row for name, row in members.items()
                    if not name.startswith('content/') and name not in WINDOWS_SHORTCUTS}
         members.update(rows)
-        frozen = {name for files in manifest['map_runtime'].values() for name in files}
+        frozen = {name for files in runtime.values() for name in files}
         if (not index['files'].keys() <= members.keys() or index['files'].keys() & frozen
                 or not set(manifest.get('starter_update_files', [])) <= index['files'].keys()):
             raise ValueError('Signed feed is incompatible with this Windows base.')
@@ -81,7 +83,7 @@ def build(source, source_sha, catalog_path, assets, feed, archive):
             members[name] = {'path': name, 'bytes': len(data), 'sha256': sha(data)}
         manifest.update(platform=PLATFORM, build_id=prefix[:-1], release_id=prefix[:-1],
                         starter_update_revision=index['revision'], starter_update_files=sorted(index['files']),
-                        map_runtime={name: manifest['map_runtime'].get(name, []) for name in catalog},
+                        map_runtime=runtime,
                         community_maps=remote['community_maps'], map_definitions=custom,
                         shared_content=remote['shared_content'], files=list(members.values()))
         if map_catalog(manifest) != catalog:

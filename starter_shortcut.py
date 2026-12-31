@@ -225,3 +225,61 @@ def create_start_menu_shortcuts(root, *, programs=None, run=subprocess.run):
         return create_all(base, destination, run=run)
     except subprocess.TimeoutExpired as error:
         raise OSError('Windows did not finish creating the Start menu shortcuts. Try again.') from error
+
+
+def ranked_command(root, server=None):
+    """Build the local command with the protocol URL as one trailing argument."""
+    from server_group import SERVER_ID
+
+    root = Path(root).resolve()
+    python = root / 'python' / 'pythonw.exe'
+    script = root / 'starter_shortcut.py'
+    if not all(item.is_file() for item in (python, script, root / ENTRY)):
+        raise ValueError('Enable this from an installed Windows Starter.')
+    if server is not None and not SERVER_ID.fullmatch(server):
+        raise ValueError('Choose a community server first.')
+    return f'"{python}" -B "{script}" --discord-ranked' + (f' {server}' if server else '') + ' "%1"'
+
+
+def enable_ranked_links(root, server=None):
+    import winreg
+
+    command = ranked_command(root, server)
+    scheme = r'Software\Classes\phoenixranked'
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, scheme) as key:
+        winreg.SetValueEx(key, '', 0, winreg.REG_SZ, 'URL:Phoenix Rising Ranked')
+        winreg.SetValueEx(key, 'URL Protocol', 0, winreg.REG_SZ, '')
+        with winreg.CreateKey(key, r'shell\open\command') as action:
+            winreg.SetValueEx(action, '', 0, winreg.REG_SZ, command)
+
+
+# FIX(ranked-shortcut-handoff) #888 [MUST STAY ACTIVE]
+# Depends on: the registered Windows shortcut passing the complete invitation.
+def start_ranked(root, args):
+    import runpy
+    from release_installs import RECONNECT_SERVER_ENV, STARTER_PAGE_ENV
+
+    import re
+    ticket = None
+    if args and args[-1].startswith('phoenixranked:'):
+        match = re.fullmatch(r'phoenixranked://open(?:/([a-f0-9]{48}))?/?', args[-1])
+        if not match:
+            raise ValueError('Invalid Ranked invitation.')
+        ticket = match.group(1)
+        args = args[:-1]
+    if len(args) not in (1, 2) or args[0] != '--discord-ranked':
+        raise ValueError('Invalid Ranked shortcut.')
+    server = args[1] if len(args) == 2 else None
+    ranked_command(root, server)
+    if server:
+        os.environ[RECONNECT_SERVER_ENV] = server
+    if ticket:
+        os.environ['PHOENIX_RANKED_INVITE'] = ticket
+    os.environ[STARTER_PAGE_ENV] = 'ranked'
+    os.chdir(root)
+    runpy.run_path(str(root / ENTRY), run_name='__main__')
+
+
+if __name__ == '__main__':
+    import sys
+    start_ranked(Path(__file__).resolve().parent, sys.argv[1:])

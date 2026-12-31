@@ -1,4 +1,5 @@
 """The bounded verification cache should save the most repeat hashing work."""
+from time import time_ns
 import hashlib
 import tempfile
 import unittest
@@ -24,7 +25,7 @@ class LargeCatalogTests(unittest.TestCase):
             self.files.append(path)
 
     def scan(self):
-        cache = VerifiedFileCache()
+        cache = VerifiedFileCache(wall=lambda: time_ns() + 60_000_000_000)  # hashed a minute after writing, as on a server (#1348 racy rule)
         store = receipts.BulkReceipts(self.root, self.root, clock=lambda: self.now)
         cache.receipts = store
         for path in self.files:

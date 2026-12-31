@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-15
+- Updated: 2026-12-30
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,8 @@ Weapons, abilities and movement feel right on the client at real latencies.
 
 ## Issues
 
+- [ ] #549 Own disc should visibly leave the gun, with its trail on the real path (improvement over retail)
+
 - [x] #41 Projectile inheritance setting missing on many weapons; add per-loadout inheritance presets
 - [ ] #45 Discussion: free character orientation on all axes (not locked to the horizon), like Rocket League
 - [ ] #60 Blink cues play twice and can precede arrival at high ping
@@ -23,6 +25,8 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - [ ] #216 Detect and equip the private Holiday Showdown champions skin pack
 - [ ] #541 Inheritance dialog shows game defaults as 0/0 and hides unsaved changes
 - [ ] #551 Game resends default projectile inheritance around team assignment (follows Tribes3-Modded/T3BackEndServer#740)
+- [ ] #957 Shot start visual and native name list: four small follow-ups
+- [ ] #1007 Begin-play handlers never run: the runtime has that hook off (shot launch picture inactive)
 
 ## Progress log
 
@@ -45,3 +49,20 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#740 on dev/aoakeley: send the game's own per-category projectile inheritance to the host (ServerSetProjectileInheritanceSetting) once per pawn and on change. Fixture tests only; GS01 check pending.
 - 2026-12-15: #551 on dev/aoakeley: inheritance SENT lines carry cat=N, team and server clock, the category list is logged once, and a team change resends the saved set. Fixture tests only; GS01 check pending.
 - 2026-12-15: #551: diagnostic inheritance SENT and category-list log lines removed from test as test-only (Tribes3-Modded/T3BackEndServer#751); sends on pawn, change and team change kept. TEST-ONLY probe copy kept outside the repo. Unit tests only.
+- 2026-12-21: Refs #551 on dev/t24085. On dd8f0a7 an offline same-team PlayerState replacement stopped the Starter tick and skipped the saved categories. Rebind once ownership settles and keep loadout attempts consumed. Passed 164 targeted tests plus registry and backend peer checks. No live match or send probe. Origin of the reported native defaults remains open.
+- 2026-12-22: T3BackEndServer#811 and T3FrontEndClient#724 (T24085) align shared client prediction with held jet input only inside free lift fields. Lua replay passed. Host recharge unchanged and native cause remains open.
+- 2026-12-22: #551 (dev/t24085) Recover from interrupted profile reads on team changes. Offline Lua guards cover recovery and failed sends. Native default traffic remains under investigation.
+- 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740 #1174: shots (mesh and trail) start at the shooter as shown and ease onto the real path before the first surface; own and other players' shots, display only (runtime-fixes/projectile_launch_visual.lua, dev/aoakeley local commit). Lua fixtures for six directions, 0-50 m/s and 50-300 ms; not seen in a game.
+- 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740: other players' shots start at the shooter's third-person gun muzzle (MuzzleSocket on GetGunMesh3P), else at the eye, logged as from=muzzle/eye. Local commit on top of ce76f4d; Lua fixtures only, not seen in a game.
+- 2026-12-24: Refs Tribes3-Modded/T3BackEndServer#740 review: other players' shots join the real path by 0.25 s and stay native over an 8 m gap; parts looked up at most three times per shot; own shots keep the full blend. Local commit; Lua fixtures only.
+- 2026-12-24: T3BackEndServer#1174 (local commit on the shot launch picture): the muzzle path declares SceneComponent DoesSocketExist and GetSocketLocation with signature() like the module's other native calls (a mismatch keeps other players' shots at the eye), and a PROJECTILE_LAUNCH_VISUAL_MUZZLE line counts muzzle and eye starts with reasons after 32 other players' shots and at map end. Offline lupa guards and revert proofs only; the parameter offsets are not confirmed in game.
+- 2026-12-27: Refs #957 on dev/aoakeley: the shot start visual keeps its world by address and full name and builds the trace ignore list without empty slots (both copies); check_native_names.py hides a prefix behind a parameter of the same name; retail_native_names.json regenerated from the backend's peer_list (same 152 paths, refused and run-time lists; labels and about text now as written). Fixture and source tests only; not seen in a game.
+- 2026-12-29: Refs #45. Optional roll in both spectator views with left Ctrl and left Shift plus Left or Right. Down resets the offset. No movement, gravity, hitbox or player camera changes. Rendered and on-foot work pending. Branch dev/t24085.
+- 2026-12-29: Refs #549 and #551. Retry a late disc attachment within the existing three lookups. Invalidate cached settings across a team change even when reads fail. Native trail and resend checks pending. Branch dev/t24085.
+- 2026-12-29: Refs #551. Retry interrupted pawn and team reads and forget cached categories across a possession gap. An uncertain send still stops sync. Offline checks only. Native default attribution remains open. Branch dev/t24085.
+- 2026-12-29: Refs #45. Draft on-foot post-process roll after tonemapping with the spectator chord. Requires both optional Phoenix material files. Shader cook, marker alignment and rendered checks remain open. Branch dev/t24085.
+- 2026-12-29: Refs #45. Load hidden-window setup before testing the launcher camera option. Offline checks only. Branch dev/t24085.
+- 2026-12-29: Refs #551 and T3BackEndServer#740. Reconcile changed native projectile categories against saved values on the regular player tick. Offline Lua checks only. Native caller attribution and paired match verification pending. Branch dev/t24085.
+- 2026-12-29: Refs #1007. Found while fixing #833: the shipped runtime settings switch the begin-play hook off, so the shot launch picture's begin-play handler never runs (no PROJECTILE_LAUNCH_VISUAL lines in a Dec 29 test match). Filed for after the Wednesday release; a guard now fails on shipped code that registers a hook the recorded settings switch off.
+- 2026-12-30: #1007 and duplicate #1008 on dev/t24085. Use one projectile creation notification per retail process and check the shot on the next match frame. Offline tests cover two joins and a world change before delivery. In-game launch logs remain pending.
+- 2026-12-30: #1007 on dev/t24085. Ignore background projectile notifications before dispatch. The callback test covers a false or throwing thread check and a normal game frame. Check shot visuals on GS01 after release.

@@ -1,4 +1,5 @@
 """An old Direct Starter moves itself to the newest stable release, and still opens if it cannot (#179)."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import functools
 import hashlib
 import json

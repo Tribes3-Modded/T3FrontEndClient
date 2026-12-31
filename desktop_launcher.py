@@ -19,11 +19,12 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, ttk
 from urllib.parse import parse_qs, urlsplit
 
 from client_support import save as save_json
 from community_game import CommunityGame
+from vehicle_actions import StationToggle, lobby_station_vehicles
 from startup_paths import installation_options, local_directory
 from player_names import display_name
 from community_transport import (
@@ -31,10 +32,15 @@ from community_transport import (
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
     CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
     MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
+    DEFAULT_SPEED_CAPS, MAX_SPEED_KMH, validated_speed_caps,
     decode_match_rule_preset, read_server_map_options, validated_match_result, validated_match_rule_preset,
 )
+from match_start_line import start_line
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
+from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
+from boundary_controls import SPEED_CAP_CHOICES, parse_speed_cap, speed_cap_text
+from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
@@ -45,7 +51,12 @@ except ImportError:  # an install from before map credits: maps list and launch 
 
 LAST_LOBBY_RULES = 'last-lobby-rules.json'
 LAST_LOBBY_ACCESS = 'last-lobby-access.json'
+TOLD_CHOICES = 'told-lobby-choices.json'  # why a choice isn't in use, as the player was told (#829)
+CHOICES_RETRY_SECONDS = 2  # after a lost reply, before the player's choices are sent again
 DEFAULT_LOBBY_ACCESS = {'locked': False, 'allowSpectators': True}
+# Match phases after the match is over: Restart starts a rematch at once, no reason asked (T3BackEndServer#933).
+FINISHED_MATCH_PHASES = ('stopped', 'ended', 'failed')
+REMATCH_REASON = 'Rematch'
 # Mirror match_roster.MATCH_MODE_RULES. Arena times rounds separately
 # from the whole-match clock and does not use a kill limit.
 MODE_LIMITS = {
@@ -58,31 +69,93 @@ MODE_LIMITS = {
 LIMIT_KEYS = {CAPTURE_THE_FLAG: 'matchLimits', TEAM_DEATHMATCH: 'tdmLimits', TA_ARENA: 'arenaLimits'}
 
 
+# Local files may include every setting from several hosts. The 16 KiB limit is for one exported preset.
+MAX_LOBBY_FILE_BYTES = 512 * 1024
+
+
 def read_lobby_preferences(path):
     try:
         with path.open('rb') as stream:
-            raw = stream.read(MAX_RULE_PRESET_BYTES + 1)
-        value = json.loads(raw) if len(raw) <= MAX_RULE_PRESET_BYTES else None
+            raw = stream.read(MAX_LOBBY_FILE_BYTES + 1)
+        value = json.loads(raw) if len(raw) <= MAX_LOBBY_FILE_BYTES else None
     except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
 
+# FIX(lobby-choices-named-once) #829
+# Depends on: Desktop calling this before anything saves lobby settings, and flush_lobby_choices keeping choices_told.
+def set_aside_damaged(path):
+    """Keep a settings file that can't be read under another name, before the next save replaces it (#829).
+
+    Returns the line for the player, or None when nothing is wrong."""
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_LOBBY_FILE_BYTES + 1)
+        value = json.loads(raw) if len(raw) <= MAX_LOBBY_FILE_BYTES else None
+    except OSError:
+        return None  # No file yet, or Windows holds it for a moment.
+    except (ValueError, RecursionError):
+        value = None
+    if isinstance(value, dict):
+        return None
+    copy = path.with_suffix('.bad.json')
+    try:
+        path.replace(copy)
+    except OSError:
+        return None
+    print(f'LOBBY_SETTING|damaged file kept|{copy.name}|null', flush=True)
+    return 'Saved lobby settings', 'Unknown', "The server's defaults", f'The file was damaged. A copy is kept as {copy.name}.'
+
+
+def lobby_speed_caps(room, caps):
+    if room and caps.get('speedCapsEnabled') is True:
+        try:
+            return validated_speed_caps(room.get('speedCaps'))
+        except ValueError:
+            pass
+    return None
+
+
+def lobby_gameplay(room, caps):
+    """(the host's settings, the lobby's changes to them), or ([], {}) on a host that offers none."""
+    rows = gameplay_rows(caps)
+    if not rows or not room:
+        return [], {}
+    choices = room.get('gameplay')  # left out while every setting is on its default
+    if not isinstance(choices, dict):
+        choices = {}
+    return rows, supported_gameplay(choices, rows)[0]
+
+
+# FIX(outposts-toggle) #821: the host says which rules a room has; the Starter keeps no list of modes for them.
+# Depends on: the host sending boundaryDefault only for a mode with flags, and 'outposts' only where they apply.
+def room_has_flags(room):
+    """Whether the room's mode is played with flags. The mode's name counts only for a host that doesn't say it."""
+    return 'boundaryDefault' in room or room.get('matchMode', CAPTURE_THE_FLAG) == CAPTURE_THE_FLAG
+
+
+def room_has_outposts(room):
+    """Whether the Outposts rule applies. A host from before 'outposts' takes it on every original map with flags."""
+    if 'outposts' in room:
+        return room['outposts'] in ('on', 'off')
+    definition = BY_ID.get(room.get('map'))
+    return room_has_flags(room) and definition is not None and definition.native
+
+
 def lobby_rule_snapshot(room, caps, *, defaults=False):
     """Return the v1 fields this room can accept, with confirmed or default values."""
     preset = {'version': 1}
-    tdm = room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG
     if type(room.get('weatherDefault')) is bool:
         preset['weather'] = None if defaults else room.get('weather')
-    if room.get('boundaryOverridesEnabled') is True and not tdm:
+    if room.get('boundaryOverridesEnabled') is True and room_has_flags(room):
         preset['boundary'] = None if defaults else room.get('boundary')
     if caps.get('matchRulesEnabled') is True:
         rules = {'botCount'}
-        if not tdm:
+        if room_has_flags(room):
             rules.add('flagIndicators')
-            definition = BY_ID.get(room.get('map'))
-            if definition and definition.native:
-                rules.add('retailCapturePoint')
+        if room_has_outposts(room):
+            rules.add('retailCapturePoint')
         if caps.get('fallDamageEnabled') is True:
             rules.add('fallDamage')
         settings = DEFAULT_LOBBY_RULES if defaults else {**DEFAULT_LOBBY_RULES, **room.get('rules', {})}
@@ -94,41 +167,39 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
         preset['teamBalanceLimit'] = 1 if defaults else room['teamBalanceLimit']
     if caps.get('waitForAllPlayersEnabled') is True and type(room.get('waitForAllPlayers')) is bool:
         preset['waitForAllPlayers'] = False if defaults else room['waitForAllPlayers']
+    speed_caps = lobby_speed_caps(room, caps)
+    if speed_caps is not None:
+        preset['speedCaps'] = dict(DEFAULT_SPEED_CAPS) if defaults else speed_caps
+    settings, choices = lobby_gameplay(room, caps)
+    if settings:
+        preset['gameplay'] = {} if defaults else choices
     return preset
 
 
-def fresh_lobby_rules(room, caps):
-    """True while a new room still holds the host's default mutators.
+def lobby_values(room, caps):
+    """{name: value} of every setting this room takes from its leader, named as in boundary_controls.saved_choices.
 
-    Hosts released before flag indicators defaulted to on create Capture the Flag rooms with them
-    off, so that value also counts as untouched here."""
-    current = lobby_rule_snapshot(room, caps)
-    defaults = lobby_rule_snapshot(room, caps, defaults=True)
-    if current.get('rules', {}).get('flagIndicators') is False and 'flagIndicators' in defaults.get('rules', {}):
-        current['rules'] = dict(current['rules'], flagIndicators=defaults['rules']['flagIndicators'])
-    return current == defaults
+    The next lobby, map or mode gets the player's choices back by this list, so a new control needs its setting here."""
+    snapshot = lobby_rule_snapshot(room, caps)
+    values = {**snapshot.pop('rules', {}), **snapshot}
+    del values['version']
+    choices = values.pop('gameplay', {})
+    # FIX(lobby-choices-kept) #826: the host echoes hidden settings even when they cannot affect this match.
+    # Depends on: the same offered conditions as GameplayDialog. Keep the full list for saves.
+    for row in gameplay_rows(caps, room):
+        values['gameplay.' + row['key']] = choices.get(row['key'], row['default'])
+    if caps.get('spectateEnabled') is True and type(room.get('allowSpectators')) is bool:
+        values['allowSpectators'] = room['allowSpectators']
+    if room.get('blueSide') in ('A', 'B'):
+        values['blueSide'] = room['blueSide']
+    if (stations := lobby_station_vehicles(room)) is not None:
+        values['stationVehicles'] = stations
+    return values
 
 
-def filter_lobby_rules(preferences, supported):
-    if type(preferences.get('version')) is not int or preferences['version'] != 1:
-        return {'version': 1}
-    preset = {'version': 1}
-    for key in supported.keys() - {'version'}:
-        if key == 'rules' or key not in preferences:
-            continue
-        try:
-            preset.update(validated_match_rule_preset({'version': 1, key: preferences[key]}))
-        except ValueError:
-            continue
-    rules = preferences.get('rules')
-    if isinstance(rules, dict):
-        for rule in supported.get('rules', {}).keys() & rules.keys():
-            try:
-                value = validated_match_rule_preset({'version': 1, 'rules': {rule: rules[rule]}})
-            except ValueError:
-                continue
-            preset.setdefault('rules', {}).update(value['rules'])
-    return preset
+def log_choice(event, name, value):
+    """One line in launcher.log: LOBBY_SETTING|<event>|<setting>|<value>. Only names and values, never the server's words."""
+    print(f'LOBBY_SETTING|{event}|{json.dumps(name)[1:-1]}|{json.dumps(value, sort_keys=True)}', flush=True)
 
 
 def lobby_setup_leader(room):
@@ -731,6 +802,12 @@ def match_phase_text(room):
         progress = match.get('progress') if isinstance(match, dict) else None
         if isinstance(progress, str) and progress.strip():
             text += ' — ' + progress.strip()
+    # FIX(lobby-finished-match-error) T3BackEndServer#1181: a finished match shows the server's reason, such as
+    # "The server couldn't start this match. ..."; a server that sends none shows the phase as before.
+    # Depends on: the lobby room's top-level 'error' being player-safe text (lobby_controller._sync).
+    error = room.get('error')
+    if room['phase'] in FINISHED_MATCH_PHASES and isinstance(error, str) and error.strip():
+        text += ' — ' + error.strip()
     return text
 
 
@@ -769,7 +846,7 @@ class LobbyStart:
     def caption(self):
         if self.cancelled.is_set():
             return 'Cancelling match start…' if self.cancelling else 'Start unconfirmed. Select Cancel to clear.'
-        stage = 'Waiting for server reply' if self.sent.is_set() else 'Sending start request'
+        stage = 'Server is checking the map and players' if self.sent.is_set() else 'Sending start request'
         elapsed = max(0, int(time.monotonic() - self.started_at))
         return f'Match: starting — {stage} ({elapsed}s elapsed)'
 
@@ -913,6 +990,120 @@ class PhoenixButton(tk.Button):
         return result
 
     config = configure
+
+
+# FIX(starter-window-look) #811
+# Depends on: skin_widget_mapped recolouring these base colours for the chosen skin, and _phoenix_embedded on the root.
+NOTE_COLOR, ERROR_COLOR = '#f6c78c', '#ff9393'
+
+
+def themed_button(parent, text, command, primary=True):
+    """A button in the Starter's look for a window that is built outside Desktop."""
+    if getattr(parent._root(), '_phoenix_embedded', False):
+        return PhoenixButton(parent, text, command, primary, 'center', None)
+    return tk.Button(parent, text=text, command=command, bg=ACCENT if primary else '#263e52', fg=BG if primary else TEXT,
+                     activebackground='#6ff0d4', relief='flat', padx=10, pady=7, font=('Segoe UI', 10, 'bold'))
+
+
+def themed_label(parent, text='', size=10, *, bold=False, color=TEXT, **options):
+    return tk.Label(parent, text=text, bg=parent['bg'], fg=color, justify='left', anchor='w',
+                    font=('Segoe UI', size, 'bold' if bold else 'normal'), **options)
+
+
+def themed_window(parent, title):
+    """A window in the Starter's look, hidden until show_over places it."""
+    window = tk.Toplevel(parent, bg=BG, padx=22, pady=18)
+    window.withdraw()
+    window.title(title)
+    window.resizable(False, False)
+    return window
+
+
+def show_over(window, parent):
+    """Show a themed_window in the middle of its parent, or of the screen while the parent is hidden."""
+    owner = parent.winfo_toplevel()
+    window.update_idletasks()
+    width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+    if owner.winfo_viewable():
+        window.transient(owner)
+        x = owner.winfo_rootx() + (owner.winfo_width() - width) // 2
+        y = owner.winfo_rooty() + (owner.winfo_height() - height) // 2
+    else:  # Windows hides a window whose owner is hidden.
+        x, y = (window.winfo_screenwidth() - width) // 2, (window.winfo_screenheight() - height) // 2
+    window.geometry(f'+{max(0, x)}+{max(0, y)}')
+    window.deiconify()
+    window.lift()
+
+
+def _prompt(parent, title, text, choices, *, closed, default=None, entry=False):
+    """Ask in a themed window and wait. ``choices`` are (label, value), the main one first; closing it gives ``closed``."""
+    window = themed_window(parent, title)
+    result = closed
+    themed_label(window, title, 16, bold=True).pack(anchor='w')
+    themed_label(window, text, color=MUTED, wraplength=420).pack(anchor='w', pady=(5, 14))
+    field = None
+    if entry:
+        field = tk.Entry(window, bg='#20374a', fg=TEXT, insertbackground=TEXT, relief='flat', font=('Segoe UI', 11), width=46)
+        field.pack(fill='x', ipady=5, pady=(0, 14))
+
+    def answer(value):
+        nonlocal result
+        result = field.get() if field is not None and value is not closed else value
+        window.destroy()
+
+    row = tk.Frame(window, bg=BG)
+    row.pack(fill='x')
+    buttons = {}
+    for index, (label, value) in enumerate(choices):
+        button = buttons[label] = themed_button(row, label, lambda value=value: answer(value), index == 0)
+        button.pack(side='right', padx=(12, 0) if index == 0 else 0)
+        button.bind('<Return>', lambda _event, value=value: answer(value))
+    window.protocol('WM_DELETE_WINDOW', lambda: answer(closed))
+    window.bind('<Escape>', lambda _event: answer(closed))
+    show_over(window, parent)
+    window.wait_visibility()
+    try:
+        window.grab_set()
+    except tk.TclError:
+        pass  # Another window, such as the game, holds the input. The question still works without it.
+    if field is not None:
+        field.bind('<Return>', lambda _event: answer(True))
+        field.focus_set()
+    else:
+        buttons[default or choices[0][0]].focus_set()
+    window.wait_window()
+    return result
+
+
+def ask_yes_no(title, text, *, parent, default='yes'):
+    return _prompt(parent, title, text, (('Yes', True), ('No', False)), closed=False, default=default.title())
+
+
+def ask_text(title, text, *, parent):
+    """The typed text, or None when the player cancels."""
+    return _prompt(parent, title, text, (('OK', True), ('Cancel', None)), closed=None, entry=True)
+
+
+def show_message(title, text, *, parent):
+    _prompt(parent, title, text, (('OK', None),), closed=None)
+
+
+# FIX(channel-switch-reasons) #840
+# Depends on: Settings and shortcuts checking the same lobby, game and foreground action state.
+def _channel_switch_blocked(app, name, *, parent, notify, refused=False):
+    if app.closing:
+        return True
+    if app.room is not None:
+        reason = f'Leave your lobby before switching to {name}.'
+    elif app.game_status not in ('idle', 'stopped', 'finished', 'failed'):
+        reason = f'Close TRIBES 3 before switching to {name}.'
+    elif app.controls_busy or refused:
+        reason = f'Starter is busy. Wait for it to finish, then switch to {name}.'
+    else:
+        return False
+    notify(reason)
+    show_message('Release channel', reason, parent=parent)
+    return True
 
 
 class MenuArt(tk.Canvas):
@@ -1065,6 +1256,16 @@ class Desktop:
         self.steam_name_path = name_settings / 'steam-persona.json'
         self.lobby_rules_path = name_settings / LAST_LOBBY_RULES
         self.lobby_access_path = name_settings / LAST_LOBBY_ACCESS
+        self.choices_due = None  # the lobby that still has to get the player's choices back (#826)
+        self.choices_code = None  # the lobby this player created
+        self.told_choices_path = name_settings / TOLD_CHOICES
+        told = read_lobby_preferences(self.told_choices_path).get('told')
+        # (setting, your value, the server's value or '', why), oldest first: said once, until one changes (#829).
+        self.choices_told = [tuple(seen) for seen in told if isinstance(seen, list) and len(seen) == 4
+                             and all(isinstance(part, str) for part in seen)] if isinstance(told, list) else []
+        self.damaged_settings = [line for path in (self.lobby_rules_path, self.lobby_access_path)
+                                 if (line := set_aside_damaged(path))]
+        self.choices_notice = None
         self.window_settings_path = (Path(window_settings_dir) if window_settings_dir is not None
                                      else name_settings) / WINDOW_SETTINGS_FILE
         self.warrior_name = read_local_name(self.warrior_name_path) if steam_name_loader else ''
@@ -1094,10 +1295,18 @@ class Desktop:
         self.map_retry_at = 0
         self.watch_id = None
         self.game_status = 'idle'
+        # The lobby bar while a match starts (#934): this Starter's game state, a refused start, and when each match's
+        # clock starts (Start pressed here, else when this Starter first saw the match).
+        self.last_game_state = None
+        self.start_refusal = None
+        self.match_origins = {}
         self.last_game_error = None
         self.last_preparation_error = None
         self.shown_game_error = None
         self.join_attempted_match = None
+        # #934: the join running now, and the last join that failed, as a match id and (match id, player-safe text).
+        self.joining_match = None
+        self.join_failure = None
         self.current_panel = 'lobbies'
         self.live_targets = {}
         self.live_ping_ms = None
@@ -1107,6 +1316,7 @@ class Desktop:
         self.connected_server_name = tk.StringVar(value=server_label)
         self.server_connection_text = tk.StringVar(value='Connecting…')
         self.caps = {'matchStartEnabled': False, 'gameClientReady': False}
+        self.settings_wait = None  # the lobby whose saved gameplay choices wait for the settings list
         self.map_info_block, self.map_info, self.map_info_docs = None, {}, {}
         self.capabilities_loaded = False
         self.busy = False
@@ -1139,7 +1349,7 @@ class Desktop:
         self.configure_skin_styles()
         self.name = tk.StringVar(value=self.warrior_name or self.steam_name or (draft or {}).get('name', ''))
         self.code = tk.StringVar(value=(draft or {}).get('code', ''))
-        self.map_name = tk.StringVar(value='Stonehenge')
+        self.map_name = tk.StringVar(value='Katabatic')
         self.status = tk.StringVar(value='Checking community service…')
         self.release_progress = tk.Label(root, bg=PANEL, fg=TEXT, font=('Segoe UI', 10),
                                          anchor='w', justify='left', wraplength=760, padx=20, pady=8)
@@ -1329,14 +1539,13 @@ class Desktop:
         self.copy_code_button.configure(pady=3)
         self.copy_code_button.pack(side='right',padx=(12,0))
         if self.embedded:
-            banner = MenuArt(heading, self.header_art, height=root.winfo_pixels('.74i'))
+            self.lobby_banner = banner = MenuArt(heading, self.header_art, height=root.winfo_pixels('.51i'))
             banner.pack(side='left', fill='x', expand=True)
 
             def update_title(*_):
-                banner.caption(self.room_heading.get(), self.phase.get())
+                banner.caption(self.room_heading.get())
 
             self.room_heading.trace_add('write', update_title)
-            self.phase.trace_add('write', update_title)
         else:
             tk.Label(heading, textvariable=self.room_heading, bg=PANEL, fg=TEXT, font=('Segoe UI', 17, 'bold'),
                      anchor='w').pack(side='left', fill='x', expand=True)
@@ -1579,7 +1788,7 @@ class Desktop:
                                     lambda: self.call_action('rules', flagIndicators=self.flag_indicators.get()))
         self.fall_toggle = checkbox(gameplay, 2, 'Fall damage', self.fall_damage,
                                     lambda: self.call_action('rules', fallDamage=self.fall_damage.get()))
-        self.capture_toggle = checkbox(gameplay, 3, 'Retail capture point', self.retail_capture_point,
+        self.capture_toggle = checkbox(gameplay, 3, 'Outposts', self.retail_capture_point,
                                        lambda: self.call_action('rules', retailCapturePoint=self.retail_capture_point.get()))
         bots = tk.Frame(gameplay, bg=PANEL)
         bots.grid(row=4, column=0, sticky='w', pady=(2, 0))
@@ -1591,6 +1800,43 @@ class Desktop:
         self.bot_units.grid(row=0, column=1, padx=(8, 0))
         self.bot_spinner.grid(row=0, column=2, padx=(6, 0))
 
+        # FIX(lobby-speed-caps) #599
+        # Depends on: server capability, setup leadership and optional speedCaps in the room.
+        speed = self.speed_caps_row = tk.Frame(gameplay, bg=PANEL)
+        speed.grid(row=5, column=0, sticky='ew', pady=(8, 0))
+        speed.columnconfigure((0, 1, 2), weight=1, uniform='speed')
+        self.label(speed, 'Speed caps (km/h)', 10, True, bg=PANEL).grid(row=0, column=0, columnspan=3, sticky='w')
+        self.speed_inputs = {}
+        self.confirmed_speed_caps = None
+        # FIX(speed-caps-lift) T3BackEndServer#1494, #1038: T3, a number or No limit per armor.
+        # Depends on: boundary_controls.parse_speed_cap and speed_cap_text.
+        values = SPEED_CAP_CHOICES
+        for column, armor in enumerate(DEFAULT_SPEED_CAPS):
+            self.label(speed, armor.title(), 9, bg=PANEL).grid(row=1, column=column, sticky='w')
+            control = ttk.Combobox(speed, width=5, values=values, state='disabled', style='Mutators.TCombobox')
+            control.grid(row=2, column=column, sticky='ew', padx=(0, 6))
+            control.bind('<Return>', self.change_speed_caps)
+            self.speed_inputs[armor] = control
+        self.speed_apply = ttk.Button(speed, text='Apply', command=self.change_speed_caps,
+                                      style='Mutators.TButton', width=5, state='disabled')
+        self.speed_apply.grid(row=2, column=3)
+
+        # FIX(gameplay-field) T3BackEndServer#992
+        # Depends on: the host listing its settings in gameplaySettings and sending the lobby's gameplay changes.
+        self.gameplay_row = tk.Frame(gameplay, bg=PANEL)
+        self.gameplay_row.grid(row=6, column=0, sticky='ew', pady=(8, 0))
+        self.gameplay_button = ttk.Button(self.gameplay_row, text='Gameplay settings…', state='disabled',
+                                          command=self.open_gameplay_settings, style='Mutators.TButton')
+        self.gameplay_button.pack(anchor='w')
+        self.gameplay_dialog = None
+        # The host names the sections, so a player sees what waits behind the button.
+        self.gameplay_sections = tk.StringVar(value='')
+        tk.Label(self.gameplay_row, textvariable=self.gameplay_sections, bg=PANEL, fg=TEXT, justify='left',
+                 anchor='w', wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
+        self.gameplay_text = tk.StringVar(value='')
+        tk.Label(self.gameplay_row, textvariable=self.gameplay_text, bg=PANEL, fg=MUTED, justify='left',
+                 anchor='w', wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
+
         environment = section('Map and environment', 1, 1)
         self.weather_row = tk.Frame(environment, bg=PANEL)
         self.weather_row.grid(row=1, column=0, sticky='ew')
@@ -1599,8 +1845,9 @@ class Desktop:
         self.weather_choice.pack(fill='x')
         self.weather_choice.bind('<<ComboboxSelected>>', self.change_weather)
 
+        self.stations = StationToggle(self, environment, checkbox, lobby_setup_leader)
         self.boundary_row = tk.Frame(environment, bg=PANEL)
-        self.boundary_row.grid(row=2, column=0, sticky='ew', pady=(8, 0))
+        self.boundary_row.grid(row=3, column=0, sticky='ew', pady=(8, 0))
         self.label(self.boundary_row, 'Boundary mode', 9, bg=PANEL).pack(anchor='w', pady=(0, 3))
         self.boundary_choice = ttk.Combobox(self.boundary_row, width=25, state='disabled')
         self.boundary_choice.pack(fill='x')
@@ -1616,8 +1863,9 @@ class Desktop:
         self.mutator_sections = (
             (access, (self.spectator_toggle, self.room_lock_toggle, self.balance_row)),
             (match, (self.wait_for_all_toggle, self.limits_row)),
-            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots)),
-            (environment, (self.weather_row, self.boundary_row)),
+            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row,
+                        self.gameplay_row)),
+            (environment, (self.weather_row, self.stations.widget, self.boundary_row)),
         )
         footer = tk.Frame(window, bg=BG)
         footer.pack(fill='x', pady=(4, 0))
@@ -1669,6 +1917,10 @@ class Desktop:
                         bordercolor=field, font=('Segoe UI', 9, 'bold'))
         style.map('Mutators.TButton', background=[('active', selected)], foreground=[('disabled', MUTED)],
                   bordercolor=[('focus', color(ACCENT))])
+        style.configure('Mutators.TCombobox', padding=(4, 3), insertcolor=TEXT)
+        style.configure('Mutators.Vertical.TScrollbar', background=selected, troughcolor=surface,
+                        arrowcolor=color(ACCENT), bordercolor=surface, lightcolor=selected, darkcolor=selected)
+        style.map('Mutators.Vertical.TScrollbar', background=[('active', field)])
         style.configure('Mutators.TSpinbox', fieldbackground=field, background=field, foreground=TEXT,
                         arrowcolor=color(ACCENT), padding=(4, 2))
         style.map('Mutators.TSpinbox', fieldbackground=[('disabled', color('#192c3d'))],
@@ -1913,6 +2165,8 @@ class Desktop:
             if isinstance(child, tk.Toplevel):
                 child.destroy()
         self.mutators_window.withdraw()
+        if self.confirmed_speed_caps is not None:
+            self.show_speed_caps(self.confirmed_speed_caps)
 
     def sync_mutators_window(self, editable):
         available = False
@@ -1929,7 +2183,8 @@ class Desktop:
             self.mutators_button.grid_remove()
             self.close_mutators()
         if editable:
-            notice = 'Changes apply immediately.'
+            notice = ('Press Apply or Enter to set speed caps. Other changes apply immediately.'
+                      if self.speed_caps_row.winfo_manager() else 'Changes apply immediately.')
         elif self.controls_busy:
             notice = 'Waiting for the server…'
         else:
@@ -2046,7 +2301,7 @@ class Desktop:
                         'Stable (production servers). "Phoenix Rising (Test)" starts on Beta (test servers). '
                         'Both use this installation and leave your Stable/Beta choice in Settings as it is.'
                         if pair else 'Create a Phoenix Rising shortcut on your desktop?')
-            answer = messagebox.askyesno('Phoenix Rising', question, parent=self.root)
+            answer = ask_yes_no('Phoenix Rising', question, parent=self.root)
             shortcut.remember(ROOT, profile, answer)
             if answer:
                 shortcut.create_all(ROOT, desktop)
@@ -2059,21 +2314,10 @@ class Desktop:
             self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
 
     def build_fullscreen_status(self):
-        background = self.skin_color(PANEL)
-        self.fullscreen_status = footer = tk.Frame(self.root, bg=background)
-        footer.pack(side='bottom', fill='x')
-        tk.Frame(footer, bg='#334458', height=1).pack(fill='x')
-        self.fullscreen_server = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=4,
-                                          anchor='w', justify='left', font=('Segoe UI', 10, 'bold'))
-        self.fullscreen_server.pack(fill='x')
-        self.fullscreen_activity = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=2,
-                                            anchor='w', justify='left', font=('Segoe UI', 10))
-        self.skin_style.configure('Fullscreen.Horizontal.TProgressbar', background=self.skin_color(ACCENT),
-                                  troughcolor=self.skin_color('#0b1a29'), thickness=4)
-        self.fullscreen_progress = ttk.Progressbar(footer, style='Fullscreen.Horizontal.TProgressbar',
-                                                   mode='determinate')
-        self.fullscreen_status_width = None
-        self.fullscreen_status_values = None
+        # FIX(fullscreen-lobby-report) #650
+        # Depends on: phoenix_menu_panels shipping with the embedded menu on both platforms.
+        from phoenix_menu_panels import build_fullscreen_status
+        build_fullscreen_status(self, (PANEL, MUTED, ACCENT))
 
     def show_fullscreen_scene(self):
         self.current_panel = 'home'
@@ -2090,32 +2334,8 @@ class Desktop:
             label.configure(wraplength=max(1, width - 24))
 
     def refresh_fullscreen_status(self):
-        connection = f'{self.connected_server_name.get()} · {self.server_connection_text.get()}'
-        map_notice = self.map_status.get() if self.map_sync is not None else ''
-        progress = self.visible_map_progress
-        if progress is not None and not map_notice:
-            map_notice = f'Map sync · {progress[0]} / {progress[1]} files'
-        map_queue = self.map_queue_notice.get() if getattr(self, 'map_active', None) is not None else ''
-        messages = (str(self.release_progress.cget('text')), map_queue or map_notice,
-                    self.preparation.get(), self.status.get())
-        activity = '\n'.join(dict.fromkeys(message for message in messages if message and message not in (
-            'Community service connected.', 'Checking community service…')))
-        values = connection, activity, progress
-        if values == self.fullscreen_status_values:
-            return
-        self.fullscreen_status_values = values
-        self.fullscreen_server.configure(text=connection)
-        self.fullscreen_activity.configure(text=activity)
-        if activity and not self.fullscreen_activity.winfo_manager():
-            self.fullscreen_activity.pack(fill='x', after=self.fullscreen_server)
-        elif not activity:
-            self.fullscreen_activity.pack_forget()
-        if progress is None:
-            self.fullscreen_progress.pack_forget()
-        else:
-            self.fullscreen_progress.configure(value=progress[0], maximum=progress[1])
-            if not self.fullscreen_progress.winfo_manager():
-                self.fullscreen_progress.pack(fill='x', padx=12, pady=(2, 6))
+        from phoenix_menu_panels import refresh_fullscreen_status
+        refresh_fullscreen_status(self)
 
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
@@ -2123,8 +2343,8 @@ class Desktop:
         if not needed or self.closing or getattr(self, 'release_offered', None) == needed:
             return
         self.release_offered = needed
-        if not messagebox.askyesno('Server release', mismatch + '\n\nDownload only what that release needs and '
-                                   'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
+        if not ask_yes_no('Server release', mismatch + '\n\nDownload only what that release needs and '
+                          'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
             return
         if self.closing or self.release_needed != needed:
             return
@@ -2216,15 +2436,24 @@ class Desktop:
         from release_installs import launch_install
         launch_install(folder, reconnect_server=reconnect_server)
 
-    def run_async(self, work, success, *, background=False):
+    def cancel_public_wait(self):
+        # FIX(public-queue-pickup) #740: cancel when a competing action is accepted, before its worker runs.
+        # Depends on: PublicCTFPanel keeping a cancellation handle until seat pickup completes.
+        panel = getattr(self, 'public_panel', None)
+        if panel is not None:
+            panel.cancel_queue('You left the queue to join another match.')
+
+    def run_async(self, work, success, *, background=False, joining=False):
         if self.closing:
             return False
-        if self.busy:
-            if self.background_busy and not background and self.queued_action is None:
-                self.queued_action = (work, success)
-                self.render(self.room)
-                return True
+        if self.busy and (not self.background_busy or background or self.queued_action is not None):
             return False
+        if joining and not background:
+            self.cancel_public_wait()
+        if self.busy:
+            self.queued_action = (work, success)
+            self.render(self.room)
+            return True
         self.busy = True
         self.background_busy = background
         if not background:
@@ -2359,11 +2588,15 @@ class Desktop:
             self.queued_action = None
             self.run_async(work, success)
         self.flush_map_selection()
+        self.flush_lobby_choices()
         if completed:
             self.render(self.room)
+        if not self.game:
+            self.last_game_state = None
         if self.game:
             try:
                 state = self.game.snapshot()
+                self.last_game_state = state
                 previous_status=self.game_status
                 self.game_status=state['status']
                 restart = self.room.get('restart') if self.room else None
@@ -2397,6 +2630,8 @@ class Desktop:
                         self.preparation.set(error or preparation.get('progress') or '')
                     self.last_preparation_error = error
             except Exception as exc: self.status.set(str(exc))
+        if self.room:
+            self.refresh_lobby_bar()
         self.maybe_auto_join()
         if (self.map_sync is not None and self.map_sync.cleanup_requested.is_set()
                 and not self.map_sync.lock.locked() and not self.busy and not self.room and self.watch_id is None
@@ -2407,6 +2642,21 @@ class Desktop:
             self.refresh_map_states()
             self.render_map_controls()
         if not self.closing: self.poll_handle=self.root.after(150,self.poll)
+
+    # FIX(settings-list-request) T3BackEndServer#1321
+    # Depends on: community_transport marking a list that did not load with gameplaySettingsFailed.
+    def take_settings(self, caps):
+        """Use the settings list of a later capabilities reply, and give a waiting lobby the player's choices."""
+        fresh = {key: caps[key] for key in ('gameplaySettings', 'gameplaySettingsFailed') if key in caps}
+        kept = {key: value for key, value in self.caps.items() if key not in ('gameplaySettings', 'gameplaySettingsFailed')}
+        if {**kept, **fresh} == self.caps:
+            return
+        self.caps = {**kept, **fresh}
+        room = self.room
+        self.render(room)
+        if 'gameplaySettings' in fresh and room is not None and room['code'] == self.settings_wait:
+            self.settings_wait = None
+            self.want_lobby_choices(room, 'settings loaded')
 
     def set_capabilities(self, caps):
         self.caps = caps
@@ -2493,6 +2743,7 @@ class Desktop:
             return
         self.map_inflight = selected
         reconciling = self.map_retry_count > 0
+        before = self.room
         def apply():
             # A lost reply does not mean the POST failed. Read back first;
             # resend only this idempotent map choice if it was not applied.
@@ -2510,6 +2761,7 @@ class Desktop:
                 self.map_retry_at = 0
                 self.status.set('Map selected: ' + self.map_picker_labels.get(selected[1], selected[1]))
             self.render(room)
+            self.want_lobby_choices(room, 'map', before)
         self.run_async(apply, applied)
 
     def refresh_steam_name(self, *, retry=False):
@@ -2647,7 +2899,7 @@ class Desktop:
         restart = room.get('restart') if in_room else None
         restarting = isinstance(restart, dict) and restart.get('stage') in ('countdown', 'draining', 'starting')
         can_restart = leader and self.caps.get('matchRestartEnabled') is True and phase in (
-            'starting', 'ready', 'stopped', 'ended', 'failed')
+            'starting', 'ready', *FINISHED_MATCH_PHASES)
         self.show_restart_action = can_restart
         self.restart_button.configure(state='normal' if can_restart and not restarting and not self.controls_busy else 'disabled')
         self.layout_room_actions()
@@ -2678,10 +2930,14 @@ class Desktop:
                  if in_room else 'Not in a lobby')
         if self.room_heading.get() != title:
             self.room_heading.set(title)
+        refusal = self.start_refusal
+        if refusal is not None and (not in_room or (room.get('code'), room.get('map'), room.get('phase'))
+                                    != (refusal['room'], refusal['map'], 'setup')):
+            self.start_refusal = None
         if cancelling_match and (starting.waiting or starting.cancelled.is_set()):
             self.phase.set(starting.caption())
         else:
-            self.phase.set(match_phase_text(room))
+            self.phase.set(self.lobby_bar_text(room))
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
         waiting_for_map = lobby_waiting_for_map(room)
@@ -2715,6 +2971,8 @@ class Desktop:
             self.start_button.configure(state='disabled')
             self.game_button.configure(state='disabled')
             self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
+            if self.gameplay_dialog is not None:
+                self.gameplay_dialog.window.destroy()
             self.status.set('Unsupported server map catalog. Update the community client.')
             return
         previous_label = self.create_map_name.get()
@@ -2826,13 +3084,15 @@ class Desktop:
 
     def create(self):
         def created(room):
+            if 'locked' in options or self.lock_lobby.get():
+                self.remember_lobby_access('locked', options.get('locked', True), room, creating=True)
             self.render(room)
             self.show_panel('lobbies')
-            if (lobby_setup_leader(room) and len(room['players']) == 1
-                    and fresh_lobby_rules(room, self.caps)
-                    and room.get('allowSpectators', True) is True
-                    and room.get('locked', False) == bool(options.get('locked', False))):
-                self.restore_lobby_mutators(room)
+            # FIX(lobby-choices-kept) #826: a host may give new lobbies its own defaults, so nothing here may depend on
+            # what the new lobby holds. Depends on: remember_lobby_edit saving every confirmed change of the leader.
+            if lobby_setup_leader(room) and len(room['players']) == 1:
+                self.choices_code = room['code']
+                self.want_lobby_choices(room, 'new lobby')
         selected = self.map_choice_id(self.create_map_name.get())
         options = {'map_id': selected} if selected and self.caps.get('mapSessionSync') == SESSION_VERSION else {}
         code = mode_code(self.create_mode.get())
@@ -2863,10 +3123,43 @@ class Desktop:
                 self.lobby_start_messages.put((start, completed, result, None, cancel))
         threading.Thread(target=worker, daemon=True).start()
 
+    def lobby_bar_text(self, room):
+        """The lobby bar from the current state alone (#934): match_start_line while a match starts, failed to
+        start or stopped; match_phase_text for everything else."""
+        if not room:
+            return match_phase_text(room)
+        match = room.get('match')
+        origin = None
+        if isinstance(match, dict) and isinstance(match.get('id'), str):
+            origin = self.match_origins.setdefault(match['id'], time.monotonic())
+        has_team = any(p.get('id') == room.get('playerId') and p.get('team') in ('blue', 'red')
+                       for p in room.get('players') or ())
+        match_id = match.get('id') if isinstance(match, dict) else None
+        # The automatic join (maybe_auto_join) is due for this match and nothing blocks it, or it is running.
+        join_pending = has_team and match_id is not None and (
+            self.joining_match == match_id
+            or (match_id != self.join_attempted_match and not self.auto_join_blocked()))
+        failure = self.join_failure
+        join_error = failure[1] if failure and failure[0] == match_id else None
+        line = start_line(room, self.last_game_state, refusal=self.start_refusal, origin=origin,
+                          now=time.monotonic(), has_team=has_team, join_pending=join_pending, join_error=join_error)
+        return line or match_phase_text(room)
+
+    def refresh_lobby_bar(self):
+        """Tick the lobby bar between room updates, only when its text changed."""
+        starting = self.lobby_start
+        if starting is not None and starting.seat is not None and (starting.waiting or starting.cancelled.is_set()):
+            return
+        text = self.lobby_bar_text(self.room)
+        if self.phase.get() != text:
+            self.phase.set(text)
+
     def begin_lobby_start(self, start, work, completed):
         if self.lobby_start is not None:
             return
+        self.cancel_public_wait()
         self.lobby_start = start
+        self.start_refusal = None
         self.render(self.room)
         self.status.set('Creating lobby…' if start.seat is None else 'Starting match…')
         self.lobby_start_worker(start, work, completed)
@@ -2911,6 +3204,9 @@ class Desktop:
                 continue
             start.waiting = False
             if error is None:
+                match = response.get('match') if isinstance(response, dict) else None
+                if start.seat is not None and isinstance(match, dict) and isinstance(match.get('id'), str):
+                    self.match_origins[match['id']] = start.started_at
                 try:
                     completed(response)
                 except CommunityError as exc:
@@ -2926,9 +3222,17 @@ class Desktop:
                 if isinstance(error, CommunityError) and error.code in ('lobby_missing', 'session_invalid'):
                     start.lobby.code = start.lobby.token = start.lobby.player_id = None
                     self.render(None)
+                    self.status.set(str(error))
+                elif start.seat is not None and self.room and self.room.get('phase') == 'setup':
+                    # A refused start shows on the lobby bar until the next start or a lobby, map or phase change.
+                    self.start_refusal = {'text': str(error), 'room': self.room.get('code'),
+                                          'map': self.room.get('map')}
+                    if self.status.get() == 'Starting match…':
+                        self.status.set('')
+                    self.render(self.room)
                 else:
                     self.render(self.room)
-                self.status.set(str(error))
+                    self.status.set(str(error))
             elif start.seat is None:
                 self.lobby_start = None
                 self.render(self.room)
@@ -2966,7 +3270,7 @@ class Desktop:
 
     def enter_lobby(self, operation, success=None, *, dispatch=None):
         finished = success or self.render
-        submit = dispatch or self.run_async
+        submit = dispatch or (lambda work, done: self.run_async(work, done, joining=True))
         if self.steam_name_loader and not self.warrior_name and not self.steam_lookup_running:
             cached_name = self.steam_name
 
@@ -3013,8 +3317,12 @@ class Desktop:
         if operation in ('rules', 'spectators'):
             self.mutator_feedback.set('')
         stop_target = owned_lobby_match(self.room) if operation == 'stop' else None
+        station_room = self.room if operation == 'rules' and 'stationVehicles' in data else None
+        before = self.room
 
         def work():
+            if station_room is not None:
+                self.stations.check_selection(station_room)
             # A lobby refresh can report cleanup before a queued click is sent.
             if operation == 'start' and (start_wait := match_start_wait_message(self.room)):
                 raise CommunityError(start_wait)
@@ -3028,8 +3336,12 @@ class Desktop:
         if operation not in messages:
             def completed(room):
                 if operation in ('rules', 'spectators') and lobby_setup_leader(room):
-                    self.remember_lobby_edit(room, operation, data)
+                    self.remember_lobby_edit(room, operation, data, before)
+                    if 'speedCaps' in data.get('preset', data):
+                        self.confirmed_speed_caps = None
                 self.render(room)
+                if operation == 'mode':
+                    self.want_lobby_choices(room, 'mode', before)
             if operation == 'mode':
                 if self.pending_mode_change is None:
                     # Keep the map choices tied to the confirmed mode through a queued request or error.
@@ -3044,7 +3356,12 @@ class Desktop:
             if operation == 'stop':
                 self.stop_setup_match = stop_target
             self.render(room)
-            self.status.set(match_phase_text(room))
+            if operation == 'start':
+                # The lobby bar carries the start from here (#934); clear only the text this start wrote.
+                if self.status.get() == 'Starting match…':
+                    self.status.set('')
+            else:
+                self.status.set(match_phase_text(room))
             self.advance_stop_setup()
 
         if operation == 'start' and self.caps.get('lobbyStartCancellation') is True:
@@ -3118,23 +3435,14 @@ class Desktop:
         match = self.room.get('match')
         if not isinstance(match, dict) or not match.get('id'):
             return
-        reason = simpledialog.askstring('Restart match',
-            'Start a fresh round on the same map and teams. Enter a reason for everyone in the lobby.',
-            parent=self.root)
-        if reason is None:
+        # FIX(rematch-without-reason) T3BackEndServer#933
+        # Depends on: the host's room phase naming a finished match ('stopped', 'ended', 'failed'), and the host
+        # restarting a finished match at once (countdown 0). After the match is over there is nobody to warn, so
+        # Restart asks nothing. "Rematch" keeps an older host that still requires a reason working.
+        if self.room.get('phase') in FINISHED_MATCH_PHASES:
+            self.call_action('restart', matchId=match['id'], reason=REMATCH_REASON)
             return
-        if not reason.isprintable() or not 1 <= len(reason.strip()) <= 120:
-            self.status.set('Enter a printable restart reason of 1–120 characters.')
-            return
-        self.call_action('restart', matchId=match['id'], reason=reason.strip())
-
-    def restart_match(self):
-        if self.room is None or self.restart_button.cget('state') != 'normal':
-            return
-        match = self.room.get('match')
-        if not isinstance(match, dict) or not match.get('id'):
-            return
-        reason = simpledialog.askstring('Restart match',
+        reason = ask_text('Restart match',
             'Start a fresh round on the same map and teams. Enter a reason for everyone in the lobby.',
             parent=self.root)
         if reason is None:
@@ -3172,7 +3480,7 @@ class Desktop:
             self.status.set('Select another player in the roster first.')
             return
         match_id = (room.get('match') or {}).get('id')
-        if not messagebox.askyesno('Remove player',
+        if not ask_yes_no('Remove player',
                 f"Remove {target['name']} from this lobby and match? They cannot rejoin for five minutes.",
                 parent=self.root, default='no'):
             return
@@ -3299,9 +3607,13 @@ class Desktop:
             if value in ('Side A', 'Side B'):
                 self.call_action('rules', blueSide=value[-1])
 
+    def auto_join_blocked(self):
+        """Why the automatic join can't run, other than a request that is in flight for a moment."""
+        return (self.watch_id is not None or self.game_status not in ('idle', 'stopped', 'finished', 'failed')
+                or self.game_button.cget('state') != 'normal')
+
     def maybe_auto_join(self):
-        if (self.busy or self.watch_id is not None or self.game_status not in ('idle', 'stopped', 'finished', 'failed')
-                or self.game_button.cget('state') != 'normal'):
+        if self.busy or self.auto_join_blocked():
             return
         room = self.room
         match = room.get('match') if room else None
@@ -3324,14 +3636,30 @@ class Desktop:
         selected_map = self.room['map']
         match = self.room.get('match')
         match_id = match.get('id') if isinstance(match, dict) else None
+        self.join_failure = None
         def begin():
-            if not self.game: self.game = self.game_factory(self.lobby)
-            if match_id:
-                return self.game.start(expected_map=selected_map, expected_match_id=match_id)
-            return self.game.start(expected_map=selected_map)
+            try:
+                if not self.game: self.game = self.game_factory(self.lobby)
+                if match_id:
+                    return self.game.start(expected_map=selected_map, expected_match_id=match_id)
+                return self.game.start(expected_map=selected_map)
+            except Exception as exc:
+                # #934: the lobby bar says your own join failed and what to do (one tuple, assigned whole).
+                self.join_failure = (match_id, str(exc))
+                raise
+            finally:
+                self.joining_match = None
+        # A second join of the same match counts from Join game; the automatic first join keeps the clock from Start.
+        rejoin = match_id is not None and match_id == self.join_attempted_match
+        # Set before the worker starts, which clears it when the join ends; taken back if nothing started.
+        self.joining_match = match_id
         if self.run_async(begin,lambda _:self.status.set('Opening game…')):
             self.ignore_departed_game_notices = False
             self.join_attempted_match = match_id
+            if rejoin:
+                self.match_origins[match_id] = time.monotonic()
+        else:
+            self.joining_match = None
 
     def toggle_spectators(self):
         if self.room is not None and self.caps.get('spectateEnabled')is True:
@@ -3363,6 +3691,44 @@ class Desktop:
 
         BoundaryDialog(self.mutators_window, room.get('boundaryDefault'), room.get('boundary'), apply)
 
+    def open_gameplay_settings(self):
+        room = self.room
+        if self.caps.get('gameplaySettingsFailed'):
+            def loaded(caps):
+                self.take_settings(caps)
+                if self.caps.get('gameplaySettingsFailed'):
+                    self.show_rule_set_status('The gameplay settings could not load. Try again in a moment.')
+
+            if not self.gameplay_button.instate(['disabled']):
+                self.run_async(self.lobby.capabilities, loaded)
+            return
+        rows, choices = lobby_gameplay(room, self.caps)
+        if not rows or not lobby_setup_leader(room) or self.gameplay_button.instate(['disabled']):
+            return
+        if self.gameplay_dialog is not None:
+            self.gameplay_dialog.window.lift()
+            return
+
+        active = True
+
+        def apply(changed):
+            current = self.room
+            if (not active or not lobby_setup_leader(current)
+                    or (current['code'], current['playerId']) != (room['code'], room['playerId'])
+                    or self.busy or self.controls_busy or self.pending_map is not None or self.pending_mode_change is not None
+                    or lobby_gameplay(current, self.caps)[0] != rows):
+                return False
+            self.call_action('rules', gameplay=changed)
+
+        def closed(event):
+            nonlocal active
+            if event.widget is dialog.window:
+                active = False
+                self.gameplay_dialog = None
+
+        self.gameplay_dialog = dialog = GameplayDialog(self.mutators_window, rows, choices, apply, room)
+        dialog.window.bind('<Destroy>', closed, add='+')
+
     def show_rule_set_status(self, message):
         self.mutator_feedback.set(message)
         self.status.set(message)
@@ -3377,30 +3743,85 @@ class Desktop:
         except OSError:
             self.show_rule_set_status('The lobby changed, but its settings could not be saved on this PC.')
 
-    def remember_lobby_edit(self, room, operation, data):
+    # FIX(lobby-choices-kept) #826: a server can leave an access option unchanged.
+    # Depends on: render using the confirmed room and lock_lobby belonging to the next lobby.
+    def remember_lobby_access(self, key, requested, room, *, creating=False):
+        saved = read_lobby_preferences(self.lobby_access_path)
+        if not creating or saved.get(key, False) is not requested:
+            saved[key] = requested
+            self.write_lobby_preferences(self.lobby_access_path, saved)
+            log_choice('chosen', key, requested)
+        if key == 'locked':
+            self.lock_lobby.set(requested)
+        actual = room.get(key)
+        if actual is requested:
+            self.forget_told({key})
+            return
+        label = 'Lock lobby after start' if key == 'locked' else choice_label(key)
+        now, reason = ((choice_text(key, actual), KEPT_ANOTHER) if type(actual) is bool
+                       else ('Not used here', 'This server does not have this setting.'))
+        seen = (key, json.dumps(requested), now, reason)
+        if not creating or seen not in self.choices_told:
+            self.forget_told({key})
+            self.choices_told.append(seen)
+            self.keep_told()
+            self.show_choices_notice([(label, choice_text(key, requested), now, reason)])
+
+    def remember_lobby_edit(self, room, operation, data, before=None):
         access_key = ('allowSpectators' if operation == 'spectators'
                       else 'locked' if 'locked' in data else None)
         if access_key is not None:
-            if type(room.get(access_key)) is bool:
-                saved = read_lobby_preferences(self.lobby_access_path)
-                saved[access_key] = room[access_key]
-                self.write_lobby_preferences(self.lobby_access_path, saved)
-                if access_key == 'locked':
-                    self.lock_lobby.set(room[access_key])
+            requested = data.get('allow' if operation == 'spectators' else 'locked')
+            if type(requested) is bool:
+                self.remember_lobby_access(access_key, requested, room)
             return
 
-        snapshot = lobby_rule_snapshot(room, self.caps)
+        # FIX(lobby-choices-kept) #826: save the player's edit, even when this server kept a different value.
+        # Depends on: the controls sending validated values and render still showing the confirmed reply.
+        snapshot = lobby_rule_snapshot(before or room, self.caps)
         edited = data.get('preset', data)
         changed_rules = edited.get('rules', {}) if 'preset' in data else data
         confirmed_rules = snapshot.get('rules', {})
-        applied = {key: snapshot[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version'}}
-        rules = {key: confirmed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
-        if not (applied or rules):
+        applied = {key: edited[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version', 'gameplay'}}
+        applied.update({key: edited[key] for key in ('stationVehicles', 'blueSide') if key in edited and key in (before or room)})
+        rules = {key: changed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
+        # FIX(lobby-choices-kept) #826: choosing a literal equal to the default may leave the reply unchanged.
+        # Depends on: the dialog omitting untouched defaults and the host stripping default values from its reply.
+        gameplay = {}
+        if 'gameplay' in edited:
+            sent = edited['gameplay'] or {}
+            rows = gameplay_rows(self.caps)
+            then = lobby_gameplay(before, self.caps)[1] if before else {}
+            for row in rows:
+                key, default = row['key'], row['default']
+                value = sent.get(key, default)
+                explicit_default = same_choice(sent.get(key), default)
+                if explicit_default or ('preset' in data and key in sent) or not same_choice(value, then.get(key, default)):
+                    gameplay[key] = value
+        if not (applied or rules or gameplay):
             return
+        edits = {**applied, **rules, **{'gameplay.' + key: value for key, value in gameplay.items()}}
+        self.forget_told(edits)
+        rows, values, entries = gameplay_rows(self.caps), lobby_values(room, self.caps), []
+        # An accepted edit can lose its switch in the reply. Only a setting the server doesn't have is named, as on restore.
+        missing = {name: value for name, value in edits.items() if name not in values}
+        _, unused = plan_choices(missing, values, rows, flags=room_has_flags(room),
+                                 rules=self.caps.get('matchRulesEnabled') is True)
+        for name, value in edits.items():
+            log_choice('chosen', name, value)
+            if name in unused:
+                self.choices_told.append((name, json.dumps(value, sort_keys=True), '', unused[name]))
+                entries.append((choice_label(name, rows), choice_text(name, value, rows), 'Not used here', unused[name]))
+            elif name in values and not same_choice(values[name], value):
+                now = choice_text(name, values[name], rows)
+                self.choices_told.append((name, json.dumps(value, sort_keys=True), now, KEPT_ANOTHER))
+                entries.append((choice_label(name, rows), choice_text(name, value, rows), now, KEPT_ANOTHER))
+        if entries:
+            self.keep_told()
         saved = read_lobby_preferences(self.lobby_rules_path)
-        saved_rules = saved.get('rules')
-        if rules:
-            saved['rules'] = {**(saved_rules if isinstance(saved_rules, dict) else {}), **rules}
+        for group, changes in (('rules', rules), ('gameplay', gameplay)):
+            if changes:
+                saved[group] = {**(saved[group] if isinstance(saved.get(group), dict) else {}), **changes}
         if 'matchLimits' in applied:
             key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
             limits = applied.pop('matchLimits')
@@ -3408,18 +3829,137 @@ class Desktop:
                 saved[key] = limits
         saved.update(applied, version=1)
         self.write_lobby_preferences(self.lobby_rules_path, saved)
+        self.show_choices_notice(entries)
 
-    def restore_lobby_mutators(self, room):
-        supported = lobby_rule_snapshot(room, self.caps)
-        saved = read_lobby_preferences(self.lobby_rules_path)
-        key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
-        saved['matchLimits'] = saved.get(key)
-        preset = filter_lobby_rules(saved, supported)
-        if 'flagIndicators' in supported.get('rules', {}):
+    def keep_told(self):
+        # Cover the full catalog plus ordinary lobby controls while bounding history across hosts.
+        self.choices_told = self.choices_told[-1100:]
+        self.write_lobby_preferences(self.told_choices_path, {'version': 1, 'told': self.choices_told})
+
+    def forget_told(self, names, *, replies=False):
+        """Something about these settings changed, so the next reason is news. ``replies``: only the server's answers."""
+        still = [line for line in self.choices_told if line[0] not in names or replies and not line[2]]
+        if len(still) < len(self.choices_told):
+            self.choices_told = still
+            self.keep_told()
+
+    def chosen_for(self, room):
+        """The player's saved choices as they count in this room's mode."""
+        return saved_choices(read_lobby_preferences(self.lobby_rules_path), read_lobby_preferences(self.lobby_access_path),
+                             LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG)), LIMIT_KEYS.values())
+
+    # FIX(lobby-choices-kept) #826: a new lobby, another map or another mode gets the player's choices back.
+    # Depends on: created, the mode reply and the map reply each calling this, and poll calling flush_lobby_choices.
+    def want_lobby_choices(self, room, event, previous=None):
+        if not lobby_setup_leader(room):
+            return
+        if self.choices_due is None or self.choices_due['code'] != room['code']:
+            self.choices_due = {'code': room['code'], 'event': event, 'previous': previous, 'tries': 0, 'at': 0}
+        self.flush_lobby_choices()
+
+    def flush_lobby_choices(self):
+        due, room = self.choices_due, self.room
+        if (due is None or self.closing or self.pending_map is not None or self.pending_mode_change is not None
+                or time.monotonic() < due['at']):
+            return
+        if room is None or room['code'] != due['code'] or not lobby_setup_leader(room):
+            self.choices_due = None
+            return
+        if self.busy and not self.background_busy or self.queued_action is not None:
+            return  # poll asks again
+        lobby, caps = self.lobby, self.caps
+        rows, current, chosen = gameplay_rows(caps), lobby_values(room, caps), self.chosen_for(room)
+        if due['previous'] is not None and room['code'] != self.choices_code and len(room['players']) > 1:
+            # Another player may have set this lobby up: only put back what was in force before the change.
+            then, before = self.chosen_for(due['previous']), lobby_values(due['previous'], caps)
+            chosen = {name: value for name, value in chosen.items()
+                      if name in then and name in before and same_choice(then[name], before[name])}
+        elif due['event'] == 'new lobby' and 'flagIndicators' in current:
             # Unless the player chose otherwise, turn flag indicators on even when an older host
             # created the room with them off.
-            preset.setdefault('rules', {}).setdefault('flagIndicators', DEFAULT_LOBBY_RULES['flagIndicators'])
-        self.apply_lobby_preferences(room, preset, read_lobby_preferences(self.lobby_access_path))
+            chosen.setdefault('flagIndicators', DEFAULT_LOBBY_RULES['flagIndicators'])
+        if caps.get('gameplaySettingsFailed'):
+            # Without the list nothing says what this server takes, so these choices wait for it.
+            if due['previous'] is None or room['code'] == self.choices_code or len(room['players']) == 1:
+                self.settings_wait = room['code']
+            chosen = {name: value for name, value in chosen.items() if not name.startswith('gameplay.')}
+        todo, unused = plan_choices(chosen, current, rows, flags=room_has_flags(room),
+                                    rules=caps.get('matchRulesEnabled') is True)
+
+        def told(name, value, now, reason):
+            return choice_label(name, rows), choice_text(name, value, rows), now, reason
+
+        unavailable, self.damaged_settings = self.damaged_settings, []
+        for name, reason in unused.items():
+            seen = (name, json.dumps(chosen[name], sort_keys=True), '', reason)
+            if seen not in self.choices_told:
+                self.choices_told.append(seen)
+                unavailable.append(told(name, chosen[name], choice_text(name, current[name], rows)
+                                        if name in current else 'Not used here', reason))
+                log_choice('unavailable', name, chosen[name])
+        if unavailable:
+            self.keep_told()
+        if not todo:
+            self.choices_due = None
+            self.show_choices_notice(unavailable)
+            return
+
+        def work():
+            now = self.room
+            if self.lobby is not lobby or not lobby_setup_leader(now) or now['code'] != room['code']:
+                raise CommunityError('The selected lobby changed. Check the lobby before changing its rules.')
+            return send_choices(lobby.action, now, todo)
+
+        def done(result):
+            confirmed, refused = result
+            self.confirmed_speed_caps = None
+            self.render(confirmed)
+            values, entries, answers, lost = lobby_values(confirmed, caps), [], [], False
+            for name, value in todo.items():
+                if name in values and same_choice(values[name], value):
+                    log_choice('restored', name, value)
+                    self.forget_told({name}, replies=True)
+                    continue
+                if name not in values and name not in refused:
+                    continue  # The reply no longer has the setting: the map or mode has no use for it now (#1034).
+                reason = refused.get(name, KEPT_ANOTHER)
+                lost = lost or reason == NOT_CONFIRMED
+                log_choice('not confirmed' if reason == NOT_CONFIRMED else 'refused', name, value)
+                log_choice('now', name, values.get(name))
+                now = choice_text(name, values[name], rows) if name in values else 'Not used here'
+                seen = (name, json.dumps(value, sort_keys=True), now, reason)
+                if seen in self.choices_told:
+                    continue  # The server gave the same answer before.
+                if reason != NOT_CONFIRMED:
+                    answers.append(seen)
+                entries.append(told(name, value, now, reason))
+            if lost and due['tries'] < 2:  # Sending a choice twice does no harm, so ask again before giving up.
+                self.choices_due = {**due, 'tries': due['tries'] + 1, 'at': time.monotonic() + CHOICES_RETRY_SECONDS}
+                self.show_choices_notice(unavailable)
+                return
+            if answers:  # Only now does the player see them.
+                self.choices_told += answers
+                self.keep_told()
+            self.show_choices_notice(unavailable + entries)
+
+        if self.run_async(work, done):
+            self.choices_due = None
+            for name, value in todo.items():
+                log_choice('sent', name, value)
+
+    # FIX(lobby-notice-real-problems) #1034: every row is a problem with the server's answer, never a map or mode at work.
+    # Depends on: plan_choices naming only what the server can't take, and done skipping a setting the reply no longer has.
+    def show_choices_notice(self, entries):
+        """Name each choice the server refused, didn't confirm or doesn't have, in one window; an open one is replaced and keeps
+        its lines."""
+        if not entries or self.closing:
+            return
+        notice = self.choices_notice
+        if notice is not None and notice.window.winfo_exists():
+            entries = [entry for entry in notice.entries if entry not in entries] + entries
+            notice.window.destroy()
+        parent = self.mutators_window if self.mutators_window.state() != 'withdrawn' else self.root
+        self.choices_notice = ChoicesNotice(parent, entries)
 
     def confirm_reset_lobby_mutators(self):
         """Ask before Reset to defaults, which sits beside Close. Cancel changes nothing."""
@@ -3460,9 +4000,9 @@ class Desktop:
         if self.controls_busy or self.pending_map is not None or not lobby_setup_leader(room):
             return
         preset = lobby_rule_snapshot(room, self.caps, defaults=True)
-        self.apply_lobby_preferences(room, preset, DEFAULT_LOBBY_ACCESS, reset=True)
-
-    def apply_lobby_preferences(self, room, preset, access, *, reset=False):
+        self.confirmed_speed_caps = None
+        self.choices_due = None
+        access = DEFAULT_LOBBY_ACCESS
         lobby = self.lobby
         caps = self.caps
         snapshot = lobby_rule_snapshot(room, caps)
@@ -3475,7 +4015,12 @@ class Desktop:
         lock = access.get('locked')
         spectators = access.get('allowSpectators')
         access_actions = []
-        if (reset and caps.get(LOBBY_LOCK_RULES_ENABLED) is True
+        # FIX(vehicle-stations-reset-on) T3BackEndServer#918
+        # Depends on: the host offering stationVehicles only where the map can run them, and defaulting them on there.
+        # Reset restores the host's default, so stations offered by the host come back on.
+        if lobby_station_vehicles(room) is False:
+            access_actions.append(('rules', {'stationVehicles': True}))
+        if (caps.get(LOBBY_LOCK_RULES_ENABLED) is True
                 and type(room.get('locked')) is bool and lock != room['locked']):
             access_actions.append(('rules', {'locked': lock}))
         if (caps.get('spectateEnabled') is True and type(room.get('allowSpectators')) is bool
@@ -3487,42 +4032,37 @@ class Desktop:
             if self.lobby is not lobby or not lobby_setup_leader(current) or current['code'] != room['code']:
                 raise CommunityError('The selected lobby changed. Check the lobby before changing its rules.')
             if len(changes) > 1:
-                try:
-                    current = lobby.action('rules', preset=changes)
-                except CommunityError as exc:
-                    if (reset or 'botCount' not in rules or not re.fullmatch(
-                            r'Players and bots must fit within the \d+ match slots\.', str(exc))):
-                        raise
-                    remaining = dict(changes)
-                    if other_rules := {key: value for key, value in rules.items() if key != 'botCount'}:
-                        remaining['rules'] = other_rules
-                    else:
-                        del remaining['rules']
-                    if len(remaining) > 1:
-                        current = lobby.action('rules', preset=remaining)
+                current = lobby.action('rules', preset=changes)
             for operation, fields in access_actions:
                 current = lobby.action(operation, **fields)
             return current
 
         def applied(current):
-            if reset:
-                saved = read_lobby_preferences(self.lobby_rules_path)
-                mode = room.get('matchMode', CAPTURE_THE_FLAG)
-                other = {key: saved[key] for code, key in LIMIT_KEYS.items()
-                         if code != mode and key in saved and saved.get('version') == 1}
-                self.write_lobby_preferences(self.lobby_rules_path, {'version': 1, **other} if other else None)
-                self.write_lobby_preferences(self.lobby_access_path, None)
-                self.lock_lobby.set(False)
+            saved = read_lobby_preferences(self.lobby_rules_path)
+            mode = room.get('matchMode', CAPTURE_THE_FLAG)
+            other = {key: saved[key] for code, key in LIMIT_KEYS.items()
+                     if code != mode and key in saved and saved.get('version') == 1}
+            if 'blueSide' in saved:  # a side is no mutator, so Reset to defaults leaves it
+                other['blueSide'] = saved['blueSide']
+            self.write_lobby_preferences(self.lobby_rules_path, {'version': 1, **other} if other else None)
+            self.write_lobby_preferences(self.lobby_access_path, None)
+            self.lock_lobby.set(False)
+            log_choice('reset', 'every setting', None)
             self.render(current)
 
         if len(changes) > 1 or access_actions:
             self.run_async(apply, applied)
-        elif reset:
+        else:
             applied(room)
 
     def save_rule_preset(self):
         room = self.room
         if room is None or self.rule_presets.instate(['disabled']):
+            return
+        # FIX(gameplay-preset-save) #773
+        # Depends on: gameplaySettingsFailed marking an unavailable list while the room keeps its changes.
+        if self.caps.get('gameplaySettingsFailed') and isinstance(room.get('gameplay'), dict) and room['gameplay']:
+            self.show_rule_set_status('Rule set not saved. Choose "Load settings again" before saving.')
             return
         preset = lobby_rule_snapshot(room, self.caps)
         file = filedialog.asksaveasfilename(parent=self.mutators_window, title='Save lobby rule set',
@@ -3557,9 +4097,66 @@ class Desktop:
             if 'waitForAllPlayers' in preset and self.caps.get('waitForAllPlayersEnabled') is not True:
                 self.show_rule_set_status('This server does not support the wait-for-all-players rule in this rule set.')
                 return
-            self.call_action('rules', preset=preset)
+            if 'speedCaps' in preset and lobby_speed_caps(room, self.caps) is None:
+                self.show_rule_set_status('This server does not support armor speed caps.')
+                return
+            left_out = []
+            if 'gameplay' in preset:
+                rows, _ = lobby_gameplay(room, self.caps)
+                loaded = preset['gameplay']
+                kept, left_out = supported_gameplay(loaded, rows)
+                if rows:
+                    preset['gameplay'] = kept
+                else:
+                    del preset['gameplay']
+            if preset.keys() - {'version'}:
+                self.call_action('rules', preset=preset)
+            if left_out and self.caps.get('gameplaySettingsFailed'):
+                self.show_rule_set_status('The gameplay settings could not load, so the ones in this rule set were left out.')
+            elif left_out:
+                names = ', '.join(key.replace('_', ' ') for key in left_out)
+                self.show_rule_set_status(f'This server does not have these settings, so they were left out: {names}.')
+                self.show_choices_notice([
+                    (choice_label('gameplay.' + key, rows), choice_text('gameplay.' + key, loaded[key], rows),
+                     'Not used here', 'This server does not take this setting or value.') for key in left_out])
+
+    def show_speed_caps(self, caps):
+        for armor, control in self.speed_inputs.items():
+            control.set(speed_cap_text(caps[armor]))
+        self.confirmed_speed_caps = caps
+
+    def render_speed_caps(self, room, editable):
+        caps = lobby_speed_caps(room, self.caps)
+        if caps is None:
+            self.confirmed_speed_caps = None
+            self.speed_caps_row.grid_remove()
+            return
+        self.speed_caps_row.grid()
+        state = 'normal' if editable else 'disabled'
+        # Polling must not replace a leader's unfinished edits with the same server response.
+        if caps != self.confirmed_speed_caps or not lobby_setup_leader(room):
+            self.show_speed_caps(caps)
+        for control in (*self.speed_inputs.values(), self.speed_apply):
+            control.configure(state=state)
+
+    def change_speed_caps(self, _event=None):
+        if (self.speed_apply.instate(['disabled']) or not lobby_setup_leader(self.room)
+                or lobby_speed_caps(self.room, self.caps) is None):
+            return
+        values = {}
+        for armor, control in self.speed_inputs.items():
+            value = parse_speed_cap(control.get())
+            if value is not None:
+                values[armor] = value
+            else:
+                self.show_rule_set_status(f'{armor.title()} speed: choose T3, No limit or 1–{MAX_SPEED_KMH - 1} km/h.')
+                control.focus_set()
+                control.selection_range(0, 'end')
+                return
+        self.call_action('rules', speedCaps=values)
 
     def render_match_rules(self, room, editable):
+        self.stations.render(room, editable)
         default = room.get('weatherDefault') if room else None
         override = room.get('weather') if room else None
         if type(default) is bool and (override is None or type(override) is bool):
@@ -3613,7 +4210,33 @@ class Desktop:
         else:
             self.wait_for_all_toggle.grid_remove()
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
+        self.render_speed_caps(room, editable)
+        settings, choices = lobby_gameplay(room, self.caps)
+        # FIX(gameplay-offered) #821
+        # Depends on: render_match_rules receiving each confirmed room, including leader and setup changes.
+        dialog = self.gameplay_dialog
+        if dialog is not None:
+            if (not lobby_setup_leader(room) or settings != dialog.catalog
+                    or room['code'] != dialog.room['code'] or room['playerId'] != dialog.room['playerId']):
+                dialog.window.destroy()
+            else:
+                dialog.refresh(room, choices)
+        if settings:
+            self.gameplay_row.grid()
+            self.gameplay_button.configure(state='normal' if editable else 'disabled')
+            self.gameplay_sections.set(gameplay_sections(settings, room))
+            self.gameplay_text.set(gameplay_summary(choices, settings, room))
+        elif room is not None and self.caps.get('gameplaySettingsFailed'):
+            self.gameplay_row.grid()
+            self.gameplay_button.configure(state='normal' if editable else 'disabled')
+            self.gameplay_sections.set('The gameplay settings could not load.')
+            self.gameplay_text.set('This lobby keeps the ones it has.')
+        else:
+            self.gameplay_row.grid_remove()
+        self.gameplay_button.configure(text='Load settings again' if self.caps.get('gameplaySettingsFailed')
+                                       else 'Gameplay settings…')
         supports_presets = room is not None and (match_rules or balance or type(wait_for_all) is bool
+                                                or self.confirmed_speed_caps is not None or bool(settings)
                                                 or self.caps.get('matchLimitsEnabled') is True
                                                 or room.get('boundaryOverridesEnabled') is True or type(default) is bool)
         self.rule_presets.configure(state='normal' if editable and supports_presets else 'disabled')
@@ -3629,11 +4252,8 @@ class Desktop:
             self.capture_toggle.grid_remove()
             return
         self.bot_toggle.master.grid()
-        for control in (self.flag_toggle, self.capture_toggle):
-            if room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG:
-                control.grid_remove()
-            else:
-                control.grid()
+        for control, shown in ((self.flag_toggle, room_has_flags(room)), (self.capture_toggle, room_has_outposts(room))):
+            control.grid() if shown else control.grid_remove()
         rules = room.get('rules', DEFAULT_LOBBY_RULES) if room else DEFAULT_LOBBY_RULES
         self.flag_indicators.set(rules['flagIndicators'])
         self.fall_damage.set(rules.get('fallDamage') is True)
@@ -3648,11 +4268,10 @@ class Desktop:
         if count:
             self.bot_count.set(str(count))
         self.retail_capture_point.set(rules['retailCapturePoint'])
-        definition = BY_ID.get(room['map']) if room else None
         for control in (self.flag_toggle, self.bot_toggle):
             control.configure(state='normal' if editable else 'disabled')
         self.bot_spinner.configure(state='readonly' if editable and count else 'disabled')
-        self.capture_toggle.configure(state='normal' if editable and definition and definition.native else 'disabled')
+        self.capture_toggle.configure(state='normal' if editable else 'disabled')
 
     def render_match_limits(self, room, editable):
         if room is None or self.caps.get('matchLimitsEnabled') is not True:
@@ -4137,6 +4756,8 @@ class Desktop:
         def loaded(caps, _error):
             self.lobby_map_catalog_busy = False
             maps = caps.get('maps') if caps is not None and caps.get('mapFileSync') == CATALOG_VERSION else None
+            if caps is not None:
+                self.take_settings(caps)
             self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
             self.render_map_controls()
             if maps is not None:
@@ -4441,6 +5062,15 @@ class Desktop:
                 if panel is not None and panel.winfo_exists():
                     panel._phoenix_panel.pack_forget()
 
+    # FIX(settings-panel-wheel) #550
+    # Depends on: widget bindings running before TCombobox's selection binding.
+    @staticmethod
+    def scroll_info(canvas, event):
+        delta = {4: 1, 5: -1}.get(event.num, event.delta)
+        if delta:
+            canvas.yview_scroll(-1 if delta > 0 else 1, 'units')
+            return 'break'
+
     def build_inline_info_panel(self):
         shell = tk.Frame(self.root, bg=BG)
         scroll = ttk.Scrollbar(shell, orient='vertical')
@@ -4461,12 +5091,27 @@ class Desktop:
                 scroll.pack(side='right', fill='y', before=canvas)
 
         def wheel(event):
-            if (shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.') and event.delta
-                    and not isinstance(event.widget, (ttk.Treeview, ttk.Combobox))):
-                canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+            if (shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.')
+                    and not isinstance(event.widget, (ttk.Treeview, ttk.Combobox, ttk.Scrollbar))):
+                return self.scroll_info(canvas, event)
 
         canvas.configure(yscrollcommand=yview)
-        self.root.bind('<MouseWheel>', wheel, add='+')
+        sequences = ['<MouseWheel>']
+        if shell.tk.call('tk', 'windowingsystem') == 'x11':
+            sequences.extend(('<Button-4>', '<Button-5>'))
+        for sequence in sequences:
+            self.root.bind(sequence, wheel, add='+')
+
+        def bind_pickers(parent):
+            for child in parent.winfo_children():
+                if isinstance(child, ttk.Combobox):
+                    # The open popdown is a separate listbox and keeps its own scrolling.
+                    for sequence in sequences:
+                        child.bind(sequence, lambda event: self.scroll_info(canvas, event), add='+')
+                else:
+                    bind_pickers(child)
+
+        content.bind_pickers = bind_pickers
         return content
 
     def arrange_info_columns(self, parent, cards):
@@ -4532,7 +5177,7 @@ class Desktop:
             display = tk.Frame(window, bg=BG)
             build_tribes_display(self, display, palette)
             sections = window._phoenix_tribes_sections = {'graphics': graphics, 'display': display}
-            for name in ('hud', 'camera', 'controls'):
+            for name in ('hud', 'camera', 'controls', 'inheritance'):
                 page = sections[name] = tk.Frame(window, bg=BG)
                 build_tribes_profile(self, page, palette, name)
 
@@ -4568,14 +5213,17 @@ class Desktop:
                     button = self.button(bar, title, lambda page=page: show_group(page), False)
                     button.pack(side='left', padx=(0, 6))
                     tabs.append((page, button))
+            # FIX(native-inheritance-menu) #550
+            # Depends on: native profile exchange and the retail session clearing legacy overrides.
+            controls = sections['controls']
+            self.button(controls, 'Projectile inheritance', lambda: show_group(sections['inheritance']),
+                        False).pack(anchor='w', before=controls.winfo_children()[0], pady=(4, 6))
             show_group(columns)
             window._phoenix_tribes_settings = graphics
             profile = tk.Frame(columns, bg=BG, padx=10, pady=8)
             game = tk.Frame(columns, bg=BG, padx=10, pady=8)
             window._phoenix_game_settings = game
             self.arrange_info_columns(columns, (profile, game))
-            if (Path(__file__).parent / 'phoenix_retail_package.py').is_file():
-                self.add_home_scene_setting(profile)
         self.add_release_channel_setting(profile)
         picker = getattr(self, 'cluster_picker', None)
         if picker is not None:
@@ -4660,16 +5308,20 @@ class Desktop:
             refresh_import()
         else:
             self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
-        self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
-                    False).pack(anchor='w', pady=(8, 0))
+            self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
+                        False).pack(anchor='w', pady=(8, 0))
         if self.map_sync is not None:
             self.add_map_archive_setting(game, status)
         tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
         self.add_flag_marker_percent_setting(game)
+        self.add_vehicle_key_setting(game)
+        self.add_network_budget_setting(game)
         self.button(game, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
-        if not self.embedded:
+        if self.embedded:
+            window.bind_pickers(window)
+        else:
             window.bind('<Escape>', lambda _event: window.destroy())
 
     def add_map_archive_setting(self, panel, status):
@@ -4789,44 +5441,68 @@ class Desktop:
         if missing is None or self.closing:
             return
         name = rc.label(missing)
+        if _channel_switch_blocked(self, name, parent=self.root, notify=self.show_release_progress):
+            return
 
         def install(report):
             return self.install_shortcut_channel(missing, report)
 
         if not self.start_release_switch(f'the newest {name} release', install):
-            self.show_release_progress(f'Starter is busy. Use Settings to switch to {name}.')
+            _channel_switch_blocked(self, name, parent=self.root, notify=self.show_release_progress, refused=True)
 
     def install_shortcut_channel(self, channel, report):
         from release_channel import switch
         return switch(ROOT, channel, progress=report, save=False)
 
-    def add_home_scene_setting(self, window):
-        from phoenix_retail_package import HOME_SCENES, read_scene, save_scene
-        from release_installs import starter_profile
+    def check_linux_release_update(self, root, window, status):
+        """Look up the current Linux channel before asking the player to restart."""
+        # FIX(linux-same-channel-update) T3FrontEndClient#788: keep this check in Settings to avoid startup prompts.
+        # Depends on: available_update filtering for a newer release on the running channel.
+        from linux_release import available_update
 
-        profile = starter_profile()
-        self.label(window, 'Home scene', 16, True).pack(anchor='w')
-        picker = ttk.Combobox(window, state='readonly', values=tuple(HOME_SCENES.values()))
-        picker.set(HOME_SCENES[read_scene(profile)])
-        picker.pack(fill='x', pady=(4, 0))
-        note = self.label(window, 'Applies next launch. Desert scenes may download Rollercoaster.',
-                          10, color=MUTED)
-        note.configure(wraplength=400, justify='left')
-        note.pack(anchor='w', pady=(4, 10))
+        def can_update():
+            return (self.room is None and not self.controls_busy and not self.closing
+                    and self.game_status in ('idle', 'stopped', 'finished', 'failed'))
 
-        def choose(_event):
-            key = tuple(HOME_SCENES)[picker.current()]
+        wait_message = 'Leave your lobby, close TRIBES 3 and wait for Starter to finish before updating.'
+        if not can_update():
+            status.set(wait_message)
+            return
+
+        def check():
             try:
-                save_scene(profile, key)
-            except OSError:
-                picker.set(HOME_SCENES[read_scene(profile)])
-                note.configure(text='Could not save your home scene. Check profile permissions.')
-                return
-            note.configure(text='Saved for next launch.' + (
-                ' Rollercoaster may download on first use.' if key != 'default' else ''))
+                return available_update(root), None
+            except (OSError, ValueError, RuntimeError) as error:
+                return None, str(error)
 
-        picker.bind('<<ComboboxSelected>>', choose)
-        return picker
+        def checked(result):
+            if self.closing or not window.winfo_exists():
+                return
+            tag, error = result
+            if error is not None:
+                status.set(f'Could not check for Linux Starter updates. {error}')
+                return
+            if tag is None:
+                status.set('Your Linux Starter is up to date on this channel.')
+                return
+            status.set(f'Linux Starter {tag} is available.')
+            if not can_update():
+                status.set(wait_message)
+                return
+            if not ask_yes_no('Linux Starter update', f'Install {tag} and restart Starter?', parent=window):
+                return
+            if not can_update():
+                status.set(wait_message)
+                return
+            if self.start_release_switch(tag, lambda report: self.install_server_release(tag, report)):
+                window.destroy()
+            else:
+                status.set('Starter is busy. Try again in a moment.')
+
+        if self.run_async(check, checked):
+            status.set('Checking for Linux Starter updates…')
+        else:
+            status.set('Starter is busy. Try again in a moment.')
 
     def add_release_channel_setting(self, window):
         """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""
@@ -4867,17 +5543,20 @@ class Desktop:
             wanted = choice.get()
             if wanted == current or self.closing:
                 return
-            if (self.room is not None or self.controls_busy
-                    or self.game_status not in ('idle', 'stopped', 'finished', 'failed')):
-                status.set('Leave your lobby, close TRIBES 3 and wait for Starter to finish before switching.')
-                return
             name = rc.label(wanted)
-            if not messagebox.askyesno(
+            if _channel_switch_blocked(self, name, parent=window, notify=status.set):
+                return
+            status.set('')
+            if not ask_yes_no(
                     'Release channel',
                     f'Switch to {name}?\n\n{rc.DESCRIPTIONS[wanted]}\n\nStarter restarts in the newest {name} '
                     'release. The first time, it downloads only the files it does not have yet; after that both '
                     'releases stay installed, and switching downloads only a newer release. Your maps, settings '
                     'and player key are shared between Stable and Beta.', parent=window):
+                return
+
+            # The confirmation runs the UI loop, so the lobby or game may have changed.
+            if _channel_switch_blocked(self, name, parent=window, notify=status.set):
                 return
 
             def install(report):
@@ -4886,7 +5565,7 @@ class Desktop:
             if self.start_release_switch(f'the newest {name} release', install):
                 window.destroy()
             else:
-                status.set('Starter is busy. Try again in a moment.')
+                _channel_switch_blocked(self, name, parent=window, notify=status.set, refused=True)
 
         for channel in ('stable', 'test'):
             tk.Radiobutton(row, text=rc.label(channel), value=channel, variable=choice, command=update,
@@ -4897,6 +5576,12 @@ class Desktop:
         notice = tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                           justify='left', wraplength=420, anchor='w')
         notice.pack(fill='x', pady=(4, 0))
+        native = self.native_releases()
+        linux_root = native.package if native is not None else ROOT
+        if (native is not None or sys.platform.startswith('linux')) and (linux_root / 'linux-support.json').is_file():
+            self.button(window, 'Check for updates',
+                        lambda: self.check_linux_release_update(linux_root, window, status), False).pack(
+                            anchor='w', pady=(8, 0), before=notice)
         update()
         tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(10, 14))
 
@@ -4955,6 +5640,69 @@ class Desktop:
         size.trace_add('write', save_marker_size)
         tk.Label(window, textvariable=size_status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
+
+    # FIX(direct-network-budget) #802
+    # Depends on: player_profile storing only supported values and Direct reporting the last accepted rate.
+    def add_network_budget_setting(self, window):
+        from player_profile import NETWORK_BUDGETS, ProfileError, load_network_budget, save_network_budget
+        tk.Label(window, text='Connection speed', bg=BG, fg=TEXT).pack(anchor='w', pady=(8, 0))
+        picker = ttk.Combobox(window, values=list(NETWORK_BUDGETS.values()), state='readonly', width=28)
+        picker.set(NETWORK_BUDGETS[load_network_budget()])
+        picker.pack(anchor='w')
+        note = tk.StringVar(window, value=getattr(self.lobby, 'network_budget_note', '') or
+                            'Applies on the next join if the host allows it. Use Automatic if play stalls.')
+        tk.Label(window, textvariable=note, bg=BG, fg=MUTED, justify='left', wraplength=420).pack(anchor='w')
+
+        def choose(_event):
+            try:
+                save_network_budget(list(NETWORK_BUDGETS)[picker.current()])
+            except (OSError, ProfileError) as exc:
+                picker.set(NETWORK_BUDGETS[load_network_budget()])
+                note.set(f'Could not save the connection speed. {exc}')
+            else:
+                note.set('Saved for the next join. Hosts can require a higher rate.')
+
+        picker.bind('<<ComboboxSelected>>', choose)
+
+    def add_vehicle_key_setting(self, window, *, proton_storage=None):
+        from player_profile import ProfileError, VEHICLE_KEYS, load_vehicle_key, save_vehicle_key, vehicle_key_clash
+
+        # FIX(vehicle-key-setting) T3FrontEndClient#859: the key for getting in and out of a vehicle.
+        # Depends on: client_entry reading the saved key when a match starts, so the hint says the next match.
+        tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
+        tk.Label(window, text='Vehicle key: get in and out', bg=BG, fg=TEXT,
+                 font=('Segoe UI', 11, 'bold'), anchor='w').pack(fill='x')
+        key = tk.StringVar(window, value=load_vehicle_key())
+        picker = ttk.Combobox(window, textvariable=key, values=VEHICLE_KEYS, state='readonly', width=20)
+        picker.pack(anchor='w', pady=(6, 0))
+        hint = tk.StringVar(window)
+
+        def describe(prefix=''):
+            text = prefix + 'Applies from the next match.'
+            clash = vehicle_key_clash(key.get(), proton_storage=proton_storage)
+            if clash:
+                text += (f' {key.get()} is also bound in the game to: {", ".join(clash)}. '
+                         "Choose another key or change the game's binding.")
+            else:
+                text += ' Check game defaults in Controls too.'
+            hint.set(text)
+
+        def save(_event=None):
+            try:
+                save_vehicle_key(key.get())
+            except (OSError, ProfileError) as exc:
+                hint.set(f'Could not save the vehicle key. {exc}')
+                return
+            describe('Saved. ')
+
+        picker.bind('<<ComboboxSelected>>', save)
+        describe()
+        tk.Label(window, textvariable=hint, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                 justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
+        tk.Label(window, text='F5/F6/F7 choose a vehicle. Left Shift boosts. W/S drives forward or back. Look up or down to aim the Grav Cycle. '
+                             'F8, Home and Backspace only exit if selected above.',
+                 bg=BG, fg=MUTED, font=('Segoe UI', 10), justify='left', wraplength=420, anchor='w').pack(fill='x')
+        return picker, hint
 
     def show_projectile_settings(self, parent):
         from community_transport import PROJECTILE_INHERITANCE_CLASSES
@@ -5419,7 +6167,7 @@ class Desktop:
                 if not self.game:self.game=self.game_factory(self.lobby)
                 return self.game.start_spectating(target['watchId'])
             self.run_async(begin,lambda _:self.live_status.set('Opening spectator view…'))
-        self.run_async(lambda: self.lobby.spectate(item['id'],name), admitted)
+        self.run_async(lambda: self.lobby.spectate(item['id'],name), admitted, joining=True)
 
     def stop_watching(self):
         if self.controls_busy or self.closing or self.watch_id is None:return
@@ -5693,6 +6441,9 @@ def main(*, ssl_context=None, on_ready=None):
         parser.error('Lobby hostname, port and server address are required.')
     policy = json.loads((CLIENT_PACKAGE/'connection-policy.json').read_text())
     lobby = CommunityClient(hostname,port,server_address,policy,ssl_context=ssl_context)
+    # This Starter builds asset pack collision (asset_packs.py, #614), so it says which release it is.
+    from asset_packs import starter_release
+    lobby.starter_release = starter_release(CLIENT_PACKAGE)
     sys.path.insert(0,str(CLIENT_PACKAGE/'lib'))
     from client_support import discover_game
     from steam_identity import read_steam_name

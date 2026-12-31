@@ -37,6 +37,85 @@
 #include "WidgetBlueprint.h"
 #include "WidgetBlueprintFactory.h"
 
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSceneTexture.h"
+
+// FIX(player-camera-roll) #45: after tonemapping, before the HUD. No change to the
+// camera transform, field of view or gameplay projection. Exposed corners stay black.
+// Depends on: the camera lens accepting a single optional unblended MID.
+namespace
+{
+const TCHAR* RollCode = TEXT(
+    "if (PhoenixDegrees == 0) return SceneInput.rgb;\n"
+    "float2 size = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;\n"
+    "float2 p = (GetViewportUV(Parameters) - 0.5) * size;\n"
+    "float s, c; sincos(radians(PhoenixDegrees), s, c);\n"
+    "float2 uv = 0.5 + float2(c*p.x-s*p.y, s*p.x+c*p.y) / size;\n"
+    "if (any(uv < 0) || any(uv > 1)) return float3(0,0,0);\n"
+    "uv = clamp(uv, 0.5 / size, 1 - 0.5 / size);\n"
+    "return SceneTextureLookup(ViewportUVToSceneTextureUV(uv, PPI_PostProcessInput0), "
+    "PPI_PostProcessInput0, true).rgb;");
+
+int32 BuildRoll(bool VerifyOnly)
+{
+    const FString Name = TEXT("/Game/Community/PhoenixMenu/M_PhoenixRoll");
+    if (VerifyOnly)
+    {
+        auto* Material = LoadObject<UMaterial>(nullptr, *(Name + TEXT(".M_PhoenixRoll")));
+        if (!Material || Material->MaterialDomain != MD_PostProcess ||
+            Material->BlendableLocation != BL_AfterTonemapping || Material->bIsBlendable)
+        {
+            return 1;
+        }
+        auto* Node = Cast<UMaterialExpressionCustom>(Material->GetEditorOnlyData()->EmissiveColor.Expression);
+        if (!Node || Node->Code != RollCode || Node->Inputs.Num() != 2 || Node->OutputType != CMOT_Float3 ||
+            Node->Inputs[0].InputName != TEXT("SceneInput") || Node->Inputs[1].InputName != TEXT("PhoenixDegrees"))
+        {
+            return 1;
+        }
+        auto* Source = Cast<UMaterialExpressionSceneTexture>(Node->Inputs[0].Input.Expression);
+        auto* Degrees = Cast<UMaterialExpressionScalarParameter>(Node->Inputs[1].Input.Expression);
+        return Source && Source->SceneTextureId == PPI_PostProcessInput0 && Degrees &&
+            Degrees->ParameterName == TEXT("PhoenixRollDegrees") && Degrees->DefaultValue == 0 ? 0 : 1;
+    }
+    if (FPackageName::DoesPackageExist(Name))
+    {
+        return 2;
+    }
+    auto* Package = CreatePackage(*Name);
+    auto* Material = NewObject<UMaterial>(Package, TEXT("M_PhoenixRoll"), RF_Public | RF_Standalone);
+    Material->MaterialDomain = MD_PostProcess;
+    Material->BlendableLocation = BL_AfterTonemapping;
+    Material->bIsBlendable = false;
+    auto* Source = NewObject<UMaterialExpressionSceneTexture>(Material);
+    Source->SceneTextureId = PPI_PostProcessInput0;
+    auto* Degrees = NewObject<UMaterialExpressionScalarParameter>(Material);
+    Degrees->ParameterName = TEXT("PhoenixRollDegrees");
+    Degrees->DefaultValue = 0;
+    Degrees->UpdateParameterGuid(true, false);
+    auto* Node = NewObject<UMaterialExpressionCustom>(Material);
+    Node->Code = RollCode;
+    Node->OutputType = CMOT_Float3;
+    Node->Inputs.SetNum(2);
+    Node->Inputs[0].InputName = TEXT("SceneInput");
+    Node->Inputs[0].Input.Connect(0, Source);
+    Node->Inputs[1].InputName = TEXT("PhoenixDegrees");
+    Node->Inputs[1].Input.Connect(0, Degrees);
+    Material->GetExpressionCollection().AddExpression(Source);
+    Material->GetExpressionCollection().AddExpression(Degrees);
+    Material->GetExpressionCollection().AddExpression(Node);
+    Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Node);
+    Material->PostEditChange();
+    FAssetRegistryModule::AssetCreated(Material);
+    const FString Filename = FPackageName::LongPackageNameToFilename(Name, FPackageName::GetAssetPackageExtension());
+    FSavePackageArgs Save;
+    Save.TopLevelFlags = RF_Public | RF_Standalone;
+    return UPackage::SavePackage(Package, Material, *Filename, Save) ? 0 : 1;
+}
+}
+
 IMPLEMENT_MODULE(FDefaultModuleImpl, PhoenixWidgetTools)
 
 namespace
@@ -491,6 +570,10 @@ bool VerifyMenu(UClass& MenuClass)
 
 int32 UPhoenixMenuBuildCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params, TEXT("PlayerRoll")))
+    {
+        return BuildRoll(FParse::Param(*Params, TEXT("VerifyOnly")));
+    }
     const FString LongName = TEXT("/Game/Community/PhoenixMenu/WBP_PhoenixMenu");
     if (FParse::Param(*Params, TEXT("VerifyOnly")))
     {

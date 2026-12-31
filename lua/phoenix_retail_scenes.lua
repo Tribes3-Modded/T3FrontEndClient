@@ -35,7 +35,6 @@ oasis.rotate = true
 return {
     bridge=bridge, oasis=oasis,
     ["/Game/Community/PhoenixMenu/PhoenixOasis"]=oasis,
-    ["/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P"]=oasis,
     -- The converted Team 1 catwalk reverses the mission's Y axis and yaw.
     ["/Game/Community/PhoenixMenu/PhoenixBridge"]=bridge,
     -- Keep the camera and suit lineup along the Team A spawn walkway, in front

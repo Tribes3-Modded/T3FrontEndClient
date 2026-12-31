@@ -26,10 +26,16 @@ from direct_network import (ENDPOINT_FIELDS, ENROLL_ROUTE, GROUP_FILE, MATCH_SLO
                             validate_endpoint, validate_group, write_json)
 from direct_network import TOOL_TIPS_ROUTE, TOOL_TIPS_LIMIT, decode_tool_tips
 from community_transport import (CommunityClient, CommunityConnectionError, CommunityError, PinnedHTTPSConnection,
-                                 validated_projectile_settings)
+                                 PUBLIC_QUEUE, PUBLIC_QUEUE_FIELD, PUBLIC_QUEUE_NEXT_MAP, PUBLIC_QUEUE_NO_SEAT,
+                                 PUBLIC_QUEUE_OFFERED, PUBLIC_QUEUE_STATES, validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
+# FIX(vehicle-pad-fleet) #258, #785
+# Depends on: the verified Direct announcement naming the full station and vehicle pair.
+from asset_pack_contract import vehicle_session
 from community_game import CommunityGame
-from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
+from player_names import display_name
+from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
+                            available_thumper_weapon_skins,
                             available_champion_weapon_skins, available_weapon_skins, has_weapon_skin,
                             load_weapon_loadout, weapon_library_directories, weapon_skin_choices, with_weapon_skins)
 from dynamic_destination import DIRECT_BRIDGE_POLICY
@@ -82,14 +88,13 @@ def read_proximity_settings(path):
 
 def choose_proximity_key(parent, save):
     import tkinter as tk
-    from tkinter import ttk
+    # FIX(starter-window-look) #811
+    # Depends on: desktop_launcher's themed_window, themed_label, themed_button and show_over.
+    from desktop_launcher import BG, show_over, themed_button, themed_label, themed_window
 
-    dialog = tk.Toplevel(parent)
-    dialog.title('Push-to-talk binding')
-    dialog.transient(parent)
-    dialog.resizable(False, False)
+    dialog = themed_window(parent, 'Push-to-talk binding')
     prompt = tk.StringVar(dialog, 'Press a keyboard key or choose a mouse button. Esc cancels.')
-    ttk.Label(dialog, textvariable=prompt, wraplength=300, padding=16).pack()
+    themed_label(dialog, textvariable=prompt, wraplength=300).pack(anchor='w', pady=(0, 14))
 
     def apply_binding(key):
         try:
@@ -108,12 +113,13 @@ def choose_proximity_key(parent, save):
             apply_binding(event.keycode)
         return 'break'
 
-    mouse_buttons = ttk.Frame(dialog, padding=(16, 0, 16, 16))
-    mouse_buttons.pack()
+    mouse_buttons = tk.Frame(dialog, bg=BG)
+    mouse_buttons.pack(anchor='w')
     for key, label in PTT_MOUSE_NAMES.items():
-        ttk.Button(mouse_buttons, text=label, width=8, command=lambda key=key: apply_binding(key)).pack(side='left')
+        themed_button(mouse_buttons, label, lambda key=key: apply_binding(key), False).pack(side='left', padx=(0, 8))
 
     dialog.bind('<KeyPress>', capture)
+    show_over(dialog, parent)
     dialog.wait_visibility()
     dialog.grab_set()
     dialog.focus_set()
@@ -207,12 +213,18 @@ class WindowsVoiceDevice:
 
 class OwnedGameFocus:
     """Match the foreground window against the exact staged game's process."""
-    def __init__(self, run):
-        record = json.loads((run / 'execution/execution.json').read_bytes())
-        executable = run / 'game/Topaz/Binaries/Win64/TribesRivals.exe'
-        if pathlib.Path(record['argv'][0]) != executable:
-            from client_preparation import stable_session_executable
-            executable = stable_session_executable(ROOT, run, record)
+    def __init__(self, run, *, retail_session=None):
+        # FIX(vehicle-retail-focus) backend #926
+        # Depends on: the same PID, image, running Job and foreground checks for
+        # both a dedicated match process and a menu process travelling in place.
+        if retail_session is not None:
+            record, executable = retail_session.vehicle_execution(run)
+        else:
+            record = json.loads((run / 'execution/execution.json').read_bytes())
+            executable = run / 'game/Topaz/Binaries/Win64/TribesRivals.exe'
+            if pathlib.Path(record['argv'][0]) != executable:
+                from client_preparation import stable_session_executable
+                executable = stable_session_executable(ROOT, run, record)
         self.pid = record.get('pid')
         if (record.get('status') != 'running' or record.get('assigned_suspended') is not True
                 or type(self.pid) is not int or self.pid < 1
@@ -386,13 +398,19 @@ class DirectClient(CommunityClient):
         if self.unlisted:
             d = UnlistedConnection(d)
         self.connection=d;self.access_token=d['access_token'];self.direct_session=secrets.token_hex(16);self.proxies={}
+        # This Starter builds asset pack collision (asset_packs.py, #614), so it says which release it is.
+        from asset_packs import starter_release
+        self.starter_release = starter_release(ROOT)
         self.proximity_supported = False
         self.proximity_enabled = threading.Event()
         self.proximity_settings = proximity_settings
         self.proximity_key, enabled = read_proximity_settings(proximity_settings)
         self._apply_proximity_voice(enabled)
         self.public_supported = self.public_only = False
+        self.public_queue_supported = False
         self.armor_supported = False
+        self.skin_studio_supported = self.can_share_designs = False
+        self.official_skins = ()
         self.weapon_finishes_supported = False
         self.pug_supported = False
         self.career_supported = False
@@ -402,6 +420,7 @@ class DirectClient(CommunityClient):
         self.career_speed = False
         self.career_life = False
         self.career_seasons = False
+        self.career_filters = False
         self.career_bots = False
         self.career_base_stats = False
         self.career_midairs = False
@@ -446,7 +465,14 @@ class DirectClient(CommunityClient):
         self.proximity_supported = os.name == 'nt' and caps.get('proximityVoice') == VOICE_PROTOCOL
         self.public_supported = caps.get('publicCTF') is True
         self.public_only = self.public_supported and caps.get('publicOnly') is True
+        # The waiting line for a full public round (#982): only on hosts that advertise it.
+        self.public_queue_supported = self.public_supported and caps.get(PUBLIC_QUEUE) == 1
         self.armor_supported = caps.get('armorSuits') == 1
+        self.skin_studio_supported = type(caps.get('skinStudio')) is int and caps['skinStudio'] == 1
+        self.can_share_designs = self.skin_studio_supported and caps.get('canShareDesigns') is True
+        ids = caps.get('officialSkins')
+        self.official_skins = tuple(ids) if (self.skin_studio_supported and isinstance(ids, list)
+                                             and len(ids) <= 128 and all(isinstance(i, str) for i in ids)) else ()
         self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
         self.career_supported = caps.get('careerStats') == 1
@@ -454,6 +480,8 @@ class DirectClient(CommunityClient):
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
         bests = caps.get('careerBests')
         self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        filters = caps.get('careerFilters')
+        self.career_filters = self.career_boards and type(filters) is int and filters == 1
         seasons = caps.get('careerSeasons')
         self.career_seasons = self.career_boards and type(seasons) is int and seasons == 1
         bots = caps.get('careerBots')
@@ -475,15 +503,26 @@ class DirectClient(CommunityClient):
     def armor_suits(self, **data):
         return self._request('armor-suits', data, use_lobby_token=False)
 
-    def weapon_finishes(self, match_id, *, watch_id=None, update=False, finish=None):
+    def weapon_finishes(self, match_id, *, watch_id=None, update=False, finish=None,
+                        studio=False, designs=None, round_id=None):
+        options = {}
+        if studio:
+            if not self.skin_studio_supported or (watch_id is not None and (designs is not None or round_id is not None)):
+                raise CommunityError('This session cannot publish designs.')
+            options['studio'] = True
+            if designs is not None:
+                from skin_contract import validate_designs
+                options['designs'] = validate_designs(designs)
+            if round_id is not None:
+                options['round'] = round_id
         if watch_id is not None:
             with self.lock:
                 token = self._watch_tokens.get(watch_id)
             if token is None:
                 raise CommunityError('No observer session is available.', 'spectator_session_invalid')
-            return self._request('spectator-weapon-finishes', {'watchId': watch_id},
+            return self._request('spectator-weapon-finishes', {'watchId': watch_id, **options},
                                  spectator_token=token, use_lobby_token=False)
-        data = {'matchId': match_id}
+        data = {'matchId': match_id, **options}
         if update:
             data['finish'] = finish
         return self._request('weapon-finishes', data, use_lobby_token=False)
@@ -515,7 +554,16 @@ class DirectClient(CommunityClient):
         state = response.get('public')
         if not isinstance(state, dict) or state.get('phase') not in ('idle', 'loading', 'playing', 'voting', 'traveling'):
             raise CommunityError('The host returned invalid public lobby status.')
+        place = state.get(PUBLIC_QUEUE_FIELD)
+        if place is not None and not (isinstance(place, dict) and place.get('state') in PUBLIC_QUEUE_STATES
+                                      and type(place.get('position')) is int and type(place.get('length')) is int
+                                      and 1 <= place['position'] <= place['length'] <= 64):
+            raise CommunityError('The host returned an invalid public queue status.')
         return state
+
+    def public_queue(self, name):
+        """Join the public lobby, or wait in its line when the round is full (#982)."""
+        return self._public('join', name=name, queue=True)
 
     def public_join(self, name, *, team='auto'):
         if team == 'auto':
@@ -572,6 +620,9 @@ class DirectClient(CommunityClient):
             if type(response.get('round')) is not int or response['round'] != round_id:
                 raise CommunityError('The projectile settings belong to another public round.')
             return self._projectile_reply(response, match_id)
+
+    def public_mode_vote(self, match_id, round_id, proposal, choice):
+        return self._public('mode-vote', matchId=match_id, round=round_id, proposal=proposal, choice=choice)
 
     def public_vote(self, round_id, map_id):
         return self._public('vote', round=round_id, map=map_id)
@@ -666,14 +717,76 @@ class DirectClient(CommunityClient):
             'X-Direct-Session': self.direct_session,
             UDP_GRANT_HEADER: UDP_GRANT_RELATIVE,
             'X-Community-Host': '1',
+            **({'X-Match-Net-Rate': str(self.network_budget)} if getattr(self, 'network_budget', 0) else {}),
         })
 
     def begin_game_attempt(self):
         """Use a new admission and native socket for each owned game process."""
         with self.lock:
             self.close()
+            # FIX(direct-network-budget) #802
+            # Depends on: a fresh Direct session for each join. The server only reads this at UDP admission.
+            from player_profile import load_network_budget
+            self.network_budget = load_network_budget()
+            self.network_budget_note = ''
             self.direct_session = secrets.token_hex(16)
             self.public_transport_state = None
+
+    def vehicle_sender(self, target):
+        """Bind to one player's local proxy. Never send a prior game's action under new credentials."""
+        from copy import copy
+        from vehicle_actions import valid_action, valid_id
+        match = target.get('matchId')
+        with self.lock:
+            if (not valid_id(match) or target.get('role', 'player') != 'player'
+                    or not vehicle_session(target.get('assetPacks'))
+                    or len(self.proxies) != 1):
+                return None
+            key, proxy = next(iter(self.proxies.items()))
+            grant = proxy.grant.get('id')
+            if (not valid_id(grant) or key != (match, grant) or proxy.grant.get('matchId') != match
+                    or target.get('endpoint') != '127.0.0.1:' + str(proxy.port)
+                    or getattr(proxy, 'vehicle_session', None) != self.direct_session):
+                return None
+            # _request reads its session and authorization headers at send time.
+            # Pin those attributes without holding the lobby lock over network I/O.
+            bound = copy(self)
+
+        def send(action, instance):
+            if not valid_action(action, instance):
+                return False
+            # FIX(grav-cycle-gun) backend #926: a release of the Grav Cycle's trigger takes the fire route and sequence.
+            # Depends on: the host's relay accepting 'stop' there (an older one turns it down, which ends nothing).
+            firing = action in ('fire', 'stop')
+            started = time.monotonic()
+            with self.lock:
+                if (self.proxies.get(key) is not proxy or self.direct_session != bound.direct_session
+                        or proxy.vehicle_session != bound.direct_session or proxy.stop.is_set()
+                        or proxy.clock() >= proxy.deadline or proxy.grant.get('id') != grant
+                        or proxy.grant.get('matchId') != match):
+                    return False
+                if firing:
+                    if proxy.vehicle_fire_seq >= 2147483647 or time.monotonic() - started > .25:
+                        return None
+                    proxy.vehicle_fire_seq += 1
+                    seq = proxy.vehicle_fire_seq
+                else:
+                    if proxy.vehicle_seq >= 2147483647:
+                        return False
+                    proxy.vehicle_seq += 1
+                    seq = proxy.vehicle_seq
+            try:
+                route = 'vehicle-fire' if firing else 'vehicle-action'
+                response = bound._request(route, dict(matchId=match, grant=grant, action=action,
+                                                     instance=instance, seq=seq), use_lobby_token=False)
+            except CommunityError:
+                # Acceptance is uncertain. Never retry the action or echo a server error.
+                return None
+            if isinstance(response, dict) and set(response) == {'accepted'} and response['accepted'] is True:
+                return True
+            return None
+
+        return send
 
     def enroll(self, group):
         response=self._request(ENROLL_ROUTE.removeprefix('/api/'),{
@@ -736,7 +849,22 @@ class DirectClient(CommunityClient):
                 try:proxy=UdpClient(address,grant)
                 except (TypeError,ValueError,OSError)as exc:raise CommunityError('UDP match admission could not be opened.')from exc
                 proxy.community_host = remote
+                proxy.vehicle_seq = 0
+                proxy.vehicle_fire_seq = 0
                 self.proxies[key]=proxy
+            # Only a directly admitted player can submit a vehicle action on this host.
+            enabled = (not spectator and not public and not remote and not proxy.community_host
+                       and match.get('role', 'player') == 'player'
+                       and vehicle_session(target.get('assetPacks')))
+            proxy.vehicle_session = self.direct_session if enabled else None
+            requested = getattr(self, 'network_budget', 0)
+            if requested and not spectator and not existing_only:
+                accepted = match.get('networkBudget')
+                if not remote and type(accepted) is int and requested <= accepted and accepted in (500000, 750000):
+                    target['networkBudget'] = accepted
+                    self.network_budget_note = f'Last join used a host budget of {accepted // 1000} KB/s.'
+                else:
+                    self.network_budget_note = 'Last join used the host default. This host did not accept a lower rate.'
             return dict(target,endpoint='127.0.0.1:'+str(proxy.port))
 
     def close(self):
@@ -1158,8 +1286,8 @@ class WeaponLibraryPanel:
         except (OSError, ValueError):
             catalog = {}
         champions = available_champion_weapon_skins(directory) if os.name == 'nt' else {}
-        if not catalog and not champions:
-            self.status.set('Choose a folder containing a valid weapon catalog or champion pack.')
+        if not catalog and not champions and not (os.name == 'nt' and available_thumper_weapon_skins(directory)):
+            self.status.set('Choose a folder containing a weapon catalog or verified skin pack.')
             return
         self.set_catalog(catalog, directory)
         if self.preference is not None:
@@ -1169,7 +1297,12 @@ class WeaponLibraryPanel:
                 self.status.set('Library opened for this session. The folder could not be saved.')
 
     def set_catalog(self, catalog, directory):
-        champions = {}
+        # Derived view entries must disappear when switching to an unverified library.
+        from copy import deepcopy
+        catalog = deepcopy(catalog)
+        champions, thumpers = {}, {}
+        world_ready = False
+        self.world_variants = set()
         self.legacy_skins = set()
         if os.name == 'nt':
             directories = dict.fromkeys(([directory] if directory is not None else [])
@@ -1178,6 +1311,14 @@ class WeaponLibraryPanel:
                 if not champions:
                     champions = available_champion_weapon_skins(path)
                 self.legacy_skins.update(available_weapon_skins(path / 'skins'))
+                thumpers.update(available_thumper_weapon_skins(path))
+                if not world_ready:
+                    try:
+                        from skin_materials import WORLD_PACK, verify_world_materials
+                        verify_world_materials(path / WORLD_PACK)
+                        world_ready = True
+                    except (ImportError, OSError, ValueError, RuntimeError):
+                        pass
         if self.legacy_skins:
             variants = catalog.setdefault('Light Spinfusor', {}).setdefault('First person', {})
             variants.setdefault('Light Spinfusor', None)
@@ -1185,14 +1326,26 @@ class WeaponLibraryPanel:
                 if skin in self.legacy_skins:
                     variants.setdefault(f'{name} (Custom)', None)
         self.champion_skins = {}
-        for skin, (family, name, *_) in champions.items():
+        for skin, (family, name, *_) in (champions | thumpers).items():
             label = f'{name} (Custom)'
             variants = catalog.setdefault(family, {}).setdefault('First person', {})
             variants.setdefault(family, None)
-            variants[label] = None
+            variants.setdefault(label, None)
             self.champion_skins[(family, label)] = skin
-        self.catalog = catalog
         self.library_directory = directory
+        if world_ready:
+            # The world cook contains materials. A finish still needs its own installed pack.
+            for family, views in catalog.items():
+                first = views.get('First person', {})
+                for label in first:
+                    if self.skin_for_label(family, label) is None:
+                        continue
+                    third = views.setdefault('Third person', {})
+                    for variant in (family, label):
+                        if third.get(variant) is None:
+                            third[variant] = first.get(variant)
+                        self.world_variants.add((family, variant))
+        self.catalog = catalog
         self.model_directory = directory / 'models' if directory is not None else None
         self.status.set('')
         self.set_options(self.armor_class, ['All', 'Light', 'Medium', 'Heavy', 'More previews'])
@@ -1238,17 +1391,21 @@ class WeaponLibraryPanel:
         variants = self.catalog.get(self.weapon_family(), {}).get(self.view.get(), {})
         self.set_options(self.variant, sorted(
             variants, key=lambda name: (variants[name] is None, name != self.weapon_family(), name.casefold())))
-        if restore_skin and self.view.get() == 'First person':
+        if restore_skin and self.view.get() in ('First person', 'Third person'):
             saved = weapon_skin_choices(self.saved_loadout)
             for label in variants:
                 skin = self.skin_for_label(self.weapon_family(), label)
-                if skin is not None and skin in saved.values():
+                if skin is not None and skin in saved.values() and self.skin_view(label):
                     self.variant.set(label)
                     break
         self.show_model()
 
+    def skin_view(self, label):
+        return (self.view.get() in ('', 'First person') or
+                (self.view.get() == 'Third person' and (self.weapon_family(), label) in self.world_variants))
+
     def selected_skin(self):
-        if self.view.get() != 'First person':
+        if not self.skin_view(self.variant.get()):
             return None
         return self.skin_for_label(self.weapon_family(), self.variant.get())
 
@@ -1275,7 +1432,7 @@ class WeaponLibraryPanel:
         self.equip_button.configure(state='normal' if ready else 'disabled')
         active = self.saved_loadout
         saved = weapon_skin_choices(active)
-        can_clear_skin = (not custom and self.view.get() in ('', 'First person')
+        can_clear_skin = (not custom and self.skin_view(variant)
                           and any(str(item) in saved for _, _, item in options.values()))
         self.skin_button.configure(state='normal' if ready and (skin or can_clear_skin) else 'disabled',
                                    text='Use stock skin' if can_clear_skin else 'Save skin')
@@ -1285,10 +1442,12 @@ class WeaponLibraryPanel:
                  if selected.intersection(destinations.values())]
         summary = 'Next match: ' + ', '.join(names) if names else ''
         skin_names = {key: name for name, key in WEAPON_SKINS.items()}
-        skin_names.update({key: record[1] for key, record in CHAMPION_WEAPON_SKINS.items()})
+        skin_names.update({key: record[1] for key, record in (CHAMPION_WEAPON_SKINS | THUMPER_WEAPON_SKINS).items()})
         finishes = 'Saved skins: ' + ', '.join(skin_names[key] for key in saved.values()) if saved else ''
         if skin:
-            message = 'First-person finish on this client.'
+            message = ('First and third person use the same saved finish. Rejoin to apply.'
+                       if (family, variant) in self.world_variants else
+                       'First-person only. Download the official skins in Skin Studio for third person.')
         elif custom:
             message = ('This skin requires the cooked files in your weapon library.' if os.name == 'nt'
                        else 'In-match custom skins are available in Windows Starter.')
@@ -1296,6 +1455,15 @@ class WeaponLibraryPanel:
             message = 'No retail loadout slot is available for this weapon.'
         else:
             message = ''
+        if self.state is not None and saved and options:
+            try:
+                from skin_studio import equipped_designs
+                studio_items = {row['target'] for row in equipped_designs(self.state)}
+                if any(str(item) in saved and f'weapon:{item}' in studio_items
+                       for _, _, item in options.values()):
+                    message = 'This finish overrides Skin Studio. Choose the stock variant and use stock skin to restore it.'
+            except ImportError:
+                pass  # Older Starter versions do not include Skin Studio.
         self.equip_status.set('\n'.join(part for part in (summary, finishes, message) if part))
 
     @property
@@ -1325,7 +1493,7 @@ class WeaponLibraryPanel:
         skins = weapon_skin_choices(previous)
         if skin:
             skins[str(item)] = skin
-        elif self.view.get() in ('', 'First person'):
+        elif self.skin_view(self.variant.get()):
             skins.pop(str(item), None)
         choice = with_weapon_skins(previous, skins)
         if starting:
@@ -1455,6 +1623,9 @@ class ArmorPanel:
         self.weapons = WeaponLibraryPanel(tk, desktop, self.sections, weapon_directory, weapon_state, weapon_viewport)
         self.sections.add(suits, text='Suits')
         self.sections.add(self.weapons.panel, text='Weapons')
+        studio_root = ROOT.parents[2] if ROOT.parts[-3:] == ('experimental', 'direct-hosting', 'src') else ROOT
+        if weapon_state is not None and (studio_root / 'skin_studio.py').is_file():
+            self._studio_controls(BG, MUTED)
         self.sections.bind('<<NotebookTabChanged>>', self.section_changed)
         instructions = ('Choose a suit for each armor class.' if self.can_save
                         else 'Preview only. The selected server cannot save armor choices.')
@@ -1521,6 +1692,107 @@ class ArmorPanel:
         if len(self.requests) == 1:
             self.desktop.schedule_ui(80, self.tick)
 
+    def _studio_controls(self, background, muted):
+        tk = self.tk
+        page = tk.Frame(self.sections, bg=background)
+        self.sections.add(page, text='Skin Studio')
+        self.studio_page = page
+        self.studio_package = self.weapons.directory.parent if self.weapons.directory else ROOT
+        state = self.weapons.state
+        self.studio_auto = state / 'official-skins-auto'
+        self.auto_update = tk.BooleanVar(page, self.studio_auto.is_file())
+        self.studio_status = tk.StringVar(page)
+        self.studio_busy = False
+        def text(label, **opts):
+            tk.Label(page, text=label, bg=background, fg=muted, justify='left',
+                     wraplength=420, **opts).pack(anchor='w', padx=12, pady=(12, 4))
+        text('Design a weapon or armor finish', font=('Segoe UI', 13, 'bold'))
+        text('Create and equip designs for free on this device. Each design starts private. '
+             'You can request sharing on servers where you have access.')
+        self.studio_open = self.desktop.button(page, 'Open Skin Studio', self.open_studio, True)
+        self.studio_open.pack(anchor='w', padx=12, pady=6)
+        text('Official library', font=('Segoe UI', 13, 'bold'))
+        text('Get verified previews, materials and finishes in the background. '
+             'Download the materials before playing, then rejoin to load them.')
+        self.studio_download = self.desktop.button(page, 'Download or update skins', self.sync_studio, False)
+        self.studio_download.pack(anchor='w', padx=12, pady=5)
+        self.studio_check = tk.Checkbutton(
+            page, text='Automatically update at Starter launch', variable=self.auto_update,
+            command=self.set_studio_auto, bg=background, selectcolor=background, fg=muted,
+            activeforeground=muted, activebackground=background, font=('Segoe UI', 10), highlightthickness=0)
+        self.studio_check.pack(anchor='w', padx=12)
+        tk.Label(page, textvariable=self.studio_status, bg=background, fg=muted, wraplength=420,
+                 justify='left').pack(anchor='w', padx=12, pady=6)
+        if self.auto_update.get():
+            page.after_idle(self.sync_studio)
+
+    def studio_libraries(self):
+        # The Studio tab can be opened without ever visiting the weapon picker.
+        for directory in weapon_library_directories(self.weapons.state, self.weapons.directory):
+            try:
+                catalog = load_weapon_library(directory)
+            except (OSError, ValueError):
+                catalog = {}
+            yield directory, catalog
+
+    def open_studio(self):
+        from skin_studio import open_studio
+        return open_studio(self, WEAPON_EQUIP_OPTIONS, package=self.studio_package, refresh=self.sync_studio)
+
+    def set_studio_auto(self):
+        try:
+            if self.auto_update.get():
+                self.studio_auto.parent.mkdir(parents=True, exist_ok=True)
+                self.studio_auto.touch(exist_ok=False)
+                self.sync_studio()
+            else:
+                self.studio_auto.unlink(missing_ok=True)
+        except OSError:
+            self.auto_update.set(self.studio_auto.is_file())
+            self.studio_status.set('Could not change the automatic download preference.')
+
+    def sync_studio(self):
+        if self.studio_busy:
+            return 'Already checking the official library…'
+        results = queue.Queue()
+        self.studio_busy = True
+        self.studio_download.configure(state='disabled')
+        self.studio_status.set('Checking the signed skin library…')
+
+        def fetch():
+            success = False
+            try:
+                from official_skins import sync_official_skins
+                sync_official_skins(self.weapons.state, self.studio_package)
+                success = True
+            except (ImportError, OSError, ValueError, RuntimeError):
+                pass
+            finally:
+                results.put(success)
+
+        def poll():
+            try:
+                success = results.get_nowait()
+            except queue.Empty:
+                self.panel.after(250, poll)
+                return
+            self.studio_busy = False
+            self.studio_download.configure(state='normal')
+            message = ('Official skins verified. Rejoin to load new materials.' if success else
+                       'Update unavailable. Your installed library and personal designs are unchanged.')
+            self.studio_status.set(message)
+            studio = getattr(self, 'skin_studio', None)
+            if studio and studio.window.winfo_exists():
+                if success:
+                    studio.reload_official()
+                studio.message.set(message)
+            if success and self.sections.select() == str(self.weapons.panel):
+                self.weapons.open()
+
+        threading.Thread(target=fetch, daemon=True, name='official-skins').start()
+        self.panel.after(250, poll)
+        return self.studio_status.get()
+
     def section_changed(self, _event):
         if self.panel.winfo_ismapped():
             self.open()
@@ -1536,6 +1808,9 @@ class ArmorPanel:
             self.desktop.schedule_ui(None, self.fit_tab)
         if self.sections.select() == str(self.weapons.panel):
             self.weapons.open()
+            return
+        if self.sections.select() == str(getattr(self, 'studio_page', None)):
+            self.studio_open.focus_set()
             return
         if focus_suit:
             self.suit_box.focus_set()
@@ -1778,7 +2053,47 @@ class DirectGame(CommunityGame):
             super()._run(argv, artifacts)
 
 
+def _ordinal(number):
+    suffix = 'th' if 10 <= number % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th')
+    return f'{number}{suffix}'
+
+
+def queue_status_text(state, map_label=lambda map_id: None):
+    """What a player waiting for a full public round is told (#982), from the host's public state."""
+    from community_maps import MATCH_MODE_LABELS
+    place = state.get(PUBLIC_QUEUE_FIELD)
+    if not isinstance(place, dict):
+        return None
+    line = f"You're {_ordinal(place['position'])} in line."
+    if place['state'] == PUBLIC_QUEUE_OFFERED:
+        return 'A seat opened. Joining now…'
+    if place['state'] == PUBLIC_QUEUE_NEXT_MAP:
+        map_id, mode = place.get('nextMap'), place.get('nextMode')
+        name = (map_label(map_id) or map_id) if isinstance(map_id, str) else 'the next map'
+        mode_label = MATCH_MODE_LABELS.get(mode)
+        return f'You have a seat on {name}{f" ({mode_label})" if mode_label else ""}. Loading the next map…'
+    if place['state'] == PUBLIC_QUEUE_NO_SEAT:
+        return ("The server is full. Even its biggest mode can't fit everyone waiting. " + line
+                + " You'll join when a seat opens. A seat at the next map can't be promised.")
+    if state.get('phase') == 'voting':
+        seconds = state.get('seconds') if type(state.get('seconds')) is int else 0
+        return (f'Players are choosing the next map ({seconds} s). ' + line
+                + (' Every option on the ballot has room for you.' if place.get('vote') is True else ''))
+    size = state.get('teamSize')
+    mode_label = MATCH_MODE_LABELS.get(state.get('mode'))
+    players = state.get('players')
+    detail = (f' {mode_label} {size} v {size}, {players} of {2 * size} players.'
+              if mode_label and type(size) is int and type(players) is int else '')
+    if place.get('grow') is True:
+        return ('This round is full.' + detail + ' ' + line
+                + " Stay in the queue: the next map will use a bigger mode and you'll join then.")
+    return 'This round is full.' + detail + ' ' + line + " You'll join when a seat opens, or at the next map."
+
+
 class PublicCTFPanel:
+    play_default_pending = False
+    cancel_pickup = None
+
     def __init__(self, tk, desktop, lobby):
         from tkinter import ttk
         from desktop_launcher import BG, MUTED, PANEL, TEXT, match_result_for
@@ -1792,6 +2107,8 @@ class PublicCTFPanel:
         # (server id, round) of a finished public round whose seat the host keeps while this Starter is back in
         # the lobby: the native world closes at match end, the vote and next map follow from here (#651).
         self.between = None
+        # {'name': ...} while this Starter waits in the host's line for a full round (#982).
+        self.queued = None
         self.state = {}
         self.status = tk.StringVar(value='Checking the public server…')
         self.format_label = tk.StringVar(value='Bots fill open slots')
@@ -1801,7 +2118,13 @@ class PublicCTFPanel:
         tk.Label(self.panel, textvariable=self.format_label, bg=BG, fg=MUTED).pack(anchor='w', pady=(4, 18))
         tk.Label(self.panel, textvariable=self.status, bg=BG, fg=MUTED, wraplength=580,
                  justify='left').pack(anchor='w', pady=(0, 12))
-        roster = tk.Frame(self.panel, bg=BG)
+        self.mode_box = tk.Frame(self.panel, bg=PANEL, padx=10, pady=6)
+        self.mode_text = tk.Label(self.mode_box, bg=PANEL, fg=TEXT, justify='left', anchor='w', wraplength=370)
+        self.mode_text.pack(fill='x')
+        self.mode_actions = tk.Frame(self.mode_box, bg=PANEL)
+        self.mode_actions.pack(fill='x')
+        self.mode_key = None
+        roster = self.roster = tk.Frame(self.panel, bg=BG)
         roster.pack(fill='both' if desktop.embedded else 'x', expand=bool(desktop.embedded), pady=(0, 10))
         roster.rowconfigure(0, weight=1)
         self.team_lists = {}
@@ -1823,7 +2146,7 @@ class PublicCTFPanel:
             names.pack(side='left', fill='both', expand=True)
             self.team_lists[team] = (label, heading, names)
         self.empty_roster = desktop.label(self.panel, 'No players yet, be the first!', color=MUTED)
-        actions = tk.Frame(self.panel, bg=BG)
+        actions = self.join_actions = tk.Frame(self.panel, bg=BG)
         actions.pack(anchor='w', pady=(2, 0))
         self.team_buttons = {}
         self.team_reasons = {}
@@ -1854,6 +2177,7 @@ class PublicCTFPanel:
         bar = tk.Frame(parent, bg=PANEL)
         bar.pack(fill='x', before=before, pady=(0, 8))
         image = getattr(ui, 'header_art', None) or art_photo(self.root, 'phoenix-world.png')
+        self.public_bar = bar
         self.public_banner = MenuArt(bar, image, height=self.root.winfo_pixels('.93i'))
         self.public_banner.caption('Public lobby', self.status.get())
         self.status.trace_add('write', lambda *_: self.public_banner.caption('Public lobby', self.status.get()))
@@ -1876,16 +2200,46 @@ class PublicCTFPanel:
         from desktop_launcher import PANEL, TEXT
         button = event.widget
         text = ('Join the public lobby with automatic team balance. New sessions start in Arena. '
-                'Bots fill open slots and players vote on the next mode or map after each match.')
-        if self.team_reasons.get('auto'):
-            text += '\n' + self.team_reasons['auto']
+                'Bots fill open slots. During a public match, open the pause menu with Esc for the roster '
+                'and votes on supported hosts. Otherwise vote after the match.')
+        reason = self.team_reasons.get('auto')
         tip = self.tooltip = self.tk.Toplevel(button)
         tip.wm_overrideredirect(True)
-        self.tk.Label(tip, text=text, bg=PANEL, fg=TEXT, padx=12, pady=10,
-                      wraplength=320, justify='left').pack()
+        label = self.tk.Label(tip, text=text + ('\n' + reason if reason else ''),
+                              bg=PANEL, fg=TEXT, padx=12, pady=10, wraplength=320, justify='left')
+        label.pack()
+        self.hover_detail = ('auto', label, text)
         tip.update_idletasks()
         x = max(0, button.winfo_rootx() + button.winfo_width() - tip.winfo_reqwidth())
         tip.geometry(f'+{x}+{button.winfo_rooty()+button.winfo_height()+4}')
+
+    def open_default_play(self):
+        ui = self.desktop
+        game = ui.game
+        public = (game is not None and game.role == 'public'
+                  and ui.game_status not in ('idle', 'stopped', 'finished', 'failed'))
+        if self.lobby.public_only or public:
+            ui.show_panel('public')
+            return
+        ui.show_panel('lobbies')
+        if self.can_route_default_play():
+            self.play_default_pending = True
+            self.submit('poll', self.lobby.public_state)
+
+    def can_route_default_play(self):
+        ui = self.desktop
+        return (ui.current_panel == 'lobbies' and ui.room is None and ui.lobby_start is None
+                and ui.watch_id is None and ui.game_status in ('idle', 'stopped', 'finished', 'failed'))
+
+    def resolve_default_play(self, state):
+        if not self.play_default_pending:
+            return
+        self.play_default_pending = False
+        # FIX(public-seat-default-play) T3BackEndServer#1384
+        # Depends on: per-player public status confirms a reserved team; queued offers aren't claimed seats.
+        if (self.can_route_default_play() and state.get('rejoin') is True
+                and state.get('team') in ('blue', 'red') and PUBLIC_QUEUE_FIELD not in state):
+            self.desktop.show_panel('public')
 
     def quick_join(self):
         self.hide_team_reason()
@@ -1899,6 +2253,11 @@ class PublicCTFPanel:
         if action in self.pending:
             return
         self.pending.add(action)
+        # When each request left, so a late answer can be told from a current one (#982). One request per action
+        # is in flight at a time, so its result belongs to this send.
+        if not hasattr(self, 'sent_at'):
+            self.sent_at = {}
+        self.sent_at[action] = time.monotonic()
 
         def run():
             try:
@@ -1924,12 +2283,147 @@ class PublicCTFPanel:
         except (SteamIdentityError, ValueError) as exc:
             self.status.set(str(exc))
             return
+        if team == 'auto' and self.queue_available(self.state):
+            self.queued = {'name': name}
+            self.status.set('Joining the queue…')
+            self.submit('queue', lambda: self.lobby.public_queue(name))
+            return
         if not ui.game:
             ui.game = ui.game_factory(self.lobby)
         self.status.set('Reserving a seat… A cold server can take up to three minutes.')
         self.submit('start', lambda: ui.game.start_public(name, team=team))
 
+    def queue_available(self, state):
+        """A full round this host lets the player wait for (#982)."""
+        lobby = getattr(self, 'lobby', None)
+        return (getattr(lobby, 'public_queue_supported', False) is True and getattr(self, 'queued', None) is None
+                and isinstance(state, dict) and state.get('queueable') is True)
+
+    # FIX(public-queue-cancel) #982
+    # Depends on: follow_queue running before any automatic join, and the host dropping a left place's seat.
+    def cancel_queue(self, message='You left the queue.'):
+        """Leave the line. A pending automatic join is cancelled: the player is never put into that game."""
+        if self.queued is None and self.cancel_pickup is None:
+            return
+        self.queued = None
+        self.queue_closed_at = time.monotonic()
+        self.status.set(message)
+        if self.cancel_pickup is not None:
+            self.between = None
+            self.cancel_pickup()
+            return
+        game = self.desktop.game
+        if 'start' in self.pending and game is not None and getattr(game, 'role', None) == 'public':
+            game.stop()
+        self.submit('leave', self.lobby.public_leave)
+
+    # FIX(public-queue-ghost-place) #982
+    # Depends on: submit() recording when each request left, and the host's public-leave dropping a place in line.
+    def note_queue_answer(self, action, state, public):
+        """Watch answers for a place this Starter no longer wants (#987 review). A queue join that reaches the host
+        after the leave puts the player back in line; a poll sent after the wait ended still shows it. Either one
+        sends leave again. A poll sent before a claim or a cancel is out of date and changes nothing."""
+        sent = getattr(self, 'sent_at', {}).get(action, 0)
+        if action == 'queue':
+            self.queue_answered_at = time.monotonic()
+        self.state_sent = sent
+        if getattr(self, 'queued', None) is not None:
+            return
+        if action == 'queue' and state.get('team'):
+            # FIX(public-queue-late-seat) #743
+            # Depends on: the host's public-leave releasing an unjoined seat for a device with no place in line.
+            # A slot opened before the join landed, so the host seated the player instead of queueing them, after
+            # the leave had already found nothing: release that seat too.
+            self.leave_ghost = True
+            return
+        if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict):
+            return
+        if action == 'queue' or (action == 'poll' and sent > getattr(self, 'queue_closed_at', 0)):
+            self.leave_ghost = True
+
+    def drop_ghost_place(self, public):
+        """Send leave for a place found by note_queue_answer, unless the player has since queued again or is
+        joining or in the public game."""
+        if not getattr(self, 'leave_ghost', False):
+            return
+        if getattr(self, 'queued', None) is not None or public or 'start' in self.pending or 'queue' in self.pending:
+            self.leave_ghost = False
+            return
+        if 'leave' in self.pending:
+            return  # after the leave in flight: it may have reached the host before the late join
+        self.leave_ghost = False
+        self.submit('leave', self.lobby.public_leave)
+
+    def follow_queue(self, state, game, active, blocked):
+        """While waiting (#982): keep the place, join automatically when a seat is ready, and cancel the wait when
+        the player starts something else."""
+        if 'start' not in self.pending:
+            self.cancel_pickup = None
+        if getattr(self, 'queued', None) is None and self.cancel_pickup is None:
+            return
+        if blocked or (active and getattr(game, 'role', None) != 'public'):
+            self.cancel_queue('You left the queue to join another match.')
+            return
+        if active or 'start' in self.pending or 'queue' in self.pending or not isinstance(state, dict) or not state:
+            return
+        ui = self.desktop
+        if state.get('team') and state.get('phase') in ('idle', 'playing'):
+            name = self.queued['name']
+            self.queued = None
+            self.queue_closed_at = time.monotonic()
+            if not ui.game:
+                ui.game = ui.game_factory(self.lobby)
+            self.status.set('A seat is ready. Joining now…')
+            # FIX(public-queue-pickup) #740: release the seat on just one side of the handoff.
+            # Depends on: start_public releasing stopped attempts, and _start recording the same event.
+            game, gate, cancelled = ui.game, threading.Lock(), threading.Event()
+            picked = False
+
+            def cancel():
+                with gate:
+                    if cancelled.is_set():
+                        return
+                    cancelled.set()
+                if not picked:
+                    self.submit('leave', self.lobby.public_leave)
+                    return
+                with game.lock:
+                    if getattr(game, 'public_cancel', None) is cancelled:
+                        game.stop()
+
+            def pickup():
+                nonlocal picked
+                with gate:
+                    if cancelled.is_set():
+                        return 'stopped'
+                    picked = True
+                if (ui.closing or ui.game is not game or ui.room is not None or ui.lobby_start is not None
+                        or ui.watch_id is not None or ui.game_status not in ('idle', 'stopped', 'finished', 'failed')):
+                    self.lobby.public_leave()
+                    return 'stopped'
+                return game.start_public(name, cancel=cancelled)
+
+            self.cancel_pickup = cancel
+            self.submit('start', pickup)
+            return
+        if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict) and not state.get('team'):
+            # The place was lost (host restart, empty server) or a seat is free: ask again. The host seats the
+            # player when there is room, and otherwise puts them back in line. Only on an answer to a poll sent
+            # after the last queue answer: an older poll predates the place.
+            answered = getattr(self, 'queue_answered_at', None)
+            if answered is not None and getattr(self, 'state_sent', 0) <= answered:
+                return
+            name = self.queued['name']
+            self.submit('queue', lambda: self.lobby.public_queue(name))
+            return
+        text = queue_status_text(state, self.lobby.map_label)
+        if text:
+            self.status.set(text)
+
     def stop(self):
+        if getattr(self, 'queued', None) is not None or self.cancel_pickup is not None:
+            self.cancel_queue()
+            return
         retained = self.between is not None or self.state.get('phase') in ('voting', 'traveling')
         self.between = None
         if self.desktop.game:
@@ -1965,12 +2459,15 @@ class PublicCTFPanel:
         tip = self.tooltip = self.tk.Toplevel(button)
         tip.wm_overrideredirect(True)
         tip.geometry(f'+{button.winfo_rootx()}+{button.winfo_rooty() + button.winfo_height() + 5}')
-        self.tk.Label(tip, text=reason, bg=PANEL, fg=TEXT, padx=8, pady=5).pack()
+        label = self.tk.Label(tip, text=reason, bg=PANEL, fg=TEXT, padx=8, pady=5)
+        label.pack()
+        self.hover_detail = (team, label, '')
 
     def hide_team_reason(self):
         if self.tooltip is not None:
             self.tooltip.destroy()
             self.tooltip = None
+            self.hover_detail = None
 
     def render_teams(self, state, can_join):
         teams = state.get('teams')
@@ -1996,20 +2493,41 @@ class PublicCTFPanel:
         else:
             self.empty_roster.pack_forget()
 
+        waiting = getattr(self, 'queued', None) is not None
+        queue_offer = self.queue_available(state)
         for team, button in self.team_buttons.items():
             reason = (choices.get(team, 'This team choice is unavailable.') if isinstance(choices, dict)
                       else None if team == 'auto' else 'This host only supports automatic team assignment.')
+            if team == 'auto' and queue_offer:
+                reason = None  # a full round: wait in line for a seat (#982)
+            elif team == 'auto' and waiting:
+                reason = "You're in the queue."
+            if reason is not None and not isinstance(reason, str):
+                reason = 'This team choice is unavailable.'
+            # FIX(public-hover-reason) #718
+            # Depends on: live joinChoices updates and clearing hover_detail with its window.
+            hover = getattr(self, 'hover_detail', None)
+            if hover and hover[0] == team and self.team_reasons.get(team) != reason:
+                _, tip_label, help_text = hover
+                if help_text:
+                    tip_label.configure(text=help_text + ('\n' + reason if reason else ''))
+                elif reason:
+                    tip_label.configure(text=reason)
+                else:
+                    self.hide_team_reason()
             self.team_reasons[team] = reason
             enabled = can_join and reason is None
             if team == 'auto':
-                label = 'Rejoin' if rejoin else 'Auto Balance'
+                label = ('Wait for a seat' if queue_offer else 'In queue' if waiting
+                         else 'Rejoin' if rejoin else 'Auto Balance')
             else:
                 label = f'Join {"A" if team == "blue" else "B"}'
                 if has_roster or has_counts:
                     label += f' ({counts[team]})'
             button.configure(text=label, state='normal' if enabled else 'disabled')
             if team == 'auto' and self.play_now is not None:
-                self.play_now.configure(text='REJOIN' if rejoin else 'PLAY NOW',
+                self.play_now.configure(text=('WAIT FOR A SEAT' if queue_offer else 'IN QUEUE' if waiting
+                                              else 'REJOIN' if rejoin else 'PLAY NOW'),
                                         state='normal' if enabled else 'disabled')
 
     def center_ballot(self, ballot):
@@ -2032,10 +2550,130 @@ class PublicCTFPanel:
         ballot.deiconify()
         ballot.lift()
 
+    # FIX(public-mode-vote) #981
+    # Depends on: a current confirmed public round and the host issuing a new proposal ID at each transition.
+    def live_roster(self):
+        ui, state = self.desktop, self.state
+        return (ui.game_status == 'playing' and ui.game is not None and ui.game.role == 'public'
+                and ui.room is None and ui.lobby_start is None and ui.watch_id is None
+                and state.get('phase') == 'playing' and state.get('team') in ('blue', 'red')
+                and isinstance(state.get('id'), str) and type(state.get('round')) is int
+                and ui.game.public_round == (state['id'], state['round']) and PUBLIC_QUEUE_FIELD not in state)
+
+    def mode_controls(self):
+        state = self.state
+        if not self.live_roster():
+            return None, '', ()
+        vote = state.get('modeVote')
+        if not isinstance(vote, dict) or not isinstance(vote.get('id'), str):
+            return None, 'In-match voting unavailable. Vote after the round.', ()
+        key = (state['id'], state['round'], vote['id'])
+        if vote.get('passed') is True:
+            return key, 'Vote passed. Next round · ' + str(vote.get('label', '')), ()
+        if 'label' in vote:
+            text = (f"Next round · {vote['label']}?\n{vote.get('yes')} yes · {vote.get('no')} no · "
+                    f"{vote.get('needed')} yes needed · {vote.get('seconds')}s left")
+            if vote.get('answer') in ('yes', 'no'):
+                return key, text + ' · You voted ' + vote['answer'], ()
+            return key, text, (('yes', 'Yes'), ('no', 'No'))
+        options = vote.get('options')
+        rows = tuple((row['id'], 'Propose ' + row['label']) for row in options[:3]
+                     if isinstance(row, dict) and isinstance(row.get('id'), str)
+                     and isinstance(row.get('label'), str)) if isinstance(options, list) else ()
+        if not rows:
+            return key, vote.get('notice') or 'No other map and mode fits this roster.', ()
+        notice = vote.get('notice') or ''
+        return key, (notice + ' Choose once per round. A majority in 30s sets the next round.').strip(), rows
+
+    def send_mode_vote(self, key, choice):
+        current, _, choices = self.mode_controls()
+        if ('mode' in self.pending or not key or key != current or choice not in dict(choices)
+                or 'leave' in self.pending or self.desktop.closing):
+            return
+        self.submit('mode', lambda: self.lobby.public_mode_vote(*key, choice))
+
+    def publish_vote_hint(self):
+        """Only a short, fixed prompt crosses into the active game. The vote stays in the Starter."""
+        session = getattr(self.desktop.embedded, 'retail_session', None)
+        nonce = getattr(getattr(session, 'artifacts', None), 'name', None)
+        if not isinstance(nonce, str) or not re.fullmatch('[0-9a-f]{32}', nonce) or not session.travelling:
+            return
+        vote = self.state.get('modeVote') if self.live_roster() else None
+        if not isinstance(vote, dict):
+            if getattr(self, 'vote_hint', None) is None:
+                return
+            token, message, duration = None, 'clear', 0
+        elif 'label' not in vote:
+            token, message, duration = (nonce, 'ready'), 'ready', 6
+        elif vote.get('passed') is True:
+            token, message, duration = (nonce, vote.get('id'), 'passed'), 'passed', 5
+        elif vote.get('answer') in ('yes', 'no'):
+            token, message, duration = (nonce, vote.get('id'), 'clear'), 'clear', 0
+        else:
+            token, message = (nonce, vote.get('id'), 'open'), 'open'
+            seconds = vote.get('seconds')
+            duration = min(30, max(0, seconds)) if type(seconds) is int else 0
+        if token == getattr(self, 'vote_hint', None):
+            return
+        from phoenix_menu_panels import atomic_bytes
+        try:
+            atomic_bytes(session.exchange / 'mode-hint.txt',
+                         f'{nonce}|{message}|{int(time.time()) + duration}\n'.encode('ascii'))
+        except OSError:
+            return  # An unavailable local notice must never interrupt the public poll.
+        self.vote_hint = token
+
+    def refresh_mode_controls(self):
+        if not hasattr(self, 'mode_box'):
+            return
+        self.publish_vote_hint()
+        if not self.live_roster():
+            if self.mode_box.winfo_manager():
+                self.mode_box.pack_forget()
+                self.join_actions.pack(anchor='w', pady=(2, 0))
+                if self.lobby.public_only:
+                    self.public_bar.pack(fill='x', before=self.panel.pack_slaves()[0], pady=(0, 8))
+            self.mode_key = None
+            return
+        if not self.mode_box.winfo_manager():
+            self.mode_box.pack(fill='x', before=self.roster, pady=(0, 8))
+            if self.desktop.embedded:
+                self.join_actions.pack_forget()
+                if self.lobby.public_only:
+                    self.public_bar.pack_forget()
+        key, message, choices = self.mode_controls()
+        busy = 'mode' in self.pending
+        self.mode_text.configure(text='Sending vote…' if busy else message)
+        signature = key, choices, busy
+        if self.mode_key != signature:
+            self.mode_key = signature
+            for child in self.mode_actions.winfo_children():
+                child.destroy()
+            for choice, label in choices:
+                button = self.desktop.button(self.mode_actions, label,
+                                             lambda value=choice: self.send_mode_vote(key, value), False)
+                button.configure(state='disabled' if busy else 'normal')
+                button.pack(fill='x', pady=(4, 0))
+
     def refresh_ballot(self, state, active):
         from desktop_launcher import ACCENT, BG, MUTED, PANEL, TEXT
 
-        if state.get('phase') != 'voting' or not state.get('team') or not active:
+        place = state.get(PUBLIC_QUEUE_FIELD)
+        # A waiting player votes once every option has room for them (#982).
+        show = active and state.get('phase') == 'voting' and (
+            state.get('team') or (isinstance(place, dict) and place.get('vote') is True))
+        # FIX(menu-focus-recovery) #593: the topmost ballot must not cover another app on Alt+Tab.
+        # Depends on: PanelWindow.in_foreground counting the ballot's own Tk thread as foreground.
+        panels = getattr(self.desktop, 'embedded', None)
+        # FIX(capture-lobby-controls) #351
+        # Depends on: the retail Stream Play view dispatching the same eligible ballot choices.
+        if show and getattr(panels, 'streaming', False) is True:
+            show = False
+        if show and getattr(panels, 'retail_session', None) is not None and not panels.in_foreground():
+            if self.ballot is not None and self.ballot.state() == 'withdrawn':
+                return  # The player dismissed this vote. Don't reopen it on return.
+            show = False  # Rebuild from the latest vote on return, without releasing the seat.
+        if not show:
             if self.ballot is not None:
                 self.ballot.destroy()
                 self.ballot = None
@@ -2059,9 +2697,13 @@ class PublicCTFPanel:
             self.tk.Label(self.ballot, textvariable=self.ballot_message, font=('Segoe UI', 15),
                           bg=BG, fg=MUTED).pack(padx=32, pady=(0, 20))
             self.ballot_buttons = {}
+            # FIX(public-vote-label-wrap) T3BackEndServer#1383
+            # Depends on: Tk buttons size to their wrapped text in the shared public vote dialog.
+            label_width = min(600, self.ballot.winfo_screenwidth() - 128)
             for option in state['options']:
                 map_id = option['id']
-                button = self.tk.Button(self.ballot, width=30, pady=12, font=('Segoe UI', 18, 'bold'),
+                button = self.tk.Button(self.ballot, wraplength=label_width, justify='center', anchor='center',
+                    padx=16, pady=12, font=('Segoe UI', 18, 'bold'),
                     bg=PANEL, fg=TEXT, activebackground=ACCENT, activeforeground=BG, relief='flat',
                     command=lambda choice=map_id: self.submit('vote', lambda: self.lobby.public_vote(round_id, choice)))
                 button.pack(fill='x', padx=32, pady=(0, 12))
@@ -2090,11 +2732,21 @@ class PublicCTFPanel:
             while True:
                 action, state, error = self.results.get_nowait()
                 self.pending.discard(action)
+                if action == 'mode':
+                    if error:
+                        self.status.set(error)
+                    self.poll_at = 0
+                    continue
+                if action == 'poll':
+                    self.resolve_default_play(state if not error and isinstance(state, dict) else {})
+                if error and action == 'queue':
+                    self.queued = None  # refused (the line is full, or the host changed): nothing is pending
                 if error:
                     if action == 'poll' and not public and self.between is None:
                         self.state = {}
                     self.status.set(error)
                 elif isinstance(state, dict):
+                    self.note_queue_answer(action, state, public)
                     self.state = state
                     if match_result_for(state):
                         self.result_button.pack(side='left', padx=(8, 0))
@@ -2112,17 +2764,22 @@ class PublicCTFPanel:
                     self.status.set(state.get('error') or f'{summary} · {state["players"]}/{2 * team_size} players')
         except queue.Empty:
             pass
+        self.drop_ghost_place(public)
         state = self.state
         if public and state.get('phase') == 'playing' and state.get('team'):
             current = game.public_round
             round_id = state.get('round')
-            if current and current[0] == state.get('id') and type(round_id) is int and round_id > current[1]:
+            # FIX(ubuntu-public-round) #981
+            # Depends on: the Ubuntu worker already handling travel for GameHandoff.
+            if (current and current[0] == state.get('id') and type(round_id) is int and round_id > current[1]
+                    and callable(getattr(game, 'continue_public', None))):
                 self.submit('continue', lambda: game.continue_public((current[0], round_id)))
         if public and ui.game_status != 'playing':
             self.status.set(ui.status.get())
         blocked = ui.room is not None or ui.lobby_start is not None or ui.watch_id is not None
-        if not blocked or public:
+        if (not blocked or public) and self.cancel_pickup is None:
             self.follow_round(state, game, active, public)
+        self.follow_queue(state, game, active, blocked)
         between = self.between is not None and not active
         continuing = 'continue' in self.pending
         joinable = state.get('phase') in ('idle', 'playing') or (
@@ -2133,11 +2790,15 @@ class PublicCTFPanel:
         elif 'start' in self.pending:
             self.status.set('Joining the public lobby… Startup can take up to three minutes.')
         self.render_teams(state, can_join)
-        self.leave.configure(state='normal' if public or continuing or between else 'disabled')
-        self.refresh_ballot(state, (public and ui.game_status == 'playing') or between)
+        self.refresh_mode_controls()
+        waiting = getattr(self, 'queued', None) is not None
+        can_cancel = waiting or self.cancel_pickup is not None
+        self.leave.configure(text='Leave queue' if can_cancel else 'Leave game',
+                             state='normal' if public or continuing or between or can_cancel else 'disabled')
+        self.refresh_ballot(state, (public and ui.game_status == 'playing') or between or waiting)
         now = time.monotonic()
         browsing = ui.current_panel == 'lobbies' and ui.entry_open and ui.play_entry_mode not in ('create', 'code')
-        if now >= self.poll_at and (public or between or ui.current_panel == 'public' or browsing):
+        if now >= self.poll_at and (public or between or waiting or ui.current_panel == 'public' or browsing):
             self.poll_at = now + 2
             self.submit('poll', lambda: self.lobby.public_state(renew=public))
         self.desktop.schedule_ui(150, self.tick)
@@ -2169,6 +2830,25 @@ def local_board_id(profile):
         return None
 
 
+# FIX(ranked-role-labels) #1032
+# Depends on: ranked host roleOptions, parallel queuedRoles and authenticated room.myRole.
+RANKED_ROLES = {
+    'Flex': 'Flex', 'Capper': 'Capper', 'MO': 'Medium Offense', 'HO': 'Heavy Offense',
+    'MD': 'Medium Defense', 'LD': 'Light Defense', 'HoF': 'Heavy on Flag',
+}
+
+
+def ranked_role(code):
+    return RANKED_ROLES.get(code) if isinstance(code, str) else None
+
+
+def ranked_roles(rows, count):
+    if isinstance(rows, list) and len(rows) == count and all(
+            ranked_role(code) for code in rows):
+        return tuple(RANKED_ROLES[code] for code in rows)
+    return ()
+
+
 class RankedPugPanel:
     """Launcher views for the current ranked room and its published statistics."""
 
@@ -2185,8 +2865,9 @@ class RankedPugPanel:
         self.offset = 0
         self.board_query = ''
         self.board_sort = 'mu'
-        self.queue_revision = 0
+        self.queue_revision = self.poll_revision = 0
         self.discord_linked = False
+        self.ranked_invite = os.environ.pop('PHOENIX_RANKED_INVITE', None)
         self.ranked_supported = getattr(lobby, 'pug_supported', True)
         career_supported = getattr(lobby, 'career_supported', False)
         shared_ranked = career_supported and getattr(lobby, 'shared_ranked_supported', False)
@@ -2216,11 +2897,17 @@ class RankedPugPanel:
         if getattr(lobby, 'pug_discord_supported', False):
             self.discord_link = desktop.button(controls, 'Link Discord', self.link_discord, False)
             self.discord_link.pack(side='left')
+            invitations = tk.Frame(panel, bg=BG)
+            invitations.pack(fill='x', pady=(0, 6))
+            desktop.button(invitations, 'Paste invitation', self.paste_invitation, False).pack(side='left')
+            if os.name == 'nt':
+                desktop.button(invitations, 'Enable DM launch', self.enable_dm_launch, False).pack(side='left', padx=6)
+                desktop.label(invitations, 'Older shortcut? Enable again once.', 10, color=MUTED).pack(side='left')
 
         self.role_row = tk.Frame(panel, bg=BG)
         desktop.label(self.role_row, 'Queue role', 11, color=MUTED).pack(side='left', padx=(0, 8))
         self.selected_role = tk.StringVar(value='Flex')
-        self.role_picker = ttk.Combobox(self.role_row, textvariable=self.selected_role, width=12, state='readonly')
+        self.role_picker = ttk.Combobox(self.role_row, textvariable=self.selected_role, width=19, state='readonly')
         self.role_picker.pack(side='left', padx=(0, 8))
         self.change_role = desktop.button(self.role_row, 'Update queued role', self.join_queue, False)
         self.change_role.pack(side='left')
@@ -2248,6 +2935,15 @@ class RankedPugPanel:
             names.configure(justify='left', anchor='nw')
             names.pack(fill='both', expand=True, pady=(5, 0))
             self.teams[side] = names
+
+        self.queue_names = self.queue_roles = ()
+        self.queue_card = tk.Frame(self.roster, bg=PANEL)
+        self.queue_tree = self.career_tree(tk, ttk, self.queue_card, PANEL,
+                                           (('position', 'Position', 80), ('name', 'Queued player', 190),
+                                            ('role', 'Queue role', 170)),
+                                           expand=True)
+        self.queue_tree.column('position', stretch=False)
+        self.queue_tree.configure(selectmode='none')
 
         if career_supported:
             boards = getattr(lobby, 'career_boards', False)
@@ -2400,6 +3096,20 @@ class RankedPugPanel:
         view.period.current(0)
         view.period.pack(side='left', padx=6)
         view.period.bind('<<ComboboxSelected>>', lambda _: self.change_season(pool))
+        # FIX(pub-board-selection) T3BackEndServer#780
+        # Depends on: careerFilters v1 echoes the selected mode and map on all Pubs views.
+        view.mode = view.map_id = None
+        view.filters = pool == 'pubs' and getattr(self.lobby, 'career_filters', False)
+        if view.filters:
+            bar = tk.Frame(view, bg=background)
+            bar.pack(fill='x', pady=(0, 5))
+            view.modes = ('All modes', 'CTF', 'TDM', 'Arena')
+            view.mode_picker = ttk.Combobox(bar, values=view.modes, state='disabled', width=13)
+            view.map_picker = ttk.Combobox(bar, values=('All maps',), state='disabled', width=28)
+            for picker in (view.mode_picker, view.map_picker):
+                picker.current(0)
+                picker.pack(side='left', padx=4)
+                picker.bind('<<ComboboxSelected>>', lambda _: self.change_season(pool))
         if getattr(self.lobby, 'career_bots', False):
             self.build_bot_board(tk, ttk, parent, background, pool)
             self.ui.button(controls, 'Top 5 bots', lambda: self.open_stats_view('bots-' + pool),
@@ -2494,7 +3204,7 @@ class RankedPugPanel:
         try:
             bots = response['bots']
             if (response['pool'] != pool or response['sort'] != 'bots' or 'players' in response
-                    or response.get('season') != self.stats_views['board-' + pool].season
+                    or not self.matches_selection(pool, response)
                     or not isinstance(bots, list) or len(bots) > 5):
                 raise ValueError
             rows = []
@@ -2508,7 +3218,7 @@ class RankedPugPanel:
         except (KeyError, TypeError, ValueError):
             view.message.set('Invalid bot scores. Refresh to try again.')
             return
-        label = self.stats_views['board-' + pool].period.get()
+        label = self.selection_label(pool)
         view.message.set(label + ' / ' + ('Most kills in a single match. Bots never earn player ranks.' if rows
                                          else 'No bot scores recorded in this pool yet.'))
         for row in rows:
@@ -2616,14 +3326,13 @@ class RankedPugPanel:
         view.records.set('')
         try:
             matches, recent, best = response['matches'], response['recent'], response['best']
-            board = self.stats_views['board-' + pool]
             if (not self.board_id or response['playerId'] != self.board_id or response['pool'] != pool
-                    or response.get('season') != board.season
+                    or not self.matches_selection(pool, response)
                     or type(matches) is not int or matches < 0 or not isinstance(recent, list)
                     or len(recent) != min(matches, 20)):
                 raise ValueError
             if matches == 0 and best is None:
-                view.message.set(board.period.get() + ' / No completed games in this pool yet.')
+                view.message.set(self.selection_label(pool) + ' / No completed games in this pool yet.')
                 return
             records = (f"Kills {best['kills']}   ·   Fewest deaths {best['deaths']}   ·   K/D {best['kd']:.2f}"
                        f"   ·   Assists {best['assists']}\nCaps {best['captures']}   ·   Returns {best['returns']}"
@@ -2667,25 +3376,47 @@ class RankedPugPanel:
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
-        view.message.set(f'{board.period.get()} games: {matches}   ·   Showing the latest {len(rows)}')
+        view.message.set(f'{self.selection_label(pool)} games: {matches}   ·   Showing the latest {len(rows)}')
         view.records.set(records)
         for row in rows:
             view.table.insert('', 'end', values=row)
 
     def board_period(self, pool):
-        season = self.stats_views['board-' + pool].season
-        return {'season': season} if season else {}
+        view = self.stats_views['board-' + pool]
+        return {key: value for key, value in (
+            ('season', view.season), ('mode', view.mode), ('map', view.map_id)) if value}
+
+    def selection_label(self, pool):
+        view = self.stats_views['board-' + pool]
+        labels = [view.period.get()]
+        if view.mode:
+            labels.append(view.mode_picker.get())
+        if view.map_id:
+            labels.append(view.map_id)
+        return ' / '.join(labels)
+
+    def matches_selection(self, pool, response):
+        selection = self.board_period(pool)
+        return all(response.get(key) == selection.get(key) for key in ('season', 'mode', 'map'))
 
     def change_season(self, pool):
         view = self.stats_views['board-' + pool]
         if any(prefix + pool in self.pending for prefix in ('board-', 'bests-', 'bots-')):
             view.period.set(view.season or 'All time')
-            view.message.set('Wait for the current request before changing season.')
+            if view.filters:
+                view.mode_picker.current((None, 'ctf', 'tdm', 'ta_arena').index(view.mode))
+                view.map_picker.set(view.map_id or 'All maps')
+            view.message.set('Wait for the current request before changing filters.')
             return
         choice = view.period.get()
         if choice not in view.period['values']:
             view.period.set(view.season or 'All time')
             return
+        if view.filters:
+            if view.mode_picker.current() < 0 or view.map_picker.current() < 0:
+                return
+            view.mode = (None, 'ctf', 'tdm', 'ta_arena')[view.mode_picker.current()]
+            view.map_id = view.map_picker.get() if view.map_picker.current() else None
         view.season = None if choice == 'All time' else choice
         view.offset = 0
         view.table.delete(*view.table.get_children())
@@ -2708,10 +3439,15 @@ class RankedPugPanel:
     def render_board(self, pool, offset, sort, response):
         view = self.stats_views['board-' + pool]
         try:
+            maps = response.get('maps', []) if isinstance(response, dict) else None
+            if view.filters and (not isinstance(maps, list) or any(
+                    not isinstance(m, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,39}', m)
+                    for m in maps) or len(set(maps)) != len(maps) or (view.map_id and view.map_id not in maps)):
+                raise ValueError
             seasons = response.get('seasons', []) if isinstance(response, dict) else None
             if (not isinstance(seasons, list) or any(not isinstance(s, str) or not re.fullmatch(
                     r'[A-Za-z][A-Za-z0-9_-]{0,31}', s) for s in seasons) or len(set(seasons)) != len(seasons)
-                    or response.get('season') != view.season or (view.season and view.season not in seasons)):
+                    or not self.matches_selection(pool, response) or (view.season and view.season not in seasons)):
                 raise ValueError
             if (response['pool'] != pool or response['sort'] != sort or type(response['more']) is not bool
                     or not isinstance(response['players'], list) or len(response['players']) > 25):
@@ -2763,6 +3499,9 @@ class RankedPugPanel:
             view.message.set('Invalid player stats. Refresh to try again.')
             return
         view.tip.set('')
+        if view.filters:
+            view.map_picker.configure(values=('All maps', *maps), state='readonly' if maps else 'disabled')
+            view.mode_picker.configure(state='readonly' if 'maps' in response else 'disabled')
         if getattr(self.lobby, 'career_seasons', False):
             view.period.configure(values=('All time', *seasons), state='readonly' if seasons else 'disabled')
         view.offset, view.sort = offset, sort
@@ -2930,31 +3669,105 @@ class RankedPugPanel:
             self.submit('queue', lambda: self.lobby.pug(action, **data))
             self.render()
 
-    def poll(self):
-        revision = self.queue_revision
-        if 'queue' in self.pending or 'poll' in self.pending:
+    def paste_invitation(self):
+        from desktop_launcher import ask_text
+        link = ask_text('Paste invitation', 'Paste the private launch link from your Discord DM.', parent=self.ui.root)
+        if not link:
             return
+        match = re.fullmatch(r'(?:https://[^\s#]+#|phoenixranked://open/)([a-f0-9]{48})', link.strip())
+        if not match:
+            self.status.set('Copy the full launch link from your Discord invitation.')
+            return
+        self.ranked_invite = match.group(1)
+        self.approved_invite = None
+
+    def finish_invite_poll(self, error):
+        sent = getattr(self, 'sent_invite', None)
+        self.sent_invite = None
+        if sent and sent == self.ranked_invite:
+            if not error:
+                self.ranked_invite = self.approved_invite = None
+            elif self.invite_attempts >= 3:
+                self.approved_invite = None
+
+    # FIX(ranked-invitation-confirmation) #888 [MUST STAY ACTIVE]
+    # Depends on: idle Ranked panel, same server and one outstanding poll.
+    def confirm_invitation(self):
+        from tkinter import messagebox
+        if getattr(self, 'approved_invite', None) == self.ranked_invite:
+            return True
+        self.confirming_invite = True
+        try:
+            accepted = messagebox.askyesno(
+                'Ranked 7v7 invitation',
+                f'Join Ranked 7v7 on {self.lobby.hostname}?\n\n'
+                'Check in within 3 minutes of the Discord invitation. Teams are assigned '
+                'when 14 players qualify. Keep Ranked PUG open while you wait.',
+                default='no', parent=self.ui.root)
+        finally:
+            self.confirming_invite = False
+        if not accepted:
+            self.ranked_invite = None
+            return False
+        self.approved_invite = self.ranked_invite
+        self.invite_attempts = 0
+        return True
+
+    def poll(self):
+        if getattr(self, 'confirming_invite', False) or 'queue' in self.pending or 'poll' in self.pending:
+            return
+        # Only one poll can be pending. Discard both successes and failures
+        # from a poll overtaken by a join, leave or role change.
+        self.poll_revision = self.queue_revision
         discord_ready = {}
-        if self.discord_linked and self.ui.current_panel == 'pug' and self.idle_game():
+        invite = getattr(self, 'ranked_invite', None)
+        if (self.discord_linked or invite) and self.ui.current_panel == 'pug' and self.idle_game():
+            if invite and not self.confirm_invitation():
+                self.submit('poll', lambda: self.lobby.pug('state'))
+                return
+            if self.ui.current_panel != 'pug' or not self.idle_game() or 'queue' in self.pending:
+                return
             try:
                 discord_ready['discordReady'] = self.ui.player_name_for_action()
+                if invite:
+                    discord_ready['rankedInvite'] = self.sent_invite = invite
+                    self.invite_attempts += 1
             except (ValueError, RuntimeError):
                 pass
-        self.submit('poll', lambda: (revision, self.lobby.pug('state', **discord_ready)))
+        self.submit('poll', lambda: self.lobby.pug('state', **discord_ready))
+
+    def enable_dm_launch(self):
+        from tkinter import messagebox
+        from starter_shortcut import enable_ranked_links
+
+        if not messagebox.askyesno('Enable DM launch',
+                                   'Open Phoenix Ranked links with this Starter and server on this Windows account?',
+                                   parent=self.ui.root):
+            return
+        try:
+            enable_ranked_links(ROOT, self.ui.release_server_id)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror('DM launch', str(exc), parent=self.ui.root)
+        else:
+            messagebox.showinfo('DM launch', 'Enabled. Re-enable after moving Starter or changing servers.',
+                                parent=self.ui.root)
 
     def link_discord(self):
-        from tkinter import simpledialog
+        from desktop_launcher import ask_text
 
         if self.discord_linked:
             self.action('discord-unlink')
             return
-        code = simpledialog.askstring('Link Discord', 'Enter your code from /pug link in Discord.',
-                                      parent=self.ui.root)
+        code = ask_text('Link Discord', 'Enter your code from /pug link in Discord.', parent=self.ui.root)
         if code and code.strip():
             self.action('discord-link', code=code.strip())
 
     def open(self, page):
         if page == 'pug':
+            # A viewer's queue can expire while a different page is open.
+            if self.state.get('queuedList'):
+                self.state = dict(self.state, queuedList=None)
+                self.render()
             self.poll()
         elif self.stats_view == 'career':
             self.load_career()
@@ -2989,7 +3802,12 @@ class RankedPugPanel:
             return
         data = {'name': name}
         if self.state.get('roleOptions'):
-            data['role'] = self.selected_role.get()
+            selected = self.selected_role.get()
+            code = next((key for key, label in RANKED_ROLES.items() if label == selected), None)
+            if not code or (code != 'Flex' and code not in self.state['roleOptions']):
+                self.status.set('Choose an available queue role.')
+                return
+            data['role'] = code
         self.action('join', **data)
 
     def vote(self, index):
@@ -3010,10 +3828,45 @@ class RankedPugPanel:
         return (self.ui.game_status in ('idle', 'stopped', 'finished', 'failed')
                 and not self.ui.controls_busy and 'launch' not in self.pending)
 
+    # FIX(ranked-queue-names) #604
+    # Depends on: the host's optional ordered queuedList matching queuedPlayers and
+    # the current panel's revision check discarding polls superseded by a queue action.
+    def render_queue(self, count, room):
+        names = ()
+        rows = self.state.get('queuedList')
+        if not room and isinstance(rows, list) and len(rows) == count:
+            try:
+                names = tuple(display_name(name) for name in rows)
+            except ValueError:
+                pass  # Reject the whole optional list. Never stringify a player record.
+        roles = ranked_roles(self.state.get('queuedRoles'), len(names))
+        if names == self.queue_names and roles == self.queue_roles:
+            return  # Preserve scroll position across identical polls.
+        self.queue_names, self.queue_roles = names, roles
+        columns = ('position', 'name')
+        self.queue_tree.configure(displaycolumns=columns + ('role',) if roles else columns)
+        self.queue_tree.delete(*self.queue_tree.get_children())
+        if names:
+            for label in self.teams.values():
+                label.master.grid_remove()
+            self.queue_card.grid(row=0, column=0, columnspan=2, sticky='nsew')
+            for position, name in enumerate(names, 1):
+                values = (position, name, roles[position - 1]) if roles else (position, name)
+                self.queue_tree.insert('', 'end', values=values)
+        else:
+            self.queue_card.grid_remove()
+            for label in self.teams.values():
+                label.master.grid()
+
     def render(self):
         state = self.state
         room = state.get('room')
         queued = state.get('queued') is True
+        count = state.get('queuedPlayers', 0)
+        # Role queues can exceed the 14 seats needed for one match.
+        if type(count) is not int or not 0 <= count <= 256:
+            count = '?'
+        self.render_queue(count, room)
         idle = self.idle_game()
         busy = 'queue' in self.pending
         if type(state.get('discordLinked')) is bool:
@@ -3022,14 +3875,15 @@ class RankedPugPanel:
             self.discord_link.configure(text='Unlink Discord' if self.discord_linked else 'Link Discord',
                                         state='disabled' if busy else 'normal')
         self.join.configure(state='normal' if idle and not (room or queued or busy) else 'disabled')
-        roles = state.get('roleOptions')
+        offered = state.get('roleOptions')
+        roles = [code for code in RANKED_ROLES if code != 'Flex' and isinstance(offered, list) and code in offered]
         if roles and not room:
-            values = ('Flex', *roles)
+            values = ('Flex', *(RANKED_ROLES[code] for code in roles))
             if self.selected_role.get() not in values:
                 self.selected_role.set('Flex')
             self.role_picker.configure(values=values, state='readonly' if idle and not busy else 'disabled')
             self.change_role.configure(state='normal' if queued and idle and not busy else 'disabled')
-            self.role_row.pack(fill='x', pady=(0, 12))
+            self.role_row.pack(fill='x', pady=(0, 12), before=self.roster if self.roster.winfo_manager() else None)
         else:
             self.role_row.pack_forget()
         self.leave.configure(text='Withdraw from match' if room else 'Leave queue',
@@ -3038,11 +3892,13 @@ class RankedPugPanel:
         self.launch.configure(state='normal' if idle and room and room.get('game') else 'disabled')
         if room:
             phase = room['phase']
+            assignment = ranked_role(room.get('myRole'))
+            team = room['team'].title() + (f' · {assignment}' if assignment else '')
             self.roster.pack(fill='both', expand=True)
             for side, label in self.teams.items():
                 names = room[side]
-                assigned = room.get(side + 'Roles', ())
-                if len(assigned) == len(names):
+                assigned = ranked_roles(room.get(side + 'Roles'), len(names))
+                if assigned:
                     names = [f'{role} · {name}' for role, name in zip(assigned, names)]
                 label.configure(text='\n'.join(names))
             if phase == 'voting':
@@ -3056,31 +3912,50 @@ class RankedPugPanel:
                     picked = ' ✓' if room.get('myVote') == choice['id'] else ''
                     button.configure(text=f"{choice['label']}{picked}\n{choice['votes']} votes",
                                      state='normal' if not busy else 'disabled')
-                message = f"Vote for a map · {room['seconds']}s left · You’re on {room['team'].title()}"
+                message = f"Vote for a map · {room['seconds']}s left · You’re on {team}"
                 if room.get('progress'):
                     message += '\n' + room['progress']
             else:
                 self.ballot.pack_forget()
-                label = self.lobby.map_label(room['map']) or room['map']
-                message = f"{label} · You’re on {room['team'].title()}"
+                label = 'Match ready' if phase == 'checkin' else self.lobby.map_label(room['map']) or room['map']
+                message = f"{label} · You’re on {team}"
                 if room.get('progress'):
                     message += '\n' + room['progress']
+                elif phase == 'loading' and room.get('game'):
+                    loading = room.get('loading')
+                    ready = loading.get('ready') if isinstance(loading, dict) else None
+                    message += '\nWaiting for all 14 players to join the game.'
+                    if type(ready) is int and 0 <= ready <= 14:
+                        message += f' {ready}/14 ready.'
+                elif phase == 'playing':
+                    message += '\nMatch in progress.'
                 elif phase == 'allocating':
                     message += '\nWaiting for a game slot.'
                 else:
                     message += '\nPreparing the game server.'
         else:
             self.ballot.pack_forget()
-            self.roster.pack_forget()
+            if self.queue_names:
+                self.roster.pack(fill='both', expand=True)
+            else:
+                self.roster.pack_forget()
             balance = 'Teams balanced by μ' if state.get('muBalanced') else 'Random teams'
-            message = f"{state.get('queuedPlayers', 0)}/14 queued · {balance} · CTF map vote"
+            message = f"{count}/14 queued · {balance} · CTF map vote"
+            if len(roles) == len(RANKED_ROLES) - 1:
+                message += '\nPer team, two Cappers and one of each other fixed role. Flex fills any opening.'
             if queued and roles:
-                message += f"\nQueued as {state.get('queuedRole') or 'Flex'}."
+                current = ranked_role(state.get('queuedRole') or 'Flex')
+                if current:
+                    message += f"\nQueued as {current}."
             if state.get('notice'):
                 message += '\n' + state['notice']
-            if self.discord_linked and not queued:
-                command = '/rolequeue or !add 1' if roles else '!add 1'
-                message += f'\nDiscord linked. Keep this page open and use {command} in Discord.'
+            if state.get('discordInvites') and not queued:
+                message += '\nType !add 1 in Discord. At 14/14, use Launch T3 Mod in your private message.'
+            elif self.discord_linked and not queued:
+                if state.get('discordPickup'):
+                    message += '\nDiscord linked. Use !add 1 even with Starter closed. Check DMs at 14/14.'
+                else:
+                    message += '\nDiscord linked. Keep this page open and use !add 1 in Discord.'
         if 'launch' in self.pending:
             message += '\nPreparing your game…'
         self.status.set(message)
@@ -3197,13 +4072,12 @@ class RankedPugPanel:
                     else:
                         self.render_shared_ranked(*value)
                 else:
-                    if kind == 'queue' and error is None:
-                        self.state = value
-                    if kind == 'poll' and error is None:
-                        revision, view = value
-                        if revision != self.queue_revision:
-                            continue
-                        self.state = view
+                    if kind == 'poll':
+                        self.finish_invite_poll(error)
+                    if kind == 'poll' and self.poll_revision != self.queue_revision:
+                        continue
+                    if kind in ('queue', 'poll'):
+                        self.state = value if error is None else dict(self.state, queuedList=None)
                     self.render()
                     if error:
                         self.status.set(error)
@@ -3654,8 +4528,8 @@ OPEN_LOBBY_MAX_AGE_SECONDS = 36
 
 
 def ask_dev_link(parent):
-    from tkinter import simpledialog
-    return simpledialog.askstring('Direct join · Dev only',
+    from desktop_launcher import ask_text
+    return ask_text('Direct join · Dev only',
         'Paste a phoenix-test:// link from a host you trust.\n'
         'Unlisted servers are outside the approved directory.\n'
         'Use the same Dev version. Shared stats are unavailable.', parent=parent)
@@ -4607,6 +5481,8 @@ def recover_from_connect_failure(parent, report, *, root, profile, saved, local_
 
 
 def open_startup_page(desktop, page):
+    if page is not None and page != 'play' and getattr(desktop, 'public_panel', None) is not None:
+        desktop.public_panel.play_default_pending = False
     if page == 'about':
         desktop.show_connection_info()
     elif page == 'settings':
@@ -4625,6 +5501,8 @@ def open_startup_page(desktop, page):
             desktop.status.set('This community server does not support the requested page.')
         else:
             desktop.show_panel('pug' if page == 'ranked' else page)
+    elif page == 'play' and desktop.public_panel is not None and desktop.play_entry_mode is None:
+        desktop.public_panel.open_default_play()
     elif page in ('play', 'maps', 'armor'):
         desktop.show_panel('lobbies' if page == 'play' else page)
     else:
@@ -4909,9 +5787,16 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 return
             self.schedule_ui(500, self.watch_local_host, server, desktop)
 
+        def show_fullscreen_scene(self):
+            if self.public_panel is not None:
+                self.public_panel.play_default_pending = False
+            super().show_fullscreen_scene()
+
         def show_panel(self, name):
             if self.closing:
                 return
+            if self.public_panel is not None:
+                self.public_panel.play_default_pending = False
             self.hide_inline_panels()
             if hasattr(self, 'tool_tips'):
                 tab = {'lobbies': 'create_lobby', 'live': 'lobby_browser', 'public': 'public_ctf'}.get(name, name)
@@ -4960,7 +5845,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             if window is previous or not lobby.proximity_supported:
                 return
             window = getattr(window, '_phoenix_game_settings', window)
-            from desktop_launcher import BG, MUTED, TEXT
+            from desktop_launcher import BG, MUTED, TEXT, show_message
             self.label(window, 'Proximity voice', 16, True).pack(anchor='w', pady=(14, 4))
             row = tk.Frame(window, bg=BG)
             row.pack(anchor='w')
@@ -4972,8 +5857,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     lobby.set_proximity_voice(enabled.get())
                 except OSError:
                     enabled.set(lobby.proximity_enabled.is_set())
-                    messagebox.showwarning('Proximity voice', 'Voice is muted for this session. '
-                                           'Could not save the setting. Check it after reconnecting.', parent=window)
+                    show_message('Proximity voice', 'Voice is muted for this session. '
+                                 'Could not save the setting. Check it after reconnecting.', parent=window)
                 self.refresh_voice_notice()
                 if hasattr(self, 'tool_tips'):
                     self.tool_tips.event('setting_changed', 'proximity_voice')
@@ -5036,13 +5921,21 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             gui.refresh_local_controls()
         if lobby.public_supported:
             gui.public_panel = PublicCTFPanel(tk, gui, lobby)
-            gui.show_panel('public' if lobby.public_only else 'lobbies')
+            gui.lobbies_nav.configure(command=gui.public_panel.open_default_play)
+            if lobby.public_only or (embedded is None and not open_browser):
+                gui.public_panel.open_default_play()
+            else:
+                gui.show_panel('lobbies')
         if lobby.pug_supported or getattr(lobby, 'career_supported', False):
             gui.pug_panel = RankedPugPanel(tk, gui, lobby)
             if getattr(lobby, 'career_boards', False):
                 gui.pug_panel.board_id = local_board_id(local)
         if primary is not None and isinstance(lobby, DirectClient):
             coordinator = lobby if selected is None else DirectClient(primary)
+        # FIX(armor-tab-always-visible) #156: the Armor tab is always built; a server without Armor support gets
+        # coordinator previews and cannot save. Mark both copies: ubuntu_starter.py does the same.
+        # Depends on: lobby.armor_supported gating only saving; the primary (coordinator) server answering
+        # armor previews.
         gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',
                                      preview_lobby=coordinator, weapon_directory=root/'weapon-library',
                                      weapon_state=local)

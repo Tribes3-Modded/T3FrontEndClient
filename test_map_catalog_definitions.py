@@ -6,7 +6,10 @@ from community_maps import BY_ID, MAX_MAPS, declared_definitions, options, read_
 class CatalogDefinitionTests(unittest.TestCase):
  def test_full_catalog_and_native_namespace_are_retained(self):
   native={'Torment','DangerousCrossing','Drydock','Katabatic','Wavemist','Hollow','Raindance','Moonrise'}
-  self.assertEqual(len(BY_ID),22)
+  import community_maps
+  retired = getattr(community_maps, 'retired_identities', lambda: {})()
+  self.assertFalse(set(BY_ID) & set(retired))
+  self.assertEqual(len(BY_ID) + len(retired), 22)
   self.assertEqual({n for n,d in BY_ID.items()if d.native},native)
   for name in native:self.assertTrue(BY_ID[name].package.startswith('/Game/Maps/Active/'))
  def test_catalog_limit_counts_only_published_maps(self):

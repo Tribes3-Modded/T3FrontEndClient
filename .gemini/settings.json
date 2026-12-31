@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "name": "agent-commit-guard",
+            "type": "command",
+            "command": "git -c 'alias.agent-guard=!P=python; command -v python >/dev/null 2>&1 || P=python3; [ -f tools/agent_commit_guard.py ] && $P tools/agent_commit_guard.py --format gemini || { [ $? = 2 ] || echo The agent guard could not run, so this command was refused. Install Python 3 and check tools/agent_commit_guard.py. >&2; exit 2; }' agent-guard"
+          }
+        ]
+      }
+    ]
+  }
+}

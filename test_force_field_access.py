@@ -25,6 +25,9 @@ local function field(x,y,team,opts)
  opts=opts or {}
  local name=opts.name or '?'
  local box=object({
+  GetScaledBoxExtent=function()return {X=10,Y=300,Z=200}end,
+  GetUnscaledBoxExtent=function()return {X=5,Y=200,Z=160}end,
+  SetBoxExtent=function(_,v)log[#log+1]=('extent %s %.3f %d %d'):format(name,v.X,v.Y,v.Z)end,
   SetCollisionObjectType=function(self,v) log[#log+1]=('type %s %d'):format(name,v) end,
   SetCollisionResponseToAllChannels=function(self,v) log[#log+1]=('all %s %d'):format(name,v) end,
   SetCollisionResponseToChannel=function(self,c,v) log[#log+1]=('channel %s %d %d'):format(name,c,v) end,
@@ -46,8 +49,11 @@ local function respawn(team,name)
   IgnoreActorWhenMoving=function(self,actor,on)
    log[#log+1]=('ignore %s %s %s'):format(name,actor:GetAddress(),tostring(on)) end})
  pawn=object({CapsuleComponent=capsule,CharacterMovement=movement,GetAddress=function() return 'pawn-'..name end,
-  GetTeamId=function() return team end,K2_GetActorLocation=function() return where end})
+  GetTeamId=function() return team end,K2_GetActorLocation=function() return where end,
+  IsA=function() return true end})
 end
+-- pawn_team (vehicle-pawn-team) asks whether the pawn is a ValCharacter; this one is.
+StaticFindObject=StaticFindObject or function() return object({}) end
 respawn(1,'c1')
 local pc=object({})
 setmetatable(pc,{__index=function(t,k) if k=='Pawn' then return pawn end end})
@@ -57,11 +63,22 @@ local function drain()
  for _,fn in ipairs(run) do fn() end
  return #run
 end
-return {log=log,actors=actors,field=field,respawn=respawn,pc=pc,movement=movement,drain=drain,
+-- Flags this client sees: each a collision sphere (object type, whether it blocks WorldStatic) that is its root.
+local flags={}
+local function flag(channel,blocks)
+ local root={GetAddress=function() return 'sphere'..#flags end,IsValid=function() return true end,
+  GetCollisionObjectType=function() if channel=='error' then error('flag mid-reset') end return channel end,
+  GetCollisionResponseToChannel=function(_,c) assert(c==0) return blocks and 2 or 0 end}
+ flags[#flags+1]={IsValid=function() return true end,CollisionComp=root,RootComponent=root}
+end
+return {log=log,actors=actors,field=field,respawn=respawn,pc=pc,movement=movement,drain=drain,flag=flag,
+ clear_flags=function() for i=#flags,1,-1 do flags[i]=nil end end,
  move=function(x,y,z) where.X,where.Y,where.Z=x,y,z end,
  env=function(descriptors) return {valid=function(o) return o~=nil and o:IsValid() end,
   report=function(text) log[#log+1]=text end,descriptors=descriptors,scope=function() end,
-  find=function(name) assert(name=='BP_Deployed_ForceField_C') return actors end,
+  find=function(name)
+   if name=='TopPickup_Flag' then return flags end
+   assert(name=='BP_Deployed_ForceField_C') return actors end,
   schedule=function(ms,fn) assert(ms==25) pending[#pending+1]=fn end} end,
  gs=object({GetFullName=function() return 'GameState @WORLD@PersistentLevel.GS' end})}
 '''
@@ -79,7 +96,9 @@ def gate(ident, team, passable, x, slow=None, depth=None):
 
 def module():
     source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-    return re.search(r'-- FORCE_FIELD_ACCESS_BEGIN\n(.*?)-- FORCE_FIELD_ACCESS_END', source, re.S).group(1)
+    # The module reads a pawn's team through the file's pawn_team (vehicle-pawn-team), defined near the top.
+    team = re.search(r'\nlocal function valid\(o\) .*?\n', source).group() + re.search(r'\nlocal pawn_team=\(function\(\)\n.*?\nend\)\(\)\(.*?\n', source, re.S).group()
+    return team + re.search(r'-- FORCE_FIELD_ACCESS_BEGIN\n(.*?)-- FORCE_FIELD_ACCESS_END', source, re.S).group(1)
 
 
 def blocker(name, enabled):
@@ -111,13 +130,23 @@ class ForceFieldAccessTest(unittest.TestCase):
         v = self.fakes.movement.Velocity
         return (v.X ** 2 + v.Y ** 2 + v.Z ** 2) ** 0.5
 
-    def test_each_field_blocks_like_the_hosts_and_an_all_field_blocks_nobody(self):
+    def test_neutral_field_depth_applied_once(self):
+        step = self.start([gate('Lava', 0, 'none', 0, depth=268.406), gate('Team', 1, 'team', 1000, depth=31)],
+                          [self.field(0, 0, 0, {'name': 'lava'}), self.field(1000, 0, 1, {'name': 'team'})])
+        step()
+        step()
+        self.assertEqual([v for v in self.lines() if v.startswith('extent ')], ['extent lava 134.203 200 160'])
+        self.assertIn('channel lava 2 2', self.lines())
+
+    def test_each_field_blocks_like_the_hosts_and_an_all_field_blocks_no_player(self):
         step = self.start([gate('T2Object77', 1, 'all', 0), gate('B', 1, 'team', 1000)],
                           [self.field(0, 0, 1, {'name': 'f77'}), self.field(1000, 0, 1, {'name': 'fb'})])
         step()
         step()  # Configured once per field.
-        self.assertEqual(self.lines(), blocker('f77', 0) + ['FORCE_FIELD_ACCESS|gate=T2Object77|passable=all|slow=none']
-                         + blocker('fb', 1) + ['FORCE_FIELD_ACCESS|gate=B|passable=team|slow=none',
+        # T3BackEndServer#1001: a field everyone passes still stops flags, so its box stands but ignores pawns.
+        self.assertEqual(self.lines(), ['type f77 0', 'all f77 0', 'channel f77 2 0', 'collision f77 3',
+                                        'FORCE_FIELD_ACCESS|gate=T2Object77|passable=all|slow=none|flags=blocked']
+                         + blocker('fb', 3) + ['FORCE_FIELD_ACCESS|gate=B|passable=team|slow=none|flags=blocked',
                                                'ignore c1 fb true'])
 
     def test_team_enemy_and_none_follow_the_hosts_rule_for_this_player(self):
@@ -190,6 +219,200 @@ class ForceFieldAccessTest(unittest.TestCase):
         tick(self.fakes.gs, self.fakes.pc)
         self.assertEqual(self.lines(), [])
 
+
+    # T3BackEndServer#995: TA's rows stop shots, and the lobby's rules (sent by the host) override every row.
+    def test_a_field_that_stops_shots_gets_the_hosts_box_calls(self):
+        step = self.start(['{id="TA",team=1,power_group="G1",passable="team",shots="none",position_cm={0,0,100},'
+                           'yaw_degrees=0,half_size_cm={300,200}}'], [self.field(0, 0, 1, {'name': 'ta'})])
+        step()
+        self.assertEqual(self.lines(), ['type ta 0', 'all ta 2', 'channel ta 15 0', 'channel ta 2 2', 'collision ta 3',
+                                        'FORCE_FIELD_ACCESS|gate=TA|passable=team|slow=none|shots=none|flags=blocked',
+                                        'ignore c1 ta true'])
+
+    def test_the_lobby_rules_override_the_row_when_they_arrive(self):
+        for index, actor in enumerate([self.field(0, 0, 1, {'name': 'f'})], 1):
+            self.fakes.actors[index] = actor
+        descriptors = self.lua.execute(f'return {{DraftT2005={{world="{WORLD}",shield_access={{{gate("A", 1, "team", 0)}}}}}}}')
+        env = self.fakes.env(descriptors)
+        rules = self.lua.table()
+        env.rules = rules
+        tick = self.access(env)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual(self.lines()[-1], 'ignore c1 f true')
+        start = len(self.lines())
+        rules.players, rules.shots = 'enemy', 'none'  # The host's notice arrives.
+        tick(self.fakes.gs, self.fakes.pc)
+        tick(self.fakes.gs, self.fakes.pc)  # Applied once.
+        self.assertEqual(self.lines()[start:], ['type f 0', 'all f 2', 'channel f 15 0', 'channel f 2 2', 'collision f 3',
+                                                'FORCE_FIELD_ACCESS|gate=A|passable=enemy|slow=none|shots=none|flags=blocked',
+                                                'ignore c1 f false'])
+
+    # force-field-flag-block (T3BackEndServer#1001): the client's field stops the flag's own object type.
+    TA_ROW = ('{id="TA",team=1,power_group="G1",passable="team",shots="none",position_cm={0,0,100},'
+              'yaw_degrees=0,half_size_cm={300,200}}')
+
+    def test_a_field_blocks_this_clients_flag_object_type(self):
+        self.fakes.flag(7, True)
+        self.fakes.flag(7, True)
+        step = self.start([self.TA_ROW], [self.field(0, 0, 1, {'name': 'ta'})])
+        step()
+        self.assertIn('channel ta 7 2', self.lines())
+        self.assertIn('collision ta 3', self.lines())
+
+    def test_a_flag_that_arrives_after_the_field_is_blocked_on_the_next_tick(self):
+        step = self.start([self.TA_ROW], [self.field(0, 0, 1, {'name': 'ta'})])
+        step()
+        self.assertNotIn('channel ta 7 2', self.lines())
+        self.fakes.flag(7, True)
+        step()
+        self.assertEqual(self.lines().count('channel ta 7 2'), 1)
+        step()
+        self.assertEqual(self.lines().count('channel ta 7 2'), 1)  # Once.
+
+    def test_a_flag_read_that_fails_never_stops_the_mirror_and_is_tried_again(self):
+        self.fakes.flag('error', True)
+        step = self.start([self.TA_ROW], [self.field(0, 0, 1, {'name': 'ta'})])
+        for _ in range(3):
+            step()
+        lines = self.lines()
+        self.assertEqual([line for line in lines if line.startswith('FORCE_FIELD_FLAG_UNBLOCKED|')],
+                         ['FORCE_FIELD_FLAG_UNBLOCKED|gate=TA|read_failed|' + next(
+                             line for line in lines if 'read_failed' in line).split('|read_failed|')[1]])
+        self.assertFalse(any(line.startswith('FORCE_FIELD_ACCESS_UNAVAILABLE') for line in lines))
+        self.assertIn('ignore c1 ta true', lines)  # The rest of the mirror still runs.
+        self.fakes.clear_flags()
+        self.fakes.flag(7, True)
+        step()
+        self.assertEqual(self.lines().count('channel ta 7 2'), 1)
+
+    def test_flags_pass_where_told_and_a_channel_the_field_must_not_block_is_left_alone(self):
+        for row, flag, channel in ((self.TA_ROW.replace('shots="none",', 'shots="none",flags="pass",'), (7, True), 7),
+                                   (self.TA_ROW, (15, True), 15)):
+            with self.subTest(row=row, flag=flag):
+                self.setUp()
+                self.fakes.flag(*flag)
+                step = self.start([row], [self.field(0, 0, 1, {'name': 'ta'})])
+                step()
+                self.assertNotIn(f'channel ta {channel} 2', self.lines())
+
+    # T3BackEndServer#1001 review: a flag at home (overlapping its stand) or carried never decides; a type is blocked
+    # as soon as it is seen, and a later one is added.
+    def test_the_box_blocks_each_flag_type_whatever_the_flag_answers(self):
+        self.fakes.flag(7, False)  # At home, overlapping its stand.
+        self.fakes.flag(9, False)  # Carried, a different type.
+        step = self.start([self.TA_ROW], [self.field(0, 0, 1, {'name': 'ta'})])
+        step()
+        step()
+        self.assertEqual((self.lines().count('channel ta 7 2'), self.lines().count('channel ta 9 2')), (1, 1))
+        self.assertFalse(any(line.startswith(('FORCE_FIELD_FLAG_UNBLOCKED', 'FORCE_FIELD_ACCESS_UNAVAILABLE'))
+                             for line in self.lines()))
+        self.fakes.flag(11, True)  # Thrown: a type not seen before.
+        step()
+        self.assertEqual(self.lines().count('channel ta 11 2'), 1)
+
+    def test_a_field_that_passes_shots_still_passes_the_disc_and_mortar(self):
+        for passable in ('team', 'enemy', 'none', 'all'):
+            for channel in (7, 1, 23):
+                with self.subTest(passable=passable, flag=channel):
+                    self.setUp()
+                    self.fakes.flag(channel, True)
+                    step = self.start([gate('A', 1, passable, 0)], [self.field(0, 0, 1, {'name': 'f'})])
+                    step()
+                    self.assertIn('all f 0', self.lines())
+                    self.assertNotIn('channel f 1 2', self.lines())
+                    self.assertNotIn('channel f 23 2', self.lines())
+                    if channel != 7:
+                        self.assertIn(f'FORCE_FIELD_FLAG_UNBLOCKED|gate=A|channel={channel}|conflict_shots_'
+                                      + ('disc' if channel == 1 else 'mortar'), self.lines())
+
+    def test_the_rules_notice_is_read_strictly(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        body = source[source.index('local forceFieldRules={}'):source.index('local mirror_field_access=')]
+        lua = LuaRuntime()
+        receive, rules, log = lua.execute('local log={};local function report(t) log[#log+1]=t end\n' + body
+                                          + '\nreturn receive_force_field_rules,forceFieldRules,log')
+        receive(None, 'players=team|shots=none')
+        self.assertEqual((rules.players, rules.shots), ('team', 'none'))
+        receive(None, 'players=team|shots=none')  # The host's resend for a new pawn: no change, no report.
+        self.assertEqual(list(log.values()).count('FORCE_FIELD_RULES_RECEIVED|players=team|shots=none'), 1)
+        receive(None, 'players=|shots=|flags=pass')  # T3BackEndServer#1001: flags only when the lobby chose it.
+        self.assertEqual((rules.players, rules.shots, rules.flags), (None, None, 'pass'))
+        receive(None, 'players=team|shots=none')  # A host that chose no flags: back to the rows' own.
+        self.assertEqual((rules.players, rules.shots, rules.flags), ('team', 'none', None))
+        receive(None, 'players=|shots=all')
+        self.assertEqual((rules.players, rules.shots), (None, 'all'))
+        for bad in ('players=friends|shots=all', 'players=team|shots=enemy', 'players=team', '',
+                    'players=team|shots=all|flags=sometimes', 'players=team|shots=all|flags='):
+            receive(None, bad)
+            self.assertEqual((rules.players, rules.shots), (None, 'all'))
+        self.assertEqual(list(log.values()).count('FORCE_FIELD_RULES_REJECTED'), 6)
+
+    def test_both_copies_of_the_notice_hook_hand_the_rules_notice_on(self):
+        for path in ('lua/client.lua', 'runtime-fixes/mission_boundary_warning.lua'):
+            source = (ROOT / path).read_text(encoding='utf-8')
+            # Exercise the visual filter and dispatch together, including when other tags follow the rules.
+            start = source.index('local visual=tag==')
+            stop = source.index('if receive and same(row.ps:GetWorld(),row.world) then', start)
+            route = self.lua.execute('return function(tag,env) local row={visualsOnly=true}\n'
+                                     + source[start:stop] + 'return receive end end')
+            env = self.lua.table(forceFieldRules='rules', crewHealth='health', inventoryVisit='visit')
+            self.assertEqual(route('t3forcefieldrulesv1', env), 'rules', path)
+            self.assertIsNone(route('t3forcefieldrulesv10', env), path)
+        self.assertIn(' forceFieldRules=receive_force_field_rules,\n', (ROOT / 'lua/client.lua').read_text(encoding='utf-8'))
+
+    # vehicle-force-field-pass (T3BackEndServer#995): the client's vehicle sweep leaves out the same fields as the host.
+    def vehicle_env(self, gates, rules=None):
+        actor = self.field(1000, 0, 1, {'name': 'f'})
+        self.lua.execute('return function(a) local b=a.Box '
+                         'b.K2_GetComponentLocation=function() return {X=1000,Y=0,Z=100} end '
+                         'b.GetScaledBoxExtent=function() return {X=10,Y=300,Z=200} end '
+                         'b.K2_GetComponentRotation=function() return {Pitch=0,Yaw=0,Roll=0} end end')(actor)
+        self.fakes.actors[1] = actor
+        descriptors = self.lua.execute(f'return {{DraftT2005={{world="{WORLD}",shield_access={{{",".join(gates)}}}}}}}')
+        env = self.fakes.env(descriptors)
+        if rules:
+            env.rules = self.lua.table(**rules)
+        tick = self.access(env)
+        tick(self.fakes.gs, self.fakes.pc)
+        hull = self.lua.execute('return function(x) return {{component={K2_GetComponentLocation=function() '
+                                'return {X=x,Y=0,Z=100} end},extent={X=100,Y=100,Z=100}}} end')
+
+        move = self.lua.execute('return function(x) return {X=x,Y=0,Z=0} end')
+
+        def passes(team, x=5000, dx=100):
+            out = env.vehicle_ignores(team, hull(x), move(dx))
+            return len(out) == 1 and out[1].GetAddress(out[1]) == 'f'
+        return passes
+
+    def test_vehicles_pass_only_where_the_row_or_lobby_says_so(self):
+        ta = ('{id="TA",team=1,power_group="G1",passable="team",shots="none",vehicles="players",'
+              'position_cm={1000,0,100},yaw_degrees=0,half_size_cm={300,200}}')
+        passes = self.vehicle_env([ta])
+        self.assertEqual((passes(1), passes(2)), (True, False))
+        self.assertEqual((passes(None), passes(0), passes(255)), (False, False, False))  # No team: nothing.
+        self.assertTrue(passes(2, 1050, 100))      # Inside: out through the nearer side.
+        self.assertTrue(passes(2, 1050, 0))        # Inside: turning in place.
+        self.assertFalse(passes(2, 1050, -100))    # Inside: toward the centre, never through.
+        self.assertFalse(passes(2, 1150, -100))    # Touching the face from outside, driving in.
+        t2 = self.vehicle_env([gate('B', 1, 'team', 1000)])
+        self.assertEqual((t2(1), t2(2), t2(2, 1050)), (False, False, False))  # T2 rows: as before.
+        lobby = self.vehicle_env([gate('B', 1, 'team', 1000)], rules={'players': 'enemy'})
+        self.assertEqual((lobby(1), lobby(2)), (False, True))
+        self.assertEqual((lobby(None), lobby(0), lobby(255)), (False, False, False))  # No team: nothing.
+
+    def test_the_vehicle_runtime_gets_the_mirror_with_the_vehicles_fleet_team(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = source.index('fieldIgnores=function(pawn,_,boxes,delta)')
+        body = source[start:source.index('vehicleFieldFailed=true', start)]
+        self.assertIn('vehicleEnv.fleet.lookup(pawn)', body)
+        self.assertIn('if not row then return {} end', body)
+        self.assertIn('return mirrorFieldEnv.vehicle_ignores(row.team,boxes,delta)', body)
+        self.assertIn('vehicles=start(vehicleEnv)', source)
+        self.assertIn('local mirrorFieldEnv,vehicleFieldFailed=nil,false\n', source)
+        self.assertLess(source.index('local mirrorFieldEnv,vehicleFieldFailed'), start)
+        for path in ('runtime-fixes/vehicle_ground.lua', 'runtime-fixes/vehicle_station.lua'):
+            self.assertIn('fieldIgnores', (ROOT / path).read_text(encoding='utf-8'), path)
+
     def test_a_failure_is_reported_once(self):
         step = self.start([gate('A', 1, 'all', 0)], [self.field(0, 0, 1, {'name': 'f'})])
         self.lua.execute('return function(a) a[1].Box.SetCollisionEnabled=function() error("no") end end')(
@@ -204,7 +427,7 @@ class ForceFieldAccessTest(unittest.TestCase):
         self.assertRegex(source, r'local function observe_markers\(pc,ps,gs\)\n(?: .*\n)*? mirror_field_access\(gs,pc\)\n')
         self.assertIn('scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end', source)
         entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
-        self.assertIn('  row.shield_access=gates\n', entry)
+        self.assertIn('  row.shield_access=kept\n', entry)
 
 
 if __name__ == '__main__':

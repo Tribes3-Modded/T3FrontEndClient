@@ -1,8 +1,10 @@
 """Offline migration with disposable keys, never a player profile."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from pathlib import Path
 import tempfile
 import tkinter as tk
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from unittest.mock import patch
 
 import player_identity as identity
@@ -66,7 +68,7 @@ class Migration(unittest.TestCase):
         except tk.TclError as exc:
             self.skipTest(str(exc))
         root.withdraw()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         shared = self.root/'shared'
         shared.mkdir()
         backup.export_key(self.a, self.copy)

@@ -246,9 +246,18 @@ class GameHandoff:
         with self.lock:
             if self.directory is None:
                 return {'status':'idle','error':None}
+            # FIX(ubuntu-public-round) #981
+            # Depends on: the owned Proton worker publishing an atomic status on every public round change.
+            self.public_round = None
             status_file = self.directory/'status.json'
             try:
                 result = json.loads(status_file.read_bytes())
+                admitted = result.get('publicRound')
+                if (self.role == 'public' and result.get('status') == 'playing'
+                        and isinstance(admitted, list) and len(admitted) == 2
+                        and isinstance(admitted[0], str) and re.fullmatch('[0-9a-f]{32}', admitted[0])
+                        and type(admitted[1]) is int and admitted[1] > 0):
+                    self.public_round = tuple(admitted)
                 if result.get('watch_released') and self.watch_id:
                     with self.lobby.lock:
                         self.lobby._watch_tokens.pop(self.watch_id, None)
@@ -260,11 +269,17 @@ class GameHandoff:
                 self._cancel()
                 return {'status':'failed','error':'Steam did not hand off the game. Check Clan Wars Steam Setup.'}
 
-    def _send(self, role, **values):
+    def _send(self, role, *, cancel=None, **values):
         from community_transport import CommunityError
-        from player_profile import load_flag_marker_percent
+        from player_profile import load_flag_marker_percent, load_vehicle_key
         with self.lock:
+            # FIX(public-queue-pickup) #740: keep the event local to this Steam handoff.
+            # Depends on: the public panel checking the same event under this lock before stopping a game.
+            if cancel is not None and cancel.is_set():
+                return 'stopped'
             if self.snapshot()['status'] in ACTIVE:
+                if cancel is not None and self.role != 'public':
+                    return 'stopped'
                 raise CommunityError('A Clan Wars game is already open.')
             steam = shutil.which('steam')
             if steam is None:
@@ -287,9 +302,21 @@ class GameHandoff:
                                code=self.lobby.code, token=self.lobby.token, player=self.lobby.player_id,
                                direct_session=self.lobby.direct_session,
                                flag_marker_percent=load_flag_marker_percent(),
+                               # FIX(direct-network-budget) #802
+                               # Depends on: the Proton worker using this same choice throughout the admission.
+                               network_budget=getattr(self.lobby, 'network_budget', 0) if role != 'spectator' else 0,
+                               # FIX(vehicle-key-setting) T3FrontEndClient#859
+                               # Depends on: ubuntu_join_worker passing it on as --vehicle-key.
+                               vehicle_key=load_vehicle_key(),
                                match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
+            if cancel is not None:
+                details['queued_offer'] = True
             write_private(request/'request.json', details)
+            if cancel is not None and cancel.is_set():
+                (request/'request.json').unlink()
+                request.rmdir()
+                return 'stopped'
             try:
                 self.launch([steam, '-applaunch', APP_ID, MARKER+identifier],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -298,7 +325,9 @@ class GameHandoff:
                 (request/'request.json').unlink(missing_ok=True)
                 request.rmdir()
                 raise
+            self.public_cancel = cancel
             self.directory = request
+            self.public_round = None
             self.deadline = time.monotonic() + HANDOFF_WAIT
             self.role = 'player' if role == 'ranked' else role
             self.watch_id = values.get('watch_id')
@@ -310,8 +339,11 @@ class GameHandoff:
     def start_pug(self, room_id, game):
         return self._send('ranked', ranked_room=room_id, ranked_game=game, match=game['matchId'])
 
-    def start_public(self, name, *, team='auto'):
-        return self._send('public', name=name, team=team)
+    def start_public(self, name, *, team='auto', cancel=None):
+        result = self._send('public', name=name, team=team, cancel=cancel)
+        if result == 'stopped':
+            self.lobby.public_leave()
+        return result
 
     def start_spectating(self, watch_id):
         with self.lock:
@@ -348,6 +380,10 @@ class GameHandoff:
             return
         from ubuntu_join_worker import status
         status(self.directory, 'stopped')
+        if getattr(self, 'public_cancel', None) is not None:
+            # This request was not claimed, so there is no game worker to release the offer.
+            self.public_cancel = None
+            threading.Thread(target=self.lobby.public_leave, daemon=True).start()
 
     def stop(self):
         with self.lock:
@@ -487,8 +523,9 @@ def dispatch(command):
 def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None, browser=False,
                  window_state=None, notice=None):
     import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
-    from desktop_launcher import BG, MUTED, TEXT, Desktop, starter_version
+    from tkinter import filedialog, ttk
+    from desktop_launcher import (BG, MUTED, TEXT, Desktop, show_message, show_over, starter_version, themed_button,
+                                  themed_label, themed_window)
     import direct_client
     from direct_network import VOICE_PROTOCOL, read_json, write_json
     from map_sync import MapSync
@@ -550,12 +587,14 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             return linux_release.versions_text(ROOT)
 
         def install_release_channel(self, channel, report):
-            return linux_release.switch_channel(ROOT, channel, progress=report)
+            # FIX(linux-same-channel-update) T3FrontEndClient#788: surface failures on explicit channel switches.
+            # Depends on: switch_channel surfacing lookup errors in strict mode and the desktop showing them.
+            return linux_release.switch_channel(ROOT, channel, progress=report, strict=True)
 
         def install_server_release(self, needed, report):
             from release_installs import STABLE
             if needed == STABLE:
-                return self.install_release_channel('stable', report)
+                return linux_release.switch_channel(ROOT, 'stable', progress=report)
             return linux_release.stage(ROOT, needed, progress=report)
 
         def launch_switched_release(self, folder, reconnect_server):
@@ -743,7 +782,11 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 if self.cluster_picker is not None:
                     self.cluster_picker.add_local_list_setting(settings)
             self.add_flag_marker_percent_setting(settings)
-            self.button(settings, 'About this launcher', lambda: messagebox.showinfo(
+            # FIX(vehicle-key-setting) #859
+            # Depends on: the match using storage/compatdata for the community Proton prefix.
+            self.add_vehicle_key_setting(settings, proton_storage=storage)
+            self.add_network_budget_setting(settings)
+            self.button(settings, 'About this launcher', lambda: show_message(
                 'About this launcher',
                 f'Clan Wars connects to {lobby.authority} for lobbies and matches. '
                 'It uses your Steam copy of TRIBES 3 in a separate Proton session and verifies community downloads.',
@@ -751,21 +794,26 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             settings.bind('<Escape>', lambda _event: settings.destroy())
 
     def show_setup():
-        setup = tk.Toplevel(window)
-        setup.title('Steam Setup')
+        # FIX(starter-window-look) #811
+        # Depends on: desktop_launcher's themed_window, themed_label, themed_button and show_over.
+        setup = themed_window(window, 'Steam Setup')
+        setup.bind('<Escape>', lambda _event: setup.destroy())
+        themed_label(setup, 'Steam Setup', 18, bold=True).pack(anchor='w', pady=(0, 8))
         instructions = ('Open Steam and sign in before your first join. Force a Proton version in '
                         'TRIBES 3 → Properties → Compatibility. Paste this line into General → Launch Options. '
                         'Once you are on a team, Clan Wars opens the game when the match is ready.')
-        ttk.Label(setup, text=instructions, wraplength=520).pack(padx=18, pady=12)
-        field = ttk.Entry(setup, width=82)
+        themed_label(setup, instructions, wraplength=620).pack(anchor='w', pady=(0, 12))
+        field = tk.Entry(setup, width=82, bg='#20374a', fg=TEXT, readonlybackground='#20374a', relief='flat',
+                         font=('Segoe UI', 10))
         field.insert(0, steam_option())
-        field.state(['readonly'])
-        field.pack(padx=18)
+        field.configure(state='readonly')
+        field.pack(fill='x', ipady=5)
         def copy():
             window.clipboard_clear()
             window.clipboard_append(steam_option())
             field.selection_range(0, 'end')
-        ttk.Button(setup, text='Copy Launch Option', command=copy).pack(pady=12)
+        themed_button(setup, 'Copy Launch Option', copy).pack(anchor='w', pady=(12, 0))
+        show_over(setup, window)
 
     window_state = {} if window_state is None else window_state
     window = window_state.get('window')
@@ -808,6 +856,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     if getattr(lobby, 'pug_supported', False):
         app.pug_panel = direct_client.RankedPugPanel(tk, app, lobby)
     armor_panel = getattr(direct_client, 'ArmorPanel', None)
+    # FIX(armor-tab-always-visible) #156: the Armor tab is shown whatever the selected server supports.
+    # Depends on: lobby.armor_supported gating only saving (direct_client.ArmorPanel); coordinator previews.
     if armor_panel is not None:
         viewport = armor_viewport(tk, direct_client.ArmorViewport)
 
