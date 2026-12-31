@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-30
+- Updated: 2026-12-31
 - Target: not set
 - Repos: client, backend
 
@@ -18,6 +18,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 
 ## Issues
 
+- [ ] #1064 Keep verified asset hashes across large map rotations
 - [ ] #1036 Release the retail session before switching Starter channels
 
 - [ ] #802 Starter setting: network rate for slow connections
@@ -152,3 +153,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-28: Detached review on test 079f87c0. A damaged Linux base no longer hides a verified repair with the same tag. Windows ran 13 offline release tests with links allowed and again with copies forced. Both new guards failed on the original code. Packaged Linux checks remain pending.
 - 2026-12-28: Refs #991 on dev/t24085 after #990 (079f87c0). The launcher checks the original Linux files when a repair has the same release tag. All 13 release tests passed on Windows. Simulated restarts and fresh starts chose the repair, and a failed repair kept Beta selected. Packaged Linux verification is pending.
 - 2026-12-29: Refs #802. Keep automatic network rates by default. An optional lower request applies only when the host permits it. Paired with backend #1411. Live slow-line check pending. Branch dev/t24085.
+- 2026-12-31: #1064 on dev/t24085. The shared 24-hour asset receipt now fits the merged inventory count with a 128 MiB file cap. Clean exits skip the write. Repeated starts on installed maps still need timing.
