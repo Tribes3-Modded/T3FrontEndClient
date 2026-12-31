@@ -59,7 +59,9 @@ return function(env)
  -- On the order keys' table (this function has no room for another local): keys.seats, and keys.seatArmed, the
  -- seat key was up since the last request. ipairs(keys) still gives the three order keys only.
  keys.seats,keys.seatArmed={},false
- for word,name in pairs({seat_driver='F1',seat_passenger='F2'}) do
+ -- FIX(vehicle-seat-keys) T3BackEndServer#1463
+ -- Depends on: client_entry supplying two validated names. The same entries drive both input and the HUD.
+ for word,name in pairs(env.vehicle_seat_keys or {seat_driver='F1',seat_passenger='F2'}) do
   if name~=useName then keys.seats[word]={KeyName=FName(name),name=name} end
  end
  -- FIX(vehicle-key) #859: packaged actions and axes need not appear in the player's Input.ini.

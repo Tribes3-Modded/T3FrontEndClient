@@ -123,6 +123,11 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
     vehicle_key = request.get('vehicle_key', DEFAULT_VEHICLE_KEY)
     if vehicle_key not in VEHICLE_KEYS:
         vehicle_key = DEFAULT_VEHICLE_KEY
+    # FIX(vehicle-seat-keys) T3BackEndServer#1463
+    # Depends on: the Linux launcher sending the keys in driver, passenger order.
+    from player_profile import DEFAULT_SEAT_KEYS, valid_vehicle_seat_keys
+    pair = request.get('vehicle_seat_keys')
+    seat_keys = tuple(pair) if valid_vehicle_seat_keys(pair) else DEFAULT_SEAT_KEYS
     public = role == 'public'
     team = request.get('team', 'auto') if public else 'auto'
     if team not in ('auto', 'blue', 'red'):
@@ -205,7 +210,8 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         # StableGame binds the desktop Job receipt to this workspace path.
         game = DirectGame(lobby, package, game_dir, workspace,
                           workspace/'direct-desktop-control', map_sync=sync,
-                          flag_marker_percent=flag_marker_percent, weapon_state=state, vehicle_key=vehicle_key)
+                          flag_marker_percent=flag_marker_percent, weapon_state=state, vehicle_key=vehicle_key,
+                          vehicle_seat_keys=seat_keys)
         failure = []
         offer_stopped = threading.Event()
 

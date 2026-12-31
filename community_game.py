@@ -40,7 +40,8 @@ def _cancelled_job_receipt(error, argv, artifacts):
 
 class CommunityGame:
     def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog,
-                 map_sync=None, flag_marker_percent=None, weapon_state=None, retail_session=None, vehicle_key=None):
+                 map_sync=None, flag_marker_percent=None, weapon_state=None, retail_session=None, vehicle_key=None,
+                 vehicle_seat_keys=None):
         self.lobby = lobby
         self.catalog_loader = catalog_loader
         self.map_sync = map_sync
@@ -48,6 +49,7 @@ class CommunityGame:
         # FIX(vehicle-key-setting) T3FrontEndClient#859: the Linux handoff's vehicle key; None reads the profile.
         # Depends on: client_entry's --vehicle-key writing it into the match script.
         self.vehicle_key = vehicle_key
+        self.vehicle_seat_keys = vehicle_seat_keys
         self.weapon_state = weapon_state
         self.retail_session = retail_session
         self.package = Path(package).resolve(strict=True)
@@ -455,6 +457,10 @@ class CommunityGame:
                 argv += ['--match-network-rate', str(target['networkBudget'])]
             if self.vehicle_key is not None and watch_id is None:
                 argv += ['--vehicle-key', self.vehicle_key]
+            # FIX(vehicle-seat-keys) T3BackEndServer#1463
+            # Depends on: Linux passing both names to client_entry, Windows reading its own profile.
+            if self.vehicle_seat_keys is not None and watch_id is None:
+                argv += ['--vehicle-seat-keys', *self.vehicle_seat_keys]
             if weather_off:
                 argv.append('--no-weather')
             if target.get('minimapVisibility'):
