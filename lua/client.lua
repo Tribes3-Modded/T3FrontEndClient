@@ -10598,6 +10598,7 @@ local update_match_music=(function()
     local native, nativeGain, assetOptions, bound
     local matchEndSupported
     local paused = {}
+    local searched, searchedAt  -- music-pause-scan: what played at the last search of every audio component, and when
 
     local function release_native()
         local playing=held_object(native)
@@ -10608,13 +10609,28 @@ local update_match_music=(function()
             if component then pcall(component.SetPaused,component,false) end
         end
         paused={}
+        searched,searchedAt=nil,nil
     end
 
     -- The game's own music on the same bus pauses while a map's own track plays.
     -- FIX(client-tick-spread) T3FrontEndClient#1059: IsPlaying is asked right after valid, so an idle component
     -- (most of them, and every sound holder of map-sound-assets-kept) costs one call. The same checks, all reads.
     -- Depends on: AudioComponent:IsPlaying() being a plain read.
+    -- FIX(music-pause-scan) T3FrontEndClient#1188: that search of every audio component (the map's sound holders
+    -- among them, up to 512) ran every round while a track or cue played. It now runs when what plays changes (our
+    -- track or cue component, or the fading one), when a game component it paused is gone (the game replaced its
+    -- music: music-objects-held's reused slot), and otherwise at most every 10 s, for a game music component that
+    -- starts at a new address while ours plays on.
+    -- Depends on: release_native clearing paused and the last search; os.time() as the match music's clock.
     local function pause_retail(keep, fading)
+        local key=tostring(keep and keep:GetAddress())..'|'..tostring(fading and fading:GetAddress())
+        local now=os.time()
+        local due=key~=searched or not searchedAt or now-searchedAt>=10
+        for address,kept in pairs(paused) do
+            if not held_object(kept) then paused[address]=nil;due=true end
+        end
+        if not due then return end
+        searched,searchedAt=key,now
         for _,component in ipairs(FindAllOf('AudioComponent') or {}) do
             if valid(component) and component:IsPlaying()
                 and not same_object(component,keep) and not same_object(component,fading)
