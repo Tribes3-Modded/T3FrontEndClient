@@ -2180,12 +2180,20 @@ local configure_base_lighting=(function()
   local owner=light:GetOwner()
   if not valid(owner) or not valid(actor) or owner:GetAddress()~=actor:GetAddress() then return false end
   local current=actor.LightComponent
-  return valid(current) and valid(light) and current:GetAddress()==light:GetAddress()
+  return valid(current) and valid(light) and current:GetAddress()==light:GetAddress() and same_world(actor,world)
  end
- local function set_visible(row,world,visible)
+ local function update_light(row,world,visible)
   if not still_owned(row,world) then return end
   row.actor:SetActorHiddenInGame(not visible)
   if row.light and still_owned(row,world) then row.light:SetVisibility(visible,true) end
+ end
+ local function set_visible(row,world,visible)
+  -- Travel can remove a light while we check its owner. Keep updating its neighbors.
+  local ok=pcall(update_light,row,world,visible)
+  if not ok and not row.warned then
+   row.warned=true
+   report('BASE_LIGHTING|unavailable')
+  end
  end
  local function show(set,world,visible)
   for _,row in ipairs(set) do set_visible(row,world,visible) end

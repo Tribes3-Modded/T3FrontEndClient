@@ -174,6 +174,31 @@ class SharedCheckTests(unittest.TestCase):
             assert(calls<=2 and scans==1)
         ''')
 
+    def test_guard_base_light_owner_change_during_update_spares_neighbor(self):
+        for mode in ('normal', 'alarm', 'blink'):
+            for action in ("error('during travel')",
+                           "function lamp:GetWorld() return make(9,'Other world') end; return lamp"):
+                with self.subTest(mode=mode, action=action):
+                    self.base_lights(mode).execute('function lamp.LightComponent:GetOwner() ' + action + r''' end
+                        local before,visible=slots[4].hidden,slots[5].visible
+                        now=3.5;tick()
+                        assert(slots[4].hidden==before and slots[5].visible==visible)
+                        assert(slots[6].hidden~=before and slots[7].visible~=visible)
+                    ''')
+
+    def test_light_ownership_warning_is_once_per_light_and_power_changes_can_retry(self):
+        self.base_lights('normal').execute(r'''
+            local count,owner=0,lamp.LightComponent.GetOwner
+            function report(line) if line=='BASE_LIGHTING|unavailable' then count=count+1 end end
+            function lamp.LightComponent:GetOwner() error('during travel') end
+            now=3.5;tick()
+            gen.online=true;now=4;tick()
+            assert(count==1 and slots[5].visible and slots[7].visible)
+            lamp.LightComponent.GetOwner=owner
+            gen.online=false;now=4.5;tick()
+            assert(count==1 and not slots[5].visible and not slots[7].visible)
+        ''')
+
     def test_guard_base_light_removed_by_visibility_change_stops_before_component(self):
         self.base_lights('normal').execute(r'''
             function lamp:SetActorHiddenInGame() slots[self.addr]=nil end

@@ -239,6 +239,8 @@
         "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_recheck_membership_and_owner",
         "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_skip_unchanged_ticks_and_recheck_after_hiding",
         "test_kept_object_identity.SharedCheckTests.test_guard_base_light_removed_by_visibility_change_stops_before_component",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_light_owner_change_during_update_spares_neighbor",
+        "test_kept_object_identity.SharedCheckTests.test_light_ownership_warning_is_once_per_light_and_power_changes_can_retry",
         "test_base_lighting.BaseLightingTests.test_tagged_lights_follow_replicated_team_power",
         "test_base_lighting.BaseLightingTests.test_tagged_mesh_steady_light_and_blink_follow_team_power"
       ],
