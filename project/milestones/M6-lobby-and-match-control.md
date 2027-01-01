@@ -105,6 +105,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #934 Starting a match: long waits with no sign of what is happening
 - [ ] #929 In-game menu does not start when the server lacks the menu's home map
 - [x] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
+- [ ] #1045 Speed caps: T3, a number or No limit per armor
 
 ## Progress log
 
@@ -362,3 +363,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-31: Refs #1086. The lobby page shows the Unassigned list, and the in-game menu names Waiting, only while a player has no team; older hosts look as before. Guards fail without each part; the 26 test files that read these files pass. Not checked in the game.
 - 2027-01-01: Refs #1112 for dev/t24085. Refuse unidentified references, recheck animation and vote targets before writes and record each return stage without blocking cleanup. Offline slot reuse, world stop, menu return and script reserve checks passed. Native cause and match behavior remain unverified.
 - 2027-01-01: #1116, paired with T3BackEndServer#1230. Disable the station swap controls in rounds modes and show a six-second notice when a failed swap ends class changes for the match. Offline lobby and HUD checks only.
+- 2027-01-01: Refs #1045 on dev/t24085. Updated the private lobby guide for T3, numeric armor caps and No limit. Offline checks covered legacy Off, both numeric boundaries and the host's jet brake choices. Match verification remains open.
