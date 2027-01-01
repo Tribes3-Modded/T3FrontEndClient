@@ -64,7 +64,6 @@ local readyToLoadAfter = 0
 local retailMatch, lastRetailMatch
 -- The Starter page the player left for a match (the lobby or Live matches); the menu reopens on it.
 local returnPage
-local keyHandlers = {}
 -- One native projectile creation hook per game process (it can't be removed); it calls only the current match's handlers.
 local projectileNotifyHooked = false
 
@@ -1256,8 +1255,8 @@ local TRAIL_HOME = trail_record("home")
 -- makes, writes nothing: the record keeps the outer part, nothing has to be put back afterwards, and driving writes no
 -- more than before. A part that raises still ends its turn, so the next outermost part writes again.
 -- Depends on: every nesting part being a game-thread one started through run_part (owned() for hooks, game-thread
--- timers and frame chains; the menu's pause and hint steps). Callbacks UE4SS may run on another thread (keys, async
--- loops, new objects) never count as running, so they can't keep a game-thread part from writing.
+-- timers, frame chains and watched keys; the menu's pause and hint steps). New-object callbacks never count as
+-- running, so a callback UE4SS ran on another thread could not keep a game-thread part from writing.
 local partDepth = 0
 local function end_part(ok, ...)
     partDepth = partDepth - 1
@@ -1270,7 +1269,7 @@ local function run_part(record, callback, ...)
     partDepth = partDepth + 1
     return end_part(pcall(callback, ...))
 end
-local NESTING_KINDS = {hook=true, timer=true, frame=true, game_thread=true}
+local NESTING_KINDS = {hook=true, timer=true, frame=true, game_thread=true, key=true}
 -- The menu's own 80 ms timer is a part too ("menu tick"), so a crash in its reads names it. Inside it, its pause and
 -- hint steps name themselves when they have work; a match part started inside the menu still writes nothing.
 local TRAIL_MENU = trail_record("menu tick")
@@ -1421,25 +1420,78 @@ local function install_match_runtime(match)
             end
         end
     end
-    -- A process-wide key binding must not keep the last match and its world alive between joins.
-    match.keys = {}
-    env.RegisterKeyBind = function(key, callback)
-        if not keyHandlers[key] then
-            RegisterKeyBind(key, function(...)
-                local current = retailMatch
-                local handler = current and current.keys and current.keys[key]
-                if handler then return handler(...) end
-            end)
-            keyHandlers[key] = true
+    -- FIX(game-thread-only-callbacks) #1130 [MUST STAY ACTIVE]: UE4SS runs key binds on its own update thread and
+    -- LoopAsync, ExecuteAsync and ExecuteWithDelay on its async thread, on the Lua state its game-thread hooks and
+    -- timers use, which take no lock while they run. A key press during a game-thread call could change that call's
+    -- stack and close the game. Match code gets none of them; WatchKey reads keys on the game thread instead.
+    -- Depends on: match code resolving these names through env (test_match_world_stop checks it), and no shipped Lua
+    -- calling them itself (test_game_thread_only_callbacks).
+    for _, name in ipairs({"RegisterKeyBind", "RegisterKeyBindAsync", "LoopAsync", "ExecuteAsync", "ExecuteWithDelay"}) do
+        env[name] = function() error(name .. " is not available to match code: it runs off the game thread", 2) end
+    end
+    -- FIX(game-thread-only-callbacks) #1130 [MUST STAY ACTIVE]: WatchKey(pc, key, callback, active) calls back on the
+    -- game thread when the key goes down. One frame chain serves every watched key of the match and runs only while one
+    -- is watched, so normal play reads no keys. A key already down when its watch starts is no press. A watch ends when
+    -- active() stops returning true (checked each frame, before the key), when its callback returns false, and with the
+    -- match, its world and its controller.
+    -- Depends on: PlayerController:IsInputKeyDown; the chain closing with the match the way owned() does. The chain
+    -- itself writes no record; a key's callback writes its own when it runs.
+    match.watches = {}
+    local keyNames
+    local watch_keys
+    local function next_watch()
+        match.watching = true
+        ExecuteInGameThreadAfterFrames(1, watch_keys)
+    end
+    function watch_keys()
+        if retailMatch ~= match or match.returning or match.worldGone then
+            match.watching, match.watches = false, {}
+            return
         end
-        match.keys[key] = owned(callback, "key")
+        if world_left(match) then
+            match.watching, match.watches = false, {}
+            stop_match_world("world_left")
+            return
+        end
+        -- The chain counts as running until the end of this pass: a callback that watches another key adds it to the
+        -- new list, and no second chain starts.
+        local current = match.watches
+        match.watches = {}
+        local live = match.watches
+        for _, watch in ipairs(current) do
+            -- A watch that fails is reported and ends; the others go on.
+            local ok, keep = pcall(function()
+                if not valid(watch.pc) or (watch.active and watch.active() ~= true) then return false end
+                local down = watch.pc:IsInputKeyDown(watch.key) == true
+                local pressed = down and watch.down == false
+                watch.down = down
+                return not (pressed and watch.callback() == false)
+            end)
+            if ok and keep then live[#live+1] = watch
+            elseif not ok then report("RETAIL_MATCH_KEY_ERROR|detail=" .. tostring(keep):gsub("[\r\n|]", " "):sub(1, 200)) end
+        end
+        if #live > 0 then next_watch() else match.watching = false end
+    end
+    env.WatchKey = function(pc, key, callback, active)
+        if not keyNames then
+            keyNames = {}
+            for constant, name in pairs({ESCAPE="Escape", LEFT_MOUSE_BUTTON="LeftMouseButton",
+                    RIGHT_MOUSE_BUTTON="RightMouseButton", MIDDLE_MOUSE_BUTTON="MiddleMouseButton", F7="F7", F8="F8"}) do
+                keyNames[Key[constant]] = name
+            end
+        end
+        local name = assert(keyNames[key], "WatchKey: no game key name for this key")
+        assert(valid(pc) and type(callback) == "function", "WatchKey: controller and callback required")
+        assert(active == nil or type(active) == "function", "WatchKey: active must be a function")
+        assert(ExecuteInGameThreadAfterFrames, "WatchKey: this UE4SS has no frame callbacks")
+        match.watches[#match.watches+1] = {pc=pc, key={KeyName=FName(name)}, callback=owned(callback, "key"), active=active}
+        if not match.watching then next_watch() end
     end
     env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback, "game_thread")) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
         return ExecuteInGameThreadWithDelay(delay, owned(callback, "timer"))
     end
-    -- The other schedulers UE4SS offers. Match code uses none today; a module that starts to is gated all the same.
-    -- The gate is checked when a callback starts: one already running off the game thread is not stopped by it.
+    -- New-object notices: UE4SS queues them to the game thread; the gate is checked when a callback starts.
     -- FIX(projectile-launch-visual) #1007: the shipped runtime disables begin-play callbacks.
     -- Depends on: one process notification forwarding only to the active match.
     if NotifyOnNewObject then
@@ -1472,15 +1524,6 @@ local function install_match_runtime(match)
             end)
             projectileNotifyHooked = true
         end
-    end
-    if LoopAsync then
-        env.LoopAsync = function(delay, callback) return LoopAsync(delay, owned(callback, "loop", true)) end
-    end
-    if ExecuteWithDelay then
-        env.ExecuteWithDelay = function(delay, callback) return ExecuteWithDelay(delay, owned(callback, "delay")) end
-    end
-    if ExecuteAsync then
-        env.ExecuteAsync = function(callback) return ExecuteAsync(owned(callback, "async")) end
     end
     -- FIX(retail-match-frame-callbacks) #833: per-frame chains and projectile creation handlers belong to one match, like
     -- its timers and hooks. Ungated, a finished match's frame chains kept running and its projectile creation handler kept

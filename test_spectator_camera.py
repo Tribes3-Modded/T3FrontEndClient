@@ -172,7 +172,10 @@ function pc:ServerSpectateNext(direction)
  self.directions[#self.directions+1]=direction;self.view=active
 end
 keys={};Key={LEFT_MOUSE_BUTTON='left',RIGHT_MOUSE_BUTTON='right',MIDDLE_MOUSE_BUTTON='middle',F7='F7',F8='F8'}
-function RegisterKeyBind(key,callback)keys[key]=callback end
+function RegisterKeyBind()error('a UE4SS key bind runs off the game thread')end
+function WatchKey(controller,key,callback,active)
+ assert(controller==pc and type(callback)=='function' and type(active)=='function');keys[key]=callback;watchActive=active
+end
 function ExecuteInGameThread(callback)callback()end
 local pending=nil;local handle=0
 function ExecuteInGameThreadWithDelay(delay,callback)
@@ -252,6 +255,7 @@ class SpectatorCameraTests(unittest.TestCase):
         assert(pc.third and pc.toggles==1)
         assert(keys.left and keys.right and keys.middle)
         assert(keys.F7 and keys.F8 and not (keys.F5 or keys.F6))
+        assert(watchActive()==true)
         active.alpha=1;pc.PlayerCameraManager.location.X=-300
         follow_once()
         follow_once()

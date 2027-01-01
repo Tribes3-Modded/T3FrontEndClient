@@ -22,6 +22,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #1124 Explain when the game is closing to return to the lobby
 - [ ] #1112 Refresh match references during animation and the return to the menu
 - [ ] #1130 Esc during a match closes the game again (exit code 3), last script: vehicle ground trace
+- [ ] #1139 Search for the pause roster once per menu opening, not every menu tick
 - [ ] #1095 Show the last match result when the lobby returns to setup
 - [ ] #1101 Local Play start options are dropped while the Starter finishes its first job
 - [ ] #1084 Starter's classic window has no Exit button
@@ -377,3 +378,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1129 on dev/t24085 for PR #1126. Retry a temporary Windows access denial on the final catalog folder move for up to 350 ms. Mocked denial, collision and cleanup tests and the synthetic world materials check passed. No live catalog or game run.
 - 2027-01-01: Refs #1131. The Play list refreshes every 3 seconds while it is open, also while the Starter does other work, and at once when Play opens or a lobby is left; it says Loading matches until a server has answered. Tests and undo proofs passed; not checked on a server or in the game.
 - 2027-01-01: #1130 on a local branch (not pushed; the client slot is taken): the callback record names the outermost running part, so a trace hook inside the vehicle timer no longer replaces the timer's record and driving writes one record per part change instead of two per vehicle tick. The menu's pause check and hint step get their own records, written only while they have work. 4 guard tests; not run yet (the game was running); not checked in game.
+- 2027-01-01: #1130: second local commit (dev branch, not pushed): no Lua of ours runs on a UE4SS thread other than the game thread. Keys are read on the game thread through the menu's WatchKey (Escape only in the results phase, spectator keys only while spectating), and match code is refused RegisterKeyBind, RegisterKeyBindAsync, LoopAsync, ExecuteAsync and ExecuteWithDelay. Registered must-stay-active (game-thread-only-callbacks). Cause read from UE4SS source 1ba38db4, not confirmed in a match. Tests not run yet; not checked in game.

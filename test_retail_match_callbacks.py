@@ -29,7 +29,14 @@ nativeProjectile, nativeHooks, queued, timers, unregistered = {}, {}, {}, {}, 0
 SYS = {LineTraceSingleForObjects=function() return false end}
 function RegisterHook(path, pre, post) nativeHooks[path] = {pre=pre, post=post}; return 1, 2 end
 function UnregisterHook(path) nativeHooks[path] = nil; unregistered = unregistered + 1 end
-function RegisterKeyBind() end
+nativeKeys = {}
+function RegisterKeyBind(_, fn) nativeKeys[#nativeKeys+1] = fn end
+RegisterKeyBindAsync = RegisterKeyBind
+Key = {ESCAPE=27, LEFT_MOUSE_BUTTON=1, RIGHT_MOUSE_BUTTON=2, MIDDLE_MOUSE_BUTTON=4, F7=118, F8=119}
+function FName(name) return name end
+PC = {down={}}
+function PC:IsInputKeyDown(key) return self.down[key.KeyName] == true end
+function press(name) PC.down[name] = true; run_frames(1); PC.down[name] = false end
 function ExecuteInGameThread(fn) fn() end
 function ExecuteInGameThreadWithDelay(_, fn) timers[#timers+1] = fn end
 function ExecuteInGameThreadAfterFrames(_, fn) queued[#queued+1] = fn end
@@ -211,7 +218,8 @@ def shot_runtime():
 
 
 def bridge(exchange):
-    keys = MENU[MENU.index('local keyHandlers = {}'):MENU.index('\n\n', MENU.index('local keyHandlers = {}'))]
+    first = MENU.index('-- One native projectile creation hook per game process')
+    keys = MENU[first:MENU.index('\n\n', first)]
     start = MENU.index('-- FIX(match-world-stop) #833: what outlives')
     runtime = MENU[start:MENU.index('local function tick()', MENU.index('local function check_retail_match'))]
     return (f'local EXCHANGE = {exchange!r}\n'
@@ -279,20 +287,19 @@ class RetailMatchCallbackTests(unittest.TestCase):
     def test_cancel_stops_callbacks_before_home_travel_and_rejoin_starts_fresh(self):
         lua = self.lua_with_matches(SIMPLE + r'''
             local function bump() hits[MATCH_ID] = (hits[MATCH_ID] or 0) + 1 end
-            RegisterKeyBind("esc", bump)
+            WatchKey(PC, Key.ESCAPE, bump)
             RegisterHook("fixture", bump, bump)
             ExecuteInGameThread(bump)
         ''')
         lua.execute(r'''
             function valid(obj) return obj ~= nil end
-            hits, keys, jobs, opened = {}, {}, {}, 0
-            function RegisterKeyBind(k, f) assert(not keys[k]); keys[k] = f end
+            hits, jobs, opened = {}, {}, 0
             function ExecuteInGameThread(f) jobs[#jobs+1] = f end
             function dispatch()
-                keys.esc(); nativeHooks.fixture.pre(); nativeHooks.fixture.post()
+                nativeHooks.fixture.pre(); nativeHooks.fixture.post()
                 for _, fn in ipairs(jobs) do fn() end
                 jobs = {}
-                run_frames(1); run_timers()
+                press("Escape"); run_timers()
             end
             function read(name) if name == "match-cancel.txt" then return cancel end end
             function open_menu()
@@ -306,7 +313,7 @@ class RetailMatchCallbackTests(unittest.TestCase):
             join("{first}")
             run_frames(25); new_projectile({{id="playing"}})
             cancel = "{second}\\n"; poll(false)  -- another match cannot cancel this one
-            keys.esc()
+            press("Escape")
             cancel = "{first}\\n"; poll(false)
             dispatch(); new_projectile({{id="loading"}}); poll(false)
             poll(true)
@@ -314,8 +321,9 @@ class RetailMatchCallbackTests(unittest.TestCase):
         ''')
         g = lua.globals()
         self.assertEqual(g.opened, 1)
-        self.assertEqual(dict(g.hits), {first: 1, second: 4})
-        self.assertEqual(dict(g.frames), {first: 25, second: 1})
+        # The second match's Escape was already down on its watch's first frame: no press.
+        self.assertEqual(dict(g.hits), {first: 1, second: 3})
+        self.assertEqual(dict(g.frames), {first: 26, second: 1})
         self.assertEqual(dict(g.ticks), {second: 1})
         self.assertEqual(list(g.seen.values()), [f'{id}:playing:{id}' for id in (first, second)])
 
@@ -359,22 +367,19 @@ class RetailMatchCallbackTests(unittest.TestCase):
         lua.execute(f'join("{self.FIRST}"); new_projectile({{}})')
         self.assertEqual(len(lua.globals().seen), 0)
 
-    def test_process_key_binding_releases_the_old_match_between_joins(self):
+    def test_key_watch_releases_the_old_match_controller_between_joins(self):
         lua = self.lua_with_matches(r'''
-            local world = {}
-            watched[MATCH_ID] = world
-            RegisterKeyBind("esc", function() return world end)
+            local pc = setmetatable({down={}}, {__index=PC})
+            watched[MATCH_ID] = pc
+            WatchKey(pc, Key.ESCAPE, function() end)
         ''')
-        lua.execute(r'''
-            watched = setmetatable({}, {__mode="v"})
-            function RegisterKeyBind(_, fn) assert(not press); press = fn end
-        ''')
+        lua.execute('watched = setmetatable({}, {__mode="v"}); function valid(obj) return obj ~= nil end')
         lua.execute(f'''
-            join("{self.FIRST}"); assert(press() == watched["{self.FIRST}"])
-            leave(); assert(press() == nil); collectgarbage("collect")
-            join("{self.SECOND}"); assert(press() == watched["{self.SECOND}"])
+            join("{self.FIRST}"); run_frames(1); leave(); run_frames(1)
+            join("{self.SECOND}"); run_frames(1); collectgarbage("collect")
         ''')
         self.assertIsNone(lua.globals().watched[self.FIRST])
+        self.assertIsNotNone(lua.globals().watched[self.SECOND])
 
     def test_finish_only_unregisters_hooks_still_owned_after_service_retirement(self):
         lua = self.lua_with_matches(r'''
