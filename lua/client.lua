@@ -917,6 +917,7 @@ local asset_pack_runtime=function(env)
   end)
   item.captured=ok
  end
+ local warm_effects
  local function watch_state(item)
   if not item.base then capture_visual(item) end
   if not item.captured then return end
@@ -931,6 +932,10 @@ local asset_pack_runtime=function(env)
     if item.model.turret_effects then
      pcall(function() item.cueAddress,item.cueName=item.owner:GetAddress(),item.owner:GetFullName() end)
     end
+    local cues,rows=item.model.turret_effects or {},{}
+    for _,row in ipairs({cues.muzzle or false,cues.impact or false}) do if row then rows[#rows+1]=row end end
+    for _,row in ipairs(base.destroyed_effects or {}) do rows[#rows+1]=row end
+    warm_effects(rows,item.component)
    end
   end
   item.retail,item.gameplay,item.placement=nil,nil,nil
@@ -1043,6 +1048,29 @@ local asset_pack_runtime=function(env)
    local actor=env.spawn_actor(objectiveState,{Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}})
    assert(valid(actor),'effect_actor')
    fx={actor=actor,player=player,address=actor:GetAddress(),name=actor:GetFullName()}
+  end
+ end
+ -- FIX(effect-assets-held) #1158: every pack effect the client plays (turret shots and hits,
+ -- destroyed objects, inventory station visits) hangs on fx.actor, the one local effect actor of the match, which
+ -- only reset() destroys. An object's effects are queued to be held on it when the object is set up, before they can
+ -- play; the player loads them one file per tick, so the first shot in a fight loads nothing.
+ -- Depends on: vehicle_anim's effect player keeping holders on the owner it is given (warm, hold); reset() being the
+ -- only place that destroys fx.actor.
+ local warmReported
+ warm_effects=function(rows,component)
+  if #rows==0 then return end
+  local ok,why=pcall(function()
+   assert(valid(objectiveState),'effect_state')
+   local at=component:K2_GetComponentLocation()
+   ensure_effect_player({X=at.X,Y=at.Y,Z=at.Z})
+   if not fx.player.warm then return end
+   assert(local_effect_actor(),'effect_actor')
+   for _,row in ipairs(rows) do fx.player.warm(row,fx.actor) end
+  end)
+  -- A warm that fails only means those effects load when they first play, as before: reported once per match.
+  if not ok and not warmReported then
+   warmReported=true
+   report('ASSET_PACK_EFFECT_WARM_UNAVAILABLE|'..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
   end
  end
  -- FIX(turret-cue-effects) #648. The multicast supplies the world hit or muzzle point, never guess a socket.
@@ -1211,6 +1239,9 @@ local asset_pack_runtime=function(env)
    local station=stations[item.id]
    station.scale=item.gameplay.roles[item.role].source_scale*frame.scale*item.gameplay.cm_per_unit
    station.origin={X=frame.position[1],Y=frame.position[2],Z=frame.position[3]}
+   local rows={}
+   for _,cue in ipairs(item.visit.clip.effects) do if type(cue)=='table' then rows[#rows+1]=cue.effect end end
+   warm_effects(rows,c)
   end
  end
  local function observe_stations(gs,pc,row)

@@ -64,12 +64,15 @@ function init()
   return old(path)
  end
  local add=pad.AddComponentByClass
- art={}
+ -- art: what is drawn, in order (a decal when made, a mesh layer when first placed in the world). made: every
+ -- component, so the effect player's hidden asset holders (effect-assets-held, #1158) are checked too.
+ art,made={},{}
  function pad:AddComponentByClass(cls,manual,t,defer)
   if cls~=mark and cls~=mesh then return add(self,cls,manual,t,defer) end
   assert(manual and not defer)
   local c=object()
-  art[#art+1]=c
+  made[#made+1]=c
+  if cls==mark then c.placed=true;art[#art+1]=c end
   function c:GetOwner()return self.owner or pad end
   function c:SetMobility(v) assert(v==2) end
   function c:K2_SetWorldLocationAndRotation(pos,q)self.at=pos;self.q=q end
@@ -81,7 +84,11 @@ function init()
   function c:SetCastShadow(v)assert(not v)end
   function c:SetBoundsScale(v)self.bounds=v end
   function c:SetStaticMesh(m)self.mesh=m.name;return true end
-  function c:K2_SetWorldLocation(p)self.at=p end
+  function c:K2_SetWorldLocation(p)
+   if not self.placed then self.placed=true;art[#art+1]=self end
+   self.at=p
+  end
+  function c:SetMaterial(i,m)self.slots=self.slots or {};self.slots[i]=m.name end
   function c:K2_DestroyComponent(owner)assert(self:GetOwner()==owner and not self.dead);self.dead=true end
   function c:CreateDynamicMaterialInstance()
    local m=object();self.mid=m
@@ -165,6 +172,10 @@ class WeaponLayers(unittest.TestCase):
             for _,e in ipairs(events) do assert(not e:find('UNAVAILABLE',1,true),e) end
             assert(#actions==0)
             for _,c in ipairs(art) do assert(c.dead or c.owner,'leaked component') end
+            -- A component never placed is a holder: hidden the whole time, and gone once the service stops.
+            for _,c in ipairs(made) do
+             if not c.placed then assert(c.visible==false and c.mesh and not c.mid and c.dead,'holder left or shown') end
+            end
         """)
 
     def test_muzzle_tracks_socket_and_ribbon_stays_in_world(self):
