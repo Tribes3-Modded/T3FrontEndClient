@@ -1987,6 +1987,25 @@ class MapSync:
         package = json.loads((self.package / 'package-manifest.json').read_bytes())
         bundled_groups = None
         result = []
+        # FIX(map-list-no-rehash) #1118: the Maps list checks a cache file with one lstat and the process digest
+        # cache (verified_file_cache: same file identity, not written within its clock tick), not a per-file resolve
+        # and a fresh read. The folder gets session_path's private-folder check once; lstat refuses a link in it;
+        # missing files come from one folder listing (#1053). The check before a match (sync_map) is unchanged.
+        # Depends on: verified_file_cache.digest keeping a hash only while the file's identity is the same and the
+        # file isn't racy (#1348); session_path refusing a linked or shared cache folder.
+        folder = self.session_path('store-downloads.sqlite3').parent
+        names = folder_names(folder)
+
+        def unchanged(path, length, sha, cached):
+            if not cached:
+                return self._matches(path, length, sha)
+            try:
+                info = os.lstat(path)
+                return (stat.S_ISREG(info.st_mode) and info.st_size == length
+                        and digest(path, resolved=True) == sha)
+            except (OSError, ValueError):
+                return False
+
         for row in index:
             # Only this server's version counts. Another server's version of the same map (test and stable are
             # both live) is not an older copy of this one, so it never shows as "Update available".
@@ -2000,9 +2019,12 @@ class MapSync:
                     for name, item in rows.items():
                         if name in optional:
                             continue
-                        path = (self.session_path(item['sha256'] + '.asset') if sources[name] is None
-                                else self.package / sources[name])
-                        if not self._matches(path, item['bytes'], item['sha256']):
+                        cached = sources[name] is None
+                        asset = item['sha256'] + '.asset'
+                        if cached and asset not in names:
+                            raise ValueError('Missing cached map file.')
+                        path = folder / asset if cached else self.package / sources[name]
+                        if not unchanged(path, item['bytes'], item['sha256'], cached):
                             raise ValueError('Missing cached map file.')
                     state = 'Downloaded'
                 except (OSError, ValueError, TypeError, KeyError):
@@ -2010,7 +2032,7 @@ class MapSync:
             elif not row['hasObjectives'] and not row.get('hasMinimap') and self.bundled_catalog().get(row['id']) == row['contentHash']:
                 if bundled_groups is None:
                     _, bundled_groups = map_groups(package)
-                if all(self._matches(self.package / path, size, sha)
+                if all(unchanged(self.package / path, size, sha, False)
                        for path, (size, sha) in bundled_groups[row['id']].items()
                        if path.startswith('content/')):
                     state = 'Downloaded'
