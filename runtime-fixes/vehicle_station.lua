@@ -39,12 +39,14 @@ return function(env)
    local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard,toPassenger,toDriver,hasPassengerSeat=
     env.seatFactory(env,world,paired,active)
    local pose=env.poseFactory(env,world,paired,active,ctx)
-   local function board(pc,pawn,id)
+   -- FIX(vehicle-takeover) T3BackEndServer#1033 [MUST STAY ACTIVE]: carry the host's claim through clearance.
+   -- Depends on: vehicle_seat rechecking the spawn record and current controller before possession.
+   local function board(pc,pawn,id,claim)
     local car=valid(pawn) and active[pawn:GetAddress()]
     if not car or car.id~=id or not same(car.pawn,pawn) or car.driver then return nil,'seat unavailable' end
     -- A player may have stepped onto the pad during the boarding delay.
     if not clear(pawn,car.hull.boxes) then return nil,'boarding blocked' end
-    return enter(pc,pawn,id)
+    return enter(pc,pawn,id,claim)
    end
    local function spawn(role,team,pad)
     local pawn,row=service.spawn(role,team,pad)
@@ -77,9 +79,14 @@ return function(env)
     end
     return false
    end
-   local function occupied(pawn)
+   local function occupied(pawn,ticket)
     local row=valid(pawn) and active[pawn:GetAddress()]
-    return row and same(row.pawn,pawn) and row.driver~=nil or false
+    if not row or not same(row.pawn,pawn) or not row.driver then return false end
+    if not ticket then return true end
+    -- A field exception needs this driver's actual station seat, rather than a reservation or a stale ticket.
+    return row.id==ticket.id and row.team==ticket.team and row.hull==ticket.record and row.hull.team==ticket.team
+       and row.hull.model.team()==ticket.team and same(row.driver.pc,ticket.pc) and same(row.driver.ps,ticket.ps)
+       and same(row.driver.original,ticket.original) and row.driver.body.riding==true
    end
    -- FIX(vehicle-empty-coast) #1035: an empty hull that vehicle_host.lua still moves keeps its visual attitude.
    -- Depends on: vehicle_pose.lua reading drift only while nobody drives.
@@ -741,17 +748,18 @@ return function(env)
   -- Rank reachable hulls by surface gap, then pivot distance and id.
   -- Only the host can authorize a seat and trace the boarding path.
   local measureSeat
-  function view.nearPassenger(pc)
+  function view.nearPassenger(pc,offer)
    local p,team=viewer(pc)
    if not p or not env.infantry(p) or not p.bInitialized then return end
    local pos,best,distance,gap=p:K2_GetActorLocation()
    for _,r in pairs(active) do
     -- Empty craft offer the pilot seat, including the single-seat Shrike.
     -- The host checks the parked instance, team, hull distance and clear path.
-    local ready=r.team==team and valid(r.pawn) and valid(r.actor) and valid(r.hull.body)
+    local ready=valid(r.pawn) and valid(r.actor) and valid(r.hull.body)
     local empty=ready and not valid(r.pawn.PlayerState) and not valid(r.pawn.Controller)
-    if empty or (secondSeat(r,team) and valid(r.pawn.PlayerState) and r.pawn.PlayerState.r_TeamId==team
-       and not same(r.pawn.PlayerState,pc.PlayerState)) then
+    local allowed=ready and (offer and offer(r,team,empty) or not offer and r.team==team)
+    if allowed and (empty or (secondSeat(r,team) and valid(r.pawn.PlayerState) and r.pawn.PlayerState.r_TeamId==team
+       and not same(r.pawn.PlayerState,pc.PlayerState))) then
      local at=r.pawn:K2_GetActorLocation()
      local d=(at.X-pos.X)^2+(at.Y-pos.Y)^2+(at.Z-pos.Z)^2
      if not measureSeat then measureSeat=env.groundFactory(ctx,true) end

@@ -2,6 +2,184 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "upright-field-team",
+      "issues": [
+        1143
+      ],
+      "summary": "Wait for a nearby upright field's team before caching a miss. Keep neutral matches and unrelated fields unchanged.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Upright actors and gate rows share X and Y. The field poll forgets actors when power drops and reads ownership again on return."
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_upright_access_waits_for_the_team_on_join_and_repair",
+        "test_force_field_access.ForceFieldAccessTest.test_waiting_upright_field_rechecks_position_without_repeated_searches",
+        "test_force_field_access.ForceFieldAccessTest.test_waiting_upright_field_forgets_a_removed_actor_and_rechecks_ownership",
+        "test_force_field_access.ForceFieldAccessTest.test_an_unreadable_upright_team_does_not_stop_the_next_field"
+      ],
+      "in_game": "Pending both teams at both Bella Omega base fields after late join, generator loss, repair and rejoin."
+    },
+    {
+      "id": "windows-content-path-units",
+      "issues": [
+        "T3BackEndServer#1424"
+      ],
+      "summary": "Count the longer of the final path and the temporary replacement path in Windows UTF-16 code units.",
+      "code": [
+        "content_paths.py"
+      ],
+      "depends_on": [
+        "Host and Starter share the same limits and count the 41-unit staging name in the destination folder."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_windows_path_limit_counts_both_names_in_utf16_units",
+        "test_client_preparation.ClientPreparationTest.test_optional_pack_in_supplementary_folder_falls_back_at_staging_limit",
+        "test_client_preparation.ClientPreparationTest.test_requested_map_already_in_place_still_checks_the_windows_temporary_name"
+      ],
+      "in_game": "Pending a Windows join with a supplementary character in the user folder."
+    },
+    {
+      "id": "vehicle-crowd-corner",
+      "issues": [
+        1140
+      ],
+      "must_stay_active": true,
+      "summary": "Keep every candidate for a player beside a vehicle outside all hull boxes, including at a tilted nose or tail.",
+      "code": [
+        "runtime-fixes/vehicle_ground.lua"
+      ],
+      "depends_on": [
+        "hull() projects all rotated boxes onto the chosen direction. evict() searches perpendicular to it and checks the final clearance before testing the path.",
+        "The host and Starter pin the same vehicle_ground.lua in shared-contracts.json."
+      ],
+      "guards": [
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_a_corner_keeps_the_far_side_clear_at_either_end",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_two_players_fit_beyond_a_tilted_nose",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_corner_checks_need_the_selected_direction"
+      ],
+      "in_game": "Pending. Approach both sides of a tight corner on level and tilted ground. Check that players stay clear of the hull and walls and that the driver sees the same stop as the host."
+    },
+    {
+      "id": "inventory-visit-effects",
+      "issues": [
+        1136
+      ],
+      "summary": "Play supported inventory opening cues once at their declared times on the confirmed station. Only attached effects follow their socket.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The installed model supplies a unique immediate use_enter, its own one-shot layers, sockets and bone names. The checked T3InventoryVisitV1 starts playback. The local vehicle_anim effect player resolves the bone and removes expired layers."
+      ],
+      "in_game": "Pending a station with a verified opening cue. Check timing, attachment, repeated accepted visits, power loss and map travel.",
+      "guards": [
+        "test_inventory_effects.InventoryEffectTests.test_guard_a_different_staged_version_gets_no_cues",
+        "test_inventory_effects.InventoryEffectTests.test_guard_only_the_selected_model_supplies_the_opening_cue",
+        "test_inventory_effects.InventoryEffectTests.test_guard_unsupported_cues_do_not_replace_the_opening_clip",
+        "test_inventory_effects.InventoryEffectTests.test_guard_follows_the_bone_only_when_declared",
+        "test_inventory_effects.InventoryEffectTests.test_guard_cancel_pending_and_live_on_power_loss_or_replacement",
+        "test_inventory_effects.InventoryEffectTests.test_guard_new_visit_supersedes_old_and_absent_bone_skips_only_effect",
+        "test_inventory_effects.InventoryEffectTests.test_guard_distinct_sockets_and_elapsed_visits",
+        "test_inventory_effects.InventoryEffectTests.test_guard_recheck_ownership_after_effect_asset_load"
+      ]
+    },
+    {
+      "id": "vehicle-takeover",
+      "issues": [
+        1115
+      ],
+      "must_stay_active": true,
+      "summary": "Show a TA boarding offer only for a recent matching host pose when the rule is enabled. Preserve the same replica across a verified marker change. Only the acknowledged driver can predict field passage.",
+      "code": [
+        "community_transport.py",
+        "lua/client.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_fleet.lua",
+        "runtime-fixes/vehicle_model.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer#1033 requires vehicle.takeover support only for an enabled rule. The host checks each request again and changes the marker only on entry.",
+        "vehicle_fleet.lua rejects ambiguous identities. vehicle_station.lua and pose-only boarding share the same offer check. Field prediction requires the current matching driver."
+      ],
+      "guards": [
+        "test_vehicle_takeover.SeatOffers.test_guard_only_the_host_can_offer_an_empty_enemy_replica",
+        "test_vehicle_takeover.SeatOffers.test_guard_a_different_offered_hull_never_opens_the_nearer_seat",
+        "test_vehicle_takeover.SeatOffers.test_guard_pose_only_offers_follow_current_team_and_seat_state",
+        "test_vehicle_takeover.SeatOffers.test_guard_legacy_hosts_still_offer_only_their_own_team",
+        "test_vehicle_takeover.SeatOffers.test_guard_t2_fleet_never_uses_ta_takeover_hints",
+        "test_vehicle_takeover.SeatOffers.test_guard_viewers_without_rule_headers_track_plain_poses_across_a_takeover",
+        "test_vehicle_takeover.SeatOffers.test_guard_a_passenger_offer_is_only_for_a_friendly_crew",
+        "test_vehicle_takeover.MarkerTests.test_guard_the_host_moves_only_its_own_marker_and_checks_the_new_socket",
+        "test_vehicle_takeover.MarkerTests.test_guard_only_the_same_unique_replica_can_change_team",
+        "test_vehicle_takeover.MarkerTests.test_guard_spectator_markers_can_change_team_without_granting_a_seat",
+        "test_vehicle_takeover.MarkerTests.test_guard_only_the_acknowledged_pilot_predicts_field_passage"
+      ],
+      "in_game": "Pending paired match. Race both teams to a driven empty vehicle, retake it, check damage, both fields and the marker, then leave and verify expiry returns the builder's slot."
+    },
+    {
+      "id": "vehicle-cycle-lean-view",
+      "issues": [
+        1119,
+        "T3BackEndServer#1588"
+      ],
+      "summary": "Bank a local Grav Cycle picture by at most ten degrees. Preserve the original mesh, seat, hull and collision and retire the copy on release, loss or exit.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_nozzles.lua"
+      ],
+      "depends_on": [
+        "vehicle-cycle-lean supplies the driver direction. Other viewers use a fresh host update, a fitted fleet model and local non-colliding components."
+      ],
+      "guards": [
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_lean_copy_follows_paint_and_panels_and_retires_on_wreck",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_passenger_sees_the_host_bank_and_release_only",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_late_observer_keeps_the_pose_and_expires_lost_releases",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_visual_setup_failure_keeps_original_and_driver",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_refuse_wrong_mesh_or_unreadable_leader_before_hiding",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_replaced_or_detached_model_keeps_its_source",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_leave_expires_only_local_direction_on_the_next_frame",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_pilot_forgets_the_previous_driver_even_before_an_offer",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_late_observer_words_never_drive_the_pilots_picture",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_copy_cleanup_retries_a_transient_failure_independently",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_copy_cleanup_cannot_follow_a_replacement",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_confirm_the_same_root_is_visible_on_release_and_shutdown",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_a_delayed_retry_is_bounded_and_checks_the_root_owner",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_shutdown_inside_hide_does_not_revive_the_copy",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_last_restore_attempt_runs_next_frame_or_before_close"
+      ],
+      "in_game": "Pending comparison of driver, passenger and late observer on flat ground and slopes, including damage and release."
+    },
+    {
+      "id": "vehicle-cycle-lean",
+      "issues": [
+        1119,
+        "T3BackEndServer#1588"
+      ],
+      "must_stay_active": true,
+      "summary": "Send the direction of the armed A and D keys only on an agreed Grav Cycle ride. Keep ordinary throttle, boost, look and steering on all pairings.",
+      "code": [
+        "runtime-fixes/vehicle_flight.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle-sight-pack-limits checks the camera range. Both answers must match the current driver and ride before the keys affect the picture."
+      ],
+      "guards": [
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_armed_keys_keep_throttle_heading_boost_and_query",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_key_and_mouse_modes_keep_the_same_turns_and_look",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_old_host_or_incomplete_reply_keeps_ordinary_input",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_limits_focus_ride_and_both_answers_are_required",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_undo_either_key_or_throttle_change_is_detected"
+      ],
+      "in_game": "Pending a paired drive and a mixed-version drive, including key release, exit, reboarding and shots."
+    },
+    {
       "id": "release-install-rename",
       "issues": [
         1137
@@ -374,7 +552,7 @@
       "issues": [
         "T3BackEndServer#1617"
       ],
-      "summary": "The shared UDP bridge checks forwarding permission outside its own lock and, in the client-to-game direction, checks again under the lock that the grant is still the same before it uses it. Keeps the shared copy aligned with the host, where the permission check no longer waits for a map install; Starter traffic and the wire format are unchanged.",
+      "summary": "The shared UDP bridge checks forwarding permission outside its own lock and checks again under the lock that the grant is still the same before forwarding in either direction. Keeps the shared copy aligned with the host, where the permission check no longer waits for a map install; Starter traffic and the wire format are unchanged.",
       "code": [
         "experimental/direct-hosting/src/direct_network.py"
       ],
@@ -383,6 +561,7 @@
       ],
       "guards": [
         "experimental/direct-hosting/test_direct_network.ForwardingLockFreeTest.test_the_bridge_checks_permission_outside_its_own_lock",
+        "experimental/direct-hosting/test_direct_network.ForwardingLockFreeTest.test_reconnect_during_reply_check_keeps_only_the_new_reply",
         "experimental/direct-hosting/test_direct_network.ForwardingLockFreeTest.test_a_grant_closed_during_the_check_is_not_used"
       ],
       "in_game": "pending: a match on a test host during a map install shows no forwarding pause in game-check."
@@ -2945,16 +3124,21 @@
       ],
       "summary": "Detect Starter behavior tied to renamed map IDs, author prefixes or lists of map IDs.",
       "code": [
-        "test_map_id_gates.py"
+        "tools/check_map_id_gates.py"
       ],
       "depends_on": [
         "Tracked Starter sources and the Map Tool draft and author key formats."
       ],
       "guards": [
         "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names",
+        "test_map_id_gates.MapIdGateTest.test_comments_and_data_reads_are_not_gates",
+        "test_map_id_gates.MapIdGateTest.test_command_fails_when_source_is_unavailable",
+        "test_map_id_gates.MapIdGateTest.test_command_reports_tracked_paths_line_numbers_and_status",
         "test_map_id_gates.MapIdGateTest.test_the_patterns_that_caused_577_are_caught",
         "test_map_id_gates.MapIdGateTest.test_author_keys_and_literal_membership_are_caught",
         "test_map_id_gates.MapIdGateTest.test_map_edge_comparisons_are_caught",
+        "test_map_id_gates.MapIdGateTest.test_grouped_ids_and_edge_membership_are_caught",
+        "test_map_id_gates.MapIdGateTest.test_ordinary_values_and_catalog_keys_are_allowed",
         "test_map_id_gates.MapIdGateTest.test_split_and_normalized_predicates_are_caught",
         "test_map_id_gates.MapIdGateTest.test_catalog_data_and_unrelated_prefixes_are_allowed",
         "test_map_id_gates.MapIdGateTest.test_author_key_data_is_allowed"

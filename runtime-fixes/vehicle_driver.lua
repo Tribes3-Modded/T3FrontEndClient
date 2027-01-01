@@ -264,6 +264,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   elseif now==session.last then return end
   local s=session
   local dt=math.min(now-s.last,.1)
+  s.lean=nil
   s.last=now
   -- vehicle-turn-adopt: the host's heading, for this same ride only.
   local given=turned
@@ -315,6 +316,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
               and env.flight.fits3(lo,hi)
    word.two=not word.three and probing.probe2~=nil and env.flight.pack2~=nil
             and env.flight.fits~=nil and env.flight.fits(lo,hi)
+   -- FIX(vehicle-cycle-lean) #1119 [MUST STAY ACTIVE]: ask only on this cycle and only if its limits fit.
+   -- Depends on: a fresh host offer before the first probe and a matching acknowledgement after it.
+   word.lean=word.two and word.owner==row and s.role=='grav_cycle' and s.hover and s.hover.control=='throttle'
+             and env.flight.leanStick and env.flight.fitsLean and env.flight.fitsLean(lo,hi)
    if not (word.two or word.three) then
     word.ask=nil
     if not limitSaid then
@@ -331,6 +336,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   if word and word.from and not word.ask and not word.told then starved(s.id,word) end
   if not (word and word.ask) then probing=nil end
   local probe=probing and (word.three and probing.probe3 or probing.probe2)
+  if probing and word.lean then probe=probing.probeLean end
   if s.hover then
    if not command.armed or probing then s.stick=0
    elseif s.hover.control=='throttle' then s.stick=-command.thrust
@@ -554,8 +560,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if packed then s.sent=packed end
   -- vehicle-sight-pack-limits: with PACK2, and only after this Starter probed PROBE2 (word.two).
   elseif word and word.on and word.two and env.flight and env.flight.pack2 then
-   local packed=env.flight.pack2(s.stick,s.boosted,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0)
-   if packed then s.sent=packed end
+   local side=word.accepted and word.owner==row and command.lean or 0
+   local stick=side~=0 and env.flight.leanStick(s.stick,side) or s.stick
+   local packed=env.flight.pack2(stick,s.boosted,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0)
+   if packed then s.sent,s.lean=packed,side end
   end
   -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
   -- FIX(scout-flier-gun) backend #927: with the simple drive too, as the camera tilts with it (vehicle_view.lua
@@ -589,7 +597,23 @@ return function(env,world,view,floor,sweep,crowd,evict)
    sights={[id]={ask=true}}
   elseif sights[id] then
    sights[id].on=said=='on'
+   if said=='off' then sights[id].accepted=nil end
   end
+ end
+ function view.leanOffer(row,said,token)
+  local word=sights[row.id]
+  if not word then return end
+  if said=='end' then
+   if session and session.id==row.id then session.lean=nil end
+   if word.owner==row then sights[row.id]=nil end
+  elseif said=='ask' and word.ask and not word.from and not word.offer then
+   word.owner,word.offer=row,token
+  elseif said=='on' and word.owner==row and word.lean and word.on and word.offer==token then
+   word.accepted=true
+  end
+ end
+ function view.ownLean(row)
+  if session and session.id==row.id and session.actor==row.actor then return session.lean end
  end
  -- vehicle-turret-smooth (vehicle_nozzles.lua): the ride this player drives from a turret seat, and the look the host
  -- aims that seat by: the held pitch, and the heading plus the look's yaw beside it (0 until the host takes PACK3).

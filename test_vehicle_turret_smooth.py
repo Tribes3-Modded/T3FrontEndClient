@@ -146,7 +146,7 @@ end
     def test_guard_the_drawn_turret_is_what_the_shot_and_the_drawing_take(self):
         client = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
         self.assertIn("turretShown=nozzles('shown',now,aims,turnRate,read and mine or nil) or aims", client)
-        self.assertIn("nozzles('tick',now,turretShown,poses)", client)
+        self.assertIn("nozzles('tick',now,turretShown,poses,row,bank)", client)
         self.assertIn('barrel-1,1,turretShown[row.id] or aims[row.id])', client)
         # The aiming guide follows the turret as drawn too, computed before it in the same frame.
         self.assertIn('now,row and (turretShown[row.id] or aims[row.id]))', client)
@@ -155,7 +155,8 @@ end
         self.assertIn('view.turretLook=turretLook', (RUNTIME / 'vehicle_driver.lua').read_text('utf-8'))
         nozzles = (RUNTIME / 'vehicle_nozzles.lua').read_text('utf-8')
         self.assertIn('return {tick=tick,close=close,shown=shown,fire=fire}', nozzles)
-        self.assertIn('if (t.tank and t.hidden or t.model) and (view.replica(id)==t.row', nozzles)
+        self.assertIn('if (t.cycle or t.tank and t.hidden or t.model) and '
+                      '(view.replica(id)==t.row or (poses and poses[id]==t.row)) then', nozzles)
 
     # Undo proofs: each guard fails with its part of the fix taken out.
     def undone(self, old, new, test):

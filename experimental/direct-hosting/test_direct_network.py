@@ -277,6 +277,37 @@ class ForwardingLockFreeTest(unittest.TestCase):
         public.sendto.assert_called_once()
         self.assertEqual(checks, [False, False], 'a forwarding check ran under the bridge lock')
 
+    def test_reconnect_during_reply_check_keeps_only_the_new_reply(self):
+        public, first, second = Mock(), Mock(), Mock()
+        public.getsockname.return_value = ('127.0.0.1', 18000)
+        first.recv.return_value = second.recv.return_value = b'update'
+
+        def reconnect(match, peer):
+            server.forward = server.permitted
+            grant = server.grant(match, peer, session='second')
+            server.grants[grant['id']]['remote'] = ('127.0.0.1', 1235)
+            return True
+
+        def ready(*args):
+            if second.recv.called:
+                server.stop.set()
+                return [], [], []
+            return [second if first.recv.called else first], [], []
+
+        with patch('direct_network.threading.Thread'), patch('direct_network.select.select', ready), \
+                patch('direct_network.socket.socket', side_effect=[public, first, second]):
+            server = UdpServer('127.0.0.1', 0, 19000, lambda *_: True, forward=reconnect)
+            self.addCleanup(server.close)
+            grant = server.grant('match', 1, session='first')
+            old = server.grants[grant['id']]
+            old['remote'] = ('127.0.0.1', 1234)
+            server.run()
+
+        first.close.assert_called_once()
+        self.assertEqual(old['sent'], 0)
+        public.sendto.assert_called_once()
+        self.assertEqual(public.sendto.call_args.args[1], ('127.0.0.1', 1235))
+
     def test_a_grant_closed_during_the_check_is_not_used(self):
         public, game = Mock(), Mock()
         public.getsockname.return_value = ('127.0.0.1', 18000)

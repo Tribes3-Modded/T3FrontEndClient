@@ -161,6 +161,51 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertEqual(record['asset_pack_models'],{})
   self.assertFalse((Path(record['run'])/'game/Topaz/Content/Community/AssetPacks').exists())
   self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_NOT_STAGED|id=TA-BASE|reason=path_too_long|') for line in lines))
+ def test_windows_path_limit_counts_both_names_in_utf16_units(self):
+  # A user folder may contain a supplementary character even when every published name is ASCII.
+  for sep in ('/', '\\'):
+   for marker in ('\u00e9','\udc80','\U0001f680','\ud83d\ude80'):
+    prefix='C:'+sep+'Users'+sep+marker+sep
+    room=259-len(prefix.encode('utf-16-le','surrogatepass'))//2
+    for path in (prefix+'x'*room, prefix+'d'*(room-42)+sep+'x'):
+     with self.subTest(path=ascii(path)):
+      self.assertEqual(client_preparation._too_long([path],259),0)
+      self.assertEqual(client_preparation._too_long([path],258),259)
+      over=path.replace('Users','Usersx')
+      self.assertEqual(client_preparation._too_long([over],259),260)
+      self.assertEqual(client_preparation._too_long([over],None),0)
+ def test_optional_pack_in_supplementary_folder_falls_back_at_staging_limit(self):
+  from sound_packs import SoundPackCache
+  self.workspace=self.root/'user-\U0001f680'
+  self.workspace.mkdir()
+  cache=SoundPackCache(self.workspace,'test')
+  sound='Community/SoundPacks/TA/ENV/x.uasset'
+  rows=self.cached_rows((('sound-packs/TA-ENV/pack.json',b'{}'),('content/'+sound,b'sound')),cache.file)
+  with self.stable() as stable:
+   target=stable.game/'Topaz/Content'/sound
+   limit=len(str(target.with_name('.staging-'+'0'*32)).encode('utf-16-le'))//2
+   lines=[]
+   self.prepare(stable=stable,sound_packs=rows,path_limit=limit-1,emit=lines.append)
+   self.assertFalse(target.exists())
+   self.assertFalse((stable.lobby/'sound-packs/TA-ENV/pack.json').exists())
+   self.assertTrue(any('SOUND_PACK_NOT_STAGED|id=TA-ENV|reason=path_too_long' in s for s in lines))
+   self.prepare(stable=stable,sound_packs=rows,path_limit=limit)
+   self.assertEqual(target.read_bytes(),b'sound')
+ def test_requested_map_already_in_place_still_checks_the_windows_temporary_name(self):
+  self.workspace=self.root/'user-\U0001f680'
+  self.workspace.mkdir()
+  original=next(row for row in self.package_manifest['files'] if row['path']=='content/Maps/map.uasset')
+  name='Community/Stonehenge/map.uasset'
+  overlay=[(dict(original,path='content/'+name),original['path'],None)]
+  with self.stable() as stable:
+   target=stable.game/'Topaz/Content'/name
+   limit=len(str(target.with_name('.staging-'+'0'*32)).encode('utf-16-le'))//2
+   self.prepare(stable=stable,map_overlay=overlay,path_limit=None)
+   self.assertEqual(target.read_bytes(),b'cooked-map')
+   self.prepare(stable=stable,map_overlay=overlay,additive=True,path_limit=limit)
+   with self.assertRaisesRegex(ValueError,'too long for Windows.*map.uasset'):
+    self.prepare(stable=stable,map_overlay=overlay,additive=True,path_limit=limit-1)
+   self.assertEqual(target.read_bytes(),b'cooked-map')
  def test_a_map_file_too_long_stops_before_copying_and_names_the_file(self):
   # Guard for map-path-limit-plain-error (#1424): a plain error naming the file, before anything is copied. A
   # tiny limit stands in for a long one: the fixture can't write a real over-long file on every Windows.

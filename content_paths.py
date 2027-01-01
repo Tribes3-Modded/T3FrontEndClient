@@ -1,12 +1,12 @@
 """How long a file's path under the game's Content folder may be (T3BackEndServer#1424).
 
-Windows refuses a path over 259 characters, and the Starter places every pack and map file under its own game
+The Starter allows 259 UTF-16 code units on Windows. It places every pack and map file under its own game
 folder. On a default install (the game on C:) that folder is
 
     C:\\Users\\<name>\\AppData\\Local\\Tribes3CommunityStarter\\sessions\\game-install-<24 hex>\\game\\Topaz\\Content\\
 
-114 characters plus the user name, allowed up to 20 (the Windows account name limit). What is left, 125
-characters, is the budget for a path under Content: the store path without its leading ``content/``. A file
+114 units plus a user name allowance of 20 units. The remaining 125 units are the budget for a path
+under Content: the store path without its leading ``content/``. A file
 replaced in place first takes the temporary name ``.staging-<32 hex>`` (41 characters) in the same folder, so the
 folder plus 41 must fit as well.
 
@@ -22,13 +22,20 @@ REPLACE_NAME = 41  # '.staging-' + 32 hex digits
 CONTENT_PATH_BUDGET = WINDOWS_PATH_LIMIT - DEFAULT_CONTENT_PREFIX - USER_NAME_ALLOWANCE  # 125
 
 
+# FIX(windows-content-path-units) T3BackEndServer#1424: Windows counts UTF-16 units even in the user's folder.
+# Depends on: the Starter replacing the last component with a fixed-length ASCII staging name.
+def _windows_units(text):
+    # Keep the common ASCII path allocation-free. A lone Windows surrogate still occupies one unit.
+    return len(text) if text.isascii() else len(text.encode('utf-16-le', 'surrogatepass')) // 2
+
+
 def placed_length(path):
     """The longest path a file takes while it is placed: its own, or its folder with the temporary name.
 
     ``path`` is a full path or one under Content, with either separator."""
     text = str(path).replace('\\', '/')
-    folder = text.rpartition('/')[0]
-    return max(len(text), len(folder) + 1 + REPLACE_NAME if folder else REPLACE_NAME)
+    folder, separator, name = text.rpartition('/')
+    return _windows_units(folder) + len(separator) + max(_windows_units(name), REPLACE_NAME)
 
 
 def content_relative(store_path):

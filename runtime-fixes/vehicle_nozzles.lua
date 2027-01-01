@@ -81,6 +81,50 @@ return function(env,view)
   return {Translation=t.Translation,Scale3D=t.Scale3D,Rotation={
    X=q.X*c+q.W*s,Y=q.Y*c+q.Z*s,Z=q.Z*c-q.Y*s,W=q.W*c-q.X*s}}
  end
+ -- vehicle-cycle-lean-view: a visibility write can fail silently or throw after it took effect.
+ -- Retry once now, then once on the next frame or at close. Never follow a replacement component.
+ local pending={}
+ local function original(t)
+  local a,c=t.actor,t.source
+  return here(c) and here(a) and same(c:GetOwner(),a) and c:GetFullName()==t.rootName
+     and a:GetFullName()==t.actorName and same(a.RootComponent,c)
+ end
+ local function reveal(t)
+  local c=t.source
+  if not here(c) or c:IsVisible() or not original(t) or tracks[t.row.id] then return true end
+  c:SetVisibility(true,false)
+  return c:IsVisible()
+ end
+ local function restore(t,lastTry)
+  pending[t]=nil
+  for _=1,lastTry and 1 or 2 do
+   local ok,done=pcall(reveal,t)
+   if ok and done then return end
+  end
+  if not lastTry then pending[t]=true
+  else pcall(env.report,'VEHICLE_NOZZLES_STATIC|id='..t.row.id..'|cycle_restore') end
+ end
+ local function finish()
+  for t in pairs(pending) do restore(t,true) end
+ end
+ -- Hide and remove independently. Either call may fail or change the component before returning.
+ local function retireCopy(t)
+  local p,a=t.pose,t.actor
+  local function act(remove)
+   if not (here(p) and here(a) and p:GetFullName()==t.copyName and p:GetAddress()==t.copyAddress
+       and a:GetFullName()==t.actorName and same(p:GetOwner(),a) and p.bReplicates==false) then return end
+   if remove then p:K2_DestroyComponent(a);return true end
+   p:SetVisibility(false,false)
+   return not p:IsVisible()
+  end
+  for stage=1,2 do
+   for _=1,2 do
+    local ok,done=pcall(act,stage==2)
+    if ok and done==nil then return end
+    if ok and done then break end
+   end
+  end
+ end
  local function stop(id)
   local t=tracks[id]
   if not t then return end
@@ -96,8 +140,10 @@ return function(env,view)
   end
   pcall(function()
    -- A replaced mesh is shown too: the copy that stood in for it is gone.
-   if t.hidden and here(t.actor) and same(t.actor.RootComponent,t.source) then t.source:SetVisibility(true,false) end
+   if t.cycle and t.hidden then restore(t)
+   elseif t.hidden and here(t.actor) and same(t.actor.RootComponent,t.source) then t.source:SetVisibility(true,false) end
   end)
+  if t.cycle then retireCopy(t);return end
   pcall(function()
    if valid(t.pose) and same(t.pose:GetOwner(),t.actor) then
     t.pose:SetVisibility(false,false)
@@ -107,6 +153,7 @@ return function(env,view)
  end
  local function close()
   for id in pairs(tracks) do stop(id) end
+  finish()
  end
  local function create(t)
   local c=t.source
@@ -263,6 +310,78 @@ return function(env,view)
   assert(valid(obj) and obj:GetFullName()==kind..' '..path,'part_asset')
   return obj
  end
+ -- FIX(vehicle-cycle-lean-view) #1119: bank only a local copy. The source still drives the seat,
+ -- camera, shots, animation and collision. A Y-forward mesh rolls about its local Y (Pitch).
+ -- Depends on: the fleet's approved model and paints, the driver's own keys or a fresh host pose,
+ -- and stop() restoring the source when the row disappears, changes or fails a read.
+ local leaderChecked
+ local function cycleCopy(t)
+  local a,c=t.actor,t.source
+  local mesh=c:GetSkeletalMeshAsset()
+  local spec
+  for _,choice in ipairs(env.rows.vehicles.choices) do
+   if choice.spec.role=='grav_cycle' then spec=choice.spec end
+  end
+  local path=spec and spec.mesh..'.'..spec.mesh:match('([^/]+)$')
+  assert(path and valid(mesh) and mesh:GetFullName()=='SkeletalMesh '..path,'cycle_mesh')
+  t.actorName,t.rootName=a:GetFullName(),c:GetFullName()
+  if not leaderChecked then
+   env.signature('/Script/Engine.SkinnedMeshComponent:SetLeaderPoseComponent',
+    {{'NewLeaderBoneComponent','ObjectProperty',0},{'bForceUpdate','BoolProperty',8},{'bInFollowerShouldTickPose','BoolProperty',9}})
+   leaderChecked=true
+  end
+  local cls=loadPart('/Script/Engine.SkeletalMeshComponent','Class')
+  local p=a:AddComponentByClass(cls,true,{Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},
+                                        Scale3D={X=1,Y=1,Z=1}},false)
+  assert(valid(p) and p.bReplicates==false and same(p:GetOwner(),a) and not same(p,c),'cycle_copy')
+  t.pose,t.mesh,t.forwardX=p,mesh,spec.forward_x
+  t.copyName,t.copyAddress=p:GetFullName(),p:GetAddress()
+  p:SetVisibility(false,false)
+  p:SetCollisionEnabled(0)
+  assert(p:K2_AttachToComponent(c,FName('None'),2,2,2,false),'cycle_attach')
+  p:SetSkeletalMeshAsset(mesh)
+  p:SetLeaderPoseComponent(c,true,false)
+  for i=0,#spec.paints-1 do
+   local mat=c:GetMaterial(i)
+   assert(valid(mat),'cycle_paint')
+   p:SetMaterial(i,mat)
+   assert(same(p:GetMaterial(i),mat),'cycle_copy_paint')
+  end
+ end
+ local function bank(t,side)
+  local a,c,p=t.actor,t.source,t.pose
+  local row=t.row
+  assert(here(a) and allowed(row,a) and same(row.actor,a) and same(a.RootComponent,c)
+     and same(c:GetSkeletalMeshAsset(),t.mesh) and valid(p) and same(p:GetOwner(),a)
+     and p.bReplicates==false and p:GetCollisionEnabled()==0 and same(p:GetAttachParent(),c)
+     and same(p:GetSkeletalMeshAsset(),t.mesh),'cycle_changed')
+  if row.panelWeights and row.shapeRev~=t.shapeRev then
+   view.deformCycle(p,row.panelWeights)
+   t.shapeRev=row.shapeRev
+  end
+  local pitch,roll=t.forwardX and 0 or side*10,t.forwardX and side*10 or 0
+  if side~=t.side then
+   p:K2_SetRelativeRotation({Pitch=pitch,Yaw=0,Roll=roll},false,{},true)
+   t.side=side
+  end
+  local r=p.RelativeRotation
+  assert(math.abs(r.Pitch-pitch)<.001 and math.abs(r.Yaw)<.001 and math.abs(r.Roll-roll)<.001,'cycle_rotation')
+  if not t.hidden then
+   assert(c:IsVisible() and original(t) and tracks[row.id]==t,'cycle_source')
+   t.hidden=true
+   local ok=pcall(function() c:SetVisibility(false,false) end)
+   -- A setter can synchronously stop the service before applying its write.
+   if tracks[row.id]~=t then
+    restore(t)
+    if pending[t] then restore(t,true) end
+    return
+   end
+   assert(ok and not c:IsVisible() and original(t) and here(p) and same(p:GetOwner(),a)
+      and same(p:GetAttachParent(),c) and p.bReplicates==false and tracks[row.id]==t,'cycle_hidden')
+   p:SetVisibility(true,false)
+  end
+  assert(p:IsVisible() and not c:IsVisible(),'cycle_visibility')
+ end
  local function mount(t,spec)
   local parent=t.byName[spec.parent].component
   local socket=FName(spec.parent_socket)
@@ -393,15 +512,24 @@ return function(env,view)
    env.report('VEHICLE_PART_FIRE_SKIP|id='..id..'|'..tostring(reason):sub(1,110))
   end
  end
+ local pilotCycle,pilotBank
  local function visit(row,now,aims)
   local role=env.rows and env.rows.roles and env.rows.roles[row.role]
   local model=role and role.mounted_model
   local tank=not model and row.role=='assault_tank'
-  if (not model and not tank and row.role~='scout_flier') or rejected[row] then return end
+  local cycle=not model and row.role=='grav_cycle'
+  if (not model and not tank and not cycle and row.role~='scout_flier') or rejected[row] then return end
   if tank and not (aims and aims[row.id]) then skip(row,now,'no_aim') return end
   local id=row.id
   local t=tracks[id]
   if t and t.row~=row then stop(id); t=nil end
+  -- The local driver's keys last exactly this frame. Only a host update has a delivery allowance.
+  local side=cycle and (row==pilotCycle and pilotBank or
+             row.leanAt and now>=row.leanAt and now-row.leanAt<1 and row.lean)
+  if cycle and not ((side==1 or side==-1) and view.leanLive(row)) then
+   if t then stop(id) end
+   return
+  end
   local ok,reason=pcall(function()
    if not t then
     local a=row.actor
@@ -411,7 +539,11 @@ return function(env,view)
     waits[row]=nil
     t={row=row,actor=a,source=a.RootComponent,deadline=now+1,tank=tank}
     tracks[id]=t
-    if model then
+    if cycle then
+     t.cycle=true
+     cycleCopy(t)
+     bank(t,side)
+    elseif model then
      t.model,t.mesh,t.parts,t.byName=model,t.source:GetSkeletalMeshAsset(),{},{role={component=t.source}}
      assert(valid(t.mesh) and t.mesh:GetFullName()=='SkeletalMesh '..model.mesh,'mount_source')
      for _,spec in ipairs(model.parts) do mount(t,spec) end
@@ -419,6 +551,8 @@ return function(env,view)
     else
      create(t)
     end
+   elseif t.cycle then
+    bank(t,side)
    elseif t.model then
     poseParts(t,aims and aims[id],now)
    else
@@ -513,14 +647,21 @@ return function(env,view)
   shownAims=out
   return out
  end
- local function tick(now,aims,poses)
+ local function tick(now,aims,poses,own,side)
+  finish()
+  -- Forget the previous pilot's update on taking the controls, not when yielding them.
+  if side and own~=pilotCycle then own.lean,own.leanAt=nil,nil end
+  pilotCycle,pilotBank=side and own or nil,side
   if last and now<last then close();nextScan=0;nextFrame=0 end
   last=now
+  -- A tap may be shorter than the regular fleet scan.
+  if now<nextScan and own and side and side~=0 and not tracks[own.id] then visit(own,now,aims) end
   if now<nextFrame then
    -- vehicle-turret-smooth: a turret already drawn turns every frame; everything else keeps to 30 a second.
    for id,t in pairs(tracks) do
-    if (t.tank and t.hidden or t.model) and (view.replica(id)==t.row or (poses and poses[id]==t.row)) then
+    if (t.cycle or t.tank and t.hidden or t.model) and (view.replica(id)==t.row or (poses and poses[id]==t.row)) then
      visit(t.row,now,aims)
+    elseif t.cycle then stop(id)
     end
    end
    return

@@ -50,6 +50,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #1069 Keep loose flag art aligned and repair stale moving flag icons
 - [ ] #1094 Bound the released flag picture when the landing trace is unavailable
 - [ ] #1113 End the released flag picture when a player takes it
+- [ ] #1136 Play declared inventory station particle cues on an accepted visit
 
 ## Progress log
 
@@ -154,3 +155,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2027-01-01: #1113, T3BackEndServer#1539 and T3BackEndServer#1569 on dev/t24085. Stop release placement and clear the old visual offset when a catch or return arrives before owner and attachment updates. Offline thrower and observer checks include a same-player recatch. Two-player pose and pickup checks on Linux remain pending.
 - 2027-01-01: #1113 and T3BackEndServer#1174. Blend the thrower's flag art from the attached pose even when native movement places the flag first. Simulated 20 and 250 ms throws covered loss of the first sample, timing variation, both update orders and interrupted blends. The thrower's view before the first packet and play on retail and converted maps still need verification.
 - 2027-01-01: #1112 and #1113 on dev/t24085. Check each flag mesh before moving it so a failed name read cannot leave it displaced after pickup. Offline thrower and observer tests covered unreadable names, detachment during the read, a healthy sibling, pickup and return. Two-player verification remains pending.
+- 2027-01-01: #1136 on dev/t24085. Play each supported one-shot cue at its declared time when the host confirms a station visit. Use the selected model's own socket and bone. Missing or conflicting cues leave the clip intact. Synthetic checks covered both attachment modes, repeat visits, power loss, replacement and map travel. A real station with declared effects still needs a visual check.
