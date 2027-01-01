@@ -11613,6 +11613,35 @@
       "in_game": "pending: with two players on a test server, pass the lead in setup, during a match and after it, and back; the settings stay."
     },
     {
+      "id": "play-list-refresh",
+      "issues": [
+        1131
+      ],
+      "summary": "The Play list refreshes every 3 seconds while it is open, also while the Starter does other work, and at once when Play opens or a lobby is left. Refresh matches is never lost. It says Loading matches… until a server has answered. Other servers keep their own timer and are asked at once only when Play opens and on Refresh matches. Classic and in-game windows share it.",
+      "code": [
+        "desktop_launcher.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "request_live_matches using its own thread and delivering through access_messages, never run_async, whose one job can be a long map cleanup.",
+        "The lobby client's lock keeping the list and another request to the same server apart, and live_request_busy allowing one list request at a time.",
+        "Every way to the open list going through open_live_list, which also starts the 3-second timer again.",
+        "refresh_open_lobbies never asking a server whose last request is still running."
+      ],
+      "guards": [
+        "test_play_list_1131.PlayListTest.test_guard_a_new_lobby_appears_while_another_background_job_runs",
+        "test_play_list_1131.PlayListTest.test_guard_leaving_a_lobby_and_opening_play_ask_at_once",
+        "test_play_list_1131.PlayListTest.test_guard_opening_play_starts_the_short_timer_again",
+        "test_play_list_1131.PlayListTest.test_guard_one_request_at_a_time_and_a_click_is_not_lost",
+        "test_play_list_1131.PlayListTest.test_guard_the_list_says_loading_until_the_server_answers",
+        "test_play_list_1131.PlayListTest.test_guard_an_error_keeps_the_rows_and_the_next_turn_recovers",
+        "test_play_list_1131.PlayListTest.test_guard_a_failed_turn_does_not_end_the_timer",
+        "test_play_list_1131.OtherServersTest.test_guard_other_servers_keep_their_timer_except_on_open_and_refresh",
+        "test_play_list_1131.OtherServersTest.test_guard_open_and_refresh_reach_the_other_servers"
+      ],
+      "in_game": "pending: on a test server a second player sees a new lobby within about 3 seconds without Refresh matches, right after the Starter opens, after leaving a lobby and while maps are cleaned up, in the Classic and the in-game window."
+    },
+    {
       "id": "lobby-browser-state",
       "issues": [
         1054

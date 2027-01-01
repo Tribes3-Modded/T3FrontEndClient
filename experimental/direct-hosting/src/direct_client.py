@@ -4922,16 +4922,26 @@ class ClusterLobbyBrowser:
 
     def refresh_live_matches(self, *, background=False):
         if self.cluster_picker is not None and self.browsing_live_matches() and not self.closing:
-            self.cluster_picker.refresh_open_lobbies()
+            self.cluster_picker.refresh_open_lobbies(now=not background)
         super().refresh_live_matches(background=background)
+
+    # FIX(play-list-refresh) #1131: opening Play and Refresh matches ask the other servers at once too.
+    # Depends on: refresh_open_lobbies never asking a server whose last request is still running.
+    def open_live_list(self):
+        if self.cluster_picker is not None and self.browsing_live_matches() and not self.closing:
+            self.cluster_picker.refresh_open_lobbies(now=True)
+        super().open_live_list()
 
     def render_live_matches(self, matches, *, ping=None):
         self.local_live_matches = tuple(matches)
         picker = self.cluster_picker
+        from desktop_launcher import LOADING_MATCHES
         remote = picker.open_lobby_rows() if picker is not None else []
         super().render_live_matches([*self.local_live_matches, *remote], ping=ping)
         if picker is not None and self.watch_id is None:
             notice = picker.open_lobby_notice()
+            if not notice and not self.live_targets and picker.awaiting_servers():
+                notice = LOADING_MATCHES
             if notice:
                 self.live_status.set(notice)
 
@@ -5336,20 +5346,28 @@ class RegionalServerPicker:
                 unavailable.append(label)
         return f'Could not refresh lobbies on {", ".join(unavailable)}. Retrying…' if unavailable else ''
 
-    def refresh_open_lobbies(self):
+    def awaiting_servers(self):
+        """Another server hasn't answered yet, so an empty list isn't the whole answer."""
+        return any(self.open_lobby_snapshot(host_id, endpoint) is None
+                   for host_id, (_, endpoint) in self.open_lobby_endpoints().items())
+
+    def refresh_open_lobbies(self, *, now=False):
         if self.desktop.closing:
             return
+        if now:  # those over the limit of four at a time follow on the next turns
+            for data in self.open_lobby_cache.values():
+                data.refresh_at = 0
         targets = self.open_lobby_endpoints()
         for stale in self.open_lobby_cache.keys() - targets.keys():
             self.open_lobby_cache.pop(stale)
-        now = time.monotonic()
+        moment = time.monotonic()
         for host_id, (_, endpoint) in targets.items():
             if len(self.open_lobby_queries) >= 4:
                 break
             if host_id in self.open_lobby_queries:
                 continue
             cached = self.open_lobby_snapshot(host_id, endpoint)
-            if cached is not None and cached.refresh_at > now:
+            if cached is not None and cached.refresh_at > moment:
                 continue
             connection = cached.connection if cached is not None else None
             self.open_lobby_queries.add(host_id)
