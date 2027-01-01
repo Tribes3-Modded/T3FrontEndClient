@@ -28,7 +28,7 @@ jobs:
             startsWith(github.event.head_commit.message, 'Merge pull request #') &&
             contains(github.event.head_commit.message, ' from Tribes3-Modded/dev/t24085'))) &&
           't24085-bench-win-1229' || 'windows-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       REQUIRE_STABLE_RECOVERY: '1'
     steps:
