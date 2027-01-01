@@ -1180,6 +1180,13 @@ def _seat_place(gameplay, socket, row):
 # {on: bone, origin: mesh, offset}, sets[] with clips[] {asset, at.flat, when} and model.rider {format, cm_per_unit,
 # faces, rest[{bone, position}]}.
 RIDER_FORMAT = 'milf-rider-1'
+# FIX(vehicle-rider-facing) T3BackEndServer#1452: the clips are on the player mesh, which faces +Y (model.rider.faces;
+# Tribes3MapTool rider_pose.py TO_PLAYER turns the source's +X clip 90 degrees of yaw onto it). The mesh goes on the
+# seat bone turned back by that yaw in the bone's own frame, so the rider's front is the bone's +X (the hull's nose)
+# on a tilted seat too. Without it every rider sat turned 90 degrees to the right (.005, DeadManWalking, Jan 1).
+# Depends on: _rider_check() accepting faces '+Y' only; vehicle_model.lua riderCapsule() taking the rider rotation as
+# the mesh's and removing the character's own base mesh turn.
+RIDER_FACES = {'+Y': (0.0, -90.0, 0.0)}
 
 
 def _rider_clip(raw):
@@ -1242,7 +1249,11 @@ def _rider(gameplay, model, socket, row):
     # The bone itself as the socket: no offset, no turn of its own.
     at = _seat_place(gameplay, dict(bone=socket['bone'], location=[0.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0]),
                      dict(offset=place['offset']))
-    return dict(location=at['location'], rotation=at['rotation'], sets=sets, check=check)
+    # vehicle-rider-facing: the mesh's turn is the bone's, then the mesh's facing undone in the bone's frame (+Y, the
+    # only facing _rider_check() accepts).
+    turn = _quat_mul(_rotator_quat(at['rotation']), _rotator_quat(RIDER_FACES['+Y']))
+    rotation = [round(n, 4) + 0.0 for n in _quat_rotator(turn)]
+    return dict(location=at['location'], rotation=rotation, sets=sets, check=check)
 
 def _seat_rows(gameplay):
     """gameplay.seats keyed by socket: {visible, offset} as the pack gives them; a bad row is left out."""
