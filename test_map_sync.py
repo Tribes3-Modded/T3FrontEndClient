@@ -1,3 +1,4 @@
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from base64 import b64decode
 from contextlib import contextmanager, redirect_stdout
 from io import StringIO
