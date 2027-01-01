@@ -5079,9 +5079,13 @@ class Desktop:
         checked = 0
         progress = f'Checking local map files ({checked}/{len(index)})…'
         error_prefix = 'Could not check downloaded maps. '
+        # FIX(map-list-no-rehash) #1118: the list check no longer resolves each file, so it should usually finish
+        # within a second; the progress line shows only for a check that takes longer (a first start, changed files),
+        # after one second even while a single slow file holds the next row back.
+        # Depends on: MapSync.local_maps checking cache files by lstat and the process digest cache.
+        started = time.monotonic()
         notice = self.maps_notice.get()
-        if index and (not notice or notice.startswith(error_prefix)):
-            self.maps_notice.set(progress)
+        show_progress = bool(index) and (not notice or notice.startswith(error_prefix))
 
         def current():
             return index is self.map_index_rows and version == self.map_sync.local_version
@@ -5091,7 +5095,9 @@ class Desktop:
             if not current():
                 return
             checked += 1
-            if self.maps_notice.get() == progress:
+            shown = self.maps_notice.get()
+            if show_progress and (shown == progress or ((not shown or shown.startswith(error_prefix))
+                                                        and time.monotonic() - started >= 1)):
                 progress = f'Checking local map files ({checked}/{len(index)})…'
                 self.maps_notice.set(progress)
             identity = row['id']
@@ -5101,6 +5107,18 @@ class Desktop:
 
         def report_row(row):
             self.access_messages.put(lambda: show_row(row))
+
+        def reveal():
+            nonlocal progress
+            if not self.map_state_busy or not current():
+                return
+            shown = self.maps_notice.get()
+            if not shown or shown.startswith(error_prefix):
+                progress = f'Checking local map files ({checked}/{len(index)})…'
+                self.maps_notice.set(progress)
+
+        if show_progress:
+            self.root.after(1000, reveal)
 
         def loaded(rows, error):
             self.map_state_busy = False
@@ -5117,6 +5135,8 @@ class Desktop:
                 return
             self.map_state_retry = None
             self.map_state_version = version
+            if self.maps_notice.get().startswith(error_prefix):
+                self.maps_notice.set('')  # the earlier error is gone: this check worked
             self.render_map_rows(rows)
 
         self.fetch_map_rows(lambda: self.map_sync.local_maps(index, on_row=report_row), loaded)

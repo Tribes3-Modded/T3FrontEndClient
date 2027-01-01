@@ -6,6 +6,8 @@ import json
 import shutil
 from pathlib import Path
 import tempfile
+import os
+import time
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -281,6 +283,33 @@ class SyncTest(unittest.TestCase):
         self.sync()
         self.assertEqual(len(self.store.file_requests()), 1)
         self.assertIsNotNone(self.cache.installed('T2-ENV', full=True))
+
+    def test_a_join_never_hashes_unchanged_pack_files_again(self):
+        """Guard for sound-pack-no-rehash (T3FrontEndClient#1120): unchanged files come from the digest cache."""
+        import verified_file_cache
+
+        cache = verified_file_cache._PROCESS_CACHE
+        later = time.time_ns() + 60 * 10**9  # past the racy window of files written just now (#1348)
+        self.sync()
+        with patch.object(cache, 'wall', return_value=later):
+            self.assertIsNotNone(self.cache.installed('T2-ENV', full=True))
+            self.assertIsNotNone(self.cache.installed('T2-MUS', full=True))
+            opened, real_open = [], Path.open
+
+            def watched(path, *args, **kwargs):
+                if path.name.endswith('.asset'):
+                    opened.append(path.name)
+                return real_open(path, *args, **kwargs)
+
+            with patch.object(Path, 'open', watched):
+                self.assertEqual(self.sync(), {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+                self.assertIsNotNone(self.cache.installed('T2-ENV', full=True))
+            self.assertEqual(opened, [], 'unchanged pack files are not read again')
+            _, rows = self.cache.installed('T2-ENV')
+            row, cached = next(pair for pair in rows if pair[0]['path'].endswith('SW_two.uasset'))
+            cached.write_bytes(b'Z' * row['bytes'])
+            os.utime(cached, ns=(later, later))
+            self.assertIsNone(self.cache.installed('T2-ENV', full=True))
 
     def test_out_of_time_stops_without_a_receipt(self):
         ticks = iter(range(0, 10000, 100))
