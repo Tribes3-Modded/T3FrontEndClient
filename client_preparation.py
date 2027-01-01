@@ -782,7 +782,7 @@ def _bounded_bulk(bulk,own,played,protect,workspace,overhead):
  try:
   from map_sync import installed_map_files
   installed=installed_map_files(workspace)
- except (OSError,ValueError):
+ except Exception:  # rows are only hints: an unreadable cache never fails the join
   installed=[]
  owners={}
  for map_id,_,files in installed:

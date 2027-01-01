@@ -340,3 +340,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1160 on dev/t24085. Lava entry and exit now use the selected Ascend environment or its verified overrides. Missing cues stay silent. Offline tests covered the two splash visuals, older maps and #1146 level discovery. Player check pending.
 - 2027-01-01: #1169 for dev/t24085. Keep hyphens in authored water and lava IDs. Offline checks covered entry and exit effects, sound, ID limits and unchanged pool and profile names. Player check pending.
 - 2027-01-01: #1076 prepared for dev/t24085. When the game ignores the flag stand offset, the placement hook keeps the icon's measurements across fresh panel reads. Offline checks covered resizing during a fade, the screen edge, replacement and cleanup. A match check remains pending.
+- 2027-01-01: #1135: review nit: an unreadable map cache while trimming the record falls back to no installed maps instead of failing the join.
