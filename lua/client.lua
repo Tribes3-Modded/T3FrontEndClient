@@ -6653,8 +6653,8 @@ local force_field_access=function(env)
    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
   end
  end
- -- The host spawns each field at its gate's position_cm (X, Y), on the gate's team.
- local function gate_for(gates,actor)
+ -- An upright field's actor and box share the gate's X and Y.
+ local function upright_gate(gates,actor)
   local location,team=actor:K2_GetActorLocation(),actor:GetTeamId()
   local best,nearest
   for _,gate in ipairs(gates) do
@@ -6906,6 +6906,43 @@ local force_field_access=function(env)
   end
   return out
  end
+ -- FIX(tilted-field-access) #1128: match one field by the live box in the gate's frame, including the
+ -- half-height stage with the same bottom. A field can arrive before its team or box is ready.
+ -- Depends on: powered_shields.create placing the box at the declared pose and client_entry keeping shield_access.
+ local SAME_TURN=math.cos(math.rad(1)*.5)
+ local function posed_gate(gates,actor)
+  local box,team=actor.Box,actor:GetTeamId()
+  local c,e,q=box:K2_GetComponentLocation(),box:GetScaledBoxExtent(),quaternion(box:K2_GetComponentRotation())
+  if not (e.Y>0 and e.Z>0) then return end
+  local matched
+  for _,gate in ipairs(gates) do
+   local p,h=gate.position_cm,gate.half_size_cm
+   if gate.team==team and math.abs(e.Y-h[1])<=3 then
+    local turn=quaternion({Pitch=gate.pitch_degrees or 0,Yaw=gate.yaw_degrees,Roll=gate.roll_degrees or 0})
+    local alignment=math.abs(turn.X*q.X+turn.Y*q.Y+turn.Z*q.Z+turn.W*q.W)
+    local offset=unrotate(turn,{c.X-p[1],c.Y-p[2],c.Z-p[3]})
+    if alignment>=SAME_TURN and math.abs(offset[1])<=3 and math.abs(offset[2])<=3
+       and ((math.abs(e.Z-h[2])<=3 and math.abs(offset[3])<=3)
+         or (gate.on_power_loss=='weaken' and math.abs(e.Z-h[2]*.5)<=3 and math.abs(offset[3]+h[2]*.5)<=3)) then
+     if matched then return end
+     matched=gate
+    end
+   end
+  end
+  if matched and valid(actor) and actor:GetTeamId()==team and not actor:HasAuthority()
+     and not valid(actor:GetOwner()) and not valid(actor:GetInstigator()) then return matched end
+ end
+ local function gate_for(gates,actor)
+  for _,gate in ipairs(gates) do
+   if (gate.pitch_degrees or 0)~=0 or (gate.roll_degrees or 0)~=0 then
+    -- Consider upright neighbours too. Only remember a positive match while the pose is arriving.
+    local ok,match=pcall(posed_gate,gates,actor)
+    if ok then return match end
+    return
+   end
+  end
+  return upright_gate(gates,actor) or false
+ end
  local function pass(entry,capsule,team)
   if entry.gate.passable=='all' or not valid(capsule) then return end
   local key=tostring(capsule:GetAddress())
@@ -6940,7 +6977,7 @@ local force_field_access=function(env)
      local entry=fields[key]
      if entry==nil then
       local gate=gate_for(gates,actor)
-      entry=gate and {actor=actor,base=gate,gate=effective(gate)} or false
+      entry=gate and {actor=actor,base=gate,gate=effective(gate)}
       fields[key]=entry
       if entry then configure(entry) end
      end

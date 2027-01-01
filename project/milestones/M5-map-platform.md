@@ -16,6 +16,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #1128 Keep team access consistent on tilted fields
 - [ ] #1096 Keep the shared forwarding monitor in sync with the host
 - [ ] #1059 Game force-loads an asset about once a second during a match
 - [ ] #1061 Measure the once-a-second client checks and cut repeated work
@@ -299,3 +300,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1106 (dev/aoakeley, PR into test): the map ZIP import shows the map, map n of m, the step and files done in Settings and the bottom bar, one bar for the whole import weighted by map size, time left after two maps, Importing/Downloaded on the Maps page, a Cancel button that keeps finished maps, and a result list with reasons. #1053: MAP_TIME now splits finding each file (lookup) from checking it (verify). Offline tests on Windows; Tk test runs in CI; not checked on Linux.
 - 2027-01-01: #1053 (dev/aoakeley, held until a Linux log supports it): a map check reads the cache folder's names once and never looks up a missing file by name; before, each new file was looked up about 12 times by a missing name, which Proton may answer by reading the whole folder. Size and SHA-256 checks unchanged. Offline test only; not measured on Linux.
 - 2027-01-01: #1053/#1110 (dev/aoakeley, PR into test): the map check uses one folder listing (no lookup of a missing name; create timed as its own step); retail maps in a ZIP show as already there; a map whose files the ZIP doesn't all have is turned down before unpacking; verified files of a stopped map stay and go into the cache ledger; a join waiting for the map lock makes a ZIP import stop after the current file and take the map again afterwards. Offline tests on Windows only; not checked on Linux.
+- 2027-01-01: #1128 (dev/t24085): field access follows the live box and team on tilted placements. Simulated both teams, power changes and late joins. A match check is pending.

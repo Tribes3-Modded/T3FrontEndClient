@@ -131,6 +131,108 @@ class ForceFieldAccessTest(unittest.TestCase):
         v = self.fakes.movement.Velocity
         return (v.X ** 2 + v.Y ** 2 + v.Z ** 2) ** 0.5
 
+    def tilted(self, team=1, *, pitch=0, roll=-39.4, weak=False, shift=0, name='field', **opts):
+        # The same panel sizes and angles as the style check. The host anchors a weakened panel at its bottom.
+        from math import cos, radians, sin
+
+        gate = (f'{{id="Panel",team={team},power_group="G{team}",passable="team",vehicles="players",shots="none",'
+                f'position_cm={{100,200,300}},yaw_degrees=90,pitch_degrees={pitch},roll_degrees={roll},'
+                'half_size_cm={3172.5,1131.5},on_power_loss="weaken"}')
+        p, r = radians(pitch), radians(roll)
+        up = (-sin(r), -sin(p) * cos(r), cos(p) * cos(r))
+        height = 1131.5 / 2 if weak else 1131.5
+        centre = [v + (height - 1131.5 + shift) * u for v, u in zip((100, 200, 300), up)]
+        root = [v - 143 * height / 160 * u for v, u in zip(centre, up)]
+        actor = self.field(*root[:2], team, dict(name=name, **opts))
+        self.lua.execute("""
+          local a,x,y,z,p,r,h=...
+          a.Box.K2_GetComponentLocation=function()return {X=x,Y=y,Z=z} end
+          a.Box.K2_GetComponentRotation=function()return {Pitch=p,Yaw=90,Roll=r} end
+          a.Box.GetScaledBoxExtent=function()return {X=10,Y=3172.5,Z=h} end
+        """, actor, *centre, pitch, roll, height)
+        return gate, actor
+
+    def test_tilted_team_access_follows_the_player_and_the_power_cycle(self):
+        for team, pitch, roll in ((1, 0, -39.4), (2, 48, 0), (1, 33, -39.4)):
+            with self.subTest(team=team, pitch=pitch, roll=roll):
+                self.setUp()
+                row, actor = self.tilted(team, pitch=pitch, roll=roll)
+                self.fakes.movement.Velocity.X = 1000
+                self.fakes.respawn(team, 'home')
+                step = self.start([row], [actor])
+                step()
+                step()
+                self.fakes.respawn(3 - team, 'away')
+                step()
+                self.fakes.actors[1] = None
+                step()
+                self.fakes.actors[1] = self.tilted(team, pitch=pitch, roll=roll, weak=True)[1]
+                step()
+                self.fakes.respawn(team, 'back')
+                step()
+                self.assertEqual([s for s in self.lines() if s.startswith('ignore ')],
+                                 ['ignore home field true', 'ignore back field true'])
+                self.assertEqual(self.lines().count('channel field 15 0'), 2)
+                self.assertEqual(self.speed(), 1000)
+
+    def test_tilted_access_waits_for_the_team_and_box_on_join(self):
+        for method, value in (('GetTeamId', '0'), ('GetScaledBoxExtent', '{X=10,Y=100,Z=50}'),
+                              ('K2_GetComponentLocation', 'nil'), ('K2_GetComponentRotation', 'error("later")')):
+            with self.subTest(method=method):
+                self.setUp()
+                row, actor = self.tilted()
+                target = actor if method == 'GetTeamId' else actor.Box
+                original = target[method]
+                target[method] = self.lua.eval(f'function()return {value} end')
+                step = self.start([row], [actor])
+                step()
+                self.assertEqual(self.lines(), [])
+                target[method] = original
+                step()
+                step()
+                self.assertEqual(self.lines().count('ignore c1 field true'), 1)
+
+    def test_tilted_access_uses_one_matching_box_and_team(self):
+        row, actor = self.tilted()
+        point = actor.K2_GetActorLocation()
+        nearby = gate('Upright', 1, 'none', point.X).replace(',0,100}', ',200,100}')
+        other = row.replace('Panel', 'Other').replace('team=1', 'team=2')
+        above = row.replace('Panel', 'Above').replace('200,300', '200,900')
+        turned = row.replace('Panel', 'Turned').replace('90,', '120,')
+        step = self.start([nearby, other, above, turned, row], [actor])
+        step()
+        self.assertIn('ignore c1 field true', self.lines())
+        self.assertTrue(any(s.startswith('FORCE_FIELD_ACCESS|gate=Panel|') for s in self.lines()))
+
+    def test_tilted_access_keeps_only_confirmed_map_fields(self):
+        row, _ = self.tilted()
+        for gates, opts in (([row, row.replace('Panel', 'Other')], {}), ([row], {'owned': True}),
+                            ([row], {'authority': True}), ([row.replace('weaken', 'drop')], {'weak': True}),
+                            ([row], {'team': 2}), ([row], {'roll': 39.4}), ([row], {'shift': 100}),
+                            ([row.replace('3172.5', '2172.5')], {}), ([row.replace('1131.5', '1000')], {})):
+            with self.subTest(opts=opts):
+                self.setUp()
+                step = self.start(gates, [self.tilted(**opts)[1]])
+                step()
+                self.assertEqual(self.lines(), [])
+
+    def test_tilted_box_arrival_rechecks_the_field_and_keeps_its_neighbour_active(self):
+        row, actor = self.tilted()
+        self.lua.execute("""
+          local a=...
+          local rotation=a.Box.K2_GetComponentRotation
+          a.Box.K2_GetComponentRotation=function()
+           a.GetOwner=function()return a end
+           return rotation()
+          end
+        """, actor)
+        upright, neighbour = self.tilted(2, roll=0, name='next')
+        step = self.start([row, upright.replace('Panel', 'Next')], [actor, neighbour])
+        self.fakes.respawn(2, 'teammate')
+        step()
+        self.assertEqual([s for s in self.lines() if s.startswith('type ')], ['type next 0'])
+        self.assertIn('ignore teammate next true', self.lines())
+
     def test_neutral_field_depth_applied_once(self):
         step = self.start([gate('Lava', 0, 'none', 0, depth=268.406), gate('Team', 1, 'team', 1000, depth=31)],
                           [self.field(0, 0, 0, {'name': 'lava'}), self.field(1000, 0, 1, {'name': 'team'})])

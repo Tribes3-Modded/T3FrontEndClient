@@ -2,6 +2,27 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "tilted-field-access",
+      "issues": [
+        1128
+      ],
+      "summary": "Match team access to the live box of a tilted field at full and reduced height, including a late join.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Host powered_shields.create keeps the same bottom at half height. client_entry keeps the host rows in shield_access."
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_team_access_follows_the_player_and_the_power_cycle",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_access_waits_for_the_team_and_box_on_join",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_access_uses_one_matching_box_and_team",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_access_keeps_only_confirmed_map_fields",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_box_arrival_rechecks_the_field_and_keeps_its_neighbour_active"
+      ],
+      "in_game": "Pending both teams at the Bella Omega fields, including power loss, repair and joining after the match starts."
+    },
+    {
       "id": "skin-catalog-rename",
       "issues": [
         1129
