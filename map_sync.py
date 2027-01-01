@@ -94,6 +94,44 @@ def folder_names(folder):
         return frozenset()
 
 
+
+# FIX(menu-keeps-played-maps) T3FrontEndClient#1121: the game files of every installed map version, so a menu start keeps
+# the prepared files of maps played before instead of linking them all again on the next join.
+# Depends on: cached map manifests named <sha256 of their bytes>.json beside their <sha>.asset files, and their
+# 'files' rows naming content/<path> (cooked_rows); client_preparation mapping content/ to Topaz/Content/.
+def installed_map_files(workspace):
+    """[(map id, manifest time ns, {game-relative path: sha256})]: one row per cached single-map version whose files
+    are all still in the cache.
+
+    An unreadable manifest, or one naming several maps, counts as not installed: its files are then prepared again,
+    never kept unchecked."""
+    result = []
+    for session in (True, False):
+        try:
+            folder = cache_path(workspace, 'x', session=session).parent
+        except ValueError:
+            continue
+        names = folder_names(folder)
+        for name in names:
+            stem = name[:-len('.json')]
+            if not name.endswith('.json') or not valid_sha(stem):
+                continue
+            try:
+                with (folder / name).open('rb') as stream:
+                    raw = bounded_read(stream)
+                    written = os.fstat(stream.fileno()).st_mtime_ns
+                if hashlib.sha256(raw).hexdigest() != stem:
+                    continue
+                doc = json.loads(raw)
+                map_id, = doc['maps']
+                rows = cooked_rows(doc['files']) if doc['files'] else {}
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                continue
+            if all(row['sha256'] + '.asset' in names for row in rows.values()):
+                result.append((map_id, written, {'Topaz/Content/' + path[len('content/'):]: row['sha256']
+                                                 for path, row in rows.items()}))
+    return result
+
 class ImportPaused(CommunityError):
     """A join asked for the map lock: the ZIP import lets it go first and then takes the same map again (#1110)."""
 

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import nullcontext, redirect_stdout
 import io
@@ -938,7 +939,7 @@ class OneKeptGame(unittest.TestCase):
 
     def stage(self, kept, lines=None, **options):
         return stage(self.package, self.source, self.workspace, self.package_manifest, self.original, self.source_ids,
-                     'fixture verified bytes', catalog=self.catalog,
+                     'fixture verified bytes', catalog=options.pop('catalog', self.catalog),
                      emit=(lambda _: None) if lines is None else lines.append, stable=kept,
                      cache_factory=lambda p: BulkStageCache(p, filesystem_loader=lambda _: None, emit=lambda _: None),
                      patches=((4, 'e8621439ff'),), **options)
@@ -1026,6 +1027,238 @@ class OneKeptGame(unittest.TestCase):
             lines = []
             self.stage(shared, lines, additive=True, map_overlay=self.match_maps())
             self.assertEqual(self.kept_count(lines), '1/1')
+
+    # Guards for menu-keeps-played-maps (T3FrontEndClient#1121): a menu start keeps what the last session prepared.
+    def played(self, install=True):
+        """A menu start, a match that added Arena to its game, then the Starter closed. Arena's version stays installed."""
+        from client_preparation import open_menu_game
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            self.stage(shared, additive=True, map_overlay=self.match_maps())
+            game = kept.game
+        if install:
+            self.install({'content/Community/Maps/Arena.umap': b'arena'})
+        return game
+
+    def install(self, files, map_id='Arena'):
+        """A cached map version listing these files, as the map store leaves it; each one newer than the last."""
+        raw = json.dumps({'format': 1, 'maps': {map_id: 'x'}, 'files': [
+            {'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+            for name, data in files.items()]}).encode()
+        folder = self.workspace / 'map-downloads'
+        folder.mkdir(exist_ok=True)
+        manifest = folder / (hashlib.sha256(raw).hexdigest() + '.json')
+        manifest.write_bytes(raw)
+        self.installed = getattr(self, 'installed', 0) + 1
+        os.utime(manifest, ns=(self.installed * 10**9, self.installed * 10**9))
+        for data in files.values():
+            asset = folder / (hashlib.sha256(data).hexdigest() + '.asset')
+            if not asset.exists():  # a download already there may be linked into the game: never rewrite it
+                asset.write_bytes(data)
+
+    def restart(self, lines):
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            descriptor = self.stage(kept, lines, objective_copies=True)
+            consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'], stable=kept)
+            return kept.game
+
+    def kept_maps(self, lines, reason=None):
+        fields = next(line for line in lines if line.startswith('CLIENT_PREPARATION_KEPT_MAPS|')).split('|')
+        return fields[1] if reason is None else dict(field.split('=') for field in fields[2:])[reason]
+
+    def test_a_menu_start_keeps_a_played_map(self):
+        game = self.played()
+        stamp = identity(game / self.ARENA)
+        lines = []
+        self.restart(lines)  # the inventory check accepts the kept file
+        self.assertEqual(self.kept_maps(lines), '1')
+        self.assertEqual(self.kept_maps(lines, 'bytes'), str(len(b'arena')))
+        self.assertEqual(identity(game / self.ARENA), stamp, 'the played map was removed or linked again')
+        from client_preparation import open_menu_game
+        with lock_stable_game(self.package, self.source, self.workspace):
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            lines = []
+            self.stage(shared, lines, additive=True, map_overlay=self.match_maps())
+        self.assertEqual(self.kept_count(lines), '1/1', 'the next join prepared the kept map again')
+        self.assertEqual(identity(game / self.ARENA), stamp)
+
+    def test_a_changed_map_file_is_removed_and_prepared_again(self):
+        game = self.played()
+        (game / self.ARENA).write_bytes(b'ARENA')  # same size, other bytes
+        lines = []
+        self.restart(lines)
+        self.assertEqual(self.kept_maps(lines), '0')
+        self.assertEqual(self.kept_maps(lines, 'changed'), '1')
+        self.assertFalse((game / self.ARENA).exists())
+        from client_preparation import open_menu_game
+        with lock_stable_game(self.package, self.source, self.workspace):
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            self.stage(shared, additive=True, map_overlay=self.match_maps())
+        self.assertEqual((game / self.ARENA).read_bytes(), b'arena')
+
+    def test_an_outdated_map_version_is_removed(self):
+        game = self.played(install=False)
+        self.install({'content/Community/Maps/Arena.umap': b'arena v2'})  # only a newer version is installed
+        lines = []
+        self.restart(lines)
+        self.assertEqual(self.kept_maps(lines), '0')
+        self.assertEqual(self.kept_maps(lines, 'outdated'), '1')
+        self.assertFalse((game / self.ARENA).exists())
+
+    def overlay(self, files):
+        rows = []
+        for name, data in files.items():
+            download = self.workspace / 'map-downloads' / (hashlib.sha256(data).hexdigest() + '.asset')
+            download.parent.mkdir(exist_ok=True)
+            if not download.exists():
+                download.write_bytes(data)
+            rows.append(({'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}, None, download))
+        return rows
+
+    def test_a_file_an_older_version_had_is_removed_beside_the_newer_one(self):
+        from client_preparation import open_menu_game
+        v1 = {'content/Community/Maps/Arena.umap': b'arena', 'content/Community/Maps/Dropped.uasset': b'dropped'}
+        v2 = {'content/Community/Maps/Arena.umap': b'arena'}  # the newer version dropped a file, kept the rest
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            self.stage(shared, additive=True, map_overlay=self.overlay(v1))
+            self.install(v1)
+            self.stage(shared, additive=True, map_overlay=self.overlay(v2))
+            self.install(v2)
+            game = kept.game
+        stamp = identity(game / self.ARENA)
+        lines = []
+        self.restart(lines)
+        self.assertFalse((game / 'Topaz/Content/Community/Maps/Dropped.uasset').exists(),
+                         'a file only the older version had stayed beside the newer one')
+        self.assertEqual(self.kept_maps(lines, 'outdated'), '1')
+        self.assertEqual(identity(game / self.ARENA), stamp, 'the newer version\'s files were not kept')
+
+    def test_a_path_another_installed_version_changes_is_prepared_fresh(self):
+        game = self.played()
+        self.install({'content/Community/Maps/Arena.umap': b'arena v2'})  # a newer version, not joined yet
+        lines = []
+        self.restart(lines)
+        self.assertEqual(self.kept_maps(lines, 'versions'), '1')
+        self.assertFalse((game / self.ARENA).exists(), 'a match prepared during another would meet this file')
+
+    def test_an_unknown_file_is_removed(self):
+        game = self.played()
+        stray = game / 'Topaz/Content/Community/Maps/Stray.umap'
+        stray.write_bytes(b'stray')
+        self.install({'content/Community/Maps/Stray.umap': b'stray'}, 'Stray')  # installed, but never prepared here
+        lines = []
+        self.restart(lines)
+        self.assertEqual(self.kept_maps(lines), '1')
+        self.assertEqual(self.kept_maps(lines, 'unknown'), '1')
+        self.assertFalse(stray.exists())
+        self.assertTrue((game / self.ARENA).exists())
+
+    def test_kept_maps_stay_under_the_limit(self):
+        import client_preparation
+        game = self.played()
+        with patch.object(client_preparation, 'MAP_KEEP_LIMIT', len(b'arena') - 1):
+            lines = []
+            self.restart(lines)
+        self.assertEqual(self.kept_maps(lines), '0')
+        self.assertEqual(self.kept_maps(lines, 'limit'), '1')
+        self.assertFalse((game / self.ARENA).exists())
+
+    ARENA_FILES = {'content/Community/Maps/Arena.umap': b'arena', 'content/Community/Maps/Arena_B.uasset': b'arena2'}
+    BRAVO_FILES = {'content/Community/Bravo/Bravo.umap': b'bravo1', 'content/Community/Bravo/Bravo_B.uasset': b'bravo2'}
+
+    def played_two(self):
+        """Arena played first, then Bravo, in one session; both versions stay installed."""
+        from client_preparation import open_menu_game
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            self.start_files = sum(1 for path in kept.game.rglob('*') if path.is_file())
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            for map_id, files in (('Arena', self.ARENA_FILES), ('Bravo', self.BRAVO_FILES)):
+                self.stage(shared, additive=True, map_overlay=self.overlay(files), catalog={map_id: 'x'})
+                self.install(files, map_id)
+                time.sleep(0.05)  # Bravo is played later
+            game = kept.game
+        return game
+
+    def assert_only_bravo_kept(self, game, lines):
+        names = lambda files: ['Topaz/Content/' + name[len('content/'):] for name in files]
+        self.assertTrue(all((game / name).exists() for name in names(self.BRAVO_FILES)),
+                        'the most recently played map was not kept whole')
+        self.assertFalse(any((game / name).exists() for name in names(self.ARENA_FILES)),
+                         'a map was kept in part')
+        self.assertEqual(self.kept_maps(lines), '2')
+        self.assertEqual(self.kept_maps(lines, 'limit'), '2')
+        self.assertIn('CLIENT_PREPARATION_MAPS_NOT_KEPT|limit|Arena', lines)
+
+    def test_over_the_file_count_the_start_keeps_the_last_played_map_whole(self):
+        import client_preparation
+        game = self.played_two()
+        room = client_preparation.MAX_PACKAGE_FILES + self.start_files + 3  # room for one two-file map, not two
+        with patch.object(client_preparation, 'MAX_PREPARED_IDENTITIES', room):
+            lines = []
+            self.restart(lines)  # the start still succeeds
+        self.assert_only_bravo_kept(game, lines)
+
+    def test_over_the_byte_limit_the_start_keeps_the_last_played_map_whole(self):
+        import client_preparation
+        game = self.played_two()
+        with patch.object(client_preparation, 'MAP_KEEP_LIMIT', len(b'bravo1bravo2')):
+            lines = []
+            self.restart(lines)
+        self.assert_only_bravo_kept(game, lines)
+
+    def test_a_map_over_the_limit_takes_every_older_map_with_it(self):
+        import client_preparation
+        from client_preparation import open_menu_game
+        charlie = {'content/Community/Charlie/Charlie.umap': b'charlie'}  # played first, and small
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            for map_id, files in (('Charlie', charlie), ('Arena', self.ARENA_FILES), ('Bravo', self.BRAVO_FILES)):
+                self.stage(shared, additive=True, map_overlay=self.overlay(files), catalog={map_id: 'x'})
+                self.install(files, map_id)
+                time.sleep(0.05)
+            game = kept.game
+        # Bravo and Charlie together would fit; Arena, played between them, doesn't.
+        with patch.object(client_preparation, 'MAP_KEEP_LIMIT', len(b'bravo1bravo2charlie')):
+            lines = []
+            self.restart(lines)
+        self.assertTrue((game / 'Topaz/Content/Community/Bravo/Bravo.umap').exists())
+        self.assertFalse((game / 'Topaz/Content/Community/Charlie/Charlie.umap').exists(),
+                         'a map played longer ago was kept while a later one went')
+        self.assertIn('CLIENT_PREPARATION_MAPS_NOT_KEPT|limit|Arena,Charlie', lines)
+
+    def test_a_join_cut_off_midway_keeps_only_what_the_record_confirms(self):
+        from client_preparation import open_menu_game
+        from bulk_asset_cache import BulkStageCache
+        game = self.played()
+        stamp = identity(game / self.ARENA)
+        half = 'Topaz/Content/Community/Maps/Half.umap'
+        raw = b'half of a map'
+        download = self.workspace / 'map-downloads' / (hashlib.sha256(raw).hexdigest() + '.asset')
+        download.write_bytes(raw)
+        self.install({'content/Community/Maps/Half.umap': raw}, 'Half')  # its version is installed: only the record decides
+        row = {'path': 'content/Community/Maps/Half.umap', 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+        def cut_off(cache, source, destination, **_):
+            Path(destination).write_bytes(raw[:4])  # the Starter was closed while this file was written
+            raise KeyboardInterrupt
+
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            with patch.object(BulkStageCache, 'stage', cut_off), self.assertRaises(KeyboardInterrupt):
+                self.stage(shared, additive=True, map_overlay=[(row, None, download)])
+        (game / half).write_bytes(raw[:4])  # also a half file under the map's own name
+        lines = []
+        self.restart(lines)
+        self.assertEqual(self.kept_maps(lines), '1')
+        self.assertEqual(identity(game / self.ARENA), stamp, 'a file the record confirms was not kept')
+        self.assertEqual(sorted(path.name for path in (game / half).parent.iterdir()), ['Arena.umap'],
+                         'a half-written file was kept')
 
     def test_a_map_that_differs_from_the_one_the_game_has_open_stops_the_join(self):
         from client_preparation import open_menu_game

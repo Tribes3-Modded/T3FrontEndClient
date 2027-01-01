@@ -30,6 +30,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1106 Map ZIP import: show which map, how far along and how many are left
 - [ ] #1108 Classic Linux Starter: log lines go only to the terminal
 - [ ] #1109 Map cache: sub-folders by hash prefix if new-name steps still dominate on Linux
+- [ ] #1135 Many maps joined in one menu session can fill the kept game's join record
+- [ ] #1121 Joining on Linux takes minutes: measure and shorten preparing the game files
 - [ ] #1110 Map ZIP import: outdated maps waste hours, and a running import blocks joining a match
 - [ ] #1118 Maps page reads every installed map again after each download
 - [ ] #1120 TA sound packs are read and hashed in full at every map download and every join
@@ -306,3 +308,9 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1110 follow-up (dev/aoakeley, PR into test): under cache pressure, files a ZIP import kept for maps nobody joined go before played map versions; a restore the ZIP lacks files for is 'Not installed' with the count, not 'Restored'; join-first comment narrowed. Offline tests on Windows only.
 - 2027-01-01: #1118 (dev/aoakeley, PR into test): the Maps list checks cache files with one lstat and the shared process digest cache, one folder check and one listing, no per-file resolve; progress line only after 1 s. Whether rehashing or the per-file lookups were the real cost on Linux is not measured. Offline tests on Windows only.
 - 2027-01-01: #1120 (dev/aoakeley, PR into test): the sound pack full check hashes through the shared process digest cache, so unchanged TA-ENV/TA-MUS files are read once per Starter run; damaged files are still found and downloaded again. Offline tests on Windows only.
+- 2027-01-01: #1121 (dev/aoakeley, local, PR into test after PR 1122): a menu start keeps prepared map files whose record still matches and whose map version is still installed, up to 16 GiB; unknown, changed and outdated files are removed. Not yet run: no unit tests, no Linux check.
+- 2027-01-01: #1121 follow-up (dev/aoakeley, local): the kept-maps log line counts files not kept by reason (unknown, outdated, changed, limit); guard for a join cut off midway. Not yet run.
+- 2027-01-01: #1121 PR 1132 review fix: per map, only files of the newest installed version the record confirms are kept, so a file an older version had and a newer one dropped is removed. Not yet run locally.
+- 2027-01-01: #1121 PR 1132: a file is not kept when another installed version has other bytes at its path (a match prepared during another would refuse it); the log line adds kept bytes. Not yet run locally.
+- 2027-01-01: #1121 PR 1132 must-fix: kept maps stay whole, most recently played first, within the prepared inventory's file bound (room for one more join), a quarter of the record bound and 16 GiB; maps dropped for the limits are logged. #1135 filed: many maps joined in one session can fill ready.json (estimated, pre-existing). Not yet run locally.
+- 2027-01-01: #1121 PR 1132: local run on Windows: test_client_preparation 80 OK and 36 related modules 1,062 OK; 12 mutations all caught after a new guard (a map over the limit takes every older map with it); PR 1122 guards mutation-checked (ZIP fresh files, maps list). Not checked on Linux.
