@@ -242,7 +242,8 @@ class PageWiringTest(unittest.TestCase):
         self.assertNotIn('choices_due', steps)
 
     def test_runs_save_what_the_host_offered(self):
-        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):][:1100]
+        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):]
+        runner = runner[:runner.index('\n                def ', 1)]  # the whole method
         self.assertIn('save_local_play(local / LOCAL_PLAY_FILE, caps=caps, maps=maps)', runner)
         self.assertIn('learn=learn', runner)
 

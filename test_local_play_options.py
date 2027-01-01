@@ -4,12 +4,14 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'experimental/direct-hosting/src'))
 from community_transport import CommunityConnectionError, CommunityError  # noqa: E402
 import direct_client  # noqa: E402
-from direct_client import check_local_play_request, local_play_steps, take_local_play_request  # noqa: E402
+from direct_client import (LocalPlayStartOptions, check_local_play_request, local_play_steps,  # noqa: E402
+                           take_local_play_request)
 from release_channel import LOCAL_PLAY_ENV, channel_argument, local_play_argument  # noqa: E402
 
 SOURCE = (HERE / 'experimental/direct-hosting/src/direct_client.py').read_text(encoding='utf-8')
@@ -85,7 +87,7 @@ class LaunchWiringTest(unittest.TestCase):
     def test_local_play_skips_the_server_sign_in(self):
         self.assertIn("'local_play': None if embedded else take_local_play_request()", SOURCE)
         self.assertIn('connection = None if local_request is not None else', SOURCE)
-        self.assertIn('gui.root.after_idle(gui.play_local, local_request)', SOURCE)
+        self.assertIn('gui.hold_start_options(local_request)', SOURCE)  # played after the first job (#1101)
 
 
 class CheckRequestTest(unittest.TestCase):
@@ -278,12 +280,135 @@ class OneOwnerTest(unittest.TestCase):
     def test_the_entry_and_the_options_share_the_path(self):
         self.assertIn('self.start_local_host(open_when_ready=True, request=request)', SOURCE)
         self.assertIn('self.open_local_host(request)', SOURCE)
-        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):][:900]
+        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):]
+        runner = runner[:runner.index('\n                def ', 1)]  # the whole method
         self.assertIn('local_play_steps(self.lobby, name, request, learn=learn)', runner)
 
     def test_the_exit_question_names_the_owned_host(self):
         local = SOURCE[SOURCE.index('class LocalDesktop(Desktop):'):][:1200]
         self.assertIn('return server if owner.local_play_owned is server else None', local)
+
+
+class StartOptionsTest(unittest.TestCase):
+    """T3FrontEndClient#1101: start options wait for the Starter's first job, and a dropped start says why in the log."""
+
+    class Var:
+        def __init__(self):
+            self.value = ''
+
+        def get(self):
+            return self.value
+
+        def set(self, value):
+            self.value = value
+
+    def starter(self):
+        test = self
+
+        class Base:
+            def __init__(self):
+                self.calls, self.status = [], test.Var()
+                self.closing, self.controls_busy, self.capabilities_loaded = False, True, False
+
+            def poll(self):
+                self.calls.append('poll')
+
+            def play_local(self, request=None):
+                self.calls.append(('play', request))
+
+        class Starter(LocalPlayStartOptions, Base):
+            pass
+        return Starter()
+
+    @staticmethod
+    def logged(starter, *steps):
+        lines = []
+        with mock.patch('builtins.print', lambda *a, **k: lines.append(' '.join(map(str, a)))):
+            for step in steps:
+                step(starter)
+        return lines
+
+    def test_held_options_wait_while_busy_then_play_once_after_success(self):
+        """Guard for local-play-start-options: nothing plays while the first job runs; then exactly once."""
+        starter = self.starter()
+        starter.hold_start_options({'bots': 12})
+
+        def job_succeeds(s):
+            s.controls_busy, s.capabilities_loaded = False, True
+        lines = self.logged(starter, lambda s: s.poll(), job_succeeds, lambda s: s.poll(), lambda s: s.poll())
+        self.assertEqual(starter.calls, ['poll', 'poll', ('play', {'bots': 12}), 'poll'])
+        self.assertEqual(lines, ['LOCAL_PLAY|start options|running after the first job|caps=ok'])
+
+    def test_a_failed_first_job_still_plays_them(self):
+        """Guard for local-play-start-options: a Local Play start uses OfflineLobby, whose first job always fails."""
+        starter = self.starter()
+        starter.hold_start_options({'bots': 12})
+
+        def job_fails(s):
+            s.controls_busy = False  # poll reads the error reply and clears busy; set_capabilities never runs
+        lines = self.logged(starter, job_fails, lambda s: s.poll())
+        self.assertEqual(starter.calls, ['poll', ('play', {'bots': 12})])
+        self.assertEqual(lines, ['LOCAL_PLAY|start options|running after the first job|caps=failed'])
+
+    def test_options_held_after_the_first_job_play_at_the_next_poll(self):
+        """Guard for local-play-start-options: a first job that had already finished doesn't strand the request."""
+        starter = self.starter()
+        starter.controls_busy, starter.capabilities_loaded = False, True
+        starter.hold_start_options({'bots': 12})
+        lines = self.logged(starter, lambda s: s.poll())
+        self.assertEqual(starter.calls, ['poll', ('play', {'bots': 12})])
+        self.assertEqual(lines, ['LOCAL_PLAY|start options|running after the first job|caps=ok'])
+
+    def test_closing_first_is_logged(self):
+        """Guard for local-play-start-options: a Starter closed before it was free says so and plays nothing."""
+        starter = self.starter()
+        starter.hold_start_options({'bots': 12})
+
+        def close(s):
+            s.closing = True
+        lines = self.logged(starter, close, lambda s: s.poll(), lambda s: s.poll())
+        self.assertEqual(starter.calls, ['poll', 'poll'])
+        self.assertEqual(lines, ['LOCAL_PLAY|not started|the Starter closed first'])
+
+    def test_a_dropped_request_is_logged(self):
+        """Guard for local-play-start-options: a request that doesn't go ahead names why in the log."""
+        starter = self.starter()
+        lines = self.logged(
+            starter,
+            lambda s: s.local_play_not_started({'bots': 12}, 'Local Play opens when you are not in a lobby or match.'),
+            lambda s: s.local_play_not_started(None, 'The Starter is busy. Try Local Play again in a moment.'))
+        self.assertEqual(lines, ['LOCAL_PLAY|not started|Local Play opens when you are not in a lobby or match.'])
+        self.assertEqual(starter.status.get(), 'The Starter is busy. Try Local Play again in a moment.')
+
+    def test_the_trigger_is_the_poll_not_the_capabilities_reply(self):
+        """Guard for local-play-start-options, and its dependency: a Local Play start gets OfflineLobby, whose
+        capabilities request always fails, so waiting for set_capabilities (the Dec 31 kit patch) never plays."""
+        mixin = SOURCE[SOURCE.index('class LocalPlayStartOptions:'):]
+        mixin = mixin[:mixin.index('\n\n\n')]
+        self.assertIn('    def poll(self):\n        super().poll()\n        self.play_held_start_options()', mixin)
+        self.assertNotIn('def set_capabilities', mixin)
+        self.assertIn("caps = 'ok' if getattr(self, 'capabilities_loaded', False) else 'failed'", mixin)
+        self.assertIn('connection = None if local_request is not None else', SOURCE)
+        with self.assertRaises(direct_client.CommunityConnectionError):
+            direct_client.OfflineLobby().capabilities()
+
+    def test_the_starter_holds_its_options_and_every_stop_is_logged(self):
+        """Guard for local-play-start-options: the wiring in show_direct_starter and its Local Play window."""
+        self.assertIn('class DirectDesktop(LocalPlayStartOptions, ClusterLobbyBrowser, Desktop):', SOURCE)
+        self.assertIn('gui.hold_start_options(local_request)', SOURCE)
+        self.assertNotIn('after_idle(gui.play_local', SOURCE)
+        play = SOURCE[SOURCE.index('        def play_local(self, request=None):'):]
+        play = play[:play.index('        def start_local_host(')]
+        self.assertEqual(play.count('self.local_play_not_started(request, '), 2)
+        self.assertNotIn('self.status.set(\'Local Play opens', play)
+        self.assertIn("self.local_play_not_started(request, 'The Starter is busy. Try Local Play again in a moment.')",
+                      SOURCE)
+        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):]
+        runner = runner[:runner.index('\n                def ', 1)]  # the whole method
+        self.assertIn("owner.local_play_not_started(request, 'Leave this lobby first", runner)
+        self.assertIn("owner.local_play_not_started(request, f'No player name for Local Play: {exc}')", runner)
+        self.assertIn('LocalDesktop(window, client, factory, map_sync=local_sync,\n'
+                      '                                              steam_name_loader=self.steam_name_loader)', SOURCE)
 
 
 if __name__ == '__main__':

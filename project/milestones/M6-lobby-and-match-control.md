@@ -17,6 +17,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 ## Issues
 
 - [ ] #1095 Show the last match result when the lobby returns to setup
+- [ ] #1101 Local Play start options are dropped while the Starter finishes its first job
 - [ ] #1084 Starter's classic window has no Exit button
 - [ ] #1085 Local Play: one page and one Start button for a match with bots on your own PC (host + client)
 - [x] #1090 Refresh the identity of retained match objects during client updates
@@ -355,3 +356,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-31: Refs #1090 on dev/t24085. The Starter retires a retained reference after observing its loss and skips unresolved names in shared searches until the next round. Offline checks passed for reuse, fresh references and generated scripts. Match and exit checks remain open.
 - 2026-12-31: Dec 31, dev/aoakeley (after PR 1092): the Local Play page knows this PC's team size and maps on the first visit, from the installed host's own host_capacity and portable_maps run in its own Python; bots start at the team size until a choice is saved. Unit guards pass and fail without the fix; checked read-only against the recordings install (12 per team, 8 CTF and 4 TDM maps, 0.13 s). Not played in game.
 - 2026-12-31: Dec 31, PR 1093 review fixes: cause of match 2's missing bots found by replaying the .901 path on that build's own LobbyController: bots 12 and the score were accepted, then the start was refused while the host closed its prepared match, so the path stopped. The path now waits for the close before starting (local-play-start-wait), and more bots than the host's team size play at that size with a message instead of stopping (lobby-team-size). Unit guards pass and fail without the fixes; not played in game.
+- 2026-12-31: Dec 31, dev/aoakeley (#1101, local only): Local Play start options run once the Starter is free, whatever its first job ended with (they were dropped while it was still busy; a kit patch that waited for the first job's success never ran, because a Local Play start's offline lobby always fails that job), every dropped start writes LOCAL_PLAY|not started, and the Local Play window finds the player name as the Starter does. Windowless guards plus a Tk test for CI covering success, failure and already finished. Not run yet (measuring matches); not tried in the real window order.
