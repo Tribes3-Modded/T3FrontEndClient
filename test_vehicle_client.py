@@ -95,8 +95,14 @@ engine(pc,{SetViewTargetWithBlend=5})
 -- A foreign overlay is discovered before the local player's. Only the latter can be used.
 local overlay,foreign,panel,canvas,textClass,cameraClass=object(),object(),object(),object(),object(),object()
 cameraClass.name='Class /Script/Engine.CameraActor'
+-- The screen (UMG WidgetLayoutLibrary) and the axis the game keeps the field of view on (LocalPlayer, 1: the width).
+layout,viewport=object(),{1920,1080}
+function layout:GetViewportSize(controller) assert(controller==pc);return {X=viewport[1],Y=viewport[2]} end
+engine(layout,{GetViewportSize=1})
+pc.Player={AspectRatioAxisConstraint=1}
 local types={['/Script/Engine.Default__KismetSystemLibrary']=sys,['/Script/Engine.Default__GameplayStatics']=clock,
- ['/Script/UMG.CanvasPanel']=canvas,['/Script/UMG.TextBlock']=textClass,['/Script/Engine.CameraActor']=cameraClass}
+ ['/Script/UMG.CanvasPanel']=canvas,['/Script/UMG.TextBlock']=textClass,['/Script/Engine.CameraActor']=cameraClass,
+ ['/Script/UMG.Default__WidgetLayoutLibrary']=layout}
 function StaticFindObject(path) return assert(types[path],path) end
 function FindAllOf(name) assert(name=='UI_Game_Overlays_C');return noHud and {} or {foreign,overlay} end
 function overlay:GetOwningPlayer() return pc end
@@ -467,6 +473,16 @@ modules.ground=function(ctx)
   return t
  end
  return floor,remove,sweep,nil,nil,probe
+end
+"""
+
+# vehicle-camera-framing #1624: a clear wall check for any hull (the framed arm needs one).
+FRAME_PROBE = """
+local frameGround=modules.ground
+modules.ground=function(ctx,rangeOnly)
+ if rangeOnly then return frameGround(ctx,true) end
+ local floor,remove,sweep=frameGround(ctx)
+ return floor,remove,sweep,nil,nil,function() return 1 end
 end
 """
 
@@ -3766,8 +3782,13 @@ class VehicleClientTests(unittest.TestCase):
              local centre={X=math.cos(p)*math.cos(w),Y=math.cos(p)*math.sin(w),Z=math.sin(p)}
              -- vehicle-camera-pivot: the host passes the attitude it draws the hull with; here the one this player sees.
              local e,c=sight('grav_cycle',car,r.Yaw,r.Pitch,visible[42].actor.RootComponent.RelativeRotation)
+             -- vehicle-camera-framing #1624: this camera sits on the host's aim line, at or behind the host's point, so
+             -- the centre of the screen is the line the host aims along.
+             local d={X=eye.X-e.X,Y=eye.Y-e.Y,Z=eye.Z-e.Z}
+             local cross={d.Y*c.Z-d.Z*c.Y,d.Z*c.X-d.X*c.Z,d.X*c.Y-d.Y*c.X}
+             for _,v in ipairs(cross) do assert(math.abs(v)<1e-6,'camera off the host line '..v) end
+             assert(d.X*c.X+d.Y*c.Y+d.Z*c.Z<=1e-6,'camera ahead of the host point')
              for _,k in ipairs({'X','Y','Z'}) do
-              assert(math.abs(e[k]-eye[k])<1e-6,'camera '..k..' '..e[k]..' '..eye[k])
               assert(math.abs(c[k]-centre[k])<1e-9,'centre '..k)
              end
              looked[#looked+1]=('%.0f,%.0f'):format(r.Yaw,r.Pitch)
@@ -3952,7 +3973,8 @@ class VehicleClientTests(unittest.TestCase):
                 with self.subTest(role=role, passenger=passenger):
                     run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
                     # vehicle-camera-ta: TA's arm and eye height, measured from the seat's pivot.
-                    run(f"local b=env.boomFor['{role}'];rear,height,pv=math.floor(-b.position.X*1e6+.5)/1e6,math.floor(b.position.Z*1e6+.5)/1e6,b.pivot;"
+                    # vehicle-camera-framing: the Grav Cycle's ride arm is its framing's (16:9 here).
+                    run(f"local b=env.boomFor['{role}'];rear,height,pv=math.floor((b.framing or -b.position.X)*1e6+.5)/1e6,math.floor(b.position.Z*1e6+.5)/1e6,b.pivot;"
                         f"mount(13,'{role}',{str(passenger).lower()})")
                     run("""
                         local lens={loc=setmetatable({},{__index=function(_,k)
@@ -3984,6 +4006,8 @@ class VehicleClientTests(unittest.TestCase):
     # (ViewSocket plus CameraBaseOffset, TA units, hull frame), EyeHeight and CameraOffset; at 1.92 cm a unit.
     TA_SEATS = {'grav_cycle': (-9.7601, .6235, 46.6719, 110, 250), 'scout_flier': (-155.6188, 0, 51.0463, 110, 300),
                 'assault_tank': (-148.6044, .6621, 170.4399, 110, 500)}
+    # vehicle-camera-framing #1624: the Grav Cycle's arm on a 16:9 screen, TA units (250 x 42 / 31.5).
+    FRAMED_16_9 = {'grav_cycle': 250 * 42 / 31.5}
 
     def seat_view(self, role, runtime=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_runtime.lua')
@@ -3991,7 +4015,8 @@ class VehicleClientTests(unittest.TestCase):
             RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = runtime
         try:
             px, py, pz, eye, dist = self.TA_SEATS[role]
-            run = self.start(WEAPON_FIXTURE)
+            dist = self.FRAMED_16_9.get(role, dist)
+            run = self.start(WEAPON_FIXTURE + FRAME_PROBE)
             run(f"""
                 mount(13,'{role}',false)
                 local l,r=camera.RootComponent.loc,camera.RootComponent.rot
@@ -4007,8 +4032,111 @@ class VehicleClientTests(unittest.TestCase):
             if saved is not None:
                 RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = saved
 
+    # FIX(vehicle-camera-framing) T3BackEndServer#1624: (axis, viewport) -> the Grav Cycle's arm in cm and the line said.
+    # 16:9 with the width kept is the framing's own 640 cm (333.3 TA units); DeadManWalking's 3440x1440 with the width
+    # kept has a flatter picture, so the camera goes back to 860; with the height kept it comes in to 360.
+    FRAME_CASES = {
+        'width_16_9': ('1', '{1920,1080}', 640, 'axis=1|viewport=1920x1080|arm=640'),
+        'width_3440x1440': ('1', '{3440,1440}', 860, 'axis=1|viewport=3440x1440|arm=860'),
+        'longer_side_3440x1440': ('2', '{3440,1440}', 860, 'axis=2|viewport=3440x1440|arm=860'),
+        'longer_side_portrait': ('2', '{1080,1920}', 360, 'axis=2|viewport=1080x1920|arm=360'),
+        'height_3440x1440': ('0', '{3440,1440}', 360, 'axis=0|viewport=3440x1440|arm=360'),
+        'axis_unread': ('nil', '{3440,1440}', 640, 'axis=unread|viewport=3440x1440|arm=640'),
+        'viewport_unread': ('1', '{0,0}', 640, 'axis=1|viewport=unread|arm=640'),
+    }
+
+    def framed_arm(self, axis, viewport, view=None, probe=True):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
+        if view is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view
+        try:
+            run = self.start(WEAPON_FIXTURE + (FRAME_PROBE if probe else ''))
+            run(f"pc.Player.AspectRatioAxisConstraint={axis};viewport={viewport};mount(13,'grav_cycle',false)")
+            return self.lua.eval("""(function()
+                local l,b=camera.RootComponent.loc,env.boomFor.grav_cycle
+                assert(math.abs(l.Z-b.pivot.Z-b.position.Z)<1e-6 and math.abs(l.Y-b.pivot.Y)<1e-6,'off the view line')
+                local lines={}
+                for _,e in pairs(events) do if e:find('^VEHICLE_VIEW_FRAME|') then lines[#lines+1]=e end end
+                return {arm=b.pivot.X-l.X,lines=table.concat(lines,';')}
+            end)()""")
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = saved
+
+    def test_guard_the_grav_cycle_frames_the_bike_for_the_screen(self):
+        """FIX(vehicle-camera-framing) #1624: the Grav Cycle's camera goes straight back along the view line so the
+        bike fills the TA stills' share of the picture on the player's own screen, from the axis the game keeps and the
+        viewport read at the opening; unreadable is 16:9. One line says what was read and chosen."""
+        for name, (axis, viewport, arm, line) in self.FRAME_CASES.items():
+            with self.subTest(case=name):
+                got = self.framed_arm(axis, viewport)
+                self.assertAlmostEqual(got.arm, arm, delta=1, msg=name)
+                self.assertEqual(got.lines, 'VEHICLE_VIEW_FRAME|grav_cycle|' + line, name)
+
+    def test_guard_no_framing_without_a_wall_check(self):
+        """FIX(vehicle-camera-framing) #1624: a player who is the host has no wall check (no probe); the longer arm
+        would go into walls and terrain there, so the camera stays at TA's 250, and the line says so."""
+        got = self.framed_arm('1', '{3440,1440}', probe=False)
+        self.assertAlmostEqual(got.arm, 250 * 1.92, delta=1e-6)
+        self.assertEqual(got.lines, 'VEHICLE_VIEW_FRAME|grav_cycle|axis=1|viewport=3440x1440|arm=480|wall_check=0')
+
+    def test_guard_only_a_boom_with_a_framing_is_framed(self):
+        """FIX(vehicle-camera-framing) #1624: the Shrike and the Beowulf keep TA's place on a 3440x1440 screen."""
+        for role in ('scout_flier', 'assault_tank'):
+            with self.subTest(role=role):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"viewport={{3440,1440}}")
+                px, py, pz, eye, dist = self.TA_SEATS[role]
+                run(f"""mount(13,'{role}',false)
+                        local l=camera.RootComponent.loc
+                        assert(math.abs(l.X-({px}-{dist})*1.92)<1e-6,'{role} moved')
+                        for _,e in pairs(events) do assert(not e:find('^VEHICLE_VIEW_FRAME|'),e) end
+                        service.stop()""")
+
+    def test_guard_a_resized_window_is_taken_at_the_next_opening(self):
+        """FIX(vehicle-camera-framing) #1624: the screen is read when a camera opens, never during the ride; the next
+        boarding takes the new shape, and the same shape again is said once."""
+        run = self.start(WEAPON_FIXTURE + FRAME_PROBE)
+        run("""
+            local b=env.boomFor.grav_cycle
+            mount(13,'grav_cycle',false)
+            local first=camera;local at=first.RootComponent.loc.X
+            viewport={3440,1440};for _=1,5 do tick() end
+            assert(camera==first and camera.RootComponent.loc.X==at,'followed during the ride')
+            local function reboard(id) possess(p);for _=1,10 do tick() end;mount(id,'grav_cycle',false) end
+            reboard(14)
+            assert(camera~=first and math.abs(b.pivot.X-camera.RootComponent.loc.X-860)<1,'not taken at the next opening')
+            viewport={1920,1080};reboard(15);assert(math.abs(b.pivot.X-camera.RootComponent.loc.X-640)<1,'not back')
+            reboard(16)
+            local n=0
+            for _,e in pairs(events) do if e:find('^VEHICLE_VIEW_FRAME|') then n=n+1 end end
+            assert(n==2,'lines '..n)
+            service.stop()
+        """)
+
+    def test_undo_proof_the_framing_guards_fail_without_their_parts(self):
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        undo = (
+            ("  if not boom.framing then return boom end\n", "  do return boom end\n", 'width_3440x1440'),
+            ("  if axis and w then tangent=wide and FOV_TAN*h/w or FOV_TAN end\n", "", 'width_3440x1440'),
+            ("  local wide=axis==1 or axis==2 and w and w>=h\n", "  local wide=true\n", 'height_3440x1440'),
+            ("  local wide=axis==1 or axis==2 and w and w>=h\n", "  local wide=axis~=0\n", 'longer_side_portrait'),
+        )
+        for old, new, case in undo:
+            self.assertEqual(source.count(old), 1, old)
+            with self.subTest(undo=new.strip() or old.strip()):
+                axis, viewport, arm, _ = self.FRAME_CASES[case]
+                got = self.framed_arm(axis, viewport, source.replace(old, new))
+                self.assertGreater(abs(got.arm - arm), 1, case)
+        walls = "  local arm=probe and -boom.framing*(FOV_TAN*9/16)/tangent or boom.arm\n"
+        self.assertEqual(source.count(walls), 1)
+        got = self.framed_arm('1', '{3440,1440}', source.replace(walls, walls.replace('probe and ', 'true and ')), probe=False)
+        self.assertGreater(abs(got.arm - 250 * 1.92), 1)
+
     def test_guard_each_seats_view_starts_where_tas_camera_is(self):
-        """FIX(vehicle-camera-ta) T3FrontEndClient#873: a ride's camera starts at TA's place on the hull, level."""
+        """FIX(vehicle-camera-ta) T3FrontEndClient#873: a ride's camera starts at TA's place on the hull, level; the
+        Grav Cycle's arm is its framing's (vehicle-camera-framing, #1624), on a 16:9 screen."""
         for role in self.TA_SEATS:
             with self.subTest(role=role):
                 self.seat_view(role)
@@ -4082,8 +4210,9 @@ class VehicleClientTests(unittest.TestCase):
                          "function pc:SetViewTargetWithBlend(a,...) if a==c then return end;return set(self,a,...) end"),
     }
 
-    def open_refused(self, way):
+    def open_refused(self, way, before=''):
         order = self.GS01_005.split("        service.stationReply(pc,'grav_cycle|ready')\n")[0]
+        order = order.replace("        made=0\n", before + "        made=0\n", 1)
         self.switched(order + """
             local spawn=world.SpawnActor
             function world:SpawnActor(...) local c=spawn(self,...);@BREAK@;return c end
@@ -4096,6 +4225,137 @@ class VehicleClientTests(unittest.TestCase):
         return self.lua.eval("""{camera=camera~=nil and not camera.dead and pc:GetViewTarget()==camera,
             dead=camera==nil or camera.dead==true,target=pc:GetViewTarget()==car,auto=pc.bAutoManageActiveCameraTarget,
             errors=said.VEHICLE_VIEW_ERROR or 0}""")
+
+    # FIX(vehicle-view-default-shape) #1642: the camera manager holds a view target without a camera of its own to 16:9
+    # (DeadManWalking's 3440x1440 screen had bars in .004). SHAPE gives the fixture's camera manager that default and
+    # records it at every tick: T on / f off, then what is on screen (b the body, c our camera, s the seat pawn).
+    SHAPE = """
+        pcm=pc.PlayerCameraManager
+        pcm.bDefaultConstrainAspectRatio=@ON@
+        function pcm:GetWorld() return world end
+        function pcm:GetAddress() return self end
+        local t0=tick
+        shapes={}
+        function tick(...)
+         local r=t0(...)
+         local on=pc:GetViewTarget()
+         shapes[#shapes+1]=(pcm.bDefaultConstrainAspectRatio and 'T' or 'f')..(on==p and 'b' or camera and on==camera and 'c'
+                           or on==car and 's' or '?')
+         return r
+        end
+        function shapeLines()
+         local n=0
+         for _,e in pairs(events) do if e=='VEHICLE_VIEW_SHAPE|default_16_9' then n=n+1 end end
+         return n
+        end
+    """
+
+    def shaped_ride(self, tail='', on='true', view=None, client=None):
+        """GS01's .005 ride (board, ride, exit, board again) with the 16:9 default, then tail."""
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
+        savedClient = RUNTIME_SOURCE_OVERRIDE.get('vehicle_client.lua')
+        if view is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view
+        if client is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = client
+        try:
+            ride = self.GS01_005.replace("        made=0\n", self.SHAPE.replace('@ON@', on) + "        made=0\n", 1)
+            self.switched(ride + tail)
+            g = self.lua.globals()
+            return ' '.join(g.shapes[i] for i in range(1, self.lua.eval('#shapes') + 1)), self.lua.eval('shapeLines()')
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_client.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = saved
+            if savedClient is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = savedClient
+
+    # The ride ends: the vehicles stop (the match, leaving, an error) while seated or after leaving the seat, the restore
+    # after a stop fails, a death on the seat, a spectator view; after a stop while seated, a hold taken again.
+    SHAPE_SETTLE = "\n        for _=1,200 do if scheduled or side then tick() end end\n"
+    SHAPE_ENDS = {
+        'stop_then_leave': "service.stop();possess(p);pc.AcknowledgedPawn,ps.PawnPrivate=p,p",
+        'leave_then_stop': "possess(p);pc.AcknowledgedPawn,ps.PawnPrivate=p,p;tick();service.stop()",
+        'restore_error_after_stop': "possess(p);pc.AcknowledgedPawn,ps.PawnPrivate=p,p;tick()"
+                                    ";function clock:IsGamePaused() error('paused_unreadable') end;service.stop()",
+        'death_on_the_seat': "ps.r_bDead=true;spectator=object();possess(spectator);pc.AcknowledgedPawn=spectator",
+        'spectator': "ps.bIsSpectator=true;spectator=object();possess(spectator);pc.AcknowledgedPawn=spectator",
+        'stop_seated_then_a_hold': "service.stop()" + SHAPE_SETTLE + "testView.viewHold.take(pc,'ride',nil,false,0)",
+    }
+    # The Starter's hold, reachable from the test (as with_view does).
+    SHAPE_CLIENT = (RUNTIME / 'vehicle_client.lua').read_text('utf-8').replace(
+        " local view=env.station(world)\n", " local view=env.station(world)\n testView=view\n", 1)
+    SHAPE_CLEAN = ("\n        local kept={};for _,e in ipairs(events) do if not e:find('paused_unreadable') then kept[#kept+1]=e end end"
+                   ";events=kept\n")
+
+    def shape_end(self, name, view=None):
+        self.shaped_ride(self.SHAPE_ENDS[name] + self.SHAPE_SETTLE + self.SHAPE_CLEAN, view=view, client=self.SHAPE_CLIENT)
+        return self.lua.eval("pcm.bDefaultConstrainAspectRatio")
+
+    def test_guard_no_16_9_default_while_a_ride_is_on_screen(self):
+        """FIX(vehicle-view-default-shape) #1642: from the boarding to the exit the default is off (the body kept on
+        screen at the boarding, our camera, the seat pawn); it was on, so that is said once."""
+        shapes, lines = self.shaped_ride()
+        frames = shapes.split()
+        self.assertEqual(frames[0], 'Tb', shapes)
+        self.assertTrue(all(f[0] == 'f' for f in frames if f[1] in 'cs'), shapes)
+        self.assertIn('fc', frames, shapes)
+        self.assertEqual(lines, 1, shapes)
+
+    def test_guard_the_16_9_default_comes_back_when_the_ride_ends(self):
+        """FIX(vehicle-view-default-shape) #1642: however the ride ends, once nothing of ours is on screen the
+        default is as it was."""
+        for name in self.SHAPE_ENDS:
+            with self.subTest(end=name):
+                self.assertEqual(self.shape_end(name), True, name)
+
+    def test_guard_no_16_9_default_on_a_seat_whose_chase_camera_cannot_open(self):
+        """FIX(vehicle-view-default-shape) #1642: a chase camera the engine refuses leaves the seat pawn on screen
+        (vehicle-view-open-fails); the default stays off while this view follows that seat."""
+        for way in ('attach_refused', 'view_refused'):
+            with self.subTest(way=way):
+                self.assertEqual(self.refused_default(way), (False, True))
+
+    def refused_default(self, way, view=None):
+        saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
+        if view is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view
+        try:
+            end = self.open_refused(way, self.SHAPE.replace('@ON@', 'true'))
+            return self.lua.eval("pcm.bDefaultConstrainAspectRatio"), end.target
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+            if saved is not None:
+                RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = saved
+
+    def test_guard_a_default_that_was_off_is_not_touched(self):
+        """FIX(vehicle-view-default-shape) #1642: a default already off is left alone and nothing is said."""
+        shapes, lines = self.shaped_ride(self.SHAPE_ENDS['stop_then_leave'] + self.SHAPE_SETTLE, on='false')
+        self.assertEqual((set(f[0] for f in shapes.split()), lines), ({'f'}, 0), shapes)
+
+    def test_undo_proof_the_16_9_default_guards_fail_without_their_parts(self):
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        cases = (
+            ("   if closed then return putBack() end\n", "", ('stop_seated_then_a_hold',)),
+            ("   if not s and not owed then return putBack() end -- vehicle-view-default-shape\n",
+             "   if not s and not owed then return end\n", ('stop_then_leave', 'leave_then_stop', 'restore_error_after_stop')),
+            ("  keep(pc) -- vehicle-view-default-shape\n end\n", " end\n", ('death_on_the_seat', 'spectator')),
+        )
+        for old, new, ends in cases:
+            self.assertEqual(source.count(old), 1, old)
+            for end in ends:
+                with self.subTest(undo=old.strip(), end=end):
+                    self.assertEqual(self.shape_end(end, view=source.replace(old, new)), False, end)
+        seated = ("   local seated=p and (seat and same(p,seat.pawn) and same(pc,seat.pc) or same(p,attempted)"
+                  " or same(p,waitTried))\n")
+        self.assertEqual(source.count(seated), 1)
+        self.assertEqual(self.refused_default('attach_refused', source.replace(seated, "   local seated=false\n")),
+                         (True, True))
+        off = "  m.bDefaultConstrainAspectRatio=false\n"
+        self.assertEqual(source.count(off), 1)
+        shapes, _ = self.shaped_ride(view=source.replace(off, ""))
+        self.assertFalse(all(f[0] == 'f' for f in shapes.split() if f[1] in 'cs'), shapes)
 
     def test_guard_a_chase_camera_that_fails_to_open_leaves_the_view_to_the_engine(self):
         """FIX(vehicle-view-open-fails) #1642: an attach or view target the engine refuses ends the boarding's hold: the

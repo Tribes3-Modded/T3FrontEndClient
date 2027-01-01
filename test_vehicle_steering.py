@@ -103,9 +103,10 @@ class VehicleSteeringViewTests(unittest.TestCase):
             function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseX' and (mx or 0) or 0 end
             mount(13,'grav_cycle',false);tick();tick()
             local lens,car=camera.RootComponent,visible[13].pawn
-            -- vehicle-camera-ta: measured from the seat's pivot; TA's distance R and eye height H.
+            -- vehicle-camera-ta: measured from the seat's pivot; the ride's distance R (vehicle-camera-framing: the
+            -- Grav Cycle's framing on this 16:9 screen) and TA's eye height H.
             local b=env.boomFor.grav_cycle
-            local pv,R,H=b.pivot,-b.position.X,b.position.Z
+            local pv,R,H=b.pivot,b.framing or -b.position.X,b.position.Z
             local function rel() local l=lens.loc return l.X-pv.X,l.Y-pv.Y,l.Z-pv.Z end
             local x,y,z=rel()
             assert(math.abs(x+R)<1e-6 and math.abs(y)<1e-6 and math.abs(z-H)<1e-6)
@@ -184,9 +185,10 @@ class VehicleViewPitchCameraTests(unittest.TestCase):
                     function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseY' and (my or 0) or 0 end
                     mount(13,'grav_cycle',false);tick();tick()
                     local lens=camera.RootComponent
-                    -- vehicle-camera-ta: measured from the seat's pivot; TA's distance R and eye height H.
+                    -- vehicle-camera-ta: measured from the seat's pivot; the ride's distance R (vehicle-camera-framing: the
+                    -- Grav Cycle's framing on this 16:9 screen) and TA's eye height H.
                     local b=env.boomFor.grav_cycle
-                    local pv,R,H=b.pivot,-b.position.X,b.position.Z
+                    local pv,R,H=b.pivot,b.framing or -b.position.X,b.position.Z
                     local function rel() local l=lens.loc return l.X-pv.X,l.Y-pv.Y,l.Z-pv.Z end
                     local level=lens.rot.Pitch
                     local x,y,z=rel()

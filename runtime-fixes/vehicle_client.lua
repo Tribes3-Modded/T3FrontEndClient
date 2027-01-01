@@ -417,6 +417,10 @@ return function(env)
   end
   if h.mine and valid(h.on) and not same(h.on,on) then pcall(function() h.on:K2_DestroyActor() end) end
   h.why,h.on,h.mine,h.since=why,on,mine==true,now
+  -- FIX(vehicle-view-default-shape) T3BackEndServer#1642: a hold keeps a view target without a camera of its own on
+  -- screen; the view lifts the camera manager's 16:9 default while it is held.
+  -- Depends on: vehicle_view.lua's keep() (view.defaultShape).
+  if view.defaultShape then pcall(view.defaultShape,controller) end -- vehicle-view-default-shape
   return h
  end
  local function missingOwner()

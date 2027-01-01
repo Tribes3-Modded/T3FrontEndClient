@@ -142,6 +142,14 @@ return function(env)
  env.boomFor={grav_cycle=boom(-9.7601,.6235,46.6719,110,-250,false),
               assault_tank=boom(-148.6044,.6621,170.4399,110,-500,false),
               scout_flier=boom(-155.6188,0,51.0463,110,-300,true)}
+ -- FIX(vehicle-camera-framing) T3BackEndServer#1624: the Grav Cycle's chase camera frames the bike as DeadManWalking's TA
+ -- stills do (the bike 29 to 34% of the picture's height, the rider's top 13 to 17% below the reticle; our 250 at 84
+ -- degrees on a 16:9 picture gave about 42% and 20%). framing is the arm (cm; 250 x 42 / 31.5 TA units) that gives the middle
+ -- of that (31.5%) on a 16:9 picture whose field of view is kept across. The Starter's camera goes straight
+ -- back (or in) along the view line to frame it on the player's own screen shape (vehicle_view.lua framed()); the arm
+ -- above (TA's 250) stays the host's, whose sight() aims along the same line. Shrike and Beowulf: no framing.
+ -- Depends on: vehicle_view.lua framed(); boomArm() keeping the arm along the view line.
+ env.boomFor.grav_cycle.framing=250*42/31.5*unit
  -- FIX(vehicle-camera-fov-84) T3BackEndServer#1642: no vehicle carries its own field of view; the Starter's chase camera
  -- is 84 degrees for every seat, as in .003 (DeadManWalking withdrew TA's per-vehicle values, #1624).
  -- Depends on: vehicle_view.lua setting 84 on every seat's chase camera.

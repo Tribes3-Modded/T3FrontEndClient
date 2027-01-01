@@ -53,7 +53,8 @@ class ContractRiderTests(unittest.TestCase):
         stay out. Today's seat place keeps them."""
         rider = self.rider()
         self.assertEqual(rider['location'], [5.0, -44.0, 107.0])
-        self.assertEqual(rider['rotation'], [0.0, 0.0, 0.0])
+        # vehicle-rider-facing: the +Y player mesh turned back onto the bone's +X.
+        self.assertEqual(rider['rotation'], [0.0, -90.0, 0.0])
         today = apc._seat_place({'skeleton': SKELETON}, SOCKET, rear_row())
         self.assertGreater(today['location'][2] - rider['location'][2], 300)
         self.assertEqual([c['asset'] for c in rider['sets'][0]['clips']],
@@ -90,6 +91,28 @@ class ContractRiderTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(self.rider(model=model))
 
+
+    # FIX(vehicle-rider-facing) #1452: the rider's mesh faces +Y; its front goes on the seat bone's front (+X), on a
+    # tilted and turned bone too, and its up on the bone's up.
+    def facing(self):
+        tilted = copy.deepcopy(SKELETON)
+        tilted[1]['rotation'] = [12.0, 35.0, -7.0]
+        rider = apc._rider({'skeleton': tilted}, rider_model(), SOCKET, rear_row())
+        mesh, bone = apc._rotator_quat(rider['rotation']), apc._rotator_quat(tilted[1]['rotation'])
+        return ([apc._rotate(mesh, v) for v in ((0, 1, 0), (0, 0, 1))],
+                [apc._rotate(bone, v) for v in ((1, 0, 0), (0, 0, 1))])
+
+    def test_guard_the_riders_front_is_the_seat_bones_front(self):
+        """FIX(vehicle-rider-facing) #1452: .005 sat every rider turned 90 degrees to the right."""
+        got, want = self.facing()
+        for g, w in zip(got, want):
+            for a, b in zip(g, w):
+                self.assertAlmostEqual(a, b, places=3)
+
+    def test_undo_proof_the_facing_guard_fails_on_the_bones_plain_turn(self):
+        with mock.patch.dict(apc.RIDER_FACES, {'+Y': (0.0, 0.0, 0.0)}):
+            got, want = self.facing()
+        self.assertGreater(max(abs(a - b) for a, b in zip(got[0], want[0])), 1)
 
     def test_guard_the_vehicle_rows_carry_the_rider_block(self):
         """FIX(vehicle-rider-pose) #1452: _vehicle_options hands each gated seat its rider block, the seat bone's
@@ -408,6 +431,25 @@ class StarterRiderTests(unittest.TestCase):
             assert(reads==after,'a body that passed was read again')
         """)
 
+    # A body kept after 10 s of a moved bone leaves the seat, is ready, and boards again.
+    LEAVES_AND_BOARDS = """
+        seated()
+        for i=1,60 do scan() end
+        local kept=reads
+        for i=1,10 do scan() end
+        assert(reads==kept,'not kept while seated')
+        unhang(walker.RootComponent);for i=1,8 do scan() end
+        ready=true
+        seated();for i=1,3 do scan() end
+        assert(reads==kept+1,'the body that boarded again was not read again: '..kept..' then '..reads)
+        assert(mesh.mode==1,'a body that boarded again ready was not posed')
+    """
+
+    def test_guard_a_body_that_leaves_the_seat_is_read_again_when_it_boards(self):
+        """FIX(vehicle-rider-pose) #1452, #1635 review: a failed read, even one kept after 10 s, is forgotten when the
+        body leaves the seat; boarding again reads it once more."""
+        self.load()(COUNT_READS + NOT_READY['bone_moved'] + self.LEAVES_AND_BOARDS)
+
     def test_undo_proof_the_not_ready_guards_fail_without_the_retry_rules(self):
         source = STATION.read_text('utf-8')
         kept = "        if capsule or why=='scale' then\n"
@@ -428,6 +470,12 @@ class StarterRiderTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, 'within a second'):
             self.load(every)(COUNT_READS + NOT_READY['bone_moved'] +
                              "\nseated();for i=1,5 do scan() end;assert(reads==1,'read again within a second')")
+        # Both places that forget it: the read's own check and the once-a-second sweep.
+        stays = source.replace(" or now<f.seen or now-f.seen>1) then f=nil end -- left the seat\n", ") then f=nil end\n", 1)
+        stays = stays.replace(" or now<f.seen or now-f.seen>1 then failed[key]=nil end", " then failed[key]=nil end", 1)
+        self.assertEqual((source.count("now-f.seen>1"), stays.count("now-f.seen>1")), (2, 0))
+        with self.assertRaisesRegex(Exception, 'not read again'):
+            self.load(stays)(COUNT_READS + NOT_READY['bone_moved'] + self.LEAVES_AND_BOARDS)
         forever = source.replace("and now-f.first>=10\n", "and false\n", 1)
         self.assertNotEqual(source, forever)
         with self.assertRaisesRegex(Exception, 'still read'):

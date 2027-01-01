@@ -5,6 +5,8 @@ return function(env,world,view,probe)
  local valid=env.valid
  local active,attempted,closed,resume
  local shapeSaid -- vehicle-camera-screen-shape: the kept 16:9 picture is reported once a match
+local framedSaid -- vehicle-camera-framing: each framing (axis, screen, arm) is reported once a match
+local defaultSaid -- vehicle-view-default-shape: the camera manager's 16:9 default is reported once a match
  -- vehicle-ride-wait-view: the seat pawn a waiting camera was opened for (one per seat).
  local waitTried
  -- FIX(vehicle-exit-view) #749: the exit restore, armed by the pawn change or by the ride ending first.
@@ -143,6 +145,43 @@ return function(env,world,view,probe)
  -- (VEHICLE_VIEW|bound); GS01 .005 showed the body's own view for the whole wait, up to 15 s.
  -- Depends on: view.awaiting() (vehicle_client.lua) naming this pawn, role and id; the camera hanging from the pawn,
  -- which is the hull the row's pawn will be.
+ -- FIX(vehicle-camera-framing) T3BackEndServer#1624: a seat whose boom has a framing gets its arm for this player's
+ -- screen at each opening (a boarding, a seat change): the picture's height angle follows the axis the game keeps the
+ -- field of view on (LocalPlayer.AspectRatioAxisConstraint: 0 height, 1 width, 2 the longer side) and the viewport's
+ -- shape, and the arm is the framing's 16:9 arm times 16:9's height tangent over this screen's. A window resized during
+ -- a ride is taken at the next opening. Unreadable, or an odd size, is 16:9. One line says what was read and chosen.
+ -- The longer arm needs the wall check (clearance(), the ground's box sweep against walls and terrain): with no probe
+ -- (this player is the host) the camera stays at TA's arm, as before (wall_check=0 in the line).
+ -- Depends on: vehicle_runtime.lua's boomFor framing; SetFieldOfView(84); our camera not held to 16:9 (freeShape);
+ -- clearance() pulling the camera in before a wall on any arm.
+ local FOV_TAN=math.tan(math.rad(42)) -- half of 84 degrees
+ local function framed(pc,boom,role)
+  if not boom.framing then return boom end
+  local axis,w,h
+  pcall(function()
+   local a=pc.Player.AspectRatioAxisConstraint
+   if a==0 or a==1 or a==2 then axis=a end
+  end)
+  pcall(function()
+   local size=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary'):GetViewportSize(pc)
+   local x,y=tonumber(size.X),tonumber(size.Y)
+   if x and y and x>=320 and y>=200 and x/y>=.5 and x/y<=4 then w,h=x,y end
+  end)
+  local wide=axis==1 or axis==2 and w and w>=h
+  local tangent=FOV_TAN*9/16
+  if axis and w then tangent=wide and FOV_TAN*h/w or FOV_TAN end
+  local arm=probe and -boom.framing*(FOV_TAN*9/16)/tangent or boom.arm
+  local copy={}
+  for k,v in pairs(boom) do copy[k]=v end
+  copy.arm,copy.position=arm,{X=arm,Y=boom.position.Y,Z=boom.position.Z}
+  local line=role..'|axis='..tostring(axis or 'unread')..'|viewport='..(w and (math.floor(w)..'x'..math.floor(h)) or 'unread')
+             ..'|arm='..math.floor(-arm+.5)..(probe and '' or '|wall_check=0')
+  framedSaid=framedSaid or {}
+  if not framedSaid[line] then framedSaid[line]=true;env.report('VEHICLE_VIEW_FRAME|'..line) end
+  return copy
+ end
+ -- The ride's boom: its own framing, or the shared one.
+ local function boomOf(s) return s.frame or env.boomFor[s.role] end
  local function open(pc,p,r,wait)
   env.signature('/Script/Engine.PlayerController:SetViewTargetWithBlend',{{'NewViewTarget','ObjectProperty',0},
    {'BlendTime','FloatProperty',8},{'BlendFunc','ByteProperty',12},{'BlendExp','FloatProperty',16},
@@ -156,9 +195,9 @@ return function(env,world,view,probe)
   -- FIX(vehicle-passenger-receipt) T3BackEndServer#1231: a passenger waits behind the hull its seat is attached to.
   -- Depends on: vehicle_client.lua putting that hull in the wait (seatWait.hull) from the host's passenger receipt.
   local car=r and r.pawn or (wait.hull and same(p:GetAttachParentActor(),wait.hull) and wait.hull) or p
-  local boom=assert(env.boomFor[seat.role],'no_chase_boom')
+  local boom=framed(pc,assert(env.boomFor[seat.role],'no_chase_boom'),seat.role) -- vehicle-camera-framing
   active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r and r.actor,id=seat.id,team=seat.team,role=seat.role,
-          car=car,root=car.RootComponent,waiting=not r,model=r and r.model,
+          car=car,root=car.RootComponent,waiting=not r,model=r and r.model,frame=boom,
           localPilot=r and same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function' or false}
   local camera=world:SpawnActor(cls,car:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
   active.camera=camera
@@ -213,6 +252,43 @@ return function(env,world,view,probe)
   if h and (h.why=='board' or h.why=='ride') then give(pc,p) end -- vehicle-view-open-fails
   error(why,0)
  end
+ -- FIX(vehicle-view-default-shape) T3BackEndServer#1642: no 16:9 bars at any moment of a ride. A view target with no
+ -- camera of its own (the body a hold keeps on screen, a seat pawn when the chase camera can't open) is drawn with the
+ -- camera manager's defaults (APlayerCameraManager bDefaultConstrainAspectRatio, DefaultAspectRatio): 16:9 with bars
+ -- on a wider screen, seen in .004 at 3440x1440. While a vehicle view or hold is ours (our camera, a hold, a restore
+ -- or check of ours, a seat of ours) that default is off; it is put back as soon as none is: after the
+ -- exit, a death or another view, at the stop or error once the last restore ends, and on an error here. Only a
+ -- default that was on is touched; that is said once a match.
+ -- Depends on: tick() and finish()'s step() calling keep(); vehicle_client.lua's view.viewHold.take() calling
+ -- view.defaultShape().
+ local freed
+ local function freeDefault(pc)
+  if freed then return end
+  local m=pc.PlayerCameraManager
+  if not here(m) or m.bDefaultConstrainAspectRatio~=true then return end
+  m.bDefaultConstrainAspectRatio=false
+  freed=m
+  if not defaultSaid then defaultSaid=true;env.report('VEHICLE_VIEW_SHAPE|default_16_9') end
+ end
+ local function putBack()
+  local m=freed
+  freed=nil
+  if valid(m) then pcall(function() m.bDefaultConstrainAspectRatio=true end) end -- vehicle-view-default-shape
+ end
+ local function keep(pc)
+  local ok=pcall(function()
+   -- After close() only a restore still running is ours; its timer puts the default back when it ends.
+   if returning or checking then return freeDefault(pc) end
+   if closed then return putBack() end
+   local p=possessed(pc)
+   -- A seat of ours: the one this view follows, or the pawn whose chase camera or wait view it tried (one that could
+   -- not open leaves that seat pawn on screen).
+   local seated=p and (seat and same(p,seat.pawn) and same(pc,seat.pc) or same(p,attempted) or same(p,waitTried))
+   if active or holding(pc) or seated then freeDefault(pc) else putBack() end
+  end)
+  if not ok then putBack() end
+ end
+ function view.defaultShape(pc) keep(pc) end
  -- Only this ride's exact view can authorize fire. Another camera may
  -- share its parent, for example while a spectator view takes over.
  function view.chaseActive(pc,r)
@@ -268,7 +344,7 @@ return function(env,world,view,probe)
  end
  function view.flight(pc,r,pitch,bank)
   if r.role~='scout_flier' or not view.chaseActive(pc,r) then return end
-  local boom=env.boomFor[r.role]
+  local boom=boomOf(active)
   local bx,bz=env.boomArm(boom,pitch)
   active.boom={X=bx,Z=bz}
   if not probe then place(active,bx,bz) end
@@ -281,7 +357,8 @@ return function(env,world,view,probe)
  function view.look(pc,r,degrees,pitch)
   pitch=pitch or 0
   if not view.chaseActive(pc,r) or degrees==(active.look or 0) and pitch==(active.lookPitch or 0) then return end
-  local s,boom=active,env.boomFor[r.role]
+  local s=active
+  local boom=boomOf(s) -- vehicle-camera-framing
   s.look,s.lookPitch=degrees,pitch
   local was=s.boom
   if pitch~=0 then
@@ -298,7 +375,7 @@ return function(env,world,view,probe)
   s.camera.RootComponent:K2_SetRelativeRotation({Pitch=boom.pitch+pitch,Yaw=degrees,Roll=0},false,{},true)
  end
  local function clearance(s,now)
-  local boom=s.boom or env.boomFor[s.role].position
+  local boom=s.boom or boomOf(s).position -- vehicle-camera-framing
   if boom.X==0 and boom.Z==0 then return 1,0,0 end
   local at=s.car:K2_GetActorLocation()
   local hull=math.rad(s.car:K2_GetActorRotation().Yaw)
@@ -339,7 +416,7 @@ return function(env,world,view,probe)
    end
    return
   end
-  local boom=env.boomFor[s.role].position
+  local boom=boomOf(s).position
   if (s.x or boom.X)~=x or (s.z or boom.Z)~=z or turned(s) then
    place(s,x,z)
   end
@@ -902,6 +979,7 @@ return function(env,world,view,probe)
    resume,returning,checking=nil,nil,nil
    env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
   end
+  keep(pc) -- vehicle-view-default-shape
  end
  -- FIX(vehicle-exit-view-after-stop) #1107 [MUST STAY ACTIVE]: a ride that ends as the vehicles stop (an error, the
  -- match, leaving) still gets its exit view: the restore already armed runs on its own timer to the end, under the
@@ -914,7 +992,7 @@ return function(env,world,view,probe)
   local last,stalls=nil,0
   local function step()
    local s=returning or checking and checking.s
-   if not s and not owed then return end
+   if not s and not owed then return putBack() end -- vehicle-view-default-shape
    local ok,why=pcall(function()
     env.scope()
     if not env.live() then
@@ -956,12 +1034,14 @@ return function(env,world,view,probe)
     if s then pcall(leave,s.pc) end -- vehicle-view-switch
     if s then note(s,'skipped|error') end
     env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
+    step() -- vehicle-view-default-shape: nothing is pending now
    elseif returning or checking or owed then
     ExecuteInGameThreadWithDelay(16,step)
    else
     -- vehicle-view-switch: the restore is over, however it ended, and no tick() watches a kept camera any more.
     local h=view.viewHold and view.viewHold.peek()
     if h and h.why=='between' and not pcall(function() give(h.pc,possessed(h.pc)) end) then give(h.pc) end
+    step() -- vehicle-view-default-shape: nothing is pending now
    end
   end
   step()
