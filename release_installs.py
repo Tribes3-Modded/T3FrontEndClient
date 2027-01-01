@@ -26,6 +26,7 @@ import re
 import shutil
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -279,6 +280,32 @@ def _installed_release_is_intact(target, tag):
         return False
 
 
+# FIX(release-install-rename) #1137: Windows can briefly deny the final move of a verified release.
+# Depends on: Windows rename refusing existing targets and install_into verifying a competing release.
+def _finish_install(staging, target):
+    if sys.platform != 'win32':
+        return os.replace(staging, target)
+    for delay in (.05, .1, .2, None):
+        try:
+            # A second installer can finish between the check and the move. Never replace its folder.
+            os.rename(staging, target)
+            return
+        except PermissionError as error:
+            if (getattr(error, 'winerror', None) != 5 or delay is None
+                    or os.path.lexists(target) or not staging.is_dir()):
+                raise
+            time.sleep(delay)
+            if os.path.lexists(target) or not staging.is_dir():
+                raise
+
+
+def _release_member_matches(target, row):
+    member = target / row['path']
+    if member.resolve() != member:
+        raise InstallError('Cannot repair a release that contains linked paths.')
+    return _matches_file(member, row['sha256'], row['bytes'])
+
+
 def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None):
     """Make releases/<tag> from its GitHub release record, downloading only files not already stored."""
     return install_into(home(root), tag, fetch_record=fetch_record, fetch=fetch,
@@ -304,13 +331,7 @@ def install_into(top, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, 
         progress(0, None)  # checking which files this install already has
     needed = files
     if existing:
-        needed = []
-        for row in files:
-            member = target / row['path']
-            if member.resolve() != member:
-                raise InstallError('Cannot repair a release that contains linked paths.')
-            if not _matches_file(member, row['sha256'], row['bytes']):
-                needed.append(row)
+        needed = [row for row in files if not _release_member_matches(target, row)]
     missing = seed_objects(top, {row['sha256']: row['bytes'] for row in needed}, seed_from=seed_from)
     if progress is not None:
         progress(0, len(missing))
@@ -323,7 +344,12 @@ def install_into(top, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, 
         release_file = objects / release_row['sha256'] if release_row else target / RELEASE_FILE
         _verify_release_name(release_file, tag)
         for row in needed:
-            _replace_link(objects / row['sha256'], target / row['path'])
+            # Another installer may have repaired this file while the download was running.
+            if not _release_member_matches(target, row):
+                _replace_link(objects / row['sha256'], target / row['path'])
+        # Check even the files that matched before the repair against this one pinned manifest.
+        if not all(_release_member_matches(target, row) for row in files):
+            raise InstallError('The installed release changed during repair. Try the update again.')
         return target
     staging = top / RELEASES / f'.staging-{uuid.uuid4().hex}'
     try:
@@ -331,9 +357,9 @@ def install_into(top, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, 
             link_or_copy(objects / row['sha256'], staging / row['path'])
         _verify_release_name(staging / RELEASE_FILE, tag)
         try:
-            os.replace(staging, target)
+            _finish_install(staging, target)
         except OSError:
-            if not all(_matches_file(target / row['path'], row['sha256'], row['bytes']) for row in files):
+            if not all(_release_member_matches(target, row) for row in files):
                 raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)

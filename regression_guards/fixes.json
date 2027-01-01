@@ -2,6 +2,29 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "release-install-rename",
+      "issues": [
+        1137
+      ],
+      "summary": "Retry a brief Windows access denial when moving a finished release. Verify competing installs and repairs against the same release manifest before selection.",
+      "code": [
+        "release_installs.py"
+      ],
+      "depends_on": [
+        "Windows rename refuses an existing folder. The release record pins every file size and hash through its manifest. Selection follows successful installation."
+      ],
+      "guards": [
+        "test_release_installs.ReleaseInstalls.test_temporary_windows_denial_retries_the_same_verified_release",
+        "test_release_installs.ReleaseInstalls.test_competing_release_during_wait_must_match_every_file",
+        "test_release_installs.ReleaseInstalls.test_lasting_denial_keeps_the_selection_and_removes_only_the_stage",
+        "test_release_installs.ReleaseInstalls.test_other_move_errors_do_not_wait",
+        "test_release_installs.ReleaseInstalls.test_repair_rechecks_a_competing_fix_even_for_a_same_size_change",
+        "test_release_installs.ReleaseInstalls.test_repair_never_selects_a_mix_of_two_releases",
+        "test_release_installs.ReleaseInstalls.test_start_chosen_falls_back_until_the_damaged_install_is_repaired"
+      ],
+      "in_game": "Offline installation checks only. A packaged Windows update remains unverified."
+    },
+    {
       "id": "tilted-field-access",
       "issues": [
         1128
