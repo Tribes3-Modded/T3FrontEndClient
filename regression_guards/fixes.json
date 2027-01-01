@@ -11263,6 +11263,7 @@
       "id": "kept-object-identity",
       "issues": [
         1090,
+        1112,
         1252,
         1537,
         1538
@@ -11284,6 +11285,12 @@
         "client.lua passing the same keep/valid pair to every module that keeps engine objects (env.keep, skin studio's last argument)."
       ],
       "guards": [
+        "test_kept_object_identity.SharedCheckTests.test_guard_a_failed_first_keep_retires_only_that_wrapper",
+        "test_kept_object_identity.SharedCheckTests.test_guard_loop_rechecks_the_bound_component_before_play_and_rate_changes",
+        "test_kept_object_identity.SharedCheckTests.test_guard_sensor_reads_power_only_from_its_current_component",
+        "test_kept_object_identity.HintLabelTests.test_guard_a_new_hint_is_checked_before_its_first_use",
+        "test_kept_object_identity.HintLabelTests.test_guard_a_hint_needs_a_real_name_and_cannot_revive_after_loss",
+        "test_kept_object_identity.HintLabelTests.test_guard_vote_rechecks_the_match_player_and_label_after_text_conversion",
         "test_kept_object_identity.SharedCheckTests.test_guard_a_slot_reused_after_a_collection_is_not_the_kept_object",
         "test_kept_object_identity.SharedCheckTests.test_guard_a_purge_spread_over_frames_is_checked_until_it_settles",
         "test_kept_object_identity.SharedCheckTests.test_guard_an_observed_gap_retires_the_reference_even_in_one_epoch",
@@ -11298,6 +11305,7 @@
     {
       "id": "match-callback-trail",
       "issues": [
+        1112,
         1537,
         1538
       ],
@@ -11308,9 +11316,12 @@
       ],
       "depends_on": [
         "owned() in phoenix_retail_menu.lua wrapping every match callback with its part's record.",
+        "Cleanup records roll, input and hook removal before those calls. Menu travel and restart have their own records. A failed write disables the trail without stopping cleanup.",
         "RetailSession.travel recording the match's session folder in last_match; client_preparation._previous_events reading the events without following links."
       ],
       "guards": [
+        "test_kept_object_identity.CallbackTrailTests.test_guard_teardown_records_the_phase_before_each_operation",
+        "test_kept_object_identity.CallbackTrailTests.test_guard_a_failed_trail_write_cannot_block_teardown",
         "test_kept_object_identity.CallbackTrailTests.test_guard_the_part_that_started_last_is_on_disk",
         "test_kept_object_identity.CallbackTrailTests.test_guard_a_part_that_runs_again_writes_nothing",
         "test_kept_object_identity.KeptMatchEventsTests.test_guard_the_match_events_are_kept_beside_the_run",

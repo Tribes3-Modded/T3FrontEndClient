@@ -1235,15 +1235,19 @@ local function trail_record(text)
     text = tostring(text):gsub("[%c|]", " "):sub(1, TRAIL_BYTES - 1)
     return text .. string.rep(" ", TRAIL_BYTES - 1 - #text) .. "\n"
 end
-local function write_trail(record)
-    if record == trailLast or trailFailed then return end
+local function store_trail(record)
     if not trail then
         trail = io.open(EXCHANGE .. "/last-callback.txt", "wb")
-        if not trail then trailFailed = true return end
+        if not trail then return false end
         trail:setvbuf("no")
     end
-    trailLast = record
-    if not (trail:seek("set", 0) and trail:write(record)) then trailFailed = true end
+    return trail:seek("set", 0) and trail:write(record)
+end
+local function write_trail(record)
+    if record == trailLast or trailFailed then return end
+    -- Diagnostics must never prevent a callback, input release or hook removal.
+    local ok, written = pcall(store_trail, record)
+    if ok and written then trailLast = record else trailFailed = true end
 end
 local TRAIL_HOME = trail_record("home")
 
@@ -1465,19 +1469,26 @@ local function install_match_runtime(match)
     end
     match.stopInput = function()
         local stop = rawget(env, "PhoenixStopVehicleExit")
-        if stop then pcall(stop) end
+        if stop then
+            write_trail(trail_record("match cleanup input"))
+            pcall(stop)
+        end
     end
     -- FIX(player-camera-roll) #45: release this match's optional effect before timer callbacks are cancelled.
     -- Depends on: the match environment owning its own PhoenixStopPlayerRoll function.
     match.stopRoll = function()
         local close = rawget(env, "PhoenixStopPlayerRoll")
-        if close then pcall(close) end
+        if close then
+            write_trail(trail_record("match cleanup roll"))
+            pcall(close)
+        end
     end
     match.cleanup = function()
         -- After the world is gone, forget only: the roll effect lived on that world's camera. The exit key is a
         -- row in the engine's default input settings, which outlive every world, so it is still removed.
         if not match.worldGone then match.stopRoll() end
         match.stopInput()
+        if #hooks > 0 then write_trail(trail_record("match cleanup hooks")) end
         for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
     end
     assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
@@ -1525,11 +1536,17 @@ end
 -- second to the next. It is used only while it is valid and still has the full name it had when it was made; a HUD
 -- rebuilt or collected meanwhile can leave its slot to another object that IsValid() accepts.
 -- Depends on: match.hintName set with match.hintLabel.
-local function hint_label(match)
-    local label = match.hintLabel
-    if not valid(label) then return nil end
-    local ok, name = pcall(function() return label:GetFullName() end)
-    if ok and name == match.hintName then return label end
+local function hint_label(match, fresh)
+    local label = fresh or match.hintLabel
+    if valid(label) then
+        local ok, name = pcall(function() return label:GetFullName() end)
+        if ok and type(name) == "string" and name:find("%S") and (fresh or name == match.hintName) then
+            if fresh then match.hintLabel, match.hintName = label, name end
+            return label
+        end
+    end
+    -- Losing the label once also retires it for a subsequent clear in this same tick.
+    match.hintLabel, match.hintName = nil, nil
 end
 
 local function clear_mode_hint(match)
@@ -1539,6 +1556,8 @@ local function clear_mode_hint(match)
 end
 
 local function mode_hint(pc, match)
+    local session = retailMatch
+    local function active() return retailMatch == session and not match.returning and not match.worldGone end
     local now = os.time()
     if match.hintAt == now then return end
     match.hintAt = now
@@ -1546,17 +1565,25 @@ local function mode_hint(pc, match)
     local text = ({ready="Esc  ·  Public roster and voting", open="Vote open  ·  Press Esc to vote",
                    passed="Vote passed  ·  Change applies next round"})[kind]
     if not text or id ~= match.id or tonumber(expires) <= now or tonumber(expires) > now + 30 then
-        clear_mode_hint(match)
+        if active() then clear_mode_hint(match) end
         return
     end
     local world = pc:GetWorld()
     local canvas = StaticFindObject("/Script/UMG.CanvasPanel")
     local labelClass = StaticFindObject("/Script/UMG.TextBlock")
     if valid(world) and valid(canvas) and valid(labelClass) then
+        -- #1112: widget reads and text conversion can run through a change of match or pawn.
+        local worldId, playerId = world:GetAddress(), pc:GetAddress()
+        local function address(o) return valid(o) and o:GetAddress() or nil end
+        local pawnId = address(pc.Pawn)
+        local function current(overlay)
+            return valid(overlay) and valid(pc) and address(overlay:GetOwningPlayer()) == playerId
+                and address(overlay:GetWorld()) == worldId and address(pc:GetWorld()) == worldId
+                and address(pc.Pawn) == pawnId and active()
+        end
         for _, overlay in ipairs(FindAllOf("UI_Game_Overlays_C") or {}) do
             if valid(overlay) and overlay:GetFullName():find("/Engine/Transient.", 1, true)
-                and valid(overlay:GetWorld()) and overlay:GetWorld():GetAddress() == world:GetAddress()
-                and valid(overlay:GetOwningPlayer()) and overlay:GetOwningPlayer():GetAddress() == pc:GetAddress() then
+                and current(overlay) then
                 local child = valid(overlay.Flags) and overlay.Flags or overlay.Players
                 for _ = 1, 12 do
                     if not valid(child) then break end
@@ -1566,9 +1593,8 @@ local function mode_hint(pc, match)
                         if not valid(label) or not valid(label:GetParent())
                             or label:GetParent():GetAddress() ~= child:GetAddress() then
                             clear_mode_hint(match)
-                            label = StaticConstructObject(labelClass, overlay)
-                            if not valid(label) then return end
-                            match.hintLabel, match.hintName = label, label:GetFullName()
+                            label = hint_label(match, StaticConstructObject(labelClass, overlay))
+                            if not label or not current(overlay) then return end
                             label:SetVisibility(4)
                             label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=1})
                             label:SetShadowOffset({X=2,Y=2})
@@ -1579,14 +1605,18 @@ local function mode_hint(pc, match)
                             slot:SetAutoSize(true)
                             slot:SetPosition({X=0,Y=0})
                         end
-                        label:SetText(FText(text))
+                        local message = FText(text)
+                        if active() and hint_label(match) == label and valid(child)
+                            and address(label:GetParent()) == child:GetAddress() and current(overlay) then
+                            label:SetText(message)
+                        end
                         return
                     end
                 end
             end
         end
     end
-    clear_mode_hint(match)
+    if active() then clear_mode_hint(match) end
 end
 
 -- A match that loads another match world without going home gets a fresh runtime there, exactly once. The
@@ -1595,6 +1625,7 @@ local function restart_match_world(worldKey, pc)
     local old = retailMatch
     retailMatch = nil
     if old.cleanup then old.cleanup() end
+    write_trail(trail_record("match restart"))
     report_dropped(old)
     -- A failed load can leave the old world in place: say so, since its roll effect was not cleaned up.
     if worldKey and worldKey == old.worldKey then report("RETAIL_MATCH_WORLD_KEPT") end
@@ -1637,6 +1668,7 @@ local function check_retail_match(pc, standalone, worldKey)
             if retailMatch.stopRoll then retailMatch.stopRoll() end
             if retailMatch.stopInput then retailMatch.stopInput() end
             if retailMatch.pausePage == "roster" then pendingPage = "match" end
+            write_trail(trail_record("match return menu"))
             open_menu(pc)
             return
         elseif not standalone and not retailMatch.connected and worldKey ~= retailMatch.homeKey then

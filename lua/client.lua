@@ -96,17 +96,20 @@ local function valid(o)
     k.ok,k.epoch=ok and name==k.name,epoch
     return k.ok
 end
--- Keep an engine object for a later callback: returns it (nil if it is not valid now). A new reference whose name cannot
--- be read is returned unrecorded, as before.
+-- Keep an engine object for a later callback only with a usable name. Retire a failed first
+-- reference too, so a caller holding the wrapper cannot promote a replacement in its slot.
 local function keep(o)
     local k=o and keptNames[o]
-    if not standing(o,k) then return nil end
-    local ok,name=pcall(full_name,o)
-    if k and (not ok or name~=k.name) then
-        k.ok=false
+    if not standing(o,k) then
+        if o and not k then keptNames[o]={ok=false} end
         return nil
     end
-    if ok and type(name)=='string' then keptNames[o]={name=name,ok=true,epoch=kept_epoch()} end
+    local ok,name=pcall(full_name,o)
+    if not ok or type(name)~='string' or not name:find('%S') or (k and name~=k.name) then
+        keptNames[o]={ok=false}
+        return nil
+    end
+    keptNames[o]={name=name,ok=true,epoch=kept_epoch()}
     return o
 end
 -- FIX(client-tick-shared-searches) T3FrontEndClient#1059: FindAllOf walks every engine object, and one round of the
@@ -136,8 +139,7 @@ FindAllOf=function(name,...)
         -- Depends on: keep recording names in keptNames and valid checking them after collection.
         for _,o in ipairs(engineFindAllOf(name) or {}) do
             local held=keep(o)
-            local identity=held and keptNames[held]
-            if identity and identity.name:find('%S') then found[#found+1]=held end
+            if held then found[#found+1]=held end
         end
         sharedSearches[name]=found
     end
@@ -609,12 +611,15 @@ local asset_pack_runtime=function(env)
  local function objective_holds(actor)
   -- A powered objective (the radar) answers from its own replicated TopPoweredComponent: alive while not downed
   -- (TA's BlownUp), powered while its generator powers it. The generator answers from IsOnline().
-  local comp=nil
-  pcall(function() comp=actor.PoweredComp end)
-  if not valid(comp) then comp=nil end
+  -- Remember only the kind of owner. A replacement component belongs to this tick,
+  -- while the previous component may already have been collected.
+  local powered=false
+  pcall(function() powered=valid(actor.PoweredComp) end)
   return function(name)
    if not valid(actor) then return false end
-   if comp then
+   if powered then
+    local comp=actor.PoweredComp
+    if not valid(comp) then return false end
     if name=='alive' then return comp.r_bOwnerDowned~=true end
     if name=='powered' then return comp.r_bGeneratorPowered~=false end
     return false

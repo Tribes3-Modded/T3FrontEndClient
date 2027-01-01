@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-31
+- Updated: 2027-01-01
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1112 Refresh match references during animation and the return to the menu
 - [ ] #1095 Show the last match result when the lobby returns to setup
 - [ ] #1101 Local Play start options are dropped while the Starter finishes its first job
 - [ ] #1084 Starter's classic window has no Exit button
@@ -359,3 +360,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-31: Dec 31, PR 1093 review fixes: cause of match 2's missing bots found by replaying the .901 path on that build's own LobbyController: bots 12 and the score were accepted, then the start was refused while the host closed its prepared match, so the path stopped. The path now waits for the close before starting (local-play-start-wait), and more bots than the host's team size play at that size with a message instead of stopping (lobby-team-size). Unit guards pass and fail without the fixes; not played in game.
 - 2026-12-31: Dec 31, dev/aoakeley (#1101, local only): Local Play start options run once the Starter is free, whatever its first job ended with (they were dropped while it was still busy; a kit patch that waited for the first job's success never ran, because a Local Play start's offline lobby always fails that job), every dropped start writes LOCAL_PLAY|not started, and the Local Play window finds the player name as the Starter does. Windowless guards plus a Tk test for CI covering success, failure and already finished. Not run yet (measuring matches); not tried in the real window order.
 - 2026-12-31: Refs #1086. The lobby page shows the Unassigned list, and the in-game menu names Waiting, only while a player has no team; older hosts look as before. Guards fail without each part; the 26 test files that read these files pass. Not checked in the game.
+- 2027-01-01: Refs #1112 for dev/t24085. Refuse unidentified references, recheck animation and vote targets before writes and record each return stage without blocking cleanup. Offline slot reuse, world stop, menu return and script reserve checks passed. Native cause and match behavior remain unverified.

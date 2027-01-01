@@ -91,6 +91,78 @@ def reused_slot(source=CLIENT):
 
 
 class SharedCheckTests(unittest.TestCase):
+    def test_guard_a_failed_first_keep_retires_only_that_wrapper(self):
+        for fault in ('nil', 'error', 'blank', 'spaces', 'number', 'gone'):
+            with self.subTest(fault=fault):
+                result = runtime().execute('''
+                    local fault = ...
+                    local held = make('slot1', 'Actor A')
+                    if fault == 'gone' then purge({'slot1'}) end
+                    function held:GetFullName()
+                        if fault == 'error' then error('missing') end
+                        return ({blank='', spaces='  ', number=1})[fault]
+                    end
+                    local refused = kept_keep(held) == nil
+                    held.GetFullName = nil
+                    local fresh = make('slot1', 'Actor B')
+                    return refused, kept_valid(held), kept_keep(held) == nil, kept_valid(kept_keep(fresh))
+                ''', fault)
+                self.assertEqual(result, (True, False, True, True))
+
+    def test_guard_loop_rechecks_the_bound_component_before_play_and_rate_changes(self):
+        for mode in ('missing', 'reused', 'during_read', 'stop'):
+            with self.subTest(mode=mode):
+                lua = runtime()
+                lua.globals().create_loop = lua.execute((ROOT / 'runtime-fixes/objective_anim.lua').read_text('utf-8'))
+                result = lua.execute('''
+                    local mode = ...
+                    local c = make('component', mode ~= 'missing' and 'Component A' or nil)
+                    local service = create_loop({valid=kept_valid, keep=kept_keep, report=function() end,
+                        load=function() return make('clip', 'AnimSequence X') end})
+                    local loop = {asset='X', full_when={'alive'}, otherwise=0, full=1, interp_speed=2, rate=1}
+                    local writes = 0
+                    local function write() writes = writes + 1 end
+                    c.SetAnimationMode, c.SetAnimation, c.SetPlayRate, c.SetPosition, c.Play = write,write,write,write,write
+                    c.Stop = write
+                    local function replace()
+                        mark(); purge({'component'}); make('component', 'Effect B')
+                        now = 3
+                    end
+                    local bound = service.bind('a', c, loop, function()
+                        if mode == 'during_read' then replace() end
+                        if mode == 'stop' then service.stop() end
+                        return false
+                    end)
+                    service.tick(.1)
+                    local before = writes
+                    if mode ~= 'during_read' then replace() end
+                    service.tick(.1)
+                    return bound, before, writes, service.scale('a') == nil
+                ''', mode)
+                expected = {'missing': (False, 0, 0, True), 'reused': (True, 6, 6, True),
+                            'during_read': (True, 5, 5, True), 'stop': (True, 5, 5, True)}
+                self.assertEqual(result, expected[mode])
+
+    def test_guard_sensor_reads_power_only_from_its_current_component(self):
+        lua = runtime()
+        start = CLIENT.index(' local function objective_holds(actor)')
+        lua.execute('local valid, keep = kept_valid, kept_keep\n' +
+                    CLIENT[start:CLIENT.index(' -- Every pack placement', start)] + '\nwatch = objective_holds')
+        self.assertEqual(lua.execute('''
+            local sensor = kept_keep(make('sensor', 'Radar A'))
+            local old = make('power', 'PoweredComponent A')
+            sensor.PoweredComp = old
+            local holds = watch(sensor)
+            local first = holds('powered')
+            mark(); purge({'power'}); make('power', 'Effect B')
+            now = 3
+            sensor.PoweredComp = make('other', 'PoweredComponent C')
+            sensor.PoweredComp.r_bGeneratorPowered = false
+            local off = holds('powered')
+            sensor.PoweredComp.r_bGeneratorPowered = true
+            return first, off, holds('powered')
+        '''), (True, False, True))
+
     def test_guard_a_slot_reused_after_a_collection_is_not_the_kept_object(self):
         self.assertFalse(reused_slot())
 
@@ -244,7 +316,7 @@ class SharedCheckTests(unittest.TestCase):
                 self.assertEqual(self.shared_round(mode), (2, 2, True, 3, True, 2))
 
     def test_proof_shared_search_guards_require_recorded_names(self):
-        undone = CLIENT.replace("if identity and identity.name:find('%S') then", 'if held then')
+        undone = CLIENT.replace('local held=keep(o)', 'local held=o')
         self.assertNotEqual(undone, CLIENT)
         for mode in ('nil', 'throw', 'blank', 'spaces'):
             self.assertEqual(self.shared_round(mode, undone), (3, 3, False, 3, True, 2))
@@ -279,7 +351,7 @@ KEPT_STORES = {
     ],
     'runtime-fixes/turret_anim.lua': ['item.pose=keep(p)', 'item.fireAnims[index]=keep(anim)',
                                       'source=keep(source),owner=keep(owner)'],
-    'runtime-fixes/objective_anim.lua': ['items[id]={component=keep(component),'],
+    'runtime-fixes/objective_anim.lua': ['local item={component=keep(component),', 'items[id]=item'],
     'runtime-fixes/objective_bars.lua': ['actor=keep(actor),components=held', 'panel,overlay=keep(parent),keep(candidate)',
                                          'widgets[key]={widget=keep(widget),slot=keep(slot)}',
                                          'loop.pc,loop.cm,loop.kept=keep(pc),'],
@@ -327,7 +399,7 @@ class KeptStoreTests(unittest.TestCase):
 
 
 def hint_runtime():
-    start = MENU.index('local function hint_label(match)')
+    start = MENU.index('local function hint_label(')
     block = MENU[start:MENU.index('\nend\n', start) + 5]
     lua = LuaRuntime()
     lua.execute(ENGINE + 'local function valid(o) return o ~= nil and o:IsValid() end\n' + block
@@ -336,6 +408,79 @@ def hint_runtime():
 
 
 class HintLabelTests(unittest.TestCase):
+    def test_guard_vote_rechecks_the_match_player_and_label_after_text_conversion(self):
+        start = MENU.index('local function hint_label(')
+        source = MENU[start:MENU.index('local function restart_match_world', start)]
+        for change in ('none', 'leave', 'restart', 'gone', 'pawn', 'world', 'owner', 'label', 'detached'):
+            with self.subTest(change=change):
+                result = LuaRuntime().execute(r'''
+                    local change = ...
+                    local pc, overlay, child, canvas, world, label = {}, {}, {}, {}, {}, {}
+                    local match = {id='abc', hintLabel=label, hintName='TextBlock A'}
+                    local retailMatch, owner, parent, name, count = match, pc, canvas, match.hintName, 0
+                    local function valid(o) return o ~= nil end
+                    local function read() return 'abc|open|' .. (os.time()+10) .. '\n' end
+                    function StaticFindObject() return canvas end
+                    function FindAllOf() return {overlay} end
+                    pc.Pawn, pc.world = {}, world
+                    function pc:GetAddress() return self end
+                    function pc:GetWorld() return self.world end
+                    pc.Pawn.GetAddress, canvas.GetAddress, world.GetAddress = pc.GetAddress, pc.GetAddress, pc.GetAddress
+                    overlay.Players = child
+                    function overlay:GetFullName() return '/Engine/Transient.Overlay' end
+                    function overlay:GetWorld() return world end
+                    function overlay:GetOwningPlayer() return owner end
+                    function child:GetParent() return canvas end
+                    function canvas:IsA(other) return other == self end
+                    function label:GetParent() return parent end
+                    function label:GetFullName() return name end
+                    function label:SetText() count=count+1 end
+                    function FText(text)
+                        if change == 'leave' then match.returning=true end
+                        if change == 'restart' then retailMatch={} end
+                        if change == 'gone' then match.worldGone='load_map' end
+                        if change == 'pawn' then pc.Pawn={GetAddress=pc.GetAddress} end
+                        if change == 'world' then pc.world={GetAddress=pc.GetAddress} end
+                        if change == 'owner' then owner={GetAddress=pc.GetAddress} end
+                        if change == 'label' then name='Other B' end
+                        if change == 'detached' then parent=nil end
+                        return text
+                    end
+                ''' + source + '\nmode_hint(pc, match); return count', change)
+                self.assertEqual(result, int(change == 'none'))
+
+    def test_guard_a_new_hint_is_checked_before_its_first_use(self):
+        for name in (None, ' ', 3, 'TextBlock A'):
+            with self.subTest(name=name):
+                result = hint_runtime().execute('''
+                    local label = make('hint', ...)
+                    local match = {}
+                    local first = hint(match, label)
+                    return first == label, hint(match) == label
+                ''', name)
+                self.assertEqual(result, (name == 'TextBlock A',) * 2)
+
+    def test_guard_a_hint_needs_a_real_name_and_cannot_revive_after_loss(self):
+        for fault in ('nil', 'blank', 'number', 'gone', 'error', 'changed'):
+            with self.subTest(fault=fault):
+                result = hint_runtime().execute('''
+                    local fault = ...
+                    local label = make('hint', 'TextBlock A')
+                    local match = {hintLabel=label, hintName='TextBlock A'}
+                    if fault == 'gone' then purge({'hint'})
+                    elseif fault == 'changed' then make('hint', 'Other B')
+                    elseif fault == 'error' then function label:GetFullName() error('missing') end
+                    else
+                        match.hintName = ({blank=' ', number=42})[fault]
+                        slots.hint.name = match.hintName
+                    end
+                    local rejected = hint(match) == nil
+                    label.GetFullName = nil
+                    make('hint', 'TextBlock A')
+                    return rejected, hint(match) == nil, match.hintLabel == nil
+                ''', fault)
+                self.assertEqual(result, (True, True, True))
+
     def test_guard_the_vote_hint_label_is_used_only_while_it_has_its_name(self):
         lua = hint_runtime()
         self.assertEqual(list(lua.execute(r'''
@@ -347,9 +492,9 @@ class HintLabelTests(unittest.TestCase):
         ''')), [True, True, True])
 
     def test_proof_the_hint_guard_fails_without_the_name_check(self):
-        start = MENU.index('local function hint_label(match)')
+        start = MENU.index('local function hint_label(')
         block = MENU[start:MENU.index('\nend\n', start) + 5]
-        undone = block.replace('if ok and name == match.hintName then return label end', 'return label')
+        undone = block.replace(' and (fresh or name == match.hintName)', '')
         self.assertNotEqual(undone, block)
         lua = LuaRuntime()
         lua.execute(ENGINE + 'local function valid(o) return o ~= nil and o:IsValid() end\n' + undone
@@ -364,8 +509,10 @@ class HintLabelTests(unittest.TestCase):
     def test_every_use_of_the_hint_label_goes_through_the_name_check(self):
         # The label is read in one place, hint_label itself; everything else only sets it with its name or clears it.
         code = [line.strip() for line in MENU.splitlines() if 'match.hintLabel' in line and not line.strip().startswith('--')]
-        self.assertEqual(code, ['local label = match.hintLabel', 'match.hintLabel, match.hintName = nil, nil',
-                                'match.hintLabel, match.hintName = label, label:GetFullName()'])
+        self.assertEqual(code, ['local label = fresh or match.hintLabel',
+                                'if fresh then match.hintLabel, match.hintName = label, name end',
+                                'match.hintLabel, match.hintName = nil, nil',
+                                'match.hintLabel, match.hintName = nil, nil'])
 
 
 # A match runtime with two callbacks: a timer that runs again and a frame call.
@@ -403,6 +550,7 @@ class CallbackTrailTests(unittest.TestCase):
                 end})
             end
         ''')
+        self.addCleanup(lua.execute, 'if trailFile then trailFile:close() end')
         return lua
 
     def trail(self):
@@ -431,6 +579,54 @@ class CallbackTrailTests(unittest.TestCase):
         lua = self.lua()
         lua.execute(f'join("{self.ID}"); run_timers(); stop("load_map")')
         self.assertEqual(self.trail(), 'match stopped load_map')
+
+    def test_guard_teardown_records_the_phase_before_each_operation(self):
+        for path in ('leave', 'gone', 'cancel', 'restart'):
+            with self.subTest(path=path):
+                lua = self.lua()
+                (self.folder / f'match-{self.ID}.lua').write_text(TWO_PARTS + '''
+                    function PhoenixStopPlayerRoll() capture('roll') end
+                    function PhoenixStopVehicleExit() capture('input') end
+                    RegisterHook('example', function() end)
+                ''', encoding='utf-8')
+                records = []
+                lua.globals().capture = lambda phase: records.append((phase, self.trail()))
+                lua.execute(r'''
+                    local id = ...
+                    function UnregisterHook() capture('hooks') end
+                    function read() return id .. '\n' end
+                    function open_menu() capture('menu') end
+                    join(id); run_timers()
+                ''', self.ID)
+                if path in ('gone', 'restart'):
+                    lua.execute('stop("load_map")')
+                if path == 'cancel':
+                    lua.execute('poll(false)')
+                    self.assertEqual(records, [('roll', 'match cleanup roll'), ('input', 'match cleanup input'),
+                                               ('menu', 'match return menu')])
+                    records.clear()
+                if path == 'restart':
+                    lua.execute('poll(false)')
+                    self.assertEqual(self.trail(), 'match restart')
+                else:
+                    lua.execute('leave()')
+                    self.assertEqual(self.trail(), 'home')
+                phases = ['input', 'hooks'] if path in ('gone', 'restart') else ['roll', 'input', 'hooks']
+                self.assertEqual(records, [(phase, 'match cleanup ' + phase) for phase in phases])
+
+    def test_guard_a_failed_trail_write_cannot_block_teardown(self):
+        lua = self.lua()
+        (self.folder / f'match-{self.ID}.lua').write_text('''
+            function PhoenixStopPlayerRoll() hits.roll = true end
+            function PhoenixStopVehicleExit() hits.input = true end
+            RegisterHook('example', function() end)
+        ''', encoding='utf-8')
+        self.assertEqual(lua.execute('''
+            join(...)
+            io.open = function() error('unavailable') end
+            local clean = pcall(leave)
+            return clean, hits.roll, hits.input, unregistered
+        ''', self.ID), (True, True, True, 1))
 
 
 class KeptMatchEventsTests(unittest.TestCase):

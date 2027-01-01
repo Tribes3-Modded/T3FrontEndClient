@@ -156,9 +156,15 @@ return function(env)
  end
  -- Start the loop on a checked skeletal component. holds(name) is read every tick.
  function M.bind(id,component,loop,holds)
+  local item={component=keep(component),loop=loop,holds=holds,scale=START}
+  if not item.component then
+   still(id,item,'loop_component_unidentified')
+   return false
+  end
   local ok,why=pcall(function()
    local asset=env.load(loop.asset)
    assert(valid(asset) and asset:GetFullName()=='AnimSequence '..loop.asset,'loop_asset='..tostring(loop.asset))
+   assert(valid(component),'loop_component_gone')
    pcall(function() component.bForceRefpose=false end)
    -- UE 5.3's SetAnimationMode needs every parameter through UE4SS (#664).
    component:SetAnimationMode(SINGLE_NODE,true)
@@ -171,7 +177,7 @@ return function(env)
    still(id,{component=component},why)
    return false
   end
-  items[id]={component=keep(component),loop=loop,holds=holds,scale=START}
+  items[id]=item
   if loop.panels then
    local bound,state=pcall(panelState,component,loop)
    if bound then items[id].panels=state else panelFailure(id,state) end
@@ -185,12 +191,16 @@ return function(env)
     assert(valid(item.component),'loop_component_gone')
     local scale=M.ease(item.scale,M.target(item.loop,item.holds),dt,item.loop.interp_speed)
     if scale~=item.scale then
+     -- A state callback can stop the loop, replace it or cross a collection.
+     if items[id]~=item then return end
+     assert(valid(item.component),'loop_component_gone')
      item.scale=scale
      item.component:SetPlayRate(scale*item.loop.rate)
     end
    end)
-   if not ok then still(id,item,why)
-   elseif item.panels then
+   -- Leave a newer binding alone even if the previous callback failed.
+   if items[id]==item and not ok then still(id,item,why)
+   elseif items[id]==item and item.panels then
     local applied,problem=pcall(panels,id,item,nil,dt)
     if not applied then
      local state=item.panels
