@@ -1327,11 +1327,29 @@ end
 
 -- FIX(menu-rotation-player) #1155: both local controllers can be visible during travel, in either order.
 -- Depends on: the viewport following the active level and world_identity distinguishing reused addresses.
+local function departed(world, address, identity)
+    if not address or world:GetAddress() ~= address then return false end
+    if valid(world.NetDriver) then return world_identity(world) == identity end
+    -- The old driver can already be gone. The menu can reuse its address with a different level name.
+    local level = world:GetFullName() .. "|"
+    return identity:sub(1, #level) == level
+end
+
 local function player_world(pc, address, current, requireLocal)
     if not valid(pc) or (requireLocal and not pc:IsLocalPlayerController()) then return end
     local world = pc:GetWorld()
     if not valid(world) then return end
-    if address == nil then return world end
+    if address == nil then
+        -- Losing the viewport during travel is not evidence that the outgoing controller is usable again.
+        local match = retailMatch
+        if match and (match.worldGone and departed(world, match.worldAddress, match.worldName)
+                      or departed(world, match.previousAddress, match.previousName)) then return end
+        if not requireLocal then
+            if valid(world.NetDriver) then return world, world_identity(world), world:GetAddress() end
+            return
+        end
+        return world
+    end
     if address == 0 or world:GetAddress() ~= address then return end
     local identity = world_identity(current)
     if rawequal(world, current) or world_identity(world) == identity then return world, identity end
@@ -1346,6 +1364,13 @@ local function match_world(pc, rotating)
         local ok, world, name = pcall(player_world, pc, address, current)
         if ok and world then return address, name end
         if rotating then return false end
+    end
+    if not address and rotating and retailMatch.worldAddress then
+        local ok, world, name, candidate = pcall(player_world, pc, nil)
+        if not ok or not world then return false end
+        -- Follow this player while the viewport is absent, then resume the ordinary check when it returns.
+        report("RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE")
+        return candidate, name, true
     end
     report("RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE")
 end
@@ -1363,6 +1388,10 @@ local function world_left(match)
     local at = now()
     if inWorld == match.worldAddress and inWorldAt == at then return false end
     local address, world = current_world_address()
+    if match.waitingViewport then
+        if address == nil then return false end
+        match.waitingViewport = nil
+    end
     -- A world whose identity cannot be read counts as left too, like one that cannot be found.
     local named, identity = false, nil
     if address == match.worldAddress then named, identity = pcall(world_identity, world) end
@@ -1731,7 +1760,7 @@ end
 -- A match that loads another match world without going home gets a fresh runtime there, exactly once. The
 -- Starter still sees one match: its state stays PLAYING.
 local function restart_match_world(worldKey, pc)
-    local address, name = match_world(pc, true)
+    local address, name, waiting = match_world(pc, true)
     if address == false then return end
     local old = retailMatch
     retailMatch = nil
@@ -1741,7 +1770,10 @@ local function restart_match_world(worldKey, pc)
     -- A failed load can leave the old world in place: say so, since its roll effect was not cleaned up.
     if worldKey and worldKey == old.worldKey then report("RETAIL_MATCH_WORLD_KEPT") end
     local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage}
-    match.worldAddress, match.worldName = address, name
+    match.worldAddress, match.worldName, match.waitingViewport = address, name, waiting
+    if address ~= old.worldAddress or name ~= old.worldName then
+        match.previousAddress, match.previousName = old.worldAddress, old.worldName
+    end
     retailMatch = match
     local ok, why = pcall(install_match_runtime, match)
     if not ok then
@@ -1841,10 +1873,14 @@ end
 local seenWorld
 local function note_world_loaded()
     local address, world = current_world_address()
-    if address == nil or address == seenWorld then return address, world end
-    seenWorld = address
+    if address == nil then return end
+    if address ~= seenWorld then
+        seenWorld = address
+        report(address == 0 and "WORLD_LOADED|none" or "WORLD_LOADED")
+    elseif not (retailMatch and retailMatch.waitingViewport) then
+        return address, world
+    end
     inWorld = nil
-    report(address == 0 and "WORLD_LOADED|none" or "WORLD_LOADED")
     if retailMatch and not retailMatch.worldGone and world_left(retailMatch) then stop_match_world("world_left") end
     return address, world
 end

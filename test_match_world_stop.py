@@ -484,6 +484,78 @@ function player(w) return {GetWorld=function() return w end} end
         self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
         self.assertEqual(lua.execute('return current().worldAddress'), 4)
 
+    LOST_VIEWPORT = '''
+        local alive = valid
+        function valid(o) return o ~= VIEWPORT and alive(o) end
+        function FindFirstOf() end
+        function restore_viewport()
+            valid = alive
+            function FindFirstOf(name) if name == "GameViewportClient" then return VIEWPORT end end
+        end
+    '''
+
+    def test_menu_cannot_revive_the_departing_player_when_the_viewport_disappears(self):
+        for players in ('{old, fresh}', '{fresh, old}'):
+            for reuse in (False, True):
+                with self.subTest(players=players, reuse=reuse):
+                    lua = self.rotating_menu()
+                    if reuse:
+                        lua.execute('B = world(2, nil, "next driver"); fresh = local_player("B", B)')
+                    lua.execute('used = {}; VIEWPORT.World = B; menu_tick(); fire_everything()')
+                    lua.execute(self.LOST_VIEWPORT + 'for _=1,5 do menu_tick(); fire_everything() end')
+                    g = lua.globals()
+                    self.assertEqual(dict(g.loads), {self.FIRST: 1})
+                    self.assertEqual(list(g.used.values()), [])
+                    self.assertEqual(self.ran(lua), {})
+                    lua.execute('players = ' + players + '; for _=1,5 do menu_tick() end; fire_everything()')
+                    self.assertEqual(list(g.used.values()), ['B'] * 5)
+                    self.assertEqual(dict(g.loads), {self.FIRST: 2})
+                    self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+                    lua.execute('restore_viewport(); menu_tick(); menu_tick()')
+                    self.assertEqual(self.lines(lua).count('RETAIL_MATCH_WORLD_CHANGED'), 1)
+
+    def test_menu_trusts_a_returned_viewport_including_the_previous_map(self):
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                lua = self.rotating_menu()
+                lua.execute('used = {}; VIEWPORT.World = B; menu_tick(); fire_everything()')
+                lua.execute(self.LOST_VIEWPORT + 'menu_tick()')
+                if restart:
+                    lua.execute('players = {fresh}; menu_tick()')
+                lua.execute('restore_viewport(); VIEWPORT.World = A; players = {fresh, old}; '
+                            'menu_tick(); menu_tick(); fire_everything()')
+                self.assertEqual(list(lua.globals().used.values()), (['B'] if restart else []) + ['A', 'A'])
+                self.assertEqual(self.lines(lua).count('RETAIL_MATCH_WORLD_CHANGED'), 1 + int(restart))
+                self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+
+    def test_menu_returns_home_when_old_driver_shuts_down_without_a_viewport(self):
+        lua = self.rotating_menu()
+        lua.execute('used = {}; VIEWPORT.World = B; menu_tick(); fire_everything()')
+        lua.execute(self.LOST_VIEWPORT + '''
+            A.NetDriver = nil; menu_tick()
+            HOME = world(2, "World /Game/Maps/Map1"); HOME.NetDriver = nil
+            home = local_player("home", HOME); players = {old, home}; menu_tick(); fire_everything()
+        ''')
+        self.assertEqual(list(lua.globals().used.values()), ['home'])
+        self.assertEqual(dict(lua.globals().loads), {self.FIRST: 1})
+        self.assertIn('RETAIL_MATCH_RETURNED', self.lines(lua))
+        self.assertEqual(self.ran(lua), {})
+
+    def test_menu_rechecks_a_returned_viewport_even_at_the_same_address(self):
+        lua = self.rotating_menu()
+        lua.execute('''
+            B = world(2, nil, "new driver"); fresh = local_player("B", B)
+            VIEWPORT.World = B; menu_tick(); fire_everything()
+        ''')
+        lua.execute(self.LOST_VIEWPORT + '''
+            players = {fresh}; menu_tick()
+            restore_viewport(); VIEWPORT.World = A; players = {fresh, old}
+            menu_tick(); menu_tick(); fire_everything()
+        ''')
+        self.assertEqual(self.lines(lua).count('RETAIL_MATCH_WORLD_CHANGED'), 2)
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+        self.assertIsNone(lua.eval('current().worldGone'))
+
     def test_menu_keeps_the_player_world_fallback_without_a_viewport(self):
         lua = self.rotating_menu()
         lua.execute('''
