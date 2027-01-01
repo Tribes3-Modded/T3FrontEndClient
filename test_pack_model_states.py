@@ -275,6 +275,37 @@ class ModelStatesTest(unittest.TestCase):
             [6]=function() assert(visual.plays==2 and not visual.bForceRefpose) end
         """)
 
+    def test_guard_repaired_loop_clears_only_its_own_damaged_panels(self):
+        from test_generator_panels import generator
+        for speed in (None, 2):
+            with self.subTest(speed=speed):
+                drawn = self.loop_model()
+                loop = drawn['loop']
+                loop.update(panels=asset_packs._generator_panels(generator()['roles']['generator']),
+                            panel_mesh=drawn['mesh'])
+                if speed:
+                    loop['restore_speed'] = speed
+                self.simulate(drawn, """
+                    [4]=function() assert(writes==0);owner.hp=0;owner.online=false end,
+                    [5]=function() assert(writes==10 and amount==1 and morph==1)
+                        assert(visual.mesh.path==root..'/Down.Down') end,
+                    [6]=function() owner.hp=80;owner.online=true end,
+                    [7]=function() assert(visual.plays==2 and writes==10);CLOCK=.125 end,
+                    [8]=function() assert(writes==10);owner.hp=100;CLOCK=.25 end,
+                    [9]=function() assert(writes==20 and amount==EXPECTED and morph==EXPECTED)
+                        visual.SkeletalMesh=foreign;visual.mesh=foreign;CLOCK=.375 end,
+                    [10]=function() assert(writes==20) end
+                """.replace('EXPECTED', '.75' if speed else '0'), self.foreign_mesh + """
+                    function world:GetFullName() return 'World' end
+                    function g:GetHealthMax() return 100 end
+                    function mesh:GetSkeletalMeshAsset() return self.mesh end
+                    FName=function(n) return n end
+                    writes=0
+                    function mesh:SetMorphTarget(k,v) writes=writes+1;morph=v end
+                    function mesh:GetMorphTarget(k) return morph end
+                    function mesh:SetScalarParameterValueOnMaterials(k,v) writes=writes+1;amount=v end
+                """)
+
     def test_guard_rate_stays_off_the_down_mesh_and_resumes_after_repair(self):
         self.simulate(self.loop_model(), """
             [4]=function() assert(visual.plays==1 and not visual.bForceRefpose)

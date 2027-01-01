@@ -982,7 +982,7 @@ local asset_pack_runtime=function(env)
  -- even when a later state change updates item.meshAddress. Repair binds the live mesh again.
  local function bind_loop(item,address,name)
   local function displayed() return current_visual(item,address,name) end
-  objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner),displayed)
+  objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner),displayed,item)
  end
  local function switch_mesh(item,want)
   local c=item.component

@@ -44,6 +44,9 @@
         "test_pack_model_states.ModelStatesTest.test_guard_loop_only_updates_the_original_displayed_model",
         "test_pack_model_states.ModelStatesTest.test_guard_loop_without_state_art_leaves_a_new_mesh_alone_on_cleanup",
         "test_pack_model_states.ModelStatesTest.test_guard_rate_stays_off_the_down_mesh_and_resumes_after_repair",
+        "test_pack_model_states.ModelStatesTest.test_guard_repaired_loop_clears_only_its_own_damaged_panels",
+        "test_generator_panels.GeneratorPanelTest.test_guard_panel_world_changed_while_reading_health",
+        "test_generator_panels.GeneratorPanelTest.test_guard_panel_notice_rechecks_display_after_reading_health",
         "test_pack_model_states.ModelStatesTest.test_loop_guard_distinguishes_a_new_wrapper_from_a_new_owner"
       ],
       "in_game": "Pending generator damage and repair, sensor power changes and map rotation with an installed pack."

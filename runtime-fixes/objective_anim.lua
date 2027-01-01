@@ -110,10 +110,12 @@ return function(env)
   else return end
   if weight==state.weight and not state.failed or (state.failed and weight==1) then return end
   if weight==0 and not state.dirty then return end
+  if not current(id,item) then return end
   local function check()
    assert(items[id]==item and matches(c,state.component) and matches(actor,state.owner),'stale_panel')
    if snapshot then assert(snapshot.owned() and actor.r_TeamId==snapshot.team,'panel_viewer') end
-   assert(matches(actor:GetWorld(),state.world) and matches(c:GetSkeletalMeshAsset(),state.mesh)
+   assert(matches(actor:GetWorld(),state.world) and matches(c:GetWorld(),state.world)
+          and matches(c:GetSkeletalMeshAsset(),state.mesh)
           and matches(c:GetOwner(),state.owner) and matches(c,state.component) and items[id]==item,'stale_panel')
   end
   local rows=snapshot and snapshot.rows
@@ -181,7 +183,7 @@ return function(env)
   if not ok and not state.warned then panelFailure(id,why);state.warned=true end
  end
  -- Start the loop on a checked skeletal component. holds(name) is read every tick.
- function M.bind(id,component,loop,holds,displayed)
+ function M.bind(id,component,loop,holds,displayed,visual)
   local binding={}
   bindings[id],items[id]=binding,nil
   local item={component=keep(component),loop=loop,holds=holds,scale=START,binding=binding,displayed=displayed}
@@ -212,7 +214,24 @@ return function(env)
    if loop.panels then
     local bound,state=pcall(panelState,component,loop)
     check()
-    if bound then item.panels=state else panelFailure(id,state) end
+    if bound then
+     -- Returning from a destroyed mesh can leave material values on the live component.
+     -- Carry only the matching panel values and sequence. Full health still drives the repair.
+     local previous=visual and visual.panelRepair
+     if previous and previous.dirty then
+      local same=true
+      for _,key in ipairs({'component','owner','world','mesh'}) do
+       local a,b=previous[key],state[key]
+       if a.address~=b.address or a.name~=b.name then same=false;break end
+      end
+      if same then
+       state.dirty,state.serial=true,previous.serial
+       if not previous.failed then state.previous=previous.previous end
+      end
+     end
+     item.panels=state
+     if visual then visual.panelRepair=state end
+    else panelFailure(id,state) end
     check()
    end
   end)

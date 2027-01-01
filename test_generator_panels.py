@@ -72,6 +72,7 @@ class GeneratorPanelTest(unittest.TestCase):
           c=obj(component(),'component')
           c.owner=actor
           function c:GetOwner()return self.owner end
+          function c:GetWorld()return world end
           obj(c.asset,'SkeletalMesh '..loop.panel_mesh)
           morphs={};scalars={};writes=0;warnings=0
           function c:SetMorphTarget(name,v,remove)
@@ -186,13 +187,31 @@ class GeneratorPanelTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(self.panel_notice(change), (0, 10))
 
+    def test_guard_panel_notice_rechecks_display_after_reading_health(self):
+        change = "function actor:GetHealth() shown=false;return self.hp end"
+        reads, writes = self.panel_notice(change)
+        self.assertGreater(reads, 0)
+        self.assertEqual(writes, 10)
+
     def test_undo_panel_notice_guard_reaches_the_owner_after_a_display_change(self):
         source = MODULE.read_text(encoding='utf-8')
         guard = 'if not current(id,item) or not matches(c,state.component) then return end'
         self.assertEqual(source.count(guard), 1)
         reads, writes = self.panel_notice('shown=false', source=source.replace(guard, ''))
         self.assertGreater(reads, 0)
+        self.assertEqual(writes, 10)  # The second check after reading health still blocks the writes.
+        later = 'if not current(id,item) then return end\n  local function check()'
+        self.assertEqual(source.count(later), 1)
+        _, writes = self.panel_notice('shown=false', source=source.replace(guard, '').replace(later, 'local function check()'))
         self.assertEqual(writes, 20)
+
+    def test_guard_panel_world_changed_while_reading_health(self):
+        self.events()("""
+          tick(80,true);send(pc,one);assert(writes==10)
+          tick(70,true)
+          function actor:GetHealth() function c:GetWorld()return nil end;return self.hp end
+          send(pc,two);assert(writes==10)
+        """)
 
     def test_apply_independent_morph_and_material_and_repair(self):
         self.events()("""
