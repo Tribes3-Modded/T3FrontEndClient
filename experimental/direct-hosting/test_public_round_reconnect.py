@@ -1,4 +1,5 @@
 import gc
+import os
 import sys
 import json
 import tempfile
@@ -212,12 +213,12 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.calls.append(('cleaned', self.game.public_round))
         return {'status': 'cancelled_by_owner_request', 'job_active_processes_after_cleanup': 0}
 
-    def begin_rotation(self):
+    def begin_rotation(self, **options):
         self.assertEqual(self.game.start_public('Player'), 'starting')
         self.current = ('public-server', 2)
         self.map = 'Drydock'
         results = []
-        thread = threading.Thread(target=lambda: results.append(self.game.continue_public(self.current)))
+        thread = threading.Thread(target=lambda: results.append(self.game.continue_public(self.current, **options)))
         thread.start()
         self.addCleanup(thread.join, 6)
         self.assertTrue(self.closing.wait(5))
@@ -232,10 +233,18 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(sum(item[0] == 'join' for item in self.calls), 1)
 
     def test_successor_waits_for_cleanup_and_keeps_seat(self):
-        thread, results = self.begin_rotation()
+        published = []
+        thread, results = self.begin_rotation(on_stopping=published.append)
+        notice = self.game.snapshot()
+        reason = json.loads((self.game.current_artifacts / 'stop.json').read_text())['reason']
         self.assertEqual(self.calls, [('join', 'Player'), ('process', ('public-server', 1))])
         self.cleanup_allowed.set()
         thread.join(5)
+        self.assertEqual(notice['status'], 'stopping')
+        self.assertEqual(notice['progress'], 'Round ended. The Starter is closing TRIBES 3 to start the next round.')
+        self.assertEqual(reason, notice['progress'])
+        self.assertEqual(published, [reason])
+        self.assertIn('Restarting TRIBES 3 for the next round.', self.game.snapshot()['progress'])
         self.assertEqual(results, ['starting'])
         self.assertEqual(self.game.public_round, self.current)
         self.assertTrue(self.successor_started.wait(5))
@@ -254,6 +263,158 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(results, ['stopped'])
         self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
         self.assertEqual(self.calls.count(('join', 'Player')), 1)
+        self.assertIsNone(self.game.snapshot()['progress'])
+
+    def test_leave_during_cleanup_releases_without_starting_a_successor(self):
+        cancel = threading.Event()
+        thread, results = self.begin_rotation(cancel=cancel)
+        with patch.object(self.game, 'start_public', wraps=self.game.start_public) as start:
+            cancel.set()
+            self.cleanup_allowed.set()
+            thread.join(5)
+            self.assertEqual(results, ['stopped'])
+            start.assert_not_called()
+        self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
+
+    def test_ubuntu_leave_while_closing_does_not_start_the_next_round(self):
+        import ubuntu_join_worker as worker
+
+        directory = self.game.workspace / 'handoff'
+        directory.mkdir()
+        request = directory / 'claimed.json'
+        request.write_text(json.dumps(dict(role='public', name='Player', connection={},
+                                           code='test', token='test', player='test')))
+        stamp = time.time() - 1  # Keep the handoff in the past even with a coarse Windows clock.
+        os.utime(request, (stamp, stamp))
+        lobby = self.game.lobby
+        lobby.capabilities, lobby.close = lambda: {}, Mock()
+
+        def poll(*, renew):
+            self.current = ('public-server', 2)
+            return dict(id=self.current[0], phase='playing', round=2)
+
+        def play(*args, **kwargs):
+            run = self.game.workspace / 'client-000000000001'
+            run.mkdir(exist_ok=True)
+            (run / 'events.txt').write_text('REMOTE_PAWN_READY|role=client\n')
+            self.game.run = run
+            return self.run_owned_job(*args, **kwargs)
+
+        publish = worker.status
+
+        def leave(path, phase, **kwargs):
+            publish(path, phase, **kwargs)
+            if phase == 'stopping':
+                self.assertTrue(self.closing.wait(5))
+                (path / 'cancel').touch()  # The GUI can still receive Leave while the worker waits.
+                self.cleanup_allowed.set()
+
+        lobby.public_state = poll
+        self.game.owner.run_owned_job = play
+        direct = SimpleNamespace(DirectClient=Mock(return_value=lobby), DirectGame=Mock(return_value=self.game))
+        with (patch.dict(sys.modules, direct_client=direct, map_sync=SimpleNamespace(MapSync=Mock())),
+              patch.object(worker, 'status', side_effect=leave),
+              patch.object(self.game, 'start_public', wraps=self.game.start_public) as start):
+            self.assertEqual(worker.serve(directory, directory, directory, directory, None), 0)
+        self.assertEqual(self.calls, [('join', 'Player'), ('process', ('public-server', 1)),
+                                      ('cleaned', ('public-server', 1)), ('leave', None)])
+        start.assert_called_once_with('Player')
+        self.assertEqual(json.loads((directory / 'status.json').read_text())['status'], 'stopped')
+
+    def check_leave_during_new_round(self, step, expected):
+        cancel = threading.Event()
+        thread, results = self.begin_rotation(cancel=cancel)
+        calls = []
+
+        def visit(name):
+            calls.append(name)
+            if name == step:
+                cancel.set()
+
+        def lookup():
+            visit('map' if calls else 'preview')
+            return dict(self.target(), phase='idle' if step == 'preview' else 'playing')
+
+        def target(*, cancelled):
+            visit('target')
+            if step == 'waiting':
+                def state():
+                    cancel.set()
+                    return dict(team='blue', target={'grant': True}, id=self.current[0], round=self.current[1])
+
+                def grant(*args, **kwargs):
+                    visit('grant')
+                    return self.target()
+
+                lobby = SimpleNamespace(lock=threading.Lock(), public_state=state, _validated_target=grant)
+                return DirectClient.public_target(lobby, cancelled=cancelled)
+            return self.target()
+
+        self.game.lobby.public_map = lookup
+        self.game.lobby.public_join = lambda _: visit('join')
+        self.game.lobby.public_target = target
+        self.cleanup_allowed.set()
+        thread.join(5)
+        self.assertEqual(calls, expected)
+        self.assertEqual(results, ['stopped'])
+        self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
+        self.assertFalse(self.successor_started.is_set())
+        self.assertIsNone(self.game.snapshot()['error'])
+
+    def test_leave_during_idle_preview_skips_starting_another_round(self):
+        self.check_leave_during_new_round('preview', ['preview'])
+
+    def test_leave_during_next_round_lookup_skips_another_reservation(self):
+        self.check_leave_during_new_round('map', ['preview', 'map'])
+
+    def test_leave_while_reserving_next_round_skips_the_target(self):
+        self.check_leave_during_new_round('join', ['preview', 'map', 'join'])
+
+    def test_leave_while_waiting_for_next_target_is_a_normal_stop(self):
+        self.check_leave_during_new_round('waiting', ['preview', 'map', 'join', 'target'])
+
+    def test_leave_during_next_target_prevents_launch(self):
+        self.check_leave_during_new_round('target', ['preview', 'map', 'join', 'target'])
+
+    def test_public_stop_and_failed_handoff_do_not_claim_a_restart(self):
+        self.assertEqual(self.game.start_public('Player'), 'starting')
+        self.game.stop()
+        self.assertTrue(self.closing.wait(5))
+        self.assertIsNone(self.game.snapshot()['progress'])
+        reason = json.loads((self.game.current_artifacts / 'stop.json').read_text())['reason']
+        self.assertEqual(reason, 'Player stopped the owned game session.')
+        self.cleanup_allowed.set()
+        self.assertEqual(self.game.wait(5)['status'], 'stopped')
+
+        self.assertEqual(self.game.start_public('Player'), 'starting')
+        self.game.lobby.public_map = Mock(side_effect=CommunityError('Next map unavailable'))
+        with self.assertRaisesRegex(CommunityError, 'Next map unavailable'):
+            self.game.continue_public(('public-server', 2))
+        state = self.game.snapshot()
+        self.assertEqual((state['status'], state['error'], state['progress']), ('failed', 'Next map unavailable', None))
+
+    def test_unexpected_exit_in_the_successor_has_no_transition_notice(self):
+        thread, _ = self.begin_rotation()
+        self.game.owner.run_owned_job = Mock(return_value=dict(status='terminal', exit_code=3,
+                                                              job_active_processes_after_cleanup=0))
+        self.cleanup_allowed.set()
+        thread.join(5)
+        state = self.game.wait(5)
+        self.assertEqual(state['status'], 'failed')
+        self.assertIn('did not close normally', state['error'])
+        self.assertIsNone(state['progress'])
+
+    def test_public_menu_travel_does_not_announce_process_closure(self):
+        game = self.game
+        game.role, game.status, game.public_round = 'public', 'playing', self.current
+        game.current_artifacts, game.retail_session = game.artifacts, Mock()
+        game.thread = Mock()
+        game.thread.is_alive.return_value = False
+        travel = []
+        game.thread.join.side_effect = lambda _: travel.append(game.snapshot()['progress'])
+        with patch.object(game, 'start_public'):
+            game.continue_public(('public-server', 2))
+        self.assertEqual(travel, ['Round ended. Returning to the menu for the next round.'])
 
 
 class PublicVoteFromLobbyTest(unittest.TestCase):

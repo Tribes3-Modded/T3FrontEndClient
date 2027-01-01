@@ -242,7 +242,7 @@ return function(env)
  -- Depends on: asset_pack_contract._scenery_animation passing a trigger's hold {at, seconds} and rest_hold only when
  -- the pack carries them (T3BackEndServer#1096); a clip at rate 0 never ending, so uncover leaves it shown.
  -- quiet sets the thread's clip without showing it: uncover shows it when the clip on screen ends.
- local function play(item,name,now,row,quiet)
+ local function play(item,name,now,row,quiet,readyAt)
   local anim=assert(item.anims[name],'anim_sequence='..tostring(name))
   local c=item.source
   local hold=row~=nil and row.hold or nil
@@ -255,6 +255,8 @@ return function(env)
             pos=hold and math.random()*anim.length or resume and clock(was,now) or (reverse and anim.length or 0),
             loop=item.spec.loop==true and name==item.spec.rest and not reverse,
             until_=hold and now+hold.seconds or nil}
+  -- A model that finished loading mid-clip joins the original clock. Never start a finished clip.
+  if readyAt and (ended(th,readyAt) or (th.until_ and readyAt>=th.until_)) then return end
   if anim.effects and th.rate>0 then
    -- Preserve the original deadline across forward resumes. Subtracting two world times
    -- can round the current frame below a cue which has already fired.
@@ -263,12 +265,12 @@ return function(env)
   if hold then item.holding=true end
   item.threads[key]=th
   if quiet then return end
-  if resume and item.playing==name then
+  if resume and item.playing==name and not readyAt then
    c:SetPlayRate(th.rate)
    c:Play(th.loop==true)
    item.started,item.shown=now,key
   else
-   show(item,key,th,now,th.pos)
+   show(item,key,th,now,readyAt and clock(th,readyAt) or th.pos)
   end
   return th,resume
  end
@@ -519,6 +521,7 @@ return function(env)
  local function static(item,reason)
   if item.dead then return end
   item.dead=true
+  item.opening=nil
   item.delayed=nil
   dropSpin(item)
   showAll(item)
@@ -644,8 +647,9 @@ return function(env)
  -- clips and live layers. A cancelled order folds the pad and stops only its own cues. Successful
  -- boarding folds the pad but lets its one-shots finish.
  -- Depends on: vehicle_client.pad filtering serials and the host sending '-' only on cancellation.
- local function start(item,row,event,now,order)
-  local th,resumed=play(item,row.play,now,row)
+ local function start(item,row,event,now,order,readyAt)
+  local th,resumed=play(item,row.play,now,row,nil,readyAt)
+  if not th then return false end
   if item.role=='vehicle_pad' then
    item.pending=nil
    if event=='request' and not order.cancelled and th.anim.effects and th.rate>0 then
@@ -653,7 +657,7 @@ return function(env)
     item.pending={}
     for _,note in ipairs(th.anim.effects) do
      local at=th.cueStart+note.time/th.rate
-     if not resumed or (at>now and note.time>th.pos) then
+     if (not readyAt or at>=readyAt) and (not resumed or (at>now and note.time>th.pos)) then
       item.pending[#item.pending+1]={at=at,note=note,order=order}
      end
     end
@@ -664,6 +668,7 @@ return function(env)
   end
   report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play..(row.hold and '|hold'
    or row.direction=='reverse' and '|reverse' or ''))
+  return true
  end
  -- The engine-object rule (T3BackEndServer#1248): the mesh and its owner are used after the wait only while each is
  -- still valid with the address and full name it had at bind; a freed slot can come back as another object that valid() accepts.
@@ -702,23 +707,42 @@ return function(env)
   item.delayed=nil
   if not kept(item) then item.dead=true;return end
   for _,q in ipairs(queued) do
-   if now>=q.due then start(item,q.row,q.event,now,q.order) else left[#left+1]=q end
+   if now>=q.due then
+    if q.opening then start(item,q.row,q.event,q.due,q.order,now)
+    else start(item,q.row,q.event,now,q.order) end
+   else left[#left+1]=q end
   end
   if #left>0 then item.delayed=left end
  end
- local function fire(item,event,now)
+ -- FIX(vehicle-opening-ready) #1157: keep only the latest request for each unready pad and station.
+ -- Depends on: the verified rest pose releasing each model separately and pad/board retiring the matching request.
+ local function fire(item,event,now,readyAt)
+  if item.dead then return end
+  if not item.source or item.checks~=nil then
+   if event=='request' then item.opening=now end
+   return
+  end
   if item.role=='vehicle_pad' and event=='request' then item.padOrder={} end
-  if not item.source or item.dead or item.checks~=nil then return end
+  local active=false
   for _,row in ipairs(item.spec.triggers) do
    if row.event==event then
-    if delayed(row) then
+    local due=delayed(row) and now+row.delay or now
+    if due>(readyAt or now) then
      item.delayed=item.delayed or {}
-     table.insert(item.delayed,{row=row,event=event,due=now+row.delay,order=item.padOrder})
-    else start(item,row,event,now,item.padOrder) end
+     table.insert(item.delayed,{row=row,event=event,due=due,order=item.padOrder,opening=readyAt~=nil})
+     active=true
+    elseif start(item,row,event,due,item.padOrder,readyAt) then active=true end
    end
   end
   -- A pad whose driver never boards still folds, as the host ends that order.
-  item.waiting=event=='request' and item.role=='vehicle_pad' and now+BOARD_WAIT or nil
+  item.waiting=event=='request' and item.role=='vehicle_pad' and (not readyAt or active) and now+BOARD_WAIT or nil
+ end
+ local function openReady(item,now)
+  if not kept(item) or not same(item.source,env.sceneryMeshes[item.id])
+     or not same(item.source:GetOwner(),item.owner) then item.opening=nil;return end
+  local at=item.opening
+  item.opening=nil
+  if at then fire(item,'request',at,now) end
  end
  local function guarded(item,fn,...)
   local ok,why=pcall(fn,...)
@@ -845,6 +869,9 @@ return function(env)
    if not item.dead then
     -- A new world starts its clock again: rows queued in the old one are dropped.
     if item.delayed and item.last and now<item.last then item.delayed=nil end
+    if item.opening and (now<item.opening or now>=item.opening+BOARD_WAIT or (item.last and now<item.last)) then
+     item.opening=nil
+    end
     local dt=math.min(math.max(now-(item.last or now),0),.1)
     item.last=now
     if not item.source then
@@ -852,15 +879,17 @@ return function(env)
      if valid(c) and c:IsVisible() then guarded(item,bind,item,c,now) end
     elseif not valid(item.source) or not valid(item.owner) then
      item.dead=true
+     item.opening=nil
      item.delayed=nil
     elseif item.checks then
      item.checks=item.checks+1
      if item.checks>=2 then
       local ok,worst,bone=pcall(pose_error,item)
       if ok and worst<=POSE_UNITS then
-       item.checks=nil
        report(item,'ASSET_PACK_ANIM_READY','|worst='..string.format('%.3f',worst))
        if #item.spec.spins>0 then guarded(item,buildSpin,item) end
+       item.checks=nil
+       if item.opening then guarded(item,openReady,item,now) end
       elseif not ok or item.checks>=POSE_TICKS then
        static(item,ok and ('anim_pose|bone='..tostring(bone)..'|worst='..string.format('%.3f',worst)) or worst)
       end
@@ -911,21 +940,29 @@ return function(env)
   end
  end
  local function pad(id,serial,cancel,now)
-  local item=items[id]
+  local item,station=items[id],stations[id]
+  local prior=item or station
+  if not prior then return end
+  if serial and prior.serial and (serial<prior.serial or (serial==prior.serial and not cancel)) then return end
+  if station then
+   station.serial=serial or station.serial
+   if cancel then station.opening=nil end
+  end
   if item then
-   if serial and item.serial and serial<item.serial then return end
+   if cancel then item.opening=nil end
    if cancel and item.padOrder and serial==item.serial then effects.cancelPad(item.padOrder) end
    item.serial=serial or item.serial
    -- TA has no cancelled order: a cancelled pad folds as when its driver boards.
    if not cancel then guarded(item,fire,item,'request',now)
    elseif item.waiting then guarded(item,fire,item,'boarded',now) end
   end
-  local station=not cancel and stations[id]
-  if station then guarded(station,fire,station,'request',now) end
+  if station and not cancel then guarded(station,fire,station,'request',now) end
  end
  local function board(id,serial,now)
-  local item=items[id]
+  local item,station=items[id],stations[id]
+  if station and (not station.serial or station.serial==serial) then station.opening=nil end
   if not item or (item.serial and serial~=item.serial) then return end
+  item.opening=nil
   -- The 15-second automatic fold can precede a delayed cue. Only a real board ends cancellation.
   item.padOrder=nil
   guarded(item,fire,item,'boarded',now)
@@ -936,6 +973,7 @@ return function(env)
   for _,item in ipairs(order) do
    if item.pose then dropSpin(item) end
    item.dead=true
+   item.opening=nil
    item.delayed=nil
   end
  end

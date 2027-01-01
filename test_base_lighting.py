@@ -117,6 +117,7 @@ return true
 local world={GetAddress=function()return 1 end}
 local wrong={GetAddress=function()return 2 end}
 local actors,reports={},{}
+local function keep(actor) return actor end
 local scans=0
 local valid=function(object)return object~=nil end
 local report=function(line)reports[#reports+1]=line end
@@ -129,6 +130,9 @@ local function light(tag,owner,map)
               GetFullName=function()return 'PointLight /Game/'..(map or 'Test')..'.Test:PersistentLevel.Lamp' end,
               ActorHasTag=function(_,name)return name==tag end,
               SetActorHiddenInGame=function(self,hidden)self.hidden=hidden end}
+ function actor:GetAddress() return self end
+ function body:GetAddress() return self end
+ function body:GetOwner() return actor end
  actors[#actors+1]=actor
  return actor
 end
@@ -188,6 +192,7 @@ world={GetAddress=function() return 1 end}
 other={GetAddress=function() return 2 end}
 mapDefinitions={}
 function valid(obj) return obj~=nil end
+function keep(actor) return actor end
 function report() end
 function FName(s) return s end
 function actor(world,tags,light)
@@ -200,7 +205,11 @@ function actor(world,tags,light)
   return false
  end
  function a:SetActorHiddenInGame(hidden) self.hidden=hidden end
- if light then a.LightComponent={SetVisibility=function(self,on) self.visible=on end} end
+ function a:GetAddress() return self end
+ if light then
+  a.LightComponent={SetVisibility=function(self,on) self.visible=on end,
+                    GetAddress=function(self) return self end,GetOwner=function() return a end}
+ end
  return a
 end
 normal=actor(world,{'CwPwr_T1_Normal'},false)
@@ -245,6 +254,7 @@ other={GetAddress=function() return 2 end}
 mapDefinitions={}
 calls=0
 function valid(obj) return obj~=nil end
+function keep(actor) return actor end
 function report() end
 function FName(s) return s end
 local function list(tags)
@@ -254,6 +264,7 @@ local function list(tags)
 end
 function actor(owner,tags,light,answers)
  local a={Tags=list(tags),answers=answers or tags}
+ function a:GetAddress() return self end
  function a:GetWorld() calls=calls+1 return owner end
  function a:GetFullName() calls=calls+1 return 'Actor /Game/Test:PersistentLevel.Test' end
  function a:ActorHasTag(tag)
@@ -262,7 +273,10 @@ function actor(owner,tags,light,answers)
   return false
  end
  function a:SetActorHiddenInGame(hidden) self.hidden=hidden end
- if light then a.LightComponent={SetVisibility=function(self,on) self.visible=on end} end
+ if light then
+  a.LightComponent={SetVisibility=function(self,on) self.visible=on end,
+                    GetAddress=function(self) return self end,GetOwner=function() return a end}
+ end
  return a
 end
 scene={

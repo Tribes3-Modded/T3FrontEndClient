@@ -1915,8 +1915,9 @@ local function factory(env)
                         local event='liquid.'..kind..(tier=='exit' and '.exit' or '.enter.'..tier)
                         candidates=descriptor.resolve_sound(event,armor and event..'.'..armor)
                     end
-                    -- A verified Ascend environment pack can leave water splashes intentionally silent.
-                    local pack_only=kind=='water' and descriptor and descriptor.sound_set=='TA'
+                    -- FIX(ta-lava-splash-audio) #1160: an unbound TA crossing must not play an old profile's wave.
+                    -- Depends on: apply_pack setting sound_set only for a loaded environment and resolving overrides first.
+                    local pack_only=descriptor and descriptor.sound_set=='TA' and (kind=='water' or kind=='lava')
                     sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
                                              fallback_sound,armor,candidates,pack_only,t2 and kind=='water')
                 end

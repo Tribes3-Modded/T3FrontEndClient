@@ -16,11 +16,14 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1155 Wait for the new level's local controller during map rotation
+- [ ] #1144 Explain the handoff between public rounds when the old session closes
 - [ ] #1129 Handle a temporary Windows rename failure when completing a skin catalog
 - [ ] #1123 Show when a player can use the inventory station again
 
 - [ ] #1124 Explain when the game is closing to return to the lobby
 - [ ] #1112 Refresh match references during animation and the return to the menu
+- [ ] #1145 Stop updating a base light after its actor or component is replaced
 - [ ] #1130 Esc during a match closes the game again (exit code 3), last script: vehicle ground trace
 - [ ] #1139 Search for the pause roster once per menu opening, not every menu tick
 - [ ] #1095 Show the last match result when the lobby returns to setup
@@ -113,6 +116,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [x] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
 - [ ] #1045 Speed caps: T3, a number or No limit per armor
 - [ ] #1131 Play list: refresh every 3 seconds, also while the Starter does other work (host + client)
+- [ ] #1148 Verify movement settings on the local player after applying them
 - [ ] #1127 Join a match that started while game files were being prepared (host + client)
 
 ## Progress log
@@ -381,5 +385,13 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1130 on a local branch (not pushed; the client slot is taken): the callback record names the outermost running part, so a trace hook inside the vehicle timer no longer replaces the timer's record and driving writes one record per part change instead of two per vehicle tick. The menu's pause check and hint step get their own records, written only while they have work. 4 guard tests; not run yet (the game was running); not checked in game.
 - 2027-01-01: #1130: second local commit (dev branch, not pushed): no Lua of ours runs on a UE4SS thread other than the game thread. Keys are read on the game thread through the menu's WatchKey (Escape only in the results phase, spectator keys only while spectating), and match code is refused RegisterKeyBind, RegisterKeyBindAsync, LoopAsync, ExecuteAsync and ExecuteWithDelay. Registered must-stay-active (game-thread-only-callbacks). Cause read from UE4SS source 1ba38db4, not confirmed in a match. Tests not run yet; not checked in game.
 - 2027-01-01: Refs #1131. The Play list shows Updating for a match when the server says its details are out of date. Goes with the host half. Tests and undo proofs passed; not checked in the game.
+- 2027-01-01: #1145 Check the same base light and its owner on each power or blink change. Mocked ticks reproduced a change to a replacement light and verified that nearby lights still follow power. No extra scans on unchanged ticks. In-game check pending.
+- 2027-01-01: #1144 for dev/t24085. Explain automatic public round changes in both launchers and restore player notices when a ranked join succeeds after leaving a private lobby. Simulated on Windows with the Ubuntu handoff. Packaged play remains unverified.
+- 2027-01-01: #1144 on dev/t24085. Leave during public round cleanup now releases the retained seat before another game starts. The Ubuntu worker and DirectGame reproduced the extra launch with a simulated game and verified a single launch and release after the fix. Packaged Proton play remains unverified.
+- 2027-01-01: #1144 on dev/t24085. Keep Leave active while the next public round looks up a map, reserves a seat and waits for the connection. Simulated cancellation at five points stopped before launch and released the retained seat once. Packaged play remains unverified.
+- 2027-01-01: Refs #1148. The Starter and host check each movement setting after applying it, including rounding to 32 bits. An ignored write gets one retry on the same player. Offline checks covered delays, refusals, respawns and restoration. In-game checks remain open.
+- 2027-01-01: #1155 on dev/t24085. The menu waits for a local controller in the current level before loading the next match. Offline Lua tests covered both controller orders, delayed arrival, callback cleanup and return to the menu. In-game rotation remains unverified.
+- 2027-01-01: #1155 on dev/t24085. If the viewport disappears during travel, the Starter ignores the departing controller and checks the viewport again when it returns. Offline tests covered both orders, a reused address and a return to the previous level. In-game travel remains unverified.
+- 2027-01-01: #1145 Recheck the world after reading the light owner. An unavailable light reports once and no longer stops its neighbors. Six simulated normal, alarm and blink transitions cover ownership errors and travel. A live lighting check is pending.
 - 2027-01-01: #1127: while the Starter prepares files for a private match it checks its lobby, says that the match has started, waits for the match once the files are ready, and says why when the match is over. Tests and undo proofs passed. Not checked on a server or in the game.
 - 2027-01-01: #1127 (follow-up): when the match never lets a prepared player in, the message also gives the server's last answer, and a late lobby answer no longer says anything about the next join. Tests and undo proofs passed; not checked on a server.

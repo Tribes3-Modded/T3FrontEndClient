@@ -16,6 +16,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #1160 Keep lava entry and exit silent when the selected Ascend environment lacks a usable sound
+- [ ] #1151 Check menu destination paths when match preparation retries in a shorter folder
 - [ ] #1143 Restore team access when an upright field arrives before its team
 - [ ] #1128 Keep team access consistent on tilted fields
 - [ ] #1096 Keep the shared forwarding monitor in sync with the host
@@ -36,6 +38,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1121 Joining on Linux takes minutes: measure and shorten preparing the game files
 - [ ] #1110 Map ZIP import: outdated maps waste hours, and a running import blocks joining a match
 - [ ] #1118 Maps page reads every installed map again after each download
+- [ ] #1153 Keep the busy sound store test independent of worker startup
 - [ ] #1120 TA sound packs are read and hashed in full at every map download and every join
 - [x] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
 - [ ] #1057 Record verified map files that have no download record
@@ -322,3 +325,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1146 (dev/aoakeley, not pushed): the base lighting scan passes over actors with an empty tag list before its name and tag calls (base-lighting-tag-filter, 2 guards and an undo proof; same lights found as before). test_base_lighting OK; 95 modules reading client.lua 1,985 tests, 1 failure in test_map_sync that passes alone (order-dependent, not this change). No saving claimed until measured in a match.
 - 2027-01-01: #1110 The Outpost test now puts the shared file in the partial ZIP. Its count no longer depends on which worker finishes first during the preceding failed import. Both worker orders passed offline on NTFS and exFAT.
 - 2027-01-01: T3BackEndServer#1424 (dev/t24085) counts UTF-16 units in Windows game folders and replacement paths. Offline tests cover a cached sound pack, a requested map already in place and the unlimited path setting. A Windows join remains pending.
+- 2027-01-01: #1151 on dev/t24085. Load the hidden window test helper before the menu preparation fixtures import the launcher. Keep the whole-suite window check enabled.
+- 2027-01-01: #1151 and T3BackEndServer#1424 (dev/t24085) check both folders on a menu fallback, including a failed slot probe. Offline checks cover Windows path limits for map files and whole sound and model packs. A packaged Windows menu join remains pending.
+- 2027-01-01: #1153 The busy sound store test skips only the simulated retry delay. Both download workers ran normally. All 37 offline sound pack tests passed, including cancellation during the wait and full checks of the installed packs. The runtime is unchanged.
+- 2027-01-01: #1160 on dev/t24085. Lava entry and exit now use the selected Ascend environment or its verified overrides. Missing cues stay silent. Offline tests covered the two splash visuals, older maps and #1146 level discovery. Player check pending.

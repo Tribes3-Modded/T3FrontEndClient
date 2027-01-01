@@ -2,6 +2,261 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "ta-lava-splash-audio",
+      "issues": [
+        1160
+      ],
+      "summary": "Lava entry and exit stay silent when the selected Ascend environment has no usable cue for that crossing. Valid overrides still play.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "apply_pack sets sound_set only for a loaded environment and tries explicit overrides first.",
+        "The splash player tries the resolved candidates before consulting the liquid profile and map sounds."
+      ],
+      "guards": [
+        "test_damnation_water.DamnationWaterContactTests.test_guard_ta_lava_uses_only_the_bound_cue_for_each_crossing"
+      ],
+      "in_game": "Pending. Enter and leave lava with and without Ascend cues, check both splash visuals and repeat on an older map without a selected pack."
+    },
+    {
+      "id": "vehicle-opening-ready",
+      "issues": [
+        1157
+      ],
+      "summary": "A vehicle order received during model preparation starts each verified opening at its elapsed position. Past cues and expired clips stay silent.",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "The station and pad verify their own rest poses. The order serial and original request time identify the pending opening until boarding, cancellation or expiry."
+      ],
+      "guards": [
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_first_order_during_binding_keeps_both_clocks",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_opening_waits_for_each_model_and_ignores_older_orders",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_late_opening_skips_past_cues_and_expired_clips",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_opening_retains_trigger_delay",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pending_opening_cannot_survive_end_or_changed_model",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_superseded_order_during_ready_callback",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_legacy_order_keeps_its_unnumbered_opening",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_opening_expires_at_the_existing_order_limit",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_first_order_starts_the_spin_after_pose_verification"
+      ],
+      "in_game": "Pending first order during model loading. Check station closure, opening, spin and one effect, then cancel or board before the models are ready."
+    },
+    {
+      "id": "menu-rotation-player",
+      "issues": [1155],
+      "summary": "During travel, wait for a local controller in the viewport's world before updating the menu or restarting the match.",
+      "code": ["lua/phoenix_retail_menu.lua"],
+      "depends_on": [
+        "The game viewport follows the active level. A new net driver distinguishes worlds that reuse a name and address.",
+        "The menu timer continues through travel. The match's callbacks stop before a fresh runtime takes over.",
+        "With no viewport during rotation, remember the previous level by address and name only. The viewport takes precedence again when it returns."
+      ],
+      "guards": [
+        "test_match_world_stop.MatchWorldStopTests.test_rotation_waits_for_the_player_before_restarting_the_match",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_picks_the_new_local_player_in_either_order",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_waits_through_travel_then_returns_home_without_loading_the_old_match",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_world_change_supersedes_a_cached_answer_in_the_same_tick",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_cannot_revive_the_departing_player_when_the_viewport_disappears",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_trusts_a_returned_viewport_including_the_previous_map",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_returns_home_when_old_driver_shuts_down_without_a_viewport",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_rechecks_a_returned_viewport_even_at_the_same_address",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_keeps_the_player_world_fallback_without_a_viewport"
+      ],
+      "in_game": "Pending a host map rotation and return to the menu in one game process."
+    },
+    {
+      "id": "flag-release-write",
+      "issues": [
+        1149
+      ],
+      "summary": "Finish an interrupted flag picture update after the world position setter returns. Recover only the expected picture on the same loose flag.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The current release owns each tracked mesh before changing its world position. Cleanup waits until that write returns.",
+        "flag-release-restore rechecks the recorded target, mesh, owner and root and leaves any newer release alone."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_flag_picture_write_restores_through_the_next_death",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_flag_picture_write_leaves_a_new_pose_or_release_alone",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_a_frame_cannot_finish_a_new_throw_during_mesh_reset"
+      ],
+      "in_game": "Pending pickup, return and a second drop from the thrower and another player's views."
+    },
+    {
+      "id": "starter-update-rename",
+      "issues": [1154],
+      "summary": "Retry a brief Windows file replacement denial only while the prepared bytes and destination still match. Protect competing writes during immediate rollback.",
+      "code": ["starter_update.py"],
+      "depends_on": [
+        "The startup lock serializes updates to each package. A temporary file is flushed and closed beside its destination before replacement.",
+        "The pending journal holds verified originals. Each closed temporary file supplies the identity and final timestamp for immediate rollback before the next destination read."
+      ],
+      "guards": [
+        "test_starter_update.StarterUpdateTest.test_windows_rename_reuses_the_prepared_manifest_after_short_denials",
+        "test_starter_update.StarterUpdateTest.test_lasting_manifest_denial_rolls_back_only_files_this_update_replaced",
+        "test_starter_update.StarterUpdateTest.test_post_swap_payload_read_failure_restores_the_payload_and_inventory",
+        "test_starter_update.StarterUpdateTest.test_post_swap_manifest_read_failure_restores_the_payload_and_inventory",
+        "test_starter_update.StarterUpdateTest.test_post_swap_competing_file_with_the_same_bytes_is_left_alone",
+        "test_starter_update.StarterUpdateTest.test_competing_update_during_rename_is_not_overwritten_by_retry_or_rollback",
+        "test_starter_update.StarterUpdateTest.test_rename_retry_refuses_changed_source_or_destination",
+        "test_starter_update.StarterUpdateTest.test_unrelated_rename_errors_are_not_retried",
+        "test_starter_update.StarterUpdateTest.test_linux_update_uses_its_own_index_and_revision",
+        "test_starter_update.StarterUpdateTest.test_interrupted_start_restores_previous_files_and_skips_failed_revision"
+      ],
+      "in_game": "Offline updater tests only. Packaged Windows startup remains unverified."
+    },
+    {
+      "id": "movement-limit-readback",
+      "issues": [
+        1148
+      ],
+      "summary": "Confirm each movement setting on the same player before reporting success. Retry an unchanged field once and restore only values that still belong to this match.",
+      "code": [
+        "runtime-fixes/movement_limits.lua"
+      ],
+      "depends_on": [
+        "The movement component belongs to the same player. The game can round the requested value to a 32-bit Float. The existing poll runs every 25 ms."
+      ],
+      "guards": [
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_retry_once_for_same_body_and_accept_returned_float",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_delayed_value_needs_no_second_write",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_exact_receipt_after_late_exception_and_wrong_rounding",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_permanent_refusal_is_bounded_and_other_fields_still_work",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_do_not_overwrite_changed_value_or_owner",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_check_the_target_again_before_writing",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_fresh_body_and_new_setting_do_not_inherit_a_retry",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_an_absent_body_misses_its_retry_window",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_restore_never_changes_a_reassigned_body",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_restoration_checks_each_field_and_survives_setter_failure"
+      ],
+      "in_game": "Pending a paired check of all three armor classes, numeric limits, No limit and a return to T3."
+    },
+    {
+      "id": "linux-selected-base-fallback",
+      "issues": [1150],
+      "summary": "When a saved Linux release and its repair are unusable, use the newest intact earlier copy on its channel without selecting a staged update.",
+      "code": ["linux_release.py"],
+      "in_game": "Pending a packaged Linux cold start and restart with an earlier Stable copy and a damaged selected base.",
+      "depends_on": [
+        "The saved tag identifies the selected release, and stage keeps other releases in separate tag folders.",
+        "The local package inventory verifies the base and any earlier copy before fallback."
+      ],
+      "guards": [
+        "test_linux_release.LinuxReleaseTests.test_damaged_selected_base_uses_newest_intact_earlier_copy_without_repair",
+        "test_linux_release.LinuxReleaseTests.test_missing_base_file_only_falls_back_to_a_complete_same_channel_copy",
+        "test_linux_release.LinuxReleaseTests.test_incomplete_same_tag_repair_cannot_select_a_staged_update",
+        "test_linux_release.LinuxReleaseTests.test_empty_repair_folder_or_missing_base_metadata_cannot_promote_a_newer_tag",
+        "test_linux_release.LinuxReleaseTests.test_ordinary_base_launch_skips_inventory_without_a_usable_earlier_candidate"
+      ]
+    },
+    {
+      "id": "menu-fallback-mount-paths",
+      "issues": [
+        1151,
+        "T3BackEndServer#1424"
+      ],
+      "summary": "A separate preparation for an open menu checks both game folders, omitting whole optional packs and naming an overlong map file before copying it.",
+      "code": [
+        "client_preparation.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "The menu uses its kept game even when the first slot probe fails. RetailSession.mount_match links only STALE_REPLACEABLE files.",
+        "content_paths.placed_length counts UTF-16 units and the temporary replacement name."
+      ],
+      "guards": [
+        "test_client_preparation.OneKeptGame.test_menu_retry_checks_pack_paths_at_the_kept_game",
+        "test_client_preparation.OneKeptGame.test_menu_retry_before_the_first_stage_keeps_the_real_limit",
+        "test_client_preparation.OneKeptGame.test_menu_retry_refuses_the_map_before_copying_to_the_short_folder",
+        "test_client_preparation.OneKeptGame.test_classic_and_unmounted_files_only_need_the_staging_folder_to_fit"
+      ],
+      "in_game": "Pending a packaged Windows menu join after fallback with a long cached sound pack."
+    },
+    {
+      "id": "flag-release-restore",
+      "issues": [
+        1149
+      ],
+      "summary": "Restore a displaced flag picture after a temporary read or write failure on pickup, return or reattachment. Retry once and leave a newer release alone.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The kept flag, root and mesh still match, with the same owner, non-colliding attachment and last relative location.",
+        "Each finished release leaves the active blend table before cleanup. A new pending release or active blend cancels the old write."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_flag_picture_returns_after_one_failed_read_or_write",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_flag_picture_retry_stops_on_lost_ownership_or_new_release"
+      ],
+      "in_game": "Pending thrower and observer checks on a test server through pickup, return and the next death drop."
+    },
+    {
+      "id": "public-round-notice",
+      "issues": [
+        1144
+      ],
+      "summary": "Explain automatic closure before a public round change on Windows and Ubuntu. Keep menu travel and manual stops distinct. Show ranked player notices again after leaving a private lobby.",
+      "code": [
+        "community_game.py",
+        "experimental/direct-hosting/src/direct_client.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "DirectGame retains the seat during cleanup and releases it once if Leave cancels the handoff. The Ubuntu worker passes a fresh event that also checks the GUI's cancel file.",
+        "Ranked starts use the player role and report starting when accepted."
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_successor_waits_for_cleanup_and_keeps_seat",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_while_old_round_closes_cancels_successor",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_during_cleanup_releases_without_starting_a_successor",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_ubuntu_leave_while_closing_does_not_start_the_next_round",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_during_idle_preview_skips_starting_another_round",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_during_next_round_lookup_skips_another_reservation",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_while_reserving_next_round_skips_the_target",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_while_waiting_for_next_target_is_a_normal_stop",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_during_next_target_prevents_launch",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_public_stop_and_failed_handoff_do_not_claim_a_restart",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_unexpected_exit_in_the_successor_has_no_transition_notice",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_public_menu_travel_does_not_announce_process_closure",
+        "test_ubuntu_public_round.UbuntuPublicRoundTests.test_public_rotation_publishes_before_waiting_and_preserves_failure",
+        "test_ranked_launcher.RankedLauncherTests.test_only_an_accepted_ranked_start_resumes_player_notices_after_leaving_a_lobby"
+      ],
+      "in_game": "Pending public rotation, menu travel and ranked return after leaving a private lobby in the packaged Windows and Linux launchers."
+    },
+    {
+      "id": "base-light-identity",
+      "issues": [
+        1145
+      ],
+      "summary": "Change a tagged light on a power or blink transition only while the original actor and its bound component still belong together.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "kept-object-identity records the actor and its optional light component during the map scan.",
+        "The component still belongs to the actor after its visibility changes."
+      ],
+      "guards": [
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_skip_reused_slots_between_ticks",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_recheck_membership_and_owner",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_skip_unchanged_ticks_and_recheck_after_hiding",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_light_removed_by_visibility_change_stops_before_component",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_light_owner_change_during_update_spares_neighbor",
+        "test_kept_object_identity.SharedCheckTests.test_light_ownership_warning_is_once_per_light_and_power_changes_can_retry",
+        "test_base_lighting.BaseLightingTests.test_tagged_lights_follow_replicated_team_power",
+        "test_base_lighting.BaseLightingTests.test_tagged_mesh_steady_light_and_blink_follow_team_power"
+      ],
+      "in_game": "pending: check both teams' regular lights and alarms through power loss and restoration."
+    },
+    {
       "id": "upright-field-team",
       "issues": [
         1143
@@ -11881,7 +12136,7 @@
       "issues": [
         1131
       ],
-      "summary": "The Play list refreshes every 3 seconds while it is open, also while the Starter does other work, and at once when Play opens or a lobby is left. Refresh matches is never lost. It says Loading matches… until a server has answered. Other servers keep their own timer and are asked at once only when Play opens and on Refresh matches. Classic and in-game windows share it.",
+      "summary": "The Play list refreshes every 3 seconds while it is open, also while the Starter does other work, and at once when Play opens or a lobby is left. Refresh matches is never lost. It says Loading matchesâ€¦ until a server has answered. Other servers keep their own timer and are asked at once only when Play opens and on Refresh matches. Classic and in-game windows share it.",
       "code": [
         "desktop_launcher.py",
         "experimental/direct-hosting/src/direct_client.py"
