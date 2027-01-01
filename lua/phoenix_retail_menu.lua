@@ -1606,8 +1606,12 @@ local function mode_hint(pc, match)
                             slot:SetPosition({X=0,Y=0})
                         end
                         local message = FText(text)
+                        -- FIX(vote-hint-write) #1112. Check the label before reading its parent and again
+                        -- before writing. The parent or player lookup can replace it during this update.
+                        -- Depends on: hint_label checking the retained name and active rejecting a returning match.
                         if active() and hint_label(match) == label and valid(child)
-                            and address(label:GetParent()) == child:GetAddress() and current(overlay) then
+                            and address(label:GetParent()) == child:GetAddress() and current(overlay)
+                            and hint_label(match) == label and active() then
                             label:SetText(message)
                         end
                         return

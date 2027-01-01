@@ -464,12 +464,19 @@ def hint_runtime():
 
 class HintLabelTests(unittest.TestCase):
     def test_guard_vote_rechecks_the_match_player_and_label_after_text_conversion(self):
+        self.check_vote_writes(('none', 'leave', 'restart', 'gone', 'pawn', 'world', 'owner', 'label', 'detached'))
+
+    def test_guard_vote_rechecks_the_label_after_parent_and_player_reads(self):
+        self.check_vote_writes(('none', 'parent_read', 'owner_read', 'return_during_name'))
+
+    def check_vote_writes(self, changes):
         start = MENU.index('local function hint_label(')
         source = MENU[start:MENU.index('local function restart_match_world', start)]
-        for change in ('none', 'leave', 'restart', 'gone', 'pawn', 'world', 'owner', 'label', 'detached'):
+        for change in changes:
             with self.subTest(change=change):
                 result = LuaRuntime().execute(r'''
                     local change = ...
+                    local converted, ownerRead = false, false
                     local pc, overlay, child, canvas, world, label = {}, {}, {}, {}, {}, {}
                     local match = {id='abc', hintLabel=label, hintName='TextBlock A'}
                     local retailMatch, owner, parent, name, count = match, pc, canvas, match.hintName, 0
@@ -484,13 +491,27 @@ class HintLabelTests(unittest.TestCase):
                     overlay.Players = child
                     function overlay:GetFullName() return '/Engine/Transient.Overlay' end
                     function overlay:GetWorld() return world end
-                    function overlay:GetOwningPlayer() return owner end
+                    function overlay:GetOwningPlayer()
+                        if converted then
+                            ownerRead = true
+                            if change == 'owner_read' then name = 'Other B' end
+                        end
+                        return owner
+                    end
                     function child:GetParent() return canvas end
                     function canvas:IsA(other) return other == self end
-                    function label:GetParent() return parent end
-                    function label:GetFullName() return name end
+                    function label:GetParent()
+                        assert(name == 'TextBlock A', 'read parent on a replacement label')
+                        if converted and change == 'parent_read' then name = 'Other B' end
+                        return parent
+                    end
+                    function label:GetFullName()
+                        if ownerRead and change == 'return_during_name' then match.returning = true end
+                        return name
+                    end
                     function label:SetText() count=count+1 end
                     function FText(text)
+                        converted = true
                         if change == 'leave' then match.returning=true end
                         if change == 'restart' then retailMatch={} end
                         if change == 'gone' then match.worldGone='load_map' end

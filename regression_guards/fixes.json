@@ -2,6 +2,24 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vote-hint-write",
+      "issues": [
+        1112
+      ],
+      "summary": "Skip a vote hint update if reading the parent or player replaced its label, or if the match started returning during the last name check.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "kept-object-identity verifies the saved label name before reading its parent and again after checking the current player.",
+        "The match must still be active immediately before SetText."
+      ],
+      "guards": [
+        "test_kept_object_identity.HintLabelTests.test_guard_vote_rechecks_the_label_after_parent_and_player_reads"
+      ],
+      "in_game": "Pending a vote hint update while leaving a match and returning to the menu."
+    },
+    {
       "id": "results-return-notice",
       "issues": [
         1124
