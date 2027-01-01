@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import sys
 import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
@@ -195,16 +197,59 @@ def inside(root, name):
     return path
 
 
+# FIX(starter-update-rename) #1154: Windows can briefly deny replacement of a prepared file.
+# Depends on: the per-package startup lock and the same-directory temporary file remaining ours.
+def _file_version(info, raw):
+    return info.st_dev, info.st_ino, info.st_mtime_ns, sha(raw)
+
+
+def _destination_snapshot(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('Expected a regular Starter update file.')
+    return _file_version(info, path.read_bytes())
+
+
+def _owns_temp(temporary, created):
+    try:
+        return os.path.samestat(temporary.lstat(), created)
+    except FileNotFoundError:
+        return False
+
+
+def _replace_file(temporary, created, path, raw):
+    if sys.platform != 'win32':
+        return os.replace(temporary, path)
+    before = _destination_snapshot(path)
+    for delay in (.05, .1, .2, None):
+        try:
+            return os.replace(temporary, path)
+        except PermissionError as error:
+            if delay is None or getattr(error, 'winerror', None) not in (5, 32):
+                raise
+            time.sleep(delay)
+            if (not _owns_temp(temporary, created) or temporary.read_bytes() != raw
+                    or _destination_snapshot(path) != before):
+                raise
+
+
 def atomic_write(path, raw):
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    created = None
     try:
         with temporary.open('xb') as stream:
+            created = os.fstat(stream.fileno())
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        _replace_file(temporary, created, path, raw)
+        created = None
     finally:
-        temporary.unlink(missing_ok=True)
+        if created is not None and _owns_temp(temporary, created):
+            temporary.unlink(missing_ok=True)
 
 
 class StarterAlreadyOpen(RuntimeError):
@@ -226,7 +271,7 @@ def startup_lock(root):
         yield state
 
 
-def recover(root, state, *, channel=CHANNEL):
+def recover(root, state, *, channel=CHANNEL, written=None):
     pending = inside(state, 'pending')
     if not pending.exists():
         return False
@@ -239,7 +284,12 @@ def recover(root, state, *, channel=CHANNEL):
     if any(sha(raw) != files[name] for name, raw in originals.items()):
         raise ValueError('The Starter update backup is incomplete.')
     for name, raw in originals.items():
-        atomic_write(inside(root, name), raw)
+        target = inside(root, name)
+        # Immediate rollback must not undo a competing write or retry the failed destination.
+        # On a later startup the journal still restores the complete backup as before.
+        if written is not None and (name not in written or _destination_snapshot(target) != written[name]):
+            continue
+        atomic_write(target, raw)
     atomic_write(inside(state, 'rejected.json'), encoded(revision))
     retired = inside(state, 'recovered-' + uuid.uuid4().hex)
     os.replace(pending, retired)
@@ -341,14 +391,16 @@ def prepare(root, state, *, channel=CHANNEL, fetch=None, verifier=verify):
         atomic_write(stage / 'journal.json', encoded({'revision': index['revision'],
                                                       'files': {name: sha(raw) for name, raw in originals.items()}}))
         os.replace(stage, pending)
+        written = {}
         try:
             for name, raw in changes.items():
                 target = inside(root, name)
                 if target.read_bytes() != originals[name]:
                     raise ValueError('Starter files changed during update preparation.')
                 atomic_write(target, raw)
+                written[name] = _file_version(target.lstat(), raw)
         except BaseException:
-            recover(root, state, channel=channel)
+            recover(root, state, channel=channel, written=written)
             raise
     finally:
         if stage.exists():

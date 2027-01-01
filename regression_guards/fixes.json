@@ -2,6 +2,26 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "starter-update-rename",
+      "issues": [1154],
+      "summary": "Retry a brief Windows file replacement denial only while the prepared bytes and destination still match. Protect competing writes during immediate rollback.",
+      "code": ["starter_update.py"],
+      "depends_on": [
+        "The startup lock serializes updates to each package. A temporary file is flushed and closed beside its destination before replacement.",
+        "The pending journal holds verified originals. Immediate rollback knows which files this update wrote."
+      ],
+      "guards": [
+        "test_starter_update.StarterUpdateTest.test_windows_rename_reuses_the_prepared_manifest_after_short_denials",
+        "test_starter_update.StarterUpdateTest.test_lasting_manifest_denial_rolls_back_only_files_this_update_replaced",
+        "test_starter_update.StarterUpdateTest.test_competing_update_during_rename_is_not_overwritten_by_retry_or_rollback",
+        "test_starter_update.StarterUpdateTest.test_rename_retry_refuses_changed_source_or_destination",
+        "test_starter_update.StarterUpdateTest.test_unrelated_rename_errors_are_not_retried",
+        "test_starter_update.StarterUpdateTest.test_linux_update_uses_its_own_index_and_revision",
+        "test_starter_update.StarterUpdateTest.test_interrupted_start_restores_previous_files_and_skips_failed_revision"
+      ],
+      "in_game": "Offline updater tests only. Packaged Windows startup remains unverified."
+    },
+    {
       "id": "movement-limit-readback",
       "issues": [
         1148

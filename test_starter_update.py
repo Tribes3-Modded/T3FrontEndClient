@@ -13,7 +13,7 @@ from unittest import mock
 from unittest.mock import patch
 
 from direct_update_contract import LINUX_INDEX
-from starter_update import (CHANNEL, DIRECT_CHANNEL, LINUX_CHANNEL, LINUX_CHUNK_BYTES,
+from starter_update import (CHANNEL, DIRECT_CHANNEL, LINUX_CHANNEL, LINUX_CHUNK_BYTES, atomic_write,
                             INDEX, INVENTORY, accept, decode_index,
                             MAX_FILE, UPDATE_CHANNELS, encoded, prepare, recover, run_startup, sha)
 
@@ -221,8 +221,6 @@ class StarterUpdateTest(unittest.TestCase):
         accept(self.state)
 
     def test_mid_install_failure_rolls_back_all_files(self):
-        from starter_update import atomic_write
-
         def fail_once(path, raw):
             if path == self.inventory and raw != encoded(self.manifest):
                 raise OSError('simulated failed manifest replacement')
@@ -233,6 +231,151 @@ class StarterUpdateTest(unittest.TestCase):
         self.assertEqual((self.root / 'lua/client.lua').read_bytes(), self.files['lua/client.lua'])
         self.assertEqual(json.loads(self.inventory.read_bytes()), self.manifest)
         self.assertFalse((self.state / 'pending').exists())
+
+    @staticmethod
+    def denied(code=5):
+        error = PermissionError('simulated Windows file denial')
+        error.winerror = code
+        return error
+
+    def test_windows_rename_reuses_the_prepared_manifest_after_short_denials(self):
+        replace = os.replace
+        attempts = []
+
+        def move(source, target):
+            if target == self.inventory:
+                attempts.append((source, source.read_bytes()))
+                if len(attempts) <= 2:
+                    raise self.denied(5 if len(attempts) == 1 else 32)
+            return replace(source, target)
+
+        with (patch('sys.platform', 'win32'), patch('starter_update.os.replace', move),
+              patch('starter_update.time.sleep') as wait):
+            self.assertTrue(self.stage({'lua/client.lua': b'-- new'}))
+        self.assertEqual(attempts, [attempts[0]] * 3)
+        self.assertEqual(wait.call_args_list, [mock.call(.05), mock.call(.1)])
+        self.assertEqual(self.inventory.read_bytes(), attempts[0][1])
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(list(self.root.rglob('*.tmp')), [])
+        self.assertTrue(recover(self.root, self.state))
+        self.assertEqual(json.loads(self.inventory.read_bytes()), self.manifest)
+
+    def test_lasting_manifest_denial_rolls_back_only_files_this_update_replaced(self):
+        replace = os.replace
+        errors = []
+
+        def move(source, target):
+            if target == self.inventory:
+                errors.append(self.denied())
+                raise errors[-1]
+            return replace(source, target)
+
+        with (patch('sys.platform', 'win32'), patch('starter_update.os.replace', move),
+              patch('starter_update.time.sleep') as wait, self.assertRaises(PermissionError) as caught):
+            self.stage({'lua/client.lua': b'-- new'})
+        self.assertEqual(len(errors), 4)
+        self.assertIs(caught.exception, errors[-1])
+        self.assertEqual(wait.call_args_list, [mock.call(.05), mock.call(.1), mock.call(.2)])
+        self.assertEqual(json.loads(self.inventory.read_bytes()), self.manifest)
+        self.assertEqual((self.root / 'lua/client.lua').read_bytes(), self.files['lua/client.lua'])
+        self.assertFalse((self.state / 'pending').exists())
+        self.assertEqual(list(self.root.rglob('*.tmp')), [])
+
+    def test_competing_update_during_rename_is_not_overwritten_by_retry_or_rollback(self):
+        replace = os.replace
+        error = self.denied()
+        same = b'print("new")\n'
+        rival_files = {'desktop_launcher.py': same, 'lua/client.lua': b'-- rival'}
+        manifest = json.loads(self.inventory.read_bytes())
+        for row in manifest['files']:
+            if row['path'] in rival_files:
+                data = rival_files[row['path']]
+                row.update(bytes=len(data), sha256=sha(data))
+        rival = encoded(dict(manifest, starter_update_revision=7))
+
+        def move(source, target):
+            if target == self.inventory:
+                raise error
+            return replace(source, target)
+
+        def publish(delay):
+            # Another writer installs identical launcher bytes under a different file identity.
+            launcher = self.root / 'desktop_launcher.py'
+            stamp = launcher.stat()
+            incoming = self.root / 'incoming'
+            incoming.write_bytes(same)
+            os.utime(incoming, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            replace(incoming, launcher)
+            (self.root / 'lua/client.lua').write_bytes(rival_files['lua/client.lua'])
+            self.inventory.write_bytes(rival)
+
+        with (patch('sys.platform', 'win32'), patch('starter_update.os.replace', move),
+              patch('starter_update.time.sleep', side_effect=publish) as wait, self.assertRaises(PermissionError)):
+            self.stage({'lua/client.lua': b'-- new', 'desktop_launcher.py': same})
+        wait.assert_called_once_with(.05)
+        self.assertEqual(self.inventory.read_bytes(), rival)
+        for name, data in rival_files.items():
+            self.assertEqual((self.root / name).read_bytes(), data)
+        self.assertFalse((self.state / 'pending').exists())
+        self.assertEqual(list(self.root.rglob('*.tmp')), [])
+
+    def test_rename_retry_refuses_changed_source_or_destination(self):
+        for change in ('source', 'destination', 'new', 'removed', 'replaced', 'lost source', 'rival source'):
+            with self.subTest(change=change):
+                old = b'old'
+                if change == 'new':
+                    self.inventory.unlink()
+                else:
+                    self.inventory.write_bytes(old)
+
+                def alter(delay):
+                    source, target = move.call_args.args
+                    if change == 'removed':
+                        target.unlink()
+                    elif change == 'lost source':
+                        source.unlink()
+                    elif change == 'rival source':
+                        source.rename(self.root / 'moved')
+                        source.write_bytes(b'new')
+                    elif change == 'replaced':
+                        original = target.stat()
+                        target.rename(self.root / 'other')
+                        target.write_bytes(old)
+                        os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    else:
+                        member = source if change == 'source' else target
+                        original = member.stat() if change != 'new' else None
+                        member.write_bytes(b'bad')
+                        if original:
+                            os.utime(member, ns=(original.st_atime_ns, original.st_mtime_ns))
+
+                with (patch('sys.platform', 'win32'),
+                      patch('starter_update.os.replace', side_effect=self.denied()) as move,
+                      patch('starter_update.time.sleep', side_effect=alter) as wait, self.assertRaises(PermissionError)):
+                    atomic_write(self.inventory, b'new')
+                wait.assert_called_once_with(.05)
+                move.assert_called_once()
+                if change == 'removed':
+                    self.assertFalse(self.inventory.exists())
+                else:
+                    self.assertEqual(self.inventory.read_bytes(), b'bad' if change in ('destination', 'new') else old)
+                if change == 'rival source':
+                    source = move.call_args.args[0]
+                    self.assertEqual(source.read_bytes(), b'new')  # Neither publish nor remove somebody else's file.
+                    source.unlink()
+                self.assertEqual(list(self.root.rglob('*.tmp')), [])
+
+    def test_unrelated_rename_errors_are_not_retried(self):
+        for platform, error in (('linux', self.denied()), ('win32', self.denied(33)), ('win32', OSError('disk'))):
+            with (self.subTest(platform=platform, error=error), patch('sys.platform', platform),
+                  patch('starter_update.os.replace', side_effect=error) as move,
+                  patch('starter_update.time.sleep') as wait, self.assertRaises(OSError) as caught):
+                atomic_write(self.inventory, b'new')
+            self.assertIs(caught.exception, error)
+            move.assert_called_once()
+            wait.assert_not_called()
+            self.assertEqual(json.loads(self.inventory.read_bytes()), self.manifest)
+            self.assertEqual(list(self.root.rglob('*.tmp')), [])
 
     def test_invalid_signature_path_expiry_and_payload_are_refused(self):
         new = {'lua/client.lua': b'-- new\n'}
