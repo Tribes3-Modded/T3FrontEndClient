@@ -1413,6 +1413,13 @@ class MapSync:
                 if (not isinstance(maps, dict) or not 1 <= len(maps) <= MAX_MAPS
                         or any(not valid_id(name) or not valid_sha(sha) for name, sha in maps.items())):
                     raise ValueError('The map ZIP has an invalid catalog.')
+                # FIX(zip-older-newer) T3BackEndServer#1615: a ZIP from a newer host lists each map's Store version
+                # beside its hash. It is only a hint for the wording: anything unusable counts as not listed.
+                # Depends on: map_archive writing {'maps': ..., 'versions': {map id: YYYY.MM.DD.NNN}}.
+                listed = catalog.get('versions')
+                zip_versions = ({name: version for name, version in listed.items()
+                                 if name in maps and isinstance(version, str) and STORE_MAP_VERSION.fullmatch(version)}
+                                if isinstance(listed, dict) else {})
                 packs = None
                 if ARCHIVE_CATALOG in entries:
                     with archive.open(ARCHIVE_CATALOG) as stream:
@@ -1425,7 +1432,7 @@ class MapSync:
                 # import loop; begin_map/end_map around each map in _import_archive_maps and _preload_archive_maps.
                 self.importing, self._import_thread = progress, threading.get_ident()
                 try:
-                    self._import_archive_maps(archive, maps, result)
+                    self._import_archive_maps(archive, maps, result, zip_versions)
                     if packs:
                         self._check_cancelled()
                         self._import_step('installing sound packs')
@@ -1447,10 +1454,30 @@ class MapSync:
         except (BadZipFile, KeyError, EOFError, RuntimeError, NotImplementedError, zlib.error) as exc:
             raise ValueError('Choose a readable Phoenix Rising map and sound pack ZIP.') from exc
 
-    def _import_archive_maps(self, archive, maps, result):
+    def _server_map_versions(self):
+        """{map id casefolded: this server's Store version} from capabilities mapListing; {} when unknown."""
+        try:
+            import map_details
+            return {ident: entry['version'] for ident, entry in map_details.listings(self.lobby.capabilities()).items()
+                    if 'version' in entry}
+        except Exception:  # only the wording depends on it: never fail an import over it
+            return {}
+
+    @staticmethod
+    def _zip_age(name, zip_versions, server_versions):
+        """'older' or 'newer' when the ZIP and this server both name a version of the map, else None."""
+        mine, theirs = zip_versions.get(name), server_versions.get(name.casefold())
+        if mine is None or theirs is None or mine == theirs:
+            return None
+        return 'older' if mine < theirs else 'newer'  # YYYY.MM.DD.NNN sorts as text
+
+    def _import_archive_maps(self, archive, maps, result, zip_versions=None):
         progress = self.importing
         self._import_step('reading the map list')
         current = {row['id']: row for row in self.map_index() if row['id'] in maps}
+        zip_versions = zip_versions or {}
+        server_versions = self._server_map_versions() if zip_versions else {}
+        ages = {name: self._zip_age(name, zip_versions, server_versions) for name in maps}
         if progress is not None:
             progress.plan(list(maps), {name: row.get('bytes') or 0 for name, row in current.items()})
         # FIX(zip-version-notice) #1110: right after the ZIP is opened, the player learns which of its maps are
@@ -1464,15 +1491,19 @@ class MapSync:
         if other or absent:
             notice = []
             if other:
-                notice.append(f'This ZIP has another version than this server of {len(other)} of its maps. Most of '
-                              'their files can still be used; the rest downloads when you join.')
+                for age, wording in (('older', 'an older'), ('newer', 'a newer'), (None, 'another')):
+                    count = sum(1 for name in other if ages[name] == age)
+                    if count:
+                        notice.append(f'This ZIP has {wording} version than this server of {count} of its maps.')
+                notice.append('Most of their files can still be used; the rest downloads when you join.')
             if absent:
                 notice.append(f"{len(absent)} of its maps aren't on this server.")
             result['notice'] = [' '.join(notice)]
             if progress is not None:
                 progress.set_notice(result['notice'][0])
             print(f'MAP_IMPORT|versions|other={len(other)}|not on server={len(absent)}|same={len(maps) - len(other) - len(absent) - len(retail)}'
-                  f'|retail={len(retail)}', flush=True)
+                  f'|retail={len(retail)}|older={sum(ages[name] == "older" for name in other)}'
+                  f'|newer={sum(ages[name] == "newer" for name in other)}', flush=True)
         self._import_step('checking maps already installed')
         checked = 0
 
@@ -1536,7 +1567,7 @@ class MapSync:
             if progress is not None:
                 progress.end_map(installed=installed, worked=worked)
         if deferred:
-            self._preload_archive_maps(archive, deferred, result)
+            self._preload_archive_maps(archive, deferred, result, ages)
         return result
 
     def _restore_archive_map(self, archive, name, fingerprint):
@@ -1598,7 +1629,7 @@ class MapSync:
             return 'stable', None
         return release['channel'], release['version']
 
-    def _preload_archive_maps(self, archive, deferred, result):
+    def _preload_archive_maps(self, archive, deferred, result, ages=None):
         from release_channel import content_index
         from release_contract import version_key
 
@@ -1660,6 +1691,8 @@ class MapSync:
                 if missing:
                     # The server has another version than the ZIP: its own line, not an error (#1110).
                     have = total - missing
+                    age = (ages or {}).get(name)
+                    label = f'{label} ({age} in the ZIP)' if age else label
                     result.setdefault('other version', []).append(
                         f'{label}: {have:,} of {total:,} files from the ZIP, the rest downloads when you join'
                         if have else f'{label}: no files in common with the ZIP, it downloads when you join')

@@ -14,6 +14,7 @@ import time
 import threading
 from threading import Thread
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from zipfile import ZipFile
 
@@ -1587,7 +1588,54 @@ class MapSyncTest(unittest.TestCase):
                                             "their files can still be used; the rest downloads when you join. "
                                             "1 of its maps aren't on this server."])
         self.assertEqual(progress.snapshot()['notice'], result['notice'][0])
-        self.assertIn('MAP_IMPORT|versions|other=1|not on server=1|same=0|retail=1', log.getvalue())
+        self.assertIn('MAP_IMPORT|versions|other=1|not on server=1|same=0|retail=1|older=0|newer=0', log.getvalue())
+
+    # Guards for zip-older-newer (T3BackEndServer#1615).
+    def version_zip(self, versions):
+        self.sync.start(2, session_version=3)
+        names = ('Outpost', 'Alpha', 'Bravo', 'Charlie')
+        index = [{'id': name, 'label': name, 'contentHash': 'e'*64, 'manifestHash': 'b'*64, 'hasObjectives': False}
+                 for name in names]
+        archive = self.root / 'Ages.zip'
+        with ZipFile(archive, 'w') as output:
+            output.writestr('map-catalog.json', encode({'maps': {name: 'c'*64 for name in names},
+                                                        **({'versions': versions} if versions is not None else {})}))
+        return index, archive
+
+    def listing(self, **versions):
+        import map_info
+        return {'mapListingVersion': map_info.LISTING_VERSION,
+                'mapListing': {name: {'version': version} for name, version in versions.items()}}
+
+    def test_the_notice_says_older_or_newer_when_the_zip_and_the_server_name_versions(self):
+        index, archive = self.version_zip({'Outpost': '2026.12.01.001', 'Alpha': '2026.12.30.002',
+                                           'Bravo': '2026.12.30.001', 'Charlie': '2026.12.30.001'})
+        caps = self.listing(outpost='2026.12.30.001', alpha='2026.12.30.001', bravo='2026.12.30.001')
+        log = StringIO()
+        with (patch.object(self.sync, 'map_index', return_value=index),
+              patch.object(self.sync, 'lobby', SimpleNamespace(capabilities=lambda: caps)),
+              patch.object(self.sync, '_restore_archive_map', return_value=False), redirect_stdout(log)):
+            result = self.sync.import_map_archive(archive)
+        self.assertEqual(result['notice'], ['This ZIP has an older version than this server of 1 of its maps. '
+                                            'This ZIP has a newer version than this server of 1 of its maps. '
+                                            'This ZIP has another version than this server of 2 of its maps. '
+                                            'Most of their files can still be used; the rest downloads when you join.'])
+        self.assertIn('|older=1|newer=1', log.getvalue())
+
+    def test_without_usable_versions_the_notice_says_another_version(self):
+        caps = self.listing(outpost='2026.12.30.001', alpha='2026.12.30.001')
+        for versions, capabilities in ((None, caps), ({'Outpost': 'latest', 'Alpha': 7}, caps),
+                                       ({'Outpost': '2026.12.01.001'}, OSError('offline'))):
+            with self.subTest(versions=versions):
+                index, archive = self.version_zip(versions)
+                with (patch.object(self.sync, 'map_index', return_value=index),
+                      patch.object(self.sync, 'lobby', SimpleNamespace(capabilities=Mock(side_effect=[capabilities]))),
+                      patch.object(self.sync, '_restore_archive_map', return_value=False),
+                      redirect_stdout(StringIO())):
+                    result = self.sync.import_map_archive(archive)
+                self.assertEqual(result['notice'], ['This ZIP has another version than this server of 4 of its maps. '
+                                                    'Most of their files can still be used; the rest downloads when '
+                                                    'you join.'])
 
     def test_a_map_that_fails_part_way_keeps_its_verified_files_in_the_ledger(self):
         """Guard for zip-keep-verified (T3FrontEndClient#1110): checked files stay, and the clean-up knows them."""
@@ -1850,6 +1898,15 @@ class MapSyncTest(unittest.TestCase):
                 self.assertEqual(self.sync.import_map_archive(archive)['other version'],
                                  [f'{name}: 1 of 2 files from the ZIP, the rest downloads when you join'])
             self.assertIn(f'MAP_IMPORT|other version|{name}|missing=', log.getvalue())
+            # Guard for zip-older-newer (T3BackEndServer#1615): a ZIP that names its version says older or newer.
+            with ZipFile(archive, 'w') as output:
+                output.writestr('map-catalog.json', encode({'maps': {name: fingerprint},
+                                                            'versions': {name: '2026.12.11.001'}}))
+                output.writestr(MAP_ARCHIVE_ASSETS + other['sha256'] + '.asset', b'move')
+            with (patch.object(self.sync, '_server_map_versions', return_value={name.casefold(): version}),
+                  redirect_stdout(StringIO())):
+                self.assertEqual(self.sync.import_map_archive(archive)['other version'],
+                                 [f'{name} (older in the ZIP): 1 of 2 files from the ZIP, the rest downloads when you join'])
             make_zip(data)
             self.assertEqual(self.sync.import_map_archive(archive)['preloaded'], [f'{name} {version}'])
             self.assertEqual(self.sync.import_map_archive(archive)['skipped'], [f'{name} {version}'])

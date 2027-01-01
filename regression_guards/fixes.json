@@ -1664,6 +1664,25 @@
       "in_game": "pending: a join days after an import only downloads the files the ZIP didn't have."
     },
     {
+      "id": "zip-older-newer",
+      "issues": [
+        1615
+      ],
+      "summary": "When the ZIP's catalog lists map versions (T3BackEndServer#1615) and the server's capabilities list its own, the import notice and each 'Other version in the ZIP' line say older or newer. Unusable or missing versions, or capabilities that can't be read, keep the 'another version' wording; the import never fails over them.",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "map_archive writing a separate versions table beside maps; capabilities mapListing read through map_details.listings; YYYY.MM.DD.NNN sorting as text."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_the_notice_says_older_or_newer_when_the_zip_and_the_server_name_versions",
+        "test_map_sync.MapSyncTest.test_without_usable_versions_the_notice_says_another_version",
+        "test_map_sync.MapSyncTest.test_map_zip_preloads_verified_store_revision_then_reuses_it_on_adoption"
+      ],
+      "in_game": "Pending: import a ZIP built on a test host after the backend change."
+    },
+    {
       "id": "zip-version-notice",
       "issues": [
         1110
