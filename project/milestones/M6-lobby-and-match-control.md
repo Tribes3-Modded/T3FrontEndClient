@@ -113,6 +113,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [x] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
 - [ ] #1045 Speed caps: T3, a number or No limit per armor
 - [ ] #1131 Play list: refresh every 3 seconds, also while the Starter does other work (host + client)
+- [ ] #1127 Join a match that started while game files were being prepared (host + client)
 
 ## Progress log
 
@@ -380,3 +381,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1130 on a local branch (not pushed; the client slot is taken): the callback record names the outermost running part, so a trace hook inside the vehicle timer no longer replaces the timer's record and driving writes one record per part change instead of two per vehicle tick. The menu's pause check and hint step get their own records, written only while they have work. 4 guard tests; not run yet (the game was running); not checked in game.
 - 2027-01-01: #1130: second local commit (dev branch, not pushed): no Lua of ours runs on a UE4SS thread other than the game thread. Keys are read on the game thread through the menu's WatchKey (Escape only in the results phase, spectator keys only while spectating), and match code is refused RegisterKeyBind, RegisterKeyBindAsync, LoopAsync, ExecuteAsync and ExecuteWithDelay. Registered must-stay-active (game-thread-only-callbacks). Cause read from UE4SS source 1ba38db4, not confirmed in a match. Tests not run yet; not checked in game.
 - 2027-01-01: Refs #1131. The Play list shows Updating for a match when the server says its details are out of date. Goes with the host half. Tests and undo proofs passed; not checked in the game.
+- 2027-01-01: #1127: while the Starter prepares files for a private match it checks its lobby, says that the match has started, waits for the match once the files are ready, and says why when the match is over. Tests and undo proofs passed. Not checked on a server or in the game.
