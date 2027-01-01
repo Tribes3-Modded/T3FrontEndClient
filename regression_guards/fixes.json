@@ -2,6 +2,30 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "menu-match-events",
+      "issues": [
+        1164
+      ],
+      "summary": "On an unexpected game exit, save only this menu run's most recent match events before the Windows or Proton panels close. Returning home keeps up to 1 MiB in memory until another match request replaces it.",
+      "code": [
+        "phoenix_retail_start.py"
+      ],
+      "depends_on": [
+        "Preparation clears events.txt before travel. The match appends after the request and the lobby can be reused as soon as travel returns.",
+        "Both panel hosts call the owned game supervisor. Only a terminal nonzero exit writes the existing local match-events.txt diagnostic."
+      ],
+      "guards": [
+        "test_menu_match_events.MatchEventsTests.test_guard_return_then_prepare_keeps_the_finished_trip",
+        "test_menu_match_events.MatchEventsTests.test_guard_panel_failure_after_active_crash_keeps_only_the_latest_trip",
+        "test_menu_match_events.MatchEventsTests.test_guard_reused_lobby_does_not_replace_the_snapshot_or_cross_menu_runs",
+        "test_menu_match_events.MatchEventsTests.test_guard_active_trip_rejects_a_replaced_lobby",
+        "test_menu_match_events.MatchEventsTests.test_guard_unreadable_new_trip_cannot_revive_an_earlier_one",
+        "test_menu_match_events.MatchEventsTests.test_guard_preexisting_events_are_never_adopted",
+        "test_menu_match_events.MatchEventsTests.test_guard_an_existing_report_cannot_be_replaced"
+      ],
+      "in_game": "Pending Windows and Proton checks after rotation. If a game exits unexpectedly, compare the latest match events with the same run's Unreal.log and callback record."
+    },
+    {
       "id": "station-ammo-choice",
       "issues": [
         1162
@@ -12271,7 +12295,7 @@
       "depends_on": [
         "owned() in phoenix_retail_menu.lua wrapping every match callback with its part's record.",
         "Cleanup records roll, input and hook removal before those calls. Menu travel and restart have their own records. A failed write disables the trail without stopping cleanup.",
-        "RetailSession.travel recording the match's session folder in last_match; client_preparation._previous_events reading the events without following links."
+        "RetailSession.travel records the active folder in last_match and saves the tail in memory before the next preparation. client_preparation._previous_events reads the events without following links."
       ],
       "guards": [
         "test_kept_object_identity.CallbackTrailTests.test_guard_teardown_records_the_phase_before_each_operation",
