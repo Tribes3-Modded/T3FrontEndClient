@@ -777,7 +777,62 @@ def _events(role, kind, model, asset_root):
             return None
     except (KeyError, TypeError):
         return None
-    return _event_clips(animation, asset_root, ('use_enter',))
+    events = _event_clips(animation, asset_root, ('use_enter',))
+    if events:
+        _inventory_notifies(model, asset_root, uses[0], events['use_enter'])
+    return events
+
+
+# FIX(inventory-visit-effects) #1136. Only the selected model's immediate opening clip can supply a cue.
+# Depends on: Map Tool notifies, the same model's socket offsets and notify_effect checking local one-shot layers.
+def _inventory_notifies(model, root, trigger, clip):
+    animation = model['animation']
+    sequence = next(row for row in animation['sequences'] if row['name'] == trigger['play'])
+    notes, effects = sequence.get('notifies'), model.get('effects')
+    sockets, bones = model.get('sockets'), animation.get('bones')
+    origin, rate = sequence.get('source'), sequence.get('rate', 1)
+    if (not isinstance(notes, list) or len(notes) > 64 or not isinstance(effects, dict)
+            or not isinstance(sockets, list) or len(sockets) > 64
+            or not isinstance(bones, list) or len(bones) > 128 or not all(isinstance(b, str) for b in bones)
+            or type(rate) not in (int, float) or rate != 1
+            or trigger.get('direction', 'forward') != 'forward' or trigger.get('resume', False) is not False):
+        return
+    bone_names = [bone.casefold() for bone in bones]
+    unresolved = {s['name'].casefold() for s in sockets
+                  if isinstance(s, dict) and s.get('open') and isinstance(s.get('name'), str)}
+    # Two sockets can fire together. Never guess between conflicting declarations for the same socket or source.
+    cues, seen, ambiguous = [], set(), set()
+    for note in notes:
+        if not isinstance(note, dict) or note.get('kind') != 'AnimNotify_PlayParticleEffect':
+            continue
+        at, socket, source = note.get('time'), note.get('socket'), note.get('source')
+        if (not isinstance(socket, str) or not re.fullmatch('[A-Za-z0-9_]{1,128}', socket)
+                or not isinstance(source, str) or not source.strip()
+                or type(at) not in (int, float) or not 0 <= at <= clip['length']):
+            continue
+        if origin is not None and (not isinstance(origin, str) or not origin.strip()
+                                   or not re.fullmatch(re.escape(origin) + r'\.Notifies\[[0-9]+\]', source)):
+            continue
+        keys = (source, (at, socket.casefold()))
+        ambiguous.update(seen.intersection(keys))
+        seen.update(keys)
+        name = note.get('effect')
+        effect = effects.get(name) if isinstance(name, str) and name.strip() else None
+        if (not isinstance(effect, dict) or effect.get('source', name) != name or effect.get('open') or note.get('open')
+                or type(note.get('attach')) is not bool or socket.casefold() in unresolved):
+            continue
+        try:
+            place = _note_socket(model, socket)
+            row = notify_effect(effect, root)
+        except OverflowError:
+            continue
+        if (not place or bone_names.count(place['bone'].casefold()) != 1 or note.get('bone', place['bone']) != place['bone']
+                or not row or any('strip' in layer for layer in effect['layers'])):
+            continue
+        cues.append((keys, dict(time=at, socket=place, attach=note['attach'], effect=row)))
+    valid = [cue for keys, cue in cues if ambiguous.isdisjoint(keys)]
+    if valid:
+        clip['effects'] = sorted(valid, key=lambda cue: cue['time'])[:8]
 
 
 # FIX(generator-panel-endpoints) #641

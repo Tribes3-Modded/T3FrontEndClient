@@ -2,6 +2,31 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "inventory-visit-effects",
+      "issues": [
+        1136
+      ],
+      "summary": "Play supported inventory opening cues once at their declared times on the confirmed station. Only attached effects follow their socket.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The installed model supplies a unique immediate use_enter, its own one-shot layers, sockets and bone names. The checked T3InventoryVisitV1 starts playback. The local vehicle_anim effect player resolves the bone and removes expired layers."
+      ],
+      "in_game": "Pending a station with a verified opening cue. Check timing, attachment, repeated accepted visits, power loss and map travel.",
+      "guards": [
+        "test_inventory_effects.InventoryEffectTests.test_guard_a_different_staged_version_gets_no_cues",
+        "test_inventory_effects.InventoryEffectTests.test_guard_only_the_selected_model_supplies_the_opening_cue",
+        "test_inventory_effects.InventoryEffectTests.test_guard_unsupported_cues_do_not_replace_the_opening_clip",
+        "test_inventory_effects.InventoryEffectTests.test_guard_follows_the_bone_only_when_declared",
+        "test_inventory_effects.InventoryEffectTests.test_guard_cancel_pending_and_live_on_power_loss_or_replacement",
+        "test_inventory_effects.InventoryEffectTests.test_guard_new_visit_supersedes_old_and_absent_bone_skips_only_effect",
+        "test_inventory_effects.InventoryEffectTests.test_guard_distinct_sockets_and_elapsed_visits",
+        "test_inventory_effects.InventoryEffectTests.test_guard_recheck_ownership_after_effect_asset_load"
+      ]
+    },
+    {
       "id": "vehicle-takeover",
       "issues": [
         1115

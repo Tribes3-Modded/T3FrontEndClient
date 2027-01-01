@@ -423,6 +423,7 @@ local asset_pack_runtime=function(env)
  end
  local function reset()
   objectiveState=nil
+  for _,station in pairs(stations) do station.cancel=nil end
   if fx then
    pcall(fx.player.close)
    pcall(function() if local_effect_actor() then fx.actor:K2_DestroyActor() end end)
@@ -1205,6 +1206,12 @@ local asset_pack_runtime=function(env)
   local c=item.component
   stations[item.id]={clip=item.visit.clip,team=item.visit.team,serial=0,actor=remember(item.owner),
                      component=remember(c),mesh=remember(c.SkeletalMesh),world=remember(c:GetWorld())}
+  if item.visit.clip.effects then
+   local frame=module().source_transform(item.placement)
+   local station=stations[item.id]
+   station.scale=item.gameplay.roles[item.role].source_scale*frame.scale*item.gameplay.cm_per_unit
+   station.origin={X=frame.position[1],Y=frame.position[2],Z=frame.position[3]}
+  end
  end
  local function observe_stations(gs,pc,row)
   if not valid(pc) or not pc:IsLocalPlayerController() or not valid(pc.PlayerState) then return end
@@ -1269,6 +1276,67 @@ local asset_pack_runtime=function(env)
   end
   return gs:GetServerWorldTimeSeconds()
  end
+ -- FIX(inventory-visit-effects) #1136. The immediate opening starts at zero, including for a late visit packet.
+ -- Depends on: the selected use_enter clip's local cues, a checked bone and vehicle_anim's local effect player.
+ local function visit_effects(station,c,owned)
+  local cues=station.clip.effects
+  local start=effect_time()
+  local active,index,finish={},1,start
+  local function cancel()
+   if station.cancel~=cancel then return end
+   station.cancel=nil
+   if fx then for _,record in ipairs(active) do fx.player.stop(record) end end
+  end
+  local function current()
+   return station.cancel==cancel and not stopped and not failed and valid(c) and c:IsVisible()
+      and (station.team==255 or team_powered(station.team)) and owned(true) and station.cancel==cancel
+  end
+  local function emit(cue,at)
+   ensure_effect_player(station.origin)
+   local player=fx.player
+   local function pose()
+    assert(current())
+    local transform=assert(player.place(c,cue.socket))
+    assert(current())
+    return transform
+   end
+   local t=pose()
+   if not local_effect_actor() or not current() then return end
+   local record=player.play(cue.effect,fx.actor,t.Translation,t.Rotation,station.scale,at)
+   if not record then return end
+   local ok,ours=pcall(current)
+   if not ok or not ours then player.stop(record);return end
+   if cue.attach then record.follow=pose end
+   active[#active+1]=record
+   finish=math.max(finish,record.finish)
+  end
+  -- The normal map tick is a second apart. Poll only while this visit has pending or visible layers.
+  local step
+  local function advance()
+   scope()
+   if not current() then return end
+   local now=effect_time()
+   if not (now>=start) then return end
+   while cues[index] and now>=start+cues[index].time do
+    local cue=cues[index]
+    index=index+1
+    local at=start+cue.time
+    if now<at+cue.effect.duration_s then pcall(emit,cue,at) end
+   end
+   -- Several stations can be active in one frame. Their local effect player is shared.
+   if #active>0 and fx and fx.visitTick~=now then fx.visitTick=now;fx.player.tick(now) end
+   if station.cancel==cancel and (cues[index] or now<finish) then
+    return type(ExecuteInGameThreadWithDelay(25,step))=='number'
+   end
+  end
+  step=function()
+   if station.cancel~=cancel then return end
+   local ok,more=pcall(advance)
+   if not ok or not more then cancel() end
+  end
+  station.cancel=cancel
+  step()
+ end
  local function play_visit(pc,text)
   if failed or stopped or not viewer or type(text)~='string' or #text>240 then return end
   local map,id,team,serial,ms=text:match('^([%w_%-]+)|([%w_:%-]+)|(%d+)|([1-9]%d*)|(%d+)$')
@@ -1278,8 +1346,11 @@ local asset_pack_runtime=function(env)
   local current=viewer
   local gs=current.gs.o
   local c=station.component.o
-  local function owned()
-   return viewer==current and stations[id]==station and not failed and not stopped
+  local function owned(later)
+   -- observe_stations replaces the viewer table every map tick, even for the same player.
+   return (viewer==current or (later and viewer and viewer.row==current.row and matches(current.pc,viewer.pc.o)
+       and matches(current.ps,viewer.ps.o) and matches(current.gs,viewer.gs.o)))
+       and stations[id]==station and station.serial<=tonumber(serial) and not failed and not stopped
       and matches(current.pc,pc) and pc:IsLocalPlayerController() and not pc:HasAuthority()
       and matches(current.ps,pc.PlayerState) and matches(current.gs,gs) and not gs:HasAuthority()
       and matches(station.world,gs:GetWorld()) and matches(station.world,pc:GetWorld())
@@ -1289,8 +1360,9 @@ local asset_pack_runtime=function(env)
   end
   if not matches(station.component,c) or not owned() then return end
   local age=gs:GetServerWorldTimeSeconds()-tonumber(ms)/1000
-  if not (age>=-0.25 and age<math.min(station.clip.length,2)) then return end
+  if not (age>=-0.25 and age<math.min(station.clip.length,2)) or station.serial>=tonumber(serial) then return end
   station.serial=tonumber(serial)
+  if station.cancel then station.cancel() end
   if not c:IsVisible() or not owned() then return end
   local clip=station.clip
   local full=clip.asset..'.'..clip.asset:match('([^/]+)$')
@@ -1306,7 +1378,13 @@ local asset_pack_runtime=function(env)
   c:SetPlayRate(1)
   if not owned() then return end
   c:SetPosition(0,false)
-  if owned() then c:Play(false) end
+  if not owned() then return end
+  c:Play(false)
+  if clip.effects and station.scale and station.serial==tonumber(serial) and owned() then
+   pcall(function()
+    if anim:GetFullName()=='AnimSequence '..full then visit_effects(station,c,owned) end
+   end)
+  end
  end
  local function inventoryVisit(pc,text)
   local ok=pcall(play_visit,pc,text)
