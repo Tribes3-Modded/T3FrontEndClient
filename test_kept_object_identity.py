@@ -705,6 +705,118 @@ class CallbackTrailTests(unittest.TestCase):
         ''', self.ID), (True, True, True, 1))
 
 
+# A vehicle-like timer whose trace call fires the match's own trace hook three times inside it, a frame chain, and a
+# timer that fails inside its nested hook (#1130).
+TRACE = '/Script/Engine.KismetSystemLibrary:LineTraceMultiForObjects'
+NESTED = r"""
+RegisterHook(PATH, function() end, function() if fail_hook then error('hook failed') end; hits.n = hits.n + 1 end)
+ExecuteInGameThreadWithDelay(1, function() for _ = 1, 3 do nativeHooks[PATH].post() end end)
+ExecuteInGameThreadAfterFrames(1, function() hits.n = hits.n + 1 end)
+"""
+
+
+class OutermostPartTrailTests(unittest.TestCase):
+    """#1130: the record names the outermost recorded part that is running, with no write for a nested one."""
+    ID = 'c' * 32
+
+    def lua(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        (self.folder / f'match-{self.ID}.lua').write_text(f'local PATH = {TRACE!r}' + NESTED, encoding='utf-8')
+        lua = LuaRuntime()
+        lua.execute(FAKES)
+        lua.execute('hits = {n=0}\nfunction read() end\nfunction open_menu() end\nfunction valid(o) return o ~= nil end\n'
+                    'STARTER_PANELS = true\nfunction publish_panel_page() end\nfunction FindAllOf() return {} end\n')
+        # The menu timer runs the match check inside its own part, as schedule() does.
+        lua.execute(bridge(self.folder.as_posix()) + r"""
+function menu_poll(pc)
+    menuPart = true
+    local ok, why = pcall(run_part, TRAIL_MENU, check_retail_match, pc, false, "k")
+    menuPart = false
+    assert(ok, why)
+end
+""")
+        lua.execute(r"""
+            writes = 0
+            local real = io.open
+            io.open = function(path, mode)
+                local f = real(path, mode)
+                if not f or not path:find('last%-callback') then return f end
+                return setmetatable({}, {__index=function(_, key)
+                    return function(_, ...)
+                        if key == 'write' then writes = writes + 1 end
+                        return f[key](f, ...)
+                    end
+                end})
+            end
+        """)
+        lua.execute(f'join("{self.ID}")')
+        return lua
+
+    def trail(self):
+        return (self.folder / 'last-callback.txt').read_bytes().decode('ascii').rstrip()
+
+    def test_guard_a_nested_hook_keeps_the_outer_part(self):
+        lua = self.lua()
+        lua.execute('run_timers()')
+        self.assertEqual(lua.globals().hits.n, 3)
+        self.assertEqual(self.trail(), 'match client.lua:3 timer')
+
+    def test_guard_driving_writes_no_more_than_one_record_per_part_change(self):
+        # Before #1130 every tick wrote twice: the timer, then its first trace hook. Now the hook writes nothing.
+        lua = self.lua()
+        lua.execute('local t = timers[1]; for _ = 1, 100 do t() end')
+        self.assertEqual(lua.globals().hits.n, 300)
+        self.assertEqual(lua.globals().writes, 1)
+        lua.execute('run_frames(1); local t = timers[1]; for _ = 1, 100 do t() end')
+        self.assertEqual(lua.globals().writes, 3)
+        self.assertEqual(self.trail(), 'match client.lua:3 timer')
+
+    def test_guard_a_part_that_fails_leaves_a_correct_state(self):
+        lua = self.lua()
+        ok, why = lua.execute('fail_hook = true; return pcall(timers[1])')
+        self.assertFalse(ok)
+        self.assertIn('hook failed', why)
+        self.assertEqual(self.trail(), 'match client.lua:3 timer')
+        # The failed part ended its turn: the next outermost part writes, and a hook on its own writes too.
+        lua.execute('fail_hook = false; run_frames(1)')
+        self.assertEqual(self.trail(), 'match client.lua:4 frame')
+        lua.execute('nativeHooks[PATH_HOOK].post()'.replace('PATH_HOOK', repr(TRACE)))
+        self.assertEqual(self.trail(), 'match client.lua:2 hook')
+
+    def test_guard_the_pause_check_writes_only_while_the_cursor_shows(self):
+        lua = self.lua()
+        lua.execute('run_frames(1); menu_poll({bShowMouseCursor=false})')
+        self.assertEqual(self.trail(), 'menu tick')
+        self.assertEqual(lua.globals().writes, 2)
+        lua.execute('run_frames(1); menu_poll({bShowMouseCursor=false})')
+        self.assertEqual(lua.globals().writes, 2)
+        lua.execute('menu_poll({bShowMouseCursor=true})')
+        self.assertEqual(self.trail(), 'menu pause_roster')
+        # A match hook that fires during the pause check does not hide it (it would name client.lua:2 hook).
+        lua.execute('FindAllOf = function() nativeHooks[' + repr(TRACE) + '].post(); return {} end')
+        lua.execute('run_timers()')
+        self.assertEqual(self.trail(), 'match client.lua:3 timer')
+        lua.execute('menu_poll({bShowMouseCursor=true})')
+        self.assertEqual(self.trail(), 'menu pause_roster')
+        self.assertEqual(lua.globals().hits.n, 5)
+
+    def test_guard_the_menu_timer_has_its_own_record(self):
+        source = MENU[MENU.index('local function schedule()'):]
+        source = source[:source.index('\nend\n')]
+        self.assertIn('pcall(run_part, TRAIL_MENU, tick)', source)
+        self.assertIn('local TRAIL_MENU = trail_record("menu tick")', MENU)
+
+    def test_the_hint_step_writes_nothing_without_a_hint_or_label(self):
+        lua = self.lua()
+        lua.execute('run_frames(1)')
+        for second in range(3):
+            lua.execute(f'os.time = function() return {100 + second} end; poll(false, {{bShowMouseCursor=false}}, "k")')
+        self.assertEqual(lua.globals().writes, 1)
+        self.assertEqual(self.trail(), 'match client.lua:4 frame')
+
+
 class KeptMatchEventsTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

@@ -21,6 +21,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #1124 Explain when the game is closing to return to the lobby
 - [ ] #1112 Refresh match references during animation and the return to the menu
+- [ ] #1130 Esc during a match closes the game again (exit code 3), last script: vehicle ground trace
 - [ ] #1095 Show the last match result when the lobby returns to setup
 - [ ] #1101 Local Play start options are dropped while the Starter finishes its first job
 - [ ] #1084 Starter's classic window has no Exit button
@@ -375,3 +376,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1124 for dev/t24085. Explain automatic closure after results and retain the final notice through the Linux handoff. Simulated launcher, retail travel and unexpected exit checks passed. Packaged play remains unverified.
 - 2027-01-01: Refs #1129 on dev/t24085 for PR #1126. Retry a temporary Windows access denial on the final catalog folder move for up to 350 ms. Mocked denial, collision and cleanup tests and the synthetic world materials check passed. No live catalog or game run.
 - 2027-01-01: Refs #1131. The Play list refreshes every 3 seconds while it is open, also while the Starter does other work, and at once when Play opens or a lobby is left; it says Loading matches until a server has answered. Tests and undo proofs passed; not checked on a server or in the game.
+- 2027-01-01: #1130 on a local branch (not pushed; the client slot is taken): the callback record names the outermost running part, so a trace hook inside the vehicle timer no longer replaces the timer's record and driving writes one record per part change instead of two per vehicle tick. The menu's pause check and hint step get their own records, written only while they have work. 4 guard tests; not run yet (the game was running); not checked in game.

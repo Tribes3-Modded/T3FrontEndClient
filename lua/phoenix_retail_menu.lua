@@ -1251,6 +1251,36 @@ local function write_trail(record)
 end
 local TRAIL_HOME = trail_record("home")
 
+-- FIX(match-callback-trail-outer) #1130: the record names the outermost recorded part that is running, not the last one
+-- that started. A part that starts inside another one, such as a trace hook that fires during a call the vehicle timer
+-- makes, writes nothing: the record keeps the outer part, nothing has to be put back afterwards, and driving writes no
+-- more than before. A part that raises still ends its turn, so the next outermost part writes again.
+-- Depends on: every nesting part being a game-thread one started through run_part (owned() for hooks, game-thread
+-- timers and frame chains; the menu's pause and hint steps). Callbacks UE4SS may run on another thread (keys, async
+-- loops, new objects) never count as running, so they can't keep a game-thread part from writing.
+local partDepth = 0
+local function end_part(ok, ...)
+    partDepth = partDepth - 1
+    if not ok then error((...), 0) end
+    return ...
+end
+local function run_part(record, callback, ...)
+    if partDepth > 0 then return callback(...) end
+    write_trail(record)
+    partDepth = partDepth + 1
+    return end_part(pcall(callback, ...))
+end
+local NESTING_KINDS = {hook=true, timer=true, frame=true, game_thread=true}
+-- The menu's own 80 ms timer is a part too ("menu tick"), so a crash in its reads names it. Inside it, its pause and
+-- hint steps name themselves when they have work; a match part started inside the menu still writes nothing.
+local TRAIL_MENU = trail_record("menu tick")
+local TRAIL_PAUSE = trail_record("menu pause_roster")
+local TRAIL_HINT = trail_record("menu mode_hint")
+local menuPart = false
+local function menu_step(record)
+    if partDepth == 0 or menuPart then write_trail(record) end
+end
+
 local function report_dropped(match)
     local parts = {}
     for part, count in pairs(match.dropped or {}) do parts[#parts+1] = part .. "=" .. count end
@@ -1359,10 +1389,12 @@ local function install_match_runtime(match)
         if not callback then return nil end
         local part = callback_part(callback) .. " " .. kind
         local record = trail_record("match " .. part)
+        local nests = NESTING_KINDS[kind]
         return function(...)
             if retailMatch == match and not match.returning and not match.worldGone then
                 if not world_left(match) then
                     match.last = part
+                    if nests then return run_part(record, callback, ...) end
                     write_trail(record)
                     return callback(...)
                 end
@@ -1507,8 +1539,7 @@ end
 -- FIX(public-mode-vote) #981
 -- Depends on: retail Escape handling and the Starter checking the active seat before showing the roster.
 -- Do not take a key from gameplay or change the page to which the player returns.
-local function pause_roster(pc)
-    if not pc.bShowMouseCursor then return false end
+local function open_pause_roster(pc)
     local class = "WidgetBlueprintGeneratedClass /Game/UI/RallyHereUpdates/Shared/Scenes/UI_Scene_Menu_RH_v2.UI_Scene_Menu_RH_v2_C"
     for _, widget in ipairs(FindAllOf("UI_Scene_Menu_RH_v2_C") or {}) do
         if valid(widget) and widget:GetClass():GetFullName() == class
@@ -1519,6 +1550,15 @@ local function pause_roster(pc)
         end
     end
     return false
+end
+
+-- FIX(match-callback-trail-outer) #1130: the pause check has its own record, written only while the cursor shows and
+-- the check has work to do.
+-- Depends on: menu_step and the cursor being shown while any pause screen is open.
+local function pause_roster(pc)
+    if not pc.bShowMouseCursor then return false end
+    menu_step(TRAIL_PAUSE)
+    return open_pause_roster(pc)
 end
 
 local function update_pause_page(pc, match)
@@ -1555,6 +1595,7 @@ local function clear_mode_hint(match)
     if label then label:RemoveFromParent() end
 end
 
+local draw_mode_hint
 local function mode_hint(pc, match)
     local session = retailMatch
     local function active() return retailMatch == session and not match.returning and not match.worldGone end
@@ -1565,9 +1606,17 @@ local function mode_hint(pc, match)
     local text = ({ready="Esc  ·  Public roster and voting", open="Vote open  ·  Press Esc to vote",
                    passed="Vote passed  ·  Change applies next round"})[kind]
     if not text or id ~= match.id or tonumber(expires) <= now or tonumber(expires) > now + 30 then
-        if active() then clear_mode_hint(match) end
+        -- FIX(match-callback-trail-outer) #1130: the hint step has its own record, written only when it has a label to
+        -- clear or a hint to draw.
+        -- Depends on: menu_step.
+        if match.hintLabel and active() then menu_step(TRAIL_HINT); clear_mode_hint(match) end
         return
     end
+    menu_step(TRAIL_HINT)
+    return draw_mode_hint(pc, match, text, active)
+end
+
+function draw_mode_hint(pc, match, text, active)
     local world = pc:GetWorld()
     local canvas = StaticFindObject("/Script/UMG.CanvasPanel")
     local labelClass = StaticFindObject("/Script/UMG.TextBlock")
@@ -1988,7 +2037,11 @@ end
 
 local function schedule()
     ExecuteInGameThreadWithDelay(rotateShowcase and 40 or 80, function()
-        local ok, error = pcall(tick)
+        -- FIX(match-callback-trail-outer) #1130: the menu timer's own reads are recorded as "menu tick".
+        -- Depends on: run_part raising the tick's error unchanged, so the report below still sees it.
+        menuPart = true
+        local ok, error = pcall(run_part, TRAIL_MENU, tick)
+        menuPart = false
         if not ok and error ~= lastError then
             lastError = error
             report("MENU_ERROR|" .. tostring(error))

@@ -11729,6 +11729,28 @@
       "in_game": "pending (#1538): the next crash report names the part."
     },
     {
+      "id": "match-callback-trail-outer",
+      "issues": [
+        1130
+      ],
+      "summary": "T3FrontEndClient issue. The callback record (match-callback-trail) names the outermost recorded part that is running, not the last one that started. A game-thread part (hook, game-thread timer, frame chain) that starts inside another one, such as a trace hook fired by a call the vehicle timer makes, writes nothing, so the record keeps the outer part and driving writes no more than one record per part change (it wrote two per vehicle tick before). A part that raises still ends its turn, and the error goes on unchanged. Callbacks UE4SS may run on another thread (keys, async loops, new objects) write as before and never count as running. The menu's own 80 ms timer is a part too ('menu tick'), so a crash in its reads names it; inside it, the pause check writes 'menu pause_roster' only while the cursor shows, and the hint step 'menu mode_hint' only when it has a hint to draw or a label to clear.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "owned() starting hook, timer, frame and game_thread callbacks through run_part.",
+        "schedule() running the menu tick through run_part with menuPart set; the pause and hint steps naming themselves through menu_step; the cursor showing while a pause screen is open."
+      ],
+      "guards": [
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_a_nested_hook_keeps_the_outer_part",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_driving_writes_no_more_than_one_record_per_part_change",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_a_part_that_fails_leaves_a_correct_state",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_the_pause_check_writes_only_while_the_cursor_shows",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_the_menu_timer_has_its_own_record"
+      ],
+      "in_game": "pending (#1130): the next crash report names the outermost running part."
+    },
+    {
       "id": "map-sound-assets-kept",
       "issues": [
         1059
