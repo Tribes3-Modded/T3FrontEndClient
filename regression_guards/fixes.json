@@ -2,6 +2,24 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "menu-rotation-player",
+      "issues": [1155],
+      "summary": "During travel, wait for a local controller in the viewport's world before updating the menu or restarting the match.",
+      "code": ["lua/phoenix_retail_menu.lua"],
+      "depends_on": [
+        "The game viewport follows the active level. A new net driver distinguishes worlds that reuse a name and address.",
+        "The menu timer continues through travel. The match's callbacks stop before a fresh runtime takes over."
+      ],
+      "guards": [
+        "test_match_world_stop.MatchWorldStopTests.test_rotation_waits_for_the_player_before_restarting_the_match",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_picks_the_new_local_player_in_either_order",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_waits_through_travel_then_returns_home_without_loading_the_old_match",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_world_change_supersedes_a_cached_answer_in_the_same_tick",
+        "test_match_world_stop.MatchWorldStopTests.test_menu_keeps_the_player_world_fallback_without_a_viewport"
+      ],
+      "in_game": "Pending a host map rotation and return to the menu in one game process."
+    },
+    {
       "id": "flag-release-write",
       "issues": [
         1149

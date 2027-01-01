@@ -81,7 +81,7 @@ def registration():
 class MatchWorldStopTests(unittest.TestCase):
     FIRST, SECOND = 'a' * 32, 'b' * 32
 
-    def lua(self, script=EVERY_KIND, *, hook=True, clock=None):
+    def lua(self, script=EVERY_KIND, *, hook=True, clock=None, menu_tick=False):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for match in (self.FIRST, self.SECOND):
@@ -96,7 +96,11 @@ class MatchWorldStopTests(unittest.TestCase):
             lua.execute('function RegisterLoadMapPreHook(fn) stopHooks[#stopHooks+1] = fn end')
         if clock:
             lua.execute(clock)  # before the bridge, which keeps os.clock as it finds it
-        lua.execute(bridge(Path(folder.name).as_posix()) + '\n' + registration() + r'''
+        tick = ''
+        if menu_tick:
+            tick = MENU[MENU.index('local function tick()'):MENU.index('local function schedule()')]
+            tick = tick.replace('@@HOME_SCENE@@', 'nil') + '\nmenu_tick = tick\n'
+        lua.execute(bridge(Path(folder.name).as_posix()) + '\n' + tick + registration() + r'''
 function start_match(id)
     retailMatch = {id=id, started=0}
     install_match_runtime(retailMatch)
@@ -106,6 +110,7 @@ function join_world(id, key)
     check_retail_match({}, false, key)
 end
 function current() return retailMatch end
+function close_trail() if trail then trail:close(); trail = nil end end
 function request_match(id, homeKey)
     retailMatch = {id=id, started=0, homeKey=homeKey}
     install_match_runtime(retailMatch)
@@ -117,6 +122,7 @@ function load_map()
     return table.unpack(results)
 end
 ''')
+        self.addCleanup(lua.globals().close_trail)  # Release the Windows handle even on a failed assertion.
         return lua
 
     @staticmethod
@@ -381,6 +387,115 @@ function player(w) return {GetWorld=function() return w end} end
         # Between worlds (no world at all), the menu waits too.
         lua.execute('VIEWPORT.World = nil; fire_everything(); poll(false, player(SECOND_MAP), "map2@4")')
         self.assertEqual(dict(g.loads), {self.FIRST: 2})
+
+    def test_rotation_waits_for_the_player_before_restarting_the_match(self):
+        for address in (4, 2):  # A new net driver can accompany reuse of the same map and address.
+            with self.subTest(address=address):
+                lua = self.viewport_lua()
+                lua.execute(f'''
+                    A = world(2); VIEWPORT.World = A; world_loaded()
+                    request_match("{self.FIRST}", "home@1"); poll(false, player(A), "map@2")
+                    B = world({address}, nil, "next driver")
+                    -- Model wrappers that compare equal by address even after a change of driver.
+                    local mt = {{__eq=function(a,b) return a:GetAddress() == b:GetAddress() end}}
+                    setmetatable(A, mt); setmetatable(B, mt)
+                    VIEWPORT.World = B; world_loaded()
+                    ran = {{}}; fire_everything()
+                    for _ = 1, 4 do poll(false, player(A), "map@2"); fire_everything() end
+                ''')
+                g = lua.globals()
+                self.assertEqual(dict(g.loads), {self.FIRST: 1})
+                self.assertEqual(self.ran(lua), {})
+                self.assertEqual((len(g.timers), len(g.queued)), (0, 0))
+                self.assertEqual(lua.execute('return current().worldGone'), 'world_left')
+                lua.execute(f'poll(false, player(B), "map@{address}"); fire_everything(); '
+                            f'poll(false, player(B), "map@{address}")')
+                self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+                self.assertEqual(dict(g.loads), {self.FIRST: 2})
+                self.assertEqual(g.unregistered, 1)
+                self.assertEqual(lua.execute('return current().worldAddress'), address)
+                self.assertEqual(self.lines(lua).count('RETAIL_MATCH_WORLD_CHANGED'), 1)
+                self.assertNotIn('RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE', self.lines(lua))
+
+    def rotating_menu(self, clock=TICKING):
+        lua = self.lua(hook=False, clock=clock, menu_tick=True)
+        lua.execute(self.VIEWPORT + r'''
+            savedGraphics, gameplay, widgets, MENU_WORLD = {}, {}, {}, "Map1"
+            layout = {GetViewportSize=function() return {X=0,Y=0} end}
+            system = {IsStandalone=function(_, pc) return pc == home end}
+            function publish_panel_page() end
+            function expire_display(pc) used[#used+1] = pc.name end
+            function FindAllOf(name) if name == "PlayerController" then return players end end
+            function local_player(name, w)
+                local pc = player(w)
+                pc.name, pc.IsLocalPlayerController = name, function() return true end
+                return pc
+            end
+            A, B, HOME = world(2), world(4), world(1)
+            old, fresh, home = local_player("A", A), local_player("B", B), local_player("home", HOME)
+            VIEWPORT.World, players, used = A, {old}, {}
+        ''')
+        lua.execute(f'request_match("{self.FIRST}", "home@1"); menu_tick(); menu_tick()')
+        self.assertEqual(list(lua.globals().used.values()), ['A', 'A'])
+        self.assertEqual(dict(lua.globals().loads), {self.FIRST: 1})
+        return lua
+
+    def test_menu_picks_the_new_local_player_in_either_order(self):
+        for players in ('{old, fresh}', '{fresh, old}'):
+            with self.subTest(players=players):
+                lua = self.rotating_menu()
+                lua.execute('used = {}; VIEWPORT.World = B; menu_tick(); fire_everything()')
+                self.assertEqual(list(lua.globals().used.values()), [])
+                self.assertEqual(self.ran(lua), {})
+                lua.execute('players = ' + players + '; menu_tick(); menu_tick(); fire_everything()')
+                self.assertEqual(list(lua.globals().used.values()), ['B', 'B'])
+                self.assertEqual(lua.execute('return current().worldAddress'), 4)
+                self.assertEqual(self.lines(lua).count('RETAIL_MATCH_WORLD_CHANGED'), 1)
+                self.assertNotIn('RETAIL_MATCH_WORLD_KEPT', self.lines(lua))
+                self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+
+    def test_menu_waits_through_travel_then_returns_home_without_loading_the_old_match(self):
+        lua = self.rotating_menu()
+        lua.execute('''
+            used = {}; VIEWPORT.World = nil; menu_tick(); fire_everything()
+            VIEWPORT.World = HOME
+            for _ = 1, 10 do menu_tick() end
+            players = {old, home}; menu_tick(); fire_everything()
+        ''')
+        g = lua.globals()
+        self.assertEqual(list(g.used.values()), ['home'])
+        self.assertEqual(dict(g.loads), {self.FIRST: 1})
+        self.assertEqual(self.ran(lua), {})
+        self.assertEqual(list(g.cleanup_calls.values()), [self.FIRST + ':exit'])
+        self.assertEqual(self.lines(lua).count('RETAIL_MATCH_RETURNED'), 1)
+        self.assertNotIn('RETAIL_MATCH_WORLD_CHANGED', self.lines(lua))
+
+    def test_menu_world_change_supersedes_a_cached_answer_in_the_same_tick(self):
+        lua = self.rotating_menu(clock='os.clock = function() return 1 end')
+        lua.execute('''
+            nativeHooks["/Script/Fixture.Fixture:Tick"].pre("context")
+            ran = {}; VIEWPORT.World = B; menu_tick(); fire_everything()
+        ''')
+        self.assertEqual(self.ran(lua), {})
+        lua.execute('''
+            function old:GetWorld() error("retired") end
+            players = {old, fresh}; menu_tick(); fire_everything()
+        ''')
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+        self.assertEqual(lua.execute('return current().worldAddress'), 4)
+
+    def test_menu_keeps_the_player_world_fallback_without_a_viewport(self):
+        lua = self.rotating_menu()
+        lua.execute('''
+            local alive = valid
+            function valid(o) return o ~= VIEWPORT and alive(o) end
+            function FindFirstOf() end
+            used = {}; players = {fresh}; menu_tick(); fire_everything()
+        ''')
+        self.assertEqual(list(lua.globals().used.values()), ['B'])
+        self.assertEqual(self.ran(lua), {kind: 1 for kind in KINDS})
+        self.assertIn('RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE', self.lines(lua))
+        self.assertEqual(self.lines(lua).count('RETAIL_MATCH_WORLD_CHANGED'), 1)
 
     def test_home_says_once_that_it_is_connecting_before_the_match_world(self):
         lua = self.viewport_lua()

@@ -1325,14 +1325,27 @@ local function world_identity(world)
     return world:GetFullName() .. "|" .. (valid(driver) and driver:GetFullName() or "none")
 end
 
--- The match's own world, read when it enters it: its address and identity. The viewport's world must be the
--- player's: if it cannot be read or disagrees, the check is left off for this match and the menu says so.
-local function match_world(pc)
+-- FIX(menu-rotation-player) #1155: both local controllers can be visible during travel, in either order.
+-- Depends on: the viewport following the active level and world_identity distinguishing reused addresses.
+local function player_world(pc, address, current, requireLocal)
+    if not valid(pc) or (requireLocal and not pc:IsLocalPlayerController()) then return end
+    local world = pc:GetWorld()
+    if not valid(world) then return end
+    if address == nil then return world end
+    if address == 0 or world:GetAddress() ~= address then return end
+    local identity = world_identity(current)
+    if rawequal(world, current) or world_identity(world) == identity then return world, identity end
+end
+
+-- A missing viewport still permits the original untracked match. During rotation, false means the
+-- viewport is available but its next network world or the local player is not ready yet.
+local function match_world(pc, rotating)
     local address, current = current_world_address()
-    local ok, world = pcall(function() return pc:GetWorld() end)
-    if address and address ~= 0 and ok and valid(world) and world:GetAddress() == address then
-        local named, name = pcall(world_identity, current)
-        if named and type(name) == "string" and name ~= "" then return address, name end
+    if address then
+        if rotating and (address == 0 or not valid(current.NetDriver)) then return false end
+        local ok, world, name = pcall(player_world, pc, address, current)
+        if ok and world then return address, name end
+        if rotating then return false end
     end
     report("RETAIL_MATCH_WORLD_CHECK_UNAVAILABLE")
 end
@@ -1718,6 +1731,8 @@ end
 -- A match that loads another match world without going home gets a fresh runtime there, exactly once. The
 -- Starter still sees one match: its state stays PLAYING.
 local function restart_match_world(worldKey, pc)
+    local address, name = match_world(pc, true)
+    if address == false then return end
     local old = retailMatch
     retailMatch = nil
     if old.cleanup then old.cleanup() end
@@ -1726,7 +1741,7 @@ local function restart_match_world(worldKey, pc)
     -- A failed load can leave the old world in place: say so, since its roll effect was not cleaned up.
     if worldKey and worldKey == old.worldKey then report("RETAIL_MATCH_WORLD_KEPT") end
     local match = {id=old.id, started=old.started, connected=true, worldKey=worldKey, pausePage=old.pausePage}
-    match.worldAddress, match.worldName = match_world(pc)
+    match.worldAddress, match.worldName = address, name
     retailMatch = match
     local ok, why = pcall(install_match_runtime, match)
     if not ok then
@@ -1754,8 +1769,6 @@ local function check_retail_match(pc, standalone, worldKey)
             -- there; its fresh runtime waits for a world with a net driver, the next match world.
             -- Depends on: the viewport's current world (current_world_address); an unreadable viewport restarts
             -- as before.
-            local address, world = current_world_address()
-            if address == 0 or (world and not valid(world.NetDriver)) then return end
             restart_match_world(worldKey, pc)
             return
         elseif read("match-cancel.txt") == retailMatch.id .. "\n" then
@@ -1827,11 +1840,13 @@ end
 -- Depends on: current_world_address reading only the game viewport.
 local seenWorld
 local function note_world_loaded()
-    local address = current_world_address()
-    if address == nil or address == seenWorld then return end
+    local address, world = current_world_address()
+    if address == nil or address == seenWorld then return address, world end
     seenWorld = address
+    inWorld = nil
     report(address == 0 and "WORLD_LOADED|none" or "WORLD_LOADED")
     if retailMatch and not retailMatch.worldGone and world_left(retailMatch) then stop_match_world("world_left") end
+    return address, world
 end
 
 local function tick()
@@ -1841,18 +1856,18 @@ local function tick()
     widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     layout = layout or StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
     if not (valid(system) and valid(gameplay) and valid(widgets) and valid(layout)) then return end
-    note_world_loaded()
-    local pc
+    local address, current = note_world_loaded()
+    if address == 0 then return end
+    local pc, world
     for _, controller in ipairs(FindAllOf("PlayerController") or {}) do
-        if valid(controller) and controller:IsLocalPlayerController() then
-            pc = controller
+        local ok, candidate = pcall(player_world, controller, address, current, true)
+        if ok and candidate then
+            pc, world = controller, candidate
             break
         end
     end
     if not pc then return end
     expire_display(pc)
-    local world = pc:GetWorld()
-    if not valid(world) then return end
     local name = world:GetFullName()
     local key = name .. "@" .. tostring(world:GetAddress())
     local standalone = system:IsStandalone(pc)

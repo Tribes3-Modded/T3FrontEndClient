@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1155 Wait for the new level's local controller during map rotation
 - [ ] #1144 Explain the handoff between public rounds when the old session closes
 - [ ] #1129 Handle a temporary Windows rename failure when completing a skin catalog
 - [ ] #1123 Show when a player can use the inventory station again
@@ -386,3 +387,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1145 Check the same base light and its owner on each power or blink change. Mocked ticks reproduced a change to a replacement light and verified that nearby lights still follow power. No extra scans on unchanged ticks. In-game check pending.
 - 2027-01-01: #1144 for dev/t24085. Explain automatic public round changes in both launchers and restore player notices when a ranked join succeeds after leaving a private lobby. Simulated on Windows with the Ubuntu handoff. Packaged play remains unverified.
 - 2027-01-01: Refs #1148. The Starter and host check each movement setting after applying it, including rounding to 32 bits. An ignored write gets one retry on the same player. Offline checks covered delays, refusals, respawns and restoration. In-game checks remain open.
+- 2027-01-01: #1155 on dev/t24085. The menu waits for a local controller in the current level before loading the next match. Offline Lua tests covered both controller orders, delayed arrival, callback cleanup and return to the menu. In-game rotation remains unverified.
