@@ -24,6 +24,27 @@
       "in_game": "Pending a drive alongside a teammate on both sides on level ground."
     },
     {
+      "id": "flag-release-mesh-identity",
+      "issues": [
+        1112,
+        1113
+      ],
+      "summary": "Keep and recheck each flag mesh before applying its release offset so pickup can restore the original pose.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "kept-object-identity rejects a wrapper whose first name is unreadable.",
+        "The mesh still belongs to this flag and root after the name read. A named sibling can still animate."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_only_identified_meshes_move_and_return_on_pickup",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_unreadable_mesh_does_not_cancel_a_named_sibling"
+      ],
+      "in_game": "Pending thrower and observer checks through pickup and return on a test server."
+    },
+    {
       "id": "flag-release-transfer",
       "issues": [
         1113

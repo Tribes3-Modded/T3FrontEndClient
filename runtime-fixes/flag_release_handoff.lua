@@ -408,9 +408,14 @@ return function(env)
     local pos=mesh:K2_GetComponentLocation()
     local home=vector(mesh.RelativeLocation)
     if bounded_vector(pos) and bounded_vector(home) then
-     mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
-     local start=vector(mesh.RelativeLocation)
-     blend[#blend+1]={flag=flag,root=root,mesh=keep(mesh),home=home,last=start}
+      -- FIX(flag-release-mesh-identity) #1112, #1113. Never move art we cannot restore on pickup.
+      -- Depends on: keep rejecting unnamed wrappers and owned rechecking attachment after the name read.
+      local row={flag=flag,root=root,mesh=keep(mesh),home=home,last=home}
+      if owned(row) and blends[id]==blend then
+       row.mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
+       row.last=vector(row.mesh.RelativeLocation)
+       blend[#blend+1]=row
+      end
     end
    end
   end

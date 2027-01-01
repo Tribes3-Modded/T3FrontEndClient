@@ -1508,13 +1508,21 @@ class FlagReleaseWatchTests(unittest.TestCase):
                     caught = False
             self.assertTrue(caught, f'MISSED: {name}')
 
-    def run_overlap(self, checks, ping=50, speed=0):
+    def run_overlap(self, checks, ping=50, speed=0, lua=None):
         # One observer, one pair of native hooks and one clock for both flags.
-        lua = LuaRuntime()
+        lua = lua or LuaRuntime()
         module = lua.execute(self.SOURCE.read_text(encoding='utf-8'))
         lua.execute(r'''
 local module,ping,speed=...
-local function object() return {GetAddress=function(self) return self end} end
+local function object()
+    local obj=make and make({},'Flag fixture') or {}
+    function obj:GetAddress() return self end
+    return obj
+end
+local function valid(v)
+    if kept_valid and v and v.IsValid then return kept_valid(v) end
+    return v~=nil
+end
 local function vec(x) return {X=x,Y=0,Z=0} end
 local world,viewer,queue,hooks=object(),object(),{},{}
 local now=0
@@ -1529,7 +1537,7 @@ end
 local logs,ps={},object()
 ps.ExactPing=ping
 local service=module({world=world,controller={Pawn=viewer,PlayerState=ps},
-    valid=function(v) return v~=nil end,scope=function() end,signature=function() end,
+    valid=valid,keep=kept_keep,scope=function() end,signature=function() end,
     report=function(line) assert(not line:find("UNAVAILABLE"),line);logs[#logs+1]=line end})
 local function flag(x,own)
     local f,root,mesh=object(),object(),object()
@@ -1595,6 +1603,62 @@ local function step(dt,...)
     for _,fn in ipairs(ready) do fn() end
 end
 ''' + checks, module, ping, speed)
+
+    def test_only_identified_meshes_move_and_return_on_pickup(self):
+        # Use client.lua's real keep/valid pair. A failed first read retires that mesh wrapper.
+        from test_kept_object_identity import runtime
+
+        for own in (True, False):
+            for fault in ('missing', 'blank', 'error', 'detached', 'none'):
+                with self.subTest(own=own, fault=fault):
+                    self.run_overlap(f"local own,fault={str(own).lower()},'{fault}'\n" + r'''
+local a=flag(0,own)
+local held={bReturned=false}
+function a:GetHeldBy() return held end
+if fault~='none' then
+    function a.mesh:GetFullName()
+        if fault=='error' then error('unavailable') end
+        if fault=='blank' then return ' ' end
+        if fault=='detached' then
+            self.GetAttachParent=function() return nil end
+            return 'Detached mesh'
+        end
+    end
+end
+a.throw(182,.04)
+local first=a.offset()
+held.Holder=object()
+a.movement()
+step(.2,a)
+assert(a.offset()==0 and #queue==0 and a.writes==1)
+assert(first==(fault=='none' and -182 or 0))
+assert(service.retire())
+''', lua=runtime())
+
+    def test_unreadable_mesh_does_not_cancel_a_named_sibling(self):
+        from test_kept_object_identity import runtime
+
+        for own in (True, False):
+            with self.subTest(own=own):
+                self.run_overlap(f"local own={str(own).lower()}\n" + r'''
+local a,b=flag(0,own),flag(0,own)
+local held={bReturned=false}
+function a:GetHeldBy() return held end
+function b.mesh:GetFullName() return nil end
+function b.mesh:GetOwner() return a end
+function b.mesh:GetAttachParent() return a.RootComponent end
+function a:K2_GetComponentsByClass()
+    return {{get=function() return b.mesh end},{get=function() return a.mesh end}}
+end
+a.throw(182,.04,nil,true)
+assert(b.offset()==0 and a.offset()==-182 and a.writes==0)
+step(.016,a)
+assert(b.offset()==0 and a.offset()<0 and #queue==1)
+held.bReturned=true
+step(.016,a)
+assert(b.offset()==0 and a.offset()==0 and #queue==0 and a.writes==0)
+assert(service.retire())
+''', lua=runtime())
 
     def test_catch_or_return_before_owner_cancels_pending_release(self):
         for own in (True, False):

@@ -49,6 +49,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #1002 Base turrets skip their state animation: the mesh is read from the wrong component
 - [ ] #1069 Keep loose flag art aligned and repair stale moving flag icons
 - [ ] #1094 Bound the released flag picture when the landing trace is unavailable
+- [ ] #1113 End the released flag picture when a player takes it
 
 ## Progress log
 
@@ -152,3 +153,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-31: #1094 and T3BackEndServer#1171 on dev/t24085. Hold the flag art at the last clear point on an unreadable hit and limit descent prediction when the trace fails. Use matched height and speed samples for the arc when updates arrive unevenly. Wait for distinct slide samples before leading the flag along the ground. Offline landing, wall, bounce and delayed packet checks passed. Near and far player checks remain pending.
 - 2027-01-01: #1113, T3BackEndServer#1539 and T3BackEndServer#1569 on dev/t24085. Stop release placement and clear the old visual offset when a catch or return arrives before owner and attachment updates. Offline thrower and observer checks include a same-player recatch. Two-player pose and pickup checks on Linux remain pending.
 - 2027-01-01: #1113 and T3BackEndServer#1174. Blend the thrower's flag art from the attached pose even when native movement places the flag first. Simulated 20 and 250 ms throws covered loss of the first sample, timing variation, both update orders and interrupted blends. The thrower's view before the first packet and play on retail and converted maps still need verification.
+- 2027-01-01: #1112 and #1113 on dev/t24085. Check each flag mesh before moving it so a failed name read cannot leave it displaced after pickup. Offline thrower and observer tests covered unreadable names, detachment during the read, a healthy sibling, pickup and return. Two-player verification remains pending.
