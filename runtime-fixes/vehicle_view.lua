@@ -172,9 +172,11 @@ return function(env,world,view,probe)
   -- vehicle-camera-pivot: the arm it was placed with, for a new attitude of the hull (adjust()).
   active.arm={boom.position.X,boom.position.Z}
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
-  -- FIX(vehicle-camera-fov) T3BackEndServer#1624: the vehicle's own field of view, TA's, for every seat in it.
-  -- Depends on: vehicle_runtime.lua's boomFor entry for the seat's role carrying it (fov).
-  camera.CameraComponent:SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) -- vehicle-camera-fov
+  -- FIX(vehicle-camera-fov-84) T3BackEndServer#1642: every seat's view is 84 degrees, as in .003; DeadManWalking
+  -- withdrew TA's per-vehicle field of view (#1624). One value, the engine's count: .004 passed assert's message too,
+  -- the engine refused the call and no seat had a chase camera.
+  -- Depends on: SetFieldOfView taking one parameter (UE 5.3 CameraComponent.h).
+  camera.CameraComponent:SetFieldOfView(84) -- vehicle-camera-fov-84
   -- FIX(vehicle-camera-screen-shape) T3FrontEndClient#891: a ride's view keeps the screen's own shape, as on foot; the
   -- engine sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), which drew a 16:9 picture with bars at
   -- the sides of a wider screen and changed the picture size at each boarding and exit.
@@ -197,6 +199,19 @@ return function(env,world,view,probe)
   end)
   if not (shaped and free) and not shapeSaid then shapeSaid=true;env.report('VEHICLE_VIEW_SHAPE|kept_16_9') end
   env.report('VEHICLE_VIEW|'..(r and 'bound|' or 'waiting|')..seat.id)
+ end
+ -- FIX(vehicle-view-open-fails) T3BackEndServer#1642: a chase camera that fails to open keeps nothing on screen of
+ -- ours: the camera goes and the boarding's or the ride's hold is given to the seat pawn, so the engine's own view is
+ -- drawn, as before the hold. In .004 the boarding's hold kept the body on screen for the whole ride.
+ -- Depends on: release(true) removing the camera and giving the view to the pawn; view.viewHold.give switching from
+ -- what the hold kept; tick() reporting the error (the one attempt per pawn stays).
+ local function opened(pc,p,r,wait)
+  local ok,why=pcall(open,pc,p,r,wait)
+  if ok then return end
+  release(true)
+  local h=holding(pc)
+  if h and (h.why=='board' or h.why=='ride') then give(pc,p) end -- vehicle-view-open-fails
+  error(why,0)
  end
  -- Only this ride's exact view can authorize fire. Another camera may
  -- share its parent, for example while a spectator view takes over.
@@ -831,10 +846,10 @@ return function(env,world,view,probe)
   returning,checking,owed=nil,nil,nil
   if wait then
    waitTried=p
-   return open(pc,p,nil,wait)
+   return opened(pc,p,nil,wait)
   end
   attempted=p
-  open(pc,p,r)
+  opened(pc,p,r)
   adjust(pc,p,r,now)
  end
  -- vehicle-exit-view-before: on foot, with no seat, chase camera, restore, check or owed view of ours at work, the

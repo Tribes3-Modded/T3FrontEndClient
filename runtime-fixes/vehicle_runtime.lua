@@ -142,14 +142,9 @@ return function(env)
  env.boomFor={grav_cycle=boom(-9.7601,.6235,46.6719,110,-250,false),
               assault_tank=boom(-148.6044,.6621,170.4399,110,-500,false),
               scout_flier=boom(-155.6188,0,51.0463,110,-300,true)}
- -- FIX(vehicle-camera-fov) T3BackEndServer#1624: each vehicle's view has TA's field of view, for every seat in it:
- -- the vehicle's DefaultFOV (TribesGame.u: Default__TrVehicle_GravCycle 90, _Beowulf 80, _Shrike 90).
- -- UTPlayerController.ClientRestart takes it for a UTVehicle and for a UTWeaponPawn's base vehicle, in place of the
- -- player's own on foot. It is horizontal in TA (UE3) and in UE5's default (MaintainXFOV; T3's own config not read).
- -- The Starter used 84 for all three before.
- -- Depends on: vehicle_view.lua setting its camera's field of view from the seat's boomFor entry; the seats of a
- -- vehicle reading the vehicle's role (the host's passenger receipt names the driver's role).
- env.boomFor.grav_cycle.fov,env.boomFor.assault_tank.fov,env.boomFor.scout_flier.fov=90,80,90
+ -- FIX(vehicle-camera-fov-84) T3BackEndServer#1642: no vehicle carries its own field of view; the Starter's chase camera
+ -- is 84 degrees for every seat, as in .003 (DeadManWalking withdrew TA's per-vehicle values, #1624).
+ -- Depends on: vehicle_view.lua setting 84 on every seat's chase camera.
  -- FIX(vehicle-pack-seat-frame) T3FrontEndClient#258
  -- Depends on: the paired reader folding Eye through the same model skeleton as the seat, in source units.
  -- A socket view sits at the eye itself. The look controls orientation independently of the hull.
@@ -157,7 +152,6 @@ return function(env)
   if choice.eye then
    local l,k=choice.eye.location,choice.spec.scale
    local b=boom(0,0,0,0,0,true)
-   b.fov=84 -- vehicle-camera-fov: a T2 seat's own field of view is not read; the earlier value stays (GAME_PRESETS.md)
    b.pivot={X=l[1]*k,Y=l[2]*k,Z=l[3]*k}
    if not choice.spec.forward_x then b.pivot.X,b.pivot.Y=b.pivot.Y,-b.pivot.X end
    env.boomFor[choice.spec.role]=b
