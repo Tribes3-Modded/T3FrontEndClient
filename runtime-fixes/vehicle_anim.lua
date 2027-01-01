@@ -91,7 +91,7 @@ local function effectPlayer(env)
   mid:SetVectorParameterValue(FName('Effect rotation'),{R=q.X,G=q.Y,B=q.Z,A=1})
   mid:SetScalarParameterValue(FName('Effect rotation w'),q.W)
  end
- -- FIX(effect-assets-held) #1158 (T3BackEndServer#1568): a layer's mesh and material load once. A played effect's
+ -- FIX(effect-assets-held) #1158: a layer's mesh and material load once. A played effect's
  -- component and material instance are destroyed when it ends, and nothing else held what they drew, so the engine
  -- freed both and the next play loaded them again on the game thread: the turret's muzzle flash (4 layers, 8 assets)
  -- and impact (3 layers, 6 assets) took 43 to 57 ms in that frame during play. Each distinct layer keeps one hidden
@@ -108,7 +108,7 @@ local function effectPlayer(env)
  -- failing layer never leaves components behind on its owner; its effect still plays and loads as before.
  local function drop(key,c,owner)
   unheld[key]=true
-  pcall(function() if valid(c) then c:K2_DestroyComponent(owner) end end)
+  pcall(function() if valid(c) and same(c:GetOwner(),owner) then c:K2_DestroyComponent(owner) end end)
  end
  local function hold(class,owner,layer,mesh,mat)
   local key=layer.mesh..'|'..layer.material
@@ -118,6 +118,7 @@ local function effectPlayer(env)
    if h then holders[key],holding=nil,holding-1 end
    assert(mesh,'effect_hold_mesh')
    assert(holding<HOLD_LIMIT,'effect_hold_limit')
+   assert(not closed and valid(owner),'effect_hold_owner')
    local c=owner:AddComponentByClass(class,true,
     {Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
    local ok,made=pcall(function()
@@ -133,13 +134,17 @@ local function effectPlayer(env)
     return l
    end)
    if not ok then drop(key,c,owner);error(made,0) end
+   -- A close() that ran during the set-up (from inside an engine call) already let the holders go: this one too. A
+   -- component whose owner changed meanwhile is not this player's to keep or destroy.
+   if closed or not same(c:GetOwner(),owner) then drop(key,c,owner);error(closed and 'effect_closed' or 'effect_hold_owner',0) end
    h=made
    holders[key],holding=h,holding+1
   end
   if mat and not h.mat then
    local ok,why=pcall(function() h.o:SetMaterial(0,mat) end)
    if not ok then
-    holders[key],holding=nil,holding-1
+    -- Only this holder's own record goes: a replacement made meanwhile, or a close that already let it go, stays.
+    if holders[key]==h then holders[key],holding=nil,holding-1 end
     drop(key,h.o,h.owner)
     error(why,0)
    end
@@ -173,15 +178,24 @@ local function effectPlayer(env)
  local function warmStep()
   local w=warming[1]
   local o=w.owner.o
-  if unheld[w.key] or not (held(w.owner) and o.bReplicates==false and same(o:GetWorld(),world)) then return true end
+  -- Asked again after each file: a load can run engine code that closes the player or takes the owner away.
+  local function ready()
+   return not closed and not unheld[w.key] and held(w.owner) and o.bReplicates==false and same(o:GetWorld(),world)
+  end
+  if not ready() then return true end
   local h=holders[w.key]
   if h and held(h) and same(h.o:GetOwner(),h.owner) then
-   if not h.mat then hold(nil,o,w.layer,nil,load(w.layer.material,'Material')) end
+   if not h.mat then
+    local mat=load(w.layer.material,'Material')
+    if ready() and holders[w.key]==h then hold(nil,o,w.layer,nil,mat) end
+   end
    return true
   end
   local class=StaticFindObject('/Script/Engine.StaticMeshComponent')
   assert(valid(class),'effect_class')
-  hold(class,o,w.layer,load(w.layer.mesh,'StaticMesh'),nil)
+  local mesh=load(w.layer.mesh,'StaticMesh')
+  if not ready() then return true end
+  hold(class,o,w.layer,mesh,nil)
  end
  local function build(r,row,pos,q,scale)
   local class=StaticFindObject('/Script/Engine.StaticMeshComponent')

@@ -1050,7 +1050,7 @@ local asset_pack_runtime=function(env)
    fx={actor=actor,player=player,address=actor:GetAddress(),name=actor:GetFullName()}
   end
  end
- -- FIX(effect-assets-held) #1158 (T3BackEndServer#1568): every pack effect the client plays (turret shots and hits,
+ -- FIX(effect-assets-held) #1158: every pack effect the client plays (turret shots and hits,
  -- destroyed objects, inventory station visits) hangs on fx.actor, the one local effect actor of the match, which
  -- only reset() destroys. An object's effects are queued to be held on it when the object is set up, before they can
  -- play; the player loads them one file per tick, so the first shot in a fight loads nothing.

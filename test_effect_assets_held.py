@@ -32,6 +32,7 @@ function StaticFindObject(path)
 end
 local function load(path)
  loads[#loads+1]=path
+ if onLoad then local f=onLoad;onLoad=nil;f() end
  local kind=path:find('/SM_',1,true) and 'StaticMesh' or 'Material'
  local o=object(kind..' '..path)
  registry[path]=o
@@ -49,7 +50,10 @@ function owner:AddComponentByClass(c,manual,t,defer)
  function p:SetGenerateOverlapEvents(v) self.overlaps=v end
  function p:SetCastShadow(v) self.shadow=v end
  function p:SetMobility(m) self.mobility=m end
- function p:SetStaticMesh(m) if failMeshOnce then failMeshOnce=false;return false end;self.mesh=m;return true end
+ function p:SetStaticMesh(m)
+  if onMesh then local f=onMesh;onMesh=nil;f() end
+  if failMeshOnce then failMeshOnce=false;return false end;self.mesh=m;return true
+ end
  function p:SetMaterial(i,m) if failHold then error('no material slot') end;self.slots=self.slots or {};self.slots[i]=m end
  function p:K2_SetWorldLocation(v) self.pos=v end
  function p:SetBoundsScale(s) end
@@ -225,6 +229,38 @@ class EffectAssetsHeld(unittest.TestCase):
         """)
         lines = list(g.events.values())
         self.assertEqual(len(lines), 1, lines)
+
+    def test_guard_a_close_during_a_holders_set_up_leaves_nothing(self):
+        """FIX(effect-assets-held) #1158: a close() from inside the engine call doesn't keep the holder it interrupted."""
+        self.run_lua("""
+            onMesh=function() player.close() end
+            player.warm(row,owner);player.tick(1)
+            for _,c in ipairs(components) do assert(c.dead,'a component outlived close()') end
+            assert(not player.play(row,owner,{X=0,Y=0,Z=0},{W=1,X=0,Y=0,Z=0},1,2),'a closed player played')
+        """)
+
+    def test_guard_a_close_during_the_warm_load_adds_nothing(self):
+        """FIX(effect-assets-held) #1158: the warm step asks again after its file: a close that ran inside the load
+        leaves no component on the owner."""
+        self.run_lua("""
+            onLoad=function() player.close() end
+            player.warm(row,owner);player.tick(1)
+            assert(#components==0,'a component was added after close()')
+        """)
+
+    def test_guard_a_holder_whose_owner_changed_is_not_kept_or_destroyed(self):
+        """FIX(effect-assets-held) #1158: a component that changed owner during its set-up is neither recorded nor
+        destroyed by this player, at once or at close; the failure is reported once."""
+        g = self.run_lua("""
+            other={GetAddress=function() return -1 end}
+            onMesh=function() local c=components[#components];function c:GetOwner() return other end end
+            player.warm(row,owner);player.tick(1)
+            assert(#components==1 and not components[1].dead,'the other owner component was destroyed')
+            player.close()
+            assert(not components[1].dead,'close() destroyed the other owner component')
+        """)
+        self.assertEqual([e for e in g.events.values() if 'effect_hold_owner' in e],
+                         ['ASSET_PACK_EFFECT_HOLD_UNAVAILABLE|effect_hold_owner'])
 
     def test_guard_close_lets_the_assets_go(self):
         """FIX(effect-assets-held) #1158: a closed player destroys its holders."""
