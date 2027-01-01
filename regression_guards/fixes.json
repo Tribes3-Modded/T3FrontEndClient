@@ -86,6 +86,24 @@
       "in_game": "Pending a 30-minute Linux match with at least ten players, no forwarding pauses over 50 ms and no packet loss."
     },
     {
+      "id": "forwarding-lock-free",
+      "issues": [
+        "T3BackEndServer#1617"
+      ],
+      "summary": "The shared UDP bridge checks forwarding permission outside its own lock and, in the client-to-game direction, checks again under the lock that the grant is still the same before it uses it. Keeps the shared copy aligned with the host, where the permission check no longer waits for a map install; Starter traffic and the wire format are unchanged.",
+      "code": [
+        "experimental/direct-hosting/src/direct_network.py"
+      ],
+      "depends_on": [
+        "forward() answering without waiting on another lock (the host's lock-free views, T3BackEndServer#1617)."
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_direct_network.ForwardingLockFreeTest.test_the_bridge_checks_permission_outside_its_own_lock",
+        "experimental/direct-hosting/test_direct_network.ForwardingLockFreeTest.test_a_grant_closed_during_the_check_is_not_used"
+      ],
+      "in_game": "pending: a match on a test host during a map install shows no forwarding pause in game-check."
+    },
+    {
       "id": "local-play-page",
       "issues": [
         1085

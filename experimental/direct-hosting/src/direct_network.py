@@ -388,11 +388,17 @@ class UdpServer:
                                 self.socket.sendto(response, source)
                                 continue
                         if len(packet)<60 or packet[:4]!=MAGIC:continue
+                        # FIX(forwarding-lock-free) #1617: the permission check runs outside the bridge lock, so a
+                        # slow answer never holds up the other direction or other grants on this port.
+                        # Depends on: forward() reading lock-free views (direct_service.permitted).
+                        watch.phase('client-lock')
+                        with self.lock:r=self.grants.get(packet[4:20].hex())
+                        if r is None:continue
+                        watch.phase('client-check')
+                        if not self.forward(r['match'],r['peer']):continue
                         watch.phase('client-lock')
                         with self.lock:
-                            watch.phase('client-check')
-                            r=self.grants.get(packet[4:20].hex())
-                            if r is None or not self.forward(r['match'],r['peer']):continue
+                            if self.grants.get(packet[4:20].hex()) is not r:continue
                             payload=unframe(r['key'],r['id'],packet,b'C',r['window'])
                             if payload is None:continue
                             watch.phase('game-send')
@@ -400,10 +406,11 @@ class UdpServer:
                     else:
                         watch.phase('game-read')
                         payload=sock.recv(65535);r=upstreams[sock]
+                        watch.phase('game-check')
+                        if len(payload)>MAX_PAYLOAD or not self.forward(r['match'],r['peer']):continue
                         watch.phase('game-lock')
                         with self.lock:
-                            watch.phase('game-check')
-                            if r['remote']and len(payload)<=MAX_PAYLOAD and self.forward(r['match'],r['peer']):
+                            if r['remote']:
                                 packet=frame(r['key'],r['id'],r['sent'],payload,b'S')
                                 watch.phase('client-send')
                                 self.socket.sendto(packet,r['remote']);r['sent']+=1

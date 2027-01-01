@@ -244,6 +244,68 @@ class DirectNetworkTests(unittest.TestCase):
                 self.assertEqual(server.grants, {})
 
 
+class ForwardingLockFreeTest(unittest.TestCase):
+    """Guard for forwarding-lock-free (T3BackEndServer#1617): the bridge checks permission outside its own lock."""
+
+    def test_the_bridge_checks_permission_outside_its_own_lock(self):
+        public, game = Mock(), Mock()
+        public.getsockname.return_value = ('127.0.0.1', 18000)
+        with patch('direct_network.threading.Thread'), patch('direct_network.socket.socket', side_effect=[public, game]):
+            server = UdpServer('127.0.0.1', 0, 19000, lambda *_: True)
+            self.addCleanup(server.close)
+            grant = server.grant('match', 1)
+        packet = frame(bytes.fromhex(grant['key']), grant['id'], 1, b'move', b'C')
+        checks, turns = [], []
+
+        def forward(*_):
+            checks.append(server.lock._is_owned())
+            return True
+
+        def ready(*args):
+            turns.append(1)
+            if len(turns) > 1:
+                server.stop.set()
+                return [], [], []
+            return [public, game], [], []
+
+        server.forward = forward
+        public.recvfrom.return_value = (packet, ('127.0.0.1', 1234))
+        game.recv.return_value = b'update'
+        with patch('direct_network.select.select', ready):
+            server.run()
+        game.send.assert_called_once_with(b'move')
+        public.sendto.assert_called_once()
+        self.assertEqual(checks, [False, False], 'a forwarding check ran under the bridge lock')
+
+    def test_a_grant_closed_during_the_check_is_not_used(self):
+        public, game = Mock(), Mock()
+        public.getsockname.return_value = ('127.0.0.1', 18000)
+        with patch('direct_network.threading.Thread'), patch('direct_network.socket.socket', side_effect=[public, game]):
+            server = UdpServer('127.0.0.1', 0, 19000, lambda *_: True)
+            self.addCleanup(server.close)
+            grant = server.grant('match', 1)
+        packet = frame(bytes.fromhex(grant['key']), grant['id'], 1, b'move', b'C')
+        turns = []
+
+        def forward(*_):
+            with server.lock:
+                server.grants.clear()  # revoked while the check ran
+            return True
+
+        def ready(*args):
+            turns.append(1)
+            if len(turns) > 1:
+                server.stop.set()
+                return [], [], []
+            return [public], [], []
+
+        server.forward = forward
+        public.recvfrom.return_value = (packet, ('127.0.0.1', 1234))
+        with patch('direct_network.select.select', ready):
+            server.run()
+        game.send.assert_not_called()
+
+
 class ForwardingPauseTest(unittest.TestCase):
     """One turn of the server loop, including both directions and a final prune."""
     def turn(self, *, read=0, lock=0, check=0, send=0, prune=0, fail=False):
