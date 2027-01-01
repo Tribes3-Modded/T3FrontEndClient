@@ -1263,6 +1263,7 @@ class MapImportProgress:
         self.map_id = None
         self.label = ''
         self.step = 'reading the ZIP'
+        self.notice = ''  # the ZIP's maps against this server's, said before unpacking (#1110)
         self.weights = {}
         self.weight_done = 0
         self.worked_weight = 0
@@ -1282,6 +1283,10 @@ class MapImportProgress:
     def set_step(self, step):
         with self.lock:
             self.step = step
+
+    def set_notice(self, notice):
+        with self.lock:
+            self.notice = notice
 
     def begin_map(self, map_id, label):
         with self.lock:
@@ -1332,7 +1337,7 @@ class MapImportProgress:
             if self.cancel.is_set():
                 text = 'Cancelling after the current file… ' + text
             return {'text': text, 'fraction': fraction, 'left': left, 'map': self.map_id,
-                    'finished': tuple(self.finished)}
+                    'finished': tuple(self.finished), 'notice': self.notice}
 
 
 def time_left(seconds):
@@ -1348,17 +1353,25 @@ def time_left(seconds):
 
 def map_import_summary(result):
     """Installed, already there and not installed with the reason, for the end of a map ZIP import (#1106)."""
-    summary = []
+    summary = list(result.get('notice') or [])
     if result.get('cancelled'):
         summary.append(f"Import cancelled: {result['cancelled'][0]} not imported. The maps already finished stay.")
     for category, entries in result.items():
-        if category in ('cancelled', 'rejected'):
+        if category in ('cancelled', 'rejected', 'notice', 'other version'):
             continue
         label = {'preloaded': 'Cached until the server updates', 'restored': 'Restored cached map files',
                  'skipped': 'Already there'}.get(category, category.capitalize())
         names = ', '.join(entries[:3])
         more = f' and {len(entries) - 3} more' if len(entries) > 3 else ''
         summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
+    # FIX(zip-version-notice) #1110: another version in the ZIP is no error: its own line, apart from real failures.
+    # Depends on: MapSync putting those maps under 'other version' and the notice under 'notice'.
+    other = result.get('other version') or []
+    if other:
+        summary.append(f'Other version in the ZIP ({len(other)}):')
+        summary.extend(f'  {entry}' for entry in other[:MAP_IMPORT_REASONS_SHOWN])
+        if len(other) > MAP_IMPORT_REASONS_SHOWN:
+            summary.append(f'  and {len(other) - MAP_IMPORT_REASONS_SHOWN} more, listed in launcher.log')
     rejected = result.get('rejected') or []
     if rejected:
         summary.append(f'Not installed ({len(rejected)}):')
@@ -5583,7 +5596,8 @@ class Desktop:
                 return
             snapshot = progress.snapshot(self.map_sync.progress)
             left = time_left(snapshot['left'])
-            line.set(snapshot['text'] + (f' · {left}' if left else ''))
+            line.set((snapshot['notice'] + '\n' if snapshot['notice'] else '')
+                     + snapshot['text'] + (f' · {left}' if left else ''))
             bar.configure(value=round(snapshot['fraction'] * 1000))
             cancel.configure(state='disabled' if progress.cancel.is_set() else 'normal')
             if not box.winfo_manager():

@@ -27,6 +27,9 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
 - [ ] #1106 Map ZIP import: show which map, how far along and how many are left
+- [ ] #1108 Classic Linux Starter: log lines go only to the terminal
+- [ ] #1109 Map cache: sub-folders by hash prefix if new-name steps still dominate on Linux
+- [ ] #1110 Map ZIP import: outdated maps waste hours, and a running import blocks joining a match
 - [x] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
 - [ ] #1057 Record verified map files that have no download record
 - [ ] #1081 Ubuntu Starter with Snap Steam: two game-files folders (unverified)
@@ -295,3 +298,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-31: 2026-12-31: #1072 piece 2 review (Game modes): the UpdateTexture hook is gone (a Blueprint function; the shipped runtime never calls such a hook). A fixed view with our picture keeps a 66 ms step that only checks what the map shows and binds the picture again when it changed (minimap-fixed-picture-check); without a picture, no steps. Stub: about 90 bytes a step (was about 390 every frame). Open for the local match: how often the game restores its texture.
 - 2027-01-01: #1106 (dev/aoakeley, PR into test): the map ZIP import shows the map, map n of m, the step and files done in Settings and the bottom bar, one bar for the whole import weighted by map size, time left after two maps, Importing/Downloaded on the Maps page, a Cancel button that keeps finished maps, and a result list with reasons. #1053: MAP_TIME now splits finding each file (lookup) from checking it (verify). Offline tests on Windows; Tk test runs in CI; not checked on Linux.
 - 2027-01-01: #1053 (dev/aoakeley, held until a Linux log supports it): a map check reads the cache folder's names once and never looks up a missing file by name; before, each new file was looked up about 12 times by a missing name, which Proton may answer by reading the whole folder. Size and SHA-256 checks unchanged. Offline test only; not measured on Linux.
+- 2027-01-01: #1053/#1110 (dev/aoakeley, PR into test): the map check uses one folder listing (no lookup of a missing name; create timed as its own step); retail maps in a ZIP show as already there; a map whose files the ZIP doesn't all have is turned down before unpacking; verified files of a stopped map stay and go into the cache ledger; a join waiting for the map lock makes a ZIP import stop after the current file and take the map again afterwards. Offline tests on Windows only; not checked on Linux.

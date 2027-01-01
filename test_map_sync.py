@@ -211,7 +211,7 @@ class MapSyncTest(unittest.TestCase):
         barrier = threading.Barrier(map_sync.DOWNLOAD_WORKERS, timeout=5)
         active, peak, lock = [0], [0], threading.Lock()
 
-        def download(entry, target, check):
+        def download(entry, target, check, **_):
             with lock:
                 active[0] += 1
                 peak[0] = max(peak[0], active[0])
@@ -235,7 +235,7 @@ class MapSyncTest(unittest.TestCase):
         pending = self.pending_files(30)
         started = []
 
-        def download(entry, target, check):
+        def download(entry, target, check, **_):
             started.append(entry['path'])
             if entry['path'].endswith('File0.uasset'):
                 self.sync._write_asset(BytesIO(b'wrong'), target, entry['sha256'], entry['bytes'], check=check)
@@ -255,7 +255,7 @@ class MapSyncTest(unittest.TestCase):
         pending = self.pending_files(30)
         calls = []
 
-        def download(entry, target, check):
+        def download(entry, target, check, **_):
             calls.append(entry['path'])
             self.sync.cancelled.set()
             check()
@@ -1405,6 +1405,41 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(result['installed'], ['Outpost Label'])
         self.assertEqual(asked, [])
 
+    def test_a_join_download_never_looks_up_a_missing_cache_file_by_name(self):
+        """Guard for map-cache-one-listing (T3FrontEndClient#1053): the Maps page download and the join use it too.
+
+        Canyon Crusade Revival in Proton spent about 12 minutes on these lookups before its first download."""
+        asked = []
+        real = {name: getattr(Path, name) for name in ('is_file', 'exists', 'resolve', 'is_symlink', 'stat', 'unlink')}
+        real_lstat = os.lstat
+
+        def watch(name, call_real):
+            def call(path, *args, **kwargs):
+                path = Path(path)
+                if '.asset' in path.name and not os.path.lexists(path):
+                    asked.append((name, path.name))
+                return call_real(path, *args, **kwargs)
+            return call
+
+        with ExitStack() as patches:
+            for name in real:
+                patches.enter_context(patch.object(Path, name, watch(name, real[name])))
+            patches.enter_context(patch('map_sync.os.lstat', watch('lstat', real_lstat)))
+            _, paths = self.cache_store_revision('Outpost', {'one': b'first file', 'two': b'second file'}, 'a'*64)
+        self.assertEqual([path.read_bytes() for path in paths.values()], [b'first file', b'second file'])
+        self.assertEqual(asked, [])
+
+    def test_a_part_file_made_after_the_listing_is_still_continued(self):
+        """Guard for map-cache-one-listing (T3FrontEndClient#1053): a stale listing never loses a saved part."""
+        partial = self.root / 'x.asset.part'
+        partial.write_bytes(b'saved')
+        with self.sync._resume_part(partial, 100, None, frozenset()) as (stream, received):
+            self.assertEqual(received, 5)
+        self.assertEqual(partial.read_bytes(), b'saved')
+        absent = self.root / 'y.asset.part'
+        with patch('map_sync.os.lstat', side_effect=AssertionError('looked up a missing part file')):
+            self.assertFalse(self.sync._part_worth_keeping(absent, 100, frozenset()))
+
     def test_a_retail_map_in_the_zip_is_already_there_not_rejected(self):
         """Guard for map-import-progress (T3FrontEndClient#1106): retail maps come with the game."""
         self.assertTrue(map_sync.BY_ID['Torment'].native)
@@ -1417,6 +1452,128 @@ class MapSyncTest(unittest.TestCase):
               redirect_stdout(StringIO())):
             result = self.sync.import_map_archive(archive)
         self.assertEqual((result['skipped'], result['rejected']), (['Torment'], []))
+
+    def _zip_rows(self, name, files, *, leave_out=(), wrong=()):
+        archive_path = self.root / name
+        rows = []
+        with ZipFile(archive_path, 'w') as output:
+            for number in range(files):
+                data = b'file %d' % number
+                sha = sha256_bytes(data)
+                if number not in leave_out:
+                    stored = data if number not in wrong else b'fake %d' % number
+                    output.writestr(MAP_ARCHIVE_ASSETS + sha + '.asset', stored)
+                rows.append({'sha256': sha, 'bytes': len(data), 'path': f'content/Maps/Community/Newer/F{number}.uasset'})
+        return archive_path, rows
+
+    def test_a_zip_without_every_file_of_the_map_places_the_rest_for_the_join(self):
+        """Guard for zip-map-precheck (T3FrontEndClient#1110): a newer server version takes what the ZIP shares."""
+        archive_path, rows = self._zip_rows('Older.zip', 3, leave_out=(2,))
+        counts = {}
+        with ZipFile(archive_path) as archive:
+            self.assertTrue(self.sync._cache_archive_cooked_map(archive, rows, counts=counts))
+        self.assertEqual(counts, {'missing': 1, 'total': 3})
+        placed = {path.name for path in self.sync.session_path('x').parent.glob('*.asset')}
+        self.assertEqual(placed, {rows[0]['sha256'] + '.asset', rows[1]['sha256'] + '.asset'})
+        with self.sync._store_ledger() as db:
+            self.assertEqual({sha for sha, in db.execute('SELECT sha FROM kept')}, {rows[0]['sha256'], rows[1]['sha256']})
+
+    def test_files_a_zip_import_kept_outlive_the_day_old_clean_up_until_the_cache_is_full(self):
+        """Guard for zip-kept-files (T3FrontEndClient#1110): an import one evening still helps a join days later."""
+        archive_path, rows = self._zip_rows('Kept.zip', 3, leave_out=(2,))
+        with ZipFile(archive_path) as archive:
+            self.sync._cache_archive_cooked_map(archive, rows)
+        kept = [self.sync.session_path(entry['sha256'] + '.asset') for entry in rows[:2]]
+        days_later = time.time_ns() + 5 * 24 * 60 * 60 * 10**9
+        with patch('map_sync.time.time_ns', return_value=days_later):
+            self.sync.cleanup_cached_maps()
+        self.assertTrue(all(path.exists() for path in kept))
+        with patch('map_sync.time.time_ns', return_value=days_later), patch('map_sync.MAP_CACHE_LIMIT', 0):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(any(path.exists() for path in kept))
+        archive_path, rows = self._zip_rows('Old.zip', 2, leave_out=(1,))
+        with ZipFile(archive_path) as archive:
+            self.sync._cache_archive_cooked_map(archive, rows)
+        old = self.sync.session_path(rows[0]['sha256'] + '.asset')
+        with patch('map_sync.time.time_ns', return_value=time.time_ns() + map_sync.KEPT_ASSET_NS + 10**9):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(old.exists(), 'kept files go after KEPT_ASSET_NS like any other')
+
+    def test_the_player_learns_before_unpacking_which_maps_are_another_version(self):
+        """Guard for zip-version-notice (T3FrontEndClient#1110): said right after the ZIP is opened, and logged."""
+        from desktop_launcher import MapImportProgress
+
+        name = 'Outpost'
+        self.sync.start(2, session_version=3)
+        index = [{'id': name, 'label': name, 'contentHash': 'e'*64, 'manifestHash': 'b'*64, 'hasObjectives': False}]
+        archive = self.root / 'Versions.zip'
+        with ZipFile(archive, 'w') as output:
+            output.writestr('map-catalog.json', encode({'maps': {name: self.remote['maps'][name], 'Unknown': 'c'*64,
+                                                                 'Torment': 'd'*64}}))
+        progress, log = MapImportProgress(), StringIO()
+        with patch.object(self.sync, 'map_index', return_value=index), redirect_stdout(log):
+            result = self.sync.import_map_archive(archive, progress)
+        self.assertEqual(result['notice'], ["This ZIP has another version than this server of 1 of its maps. Most of "
+                                            "their files can still be used; the rest downloads when you join. "
+                                            "1 of its maps aren't on this server."])
+        self.assertEqual(progress.snapshot()['notice'], result['notice'][0])
+        self.assertIn('MAP_IMPORT|versions|other=1|not on server=1|same=0|retail=1', log.getvalue())
+
+    def test_a_map_that_fails_part_way_keeps_its_verified_files_in_the_ledger(self):
+        """Guard for zip-keep-verified (T3FrontEndClient#1110): checked files stay, and the clean-up knows them."""
+        archive_path, rows = self._zip_rows('Partly.zip', 2, wrong=(1,))
+        with (patch.object(map_sync, 'DOWNLOAD_WORKERS', 1), ZipFile(archive_path) as archive,
+              self.assertRaises(map_sync.CommunityError)):
+            self.sync._cache_archive_cooked_map(archive, rows)
+        kept = self.sync.session_path(rows[0]['sha256'] + '.asset')
+        self.assertEqual(kept.read_bytes(), b'file 0')
+        self.assertFalse(self.sync.session_path(rows[1]['sha256'] + '.asset').exists())
+        with self.sync._store_ledger() as db:
+            self.assertEqual({sha for sha, in db.execute('SELECT sha FROM assets')}, {rows[0]['sha256']})
+
+    def test_a_join_goes_before_a_running_zip_import(self):
+        """Guard for zip-import-joins-first (T3FrontEndClient#1110): the import stops after the current file."""
+        from desktop_launcher import MapImportProgress
+
+        order, steps, results = [], [], []
+        entered, go = threading.Event(), threading.Event()
+        real_write = self.sync._write_asset
+
+        def write(*args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                go.wait(10)
+            written = real_write(*args, **kwargs)
+            order.append('import wrote')
+            return written
+
+        class Recording(MapImportProgress):
+            def set_step(self, step):
+                super().set_step(step)
+                steps.append(step)
+
+        def join():
+            with self.sync._timed_locks():
+                order.append('join')
+
+        with patch.object(self.sync, '_write_asset', write):
+            importer = Thread(target=lambda: results.append(self._progress_import(Recording(), zip_name='Joins.zip')))
+            importer.start()
+            self.assertTrue(entered.wait(10))
+            joiner = Thread(target=join)
+            joiner.start()
+            deadline = time.monotonic() + 10
+            while self.sync._joins_waiting == 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            go.set()
+            joiner.join(10)
+            importer.join(20)
+        self.assertFalse(importer.is_alive() or joiner.is_alive())
+        self.assertEqual(order, ['join', 'import wrote'])
+        self.assertEqual(results[0]['installed'], ['Outpost Label'])
+        self.assertIn('paused while a match join checks its map', steps)
+        self.assertEqual(self.sync._joins_waiting, 0)
+        self.assertFalse(self.sync._import_locked)
 
     def test_import_cancel_never_stops_a_join_sync(self):
         """Guard for map-import-progress (T3FrontEndClient#1106): only the import's own threads see its cancel."""
@@ -1609,7 +1766,14 @@ class MapSyncTest(unittest.TestCase):
             item['manifestSha256'] = sha256_bytes(latest)
             make_zip(b'bad')
             self.assertIn('failed verification', self.sync.import_map_archive(archive)['rejected'][0])
-            self.assertFalse(list(cache.glob('*.asset')))
+            self.assertFalse(self.sync.session_path(asset['sha256'] + '.asset').exists())
+            with ZipFile(archive, 'w') as output:  # the server's version has a file the ZIP doesn't (#1110)
+                output.writestr('map-catalog.json', encode({'maps': {name: fingerprint}}))
+            log = StringIO()
+            with redirect_stdout(log):
+                self.assertEqual(self.sync.import_map_archive(archive)['other version'],
+                                 [f'{name}: 1 of 2 files from the ZIP, the rest downloads when you join'])
+            self.assertIn(f'MAP_IMPORT|other version|{name}|missing=', log.getvalue())
             make_zip(data)
             self.assertEqual(self.sync.import_map_archive(archive)['preloaded'], [f'{name} {version}'])
             self.assertEqual(self.sync.import_map_archive(archive)['skipped'], [f'{name} {version}'])

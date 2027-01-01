@@ -486,9 +486,99 @@
         "On the join and ZIP import paths, the workspace cache lock held from the listing until the map's files are placed, so the listing stays true (refresh() holds only self.lock; an overlapping write there is the same verified file); the destination folder of _fetch_pending being the one that was listed."
       ],
       "guards": [
-        "test_map_sync.MapSyncTest.test_zip_import_never_looks_up_a_missing_cache_file_by_name"
+        "test_map_sync.MapSyncTest.test_zip_import_never_looks_up_a_missing_cache_file_by_name",
+        "test_map_sync.MapSyncTest.test_a_join_download_never_looks_up_a_missing_cache_file_by_name",
+        "test_map_sync.MapSyncTest.test_a_part_file_made_after_the_listing_is_still_continued"
       ],
       "in_game": "pending: a Linux player's MAP_TIME lines show the lookup share before and after."
+    },
+    {
+      "id": "zip-map-precheck",
+      "issues": [
+        1110
+      ],
+      "summary": "Before a ZIP import unpacks a map, the ZIP's list of names and sizes says which of the files it still needs are there. When the server has a newer version, the map takes every file it shares with the ZIP and leaves the rest for the join; a map with nothing usable is listed without unpacking. Before, the first missing file failed the map after unpacking thousands of others, and they were removed again (Canyon Crusade Revival: 4,512 of 4,560 files, 834 s).",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "_archive_entry applying the same name, size and format rules as _import_archive_asset; _fetch_pending leaving out missing files before any worker starts when archive_only is set; zip-kept-files keeping what was placed."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_a_zip_without_every_file_of_the_map_places_the_rest_for_the_join",
+        "test_map_sync.MapSyncTest.test_map_zip_preloads_verified_store_revision_then_reuses_it_on_adoption"
+      ],
+      "in_game": "pending: a ZIP import on a server with newer map versions finishes those maps with most files in place and no failure."
+    },
+    {
+      "id": "zip-keep-verified",
+      "issues": [
+        1110
+      ],
+      "summary": "When a ZIP import stops part way through a map (a failure, a cancel or a join going first), the files it placed stay: each passed its size and SHA-256 check and is named by its hash, so the next try or the join's download uses it. They go into the cache ledger, so the clean-up removes them after a day if no map refers to them. Before, they were removed again.",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "_write_asset installing only verified files; _prune_store_cache removing unreferenced ledger files older than INCOMPLETE_DOWNLOAD_GRACE_NS."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_a_map_that_fails_part_way_keeps_its_verified_files_in_the_ledger"
+      ],
+      "in_game": "pending: a second try of an interrupted map import only unpacks the files that were missing."
+    },
+    {
+      "id": "zip-kept-files",
+      "issues": [
+        1110
+      ],
+      "summary": "Files a ZIP import places for a map that has no complete receipt yet (another version on the server, or a map that stopped part way) are noted as kept in the cache ledger. The clean-up leaves them for 30 days instead of one, and removes them earlier only when the cache is over its cap or the disk runs low, oldest first. A player may import one evening and join days later.",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "_keep_assets called for every file a ZIP import places outside a complete map receipt; _prune_store_cache reading the kept table (missing in ledgers from before #1110, then nothing is protected)."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_files_a_zip_import_kept_outlive_the_day_old_clean_up_until_the_cache_is_full"
+      ],
+      "in_game": "pending: a join days after an import only downloads the files the ZIP didn't have."
+    },
+    {
+      "id": "zip-version-notice",
+      "issues": [
+        1110
+      ],
+      "summary": "Right after the ZIP is opened, the import compares its maps with this server's and says how many are another version and how many the server doesn't have, before unpacking. Those maps get their own result line, 'Other version in the ZIP', with the files taken from the ZIP, apart from real errors. launcher.log gets MAP_IMPORT|versions and one MAP_IMPORT|other version line per map with the missing-file count. The ZIP's list holds hashes, not version numbers, so older and newer look the same.",
+      "code": [
+        "map_sync.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "map_index giving this server's contentHash per map; retail maps (BY_ID native) left out; map_import_summary listing 'other version' before 'rejected'."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_the_player_learns_before_unpacking_which_maps_are_another_version",
+        "test_map_import_progress.ResultListTest.test_another_version_has_its_own_line_apart_from_errors"
+      ],
+      "in_game": "pending: importing the stable ZIP on the test server says so before unpacking."
+    },
+    {
+      "id": "zip-import-joins-first",
+      "issues": [
+        1110
+      ],
+      "summary": "A join, a Maps page download or the lobby's map check that waits for the map lock makes a running ZIP import stop after the current file, let it go first, and then take the same map again with the files already placed. The import's line says it is paused. Before, the join waited for the whole map, which could take many minutes on Linux, behind 'Checking selected map...'.",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "_timed_locks counting every waiter that isn't the import; _check_cancelled in every import loop and download worker; _paused_for_joins around each import step that takes the map lock; zip-keep-verified."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_a_join_goes_before_a_running_zip_import"
+      ],
+      "in_game": "pending: joining a match during a ZIP import starts that map's check right away."
     },
     {
       "id": "test-logging-channel",
