@@ -172,6 +172,73 @@ class ForceFieldAccessTest(unittest.TestCase):
         step()
         self.assertEqual(self.lines()[-1], 'ignore c1 f false')
 
+    def test_fast_crossing_between_polls_slows_only_inside_the_width(self):
+        # T3BackEndServer #1496. Two 25 ms samples on opposite sides, never sampled inside.
+        for depth in (None, 31.0):
+            for direction in (1, -1):
+                for y, hit in ((0, True), (400, False)):
+                    with self.subTest(depth=depth, direction=direction, y=y):
+                        self.setUp()
+                        step = self.start([gate('A', 1, 'team', 0, slow=0.1, depth=depth)],
+                                          [self.field(0, 0, 1, {'name': 'f'})])
+                        self.fakes.move(-direction * 250, y, 100)
+                        self.fakes.movement.Velocity = self.lua.table(X=direction * 20000, Y=0, Z=0)
+                        step()
+                        self.assertEqual(self.fakes.drain(), 1)
+                        self.assertEqual(self.speed(), 20000)
+                        self.fakes.move(direction * 250, y, 100)
+                        self.assertEqual(self.fakes.drain(), 1)
+                        speed = direction * self.fakes.movement.Velocity.X
+                        self.assertGreaterEqual(speed, 100)
+                        distance = 240 if depth is None else 142
+                        expected = 20000 * 0.1 ** (distance / 20 / 32) if hit else 20000
+                        self.assertAlmostEqual(speed, expected)
+                        self.assertEqual(self.fakes.drain(), 1)
+                        self.assertAlmostEqual(self.speed(), speed)
+                        self.assertFalse(any('UNAVAILABLE' in line for line in self.lines()))
+
+    def test_fast_crossing_accounts_for_a_partial_entry_and_exit(self):
+        # Same trajectory as the host guard. Subdivide into 25 ms polls, advancing at the reduced speed.
+        step = self.start([gate('A', 1, 'team', 0, slow=0.1)], [self.field(0, 0, 1, {'name': 'f'})])
+        x = -300
+        self.fakes.move(x, 0, 100)
+        self.fakes.movement.Velocity = self.lua.table(X=6200, Y=0, Z=0)
+        step()
+        self.fakes.drain()
+        for _ in range(40):
+            x += self.speed() * .025
+            self.fakes.move(x, 0, 100)
+            self.fakes.drain()
+            if x > 120:
+                break
+        self.assertGreater(x, 120)
+        self.assertAlmostEqual(self.speed(), 6200 * 0.1 ** (240 / 6.2 / 32))
+
+    def test_fast_crossing_requires_continuous_motion_and_the_same_field(self):
+        for reset in ('actor', 'movement', 'body', 'teleport', 'team'):
+            with self.subTest(reset=reset):
+                self.setUp()
+                step = self.start([gate('A', 1, 'team', 0, slow=0.1)], [self.field(0, 0, 1, {'name': 'f'})])
+                self.fakes.move(-250, 0, 100)
+                speed = 1000 if reset == 'teleport' else 20000
+                self.fakes.movement.Velocity = self.lua.table(X=speed, Y=0, Z=0)
+                step()
+                self.fakes.drain()
+                if reset == 'actor':
+                    self.fakes.actors[1] = self.field(0, 0, 1, {'name': 'replacement'})
+                    step()
+                elif reset == 'movement':
+                    self.fakes.movement.GetAddress = self.lua.eval('function() return 7 end')
+                elif reset == 'body':
+                    self.fakes.respawn(1, 'new')
+                    step()
+                elif reset == 'team':
+                    self.fakes.pc.Pawn.GetTeamId = self.lua.eval('function() return 2 end')
+                self.fakes.move(250, 0, 100)
+                self.fakes.drain()
+                self.assertEqual(self.speed(), speed)
+                self.assertFalse(any('UNAVAILABLE' in line for line in self.lines()))
+
     def test_inside_a_slow_field_the_pawn_is_capped_as_the_host_caps_it(self):
         # TWL Minotaur: All Slow, 0.1 of a 1000 cm/s walk, 31 cm half depth widened by the 40 cm capsule.
         step = self.start([gate('T2Object77', 1, 'all', 0, slow=0.1, depth=31.0)],

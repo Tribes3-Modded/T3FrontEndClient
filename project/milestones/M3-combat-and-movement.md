@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-30
+- Updated: 2026-12-31
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,7 @@ Weapons, abilities and movement feel right on the client at real latencies.
 
 ## Issues
 
+- [ ] #1089 Predict fast crossings of slow force fields between samples
 - [ ] #549 Own disc should visibly leave the gun, with its trail on the real path (improvement over retail)
 
 - [x] #41 Projectile inheritance setting missing on many weapons; add per-loadout inheritance presets
@@ -66,3 +67,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-29: Refs #1007. Found while fixing #833: the shipped runtime settings switch the begin-play hook off, so the shot launch picture's begin-play handler never runs (no PROJECTILE_LAUNCH_VISUAL lines in a Dec 29 test match). Filed for after the Wednesday release; a guard now fails on shipped code that registers a hook the recorded settings switch off.
 - 2026-12-30: #1007 and duplicate #1008 on dev/t24085. Use one projectile creation notification per retail process and check the shot on the next match frame. Offline tests cover two joins and a world change before delivery. In-game launch logs remain pending.
 - 2026-12-30: #1007 on dev/t24085. Ignore background projectile notifications before dispatch. The callback test covers a false or throwing thread check and a normal game frame. Check shot visuals on GS01 after release.
+- 2026-12-31: #1089 on dev/t24085, paired T3BackEndServer#1496 and T3FrontEndClient#1089. Count the part of a fast crossing inside the slow zone without adding position trust. Offline movement and field tests only. Paired match and stable speed policy remain open.

@@ -2,6 +2,90 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "slow-field-crossing",
+      "issues": [
+        1089
+      ],
+      "summary": "Slow a body that traverses a powered field between polls. A partial entry and exit count once at the speed of the pass. Only a sampled occupant can receive position trust.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer#1496 and T3FrontEndClient#1089 use the same zone, capsule expansion and 50 ms threshold. Only consecutive samples of the same movement and body count."
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_fast_crossing_between_polls_slows_only_inside_the_width",
+        "test_force_field_access.ForceFieldAccessTest.test_fast_crossing_accounts_for_a_partial_entry_and_exit",
+        "test_force_field_access.ForceFieldAccessTest.test_fast_crossing_requires_continuous_motion_and_the_same_field"
+      ],
+      "in_game": "pending: cross a slow field at ski and lifted jet speeds from both directions with the paired host and Starter. Check for slowdown without a position correction."
+    },
+    {
+      "id": "force-field-splash",
+      "issues": [
+        1088,
+        "T3BackEndServer#997"
+      ],
+      "must_stay_active": true,
+      "summary": "Keep ordinary cover when the paired host permits a vehicle blast through a powered field. Starter rays retain their normal occlusion.",
+      "code": [
+        "runtime-fixes/vehicle_ground.lua"
+      ],
+      "depends_on": [
+        "Only vehicle_weapon.lua on the host supplies exclusions for player splash after consulting the field service. Shots and client rays supply none."
+      ],
+      "guards": [
+        "test_vehicle_ground.VehicleGroundTests.test_guard_splash_ignores_only_supplied_field_actors",
+        "test_vehicle_ground.VehicleGroundTests.test_guard_a_clear_blast_can_cross_two_fields_without_changing_shots",
+        "test_vehicle_ground.VehicleGroundTests.test_splash_guards_require_the_exclusions"
+      ],
+      "in_game": "Pending a paired match with a powered field, a second wall and both teams."
+    },
+    {
+      "id": "flag-landing-fallback",
+      "issues": [
+        1094
+      ],
+      "summary": "T3BackEndServer#1171. On an unreadable block, stop the flag art at the last clear reach on this arc, or the server flag without one. Before any readable hit on this arc, a refused sweep limits prediction to the rise plus a 30 cm fall and never leads the art down below the replicated height. No change to pickup or collision.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "arc_trace.sweep distinguishes unreadable hits from refused calls. A clear sweep includes the 30 cm margin.",
+        "Velocity and gravity come from the current throw. Landing, lift-off and bounce invalidate the saved reach."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagThrowLeadTests.test_missing_first_hit_never_projects_through_landing",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_late_falling_updates_keep_the_same_arc",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_arc_gravity_uses_paired_samples_and_rejects_unstable_estimates",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_slide_does_not_run_ahead_between_delayed_packets",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_repeated_ground_samples_wait_for_real_slide_motion",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_refused_sweep_eases_through_apex_and_midflight_loss",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_unreadable_wall_holds_last_clear_reach_after_traces_stop"
+      ],
+      "in_game": "Pending near and far throws, including landing and bounce on retail and converted maps. A refused trace cannot reveal actual terrain and may leave falling art behind."
+    },
+    {
+      "id": "direct-forwarding-pauses",
+      "issues": [
+        1096,
+        "T3BackEndServer#1541"
+      ],
+      "summary": "Measure active UDP forwarding turns over 50 ms and the longest phase without including time spent waiting for packets. Keep the shared server copy aligned without changing Starter traffic.",
+      "code": [
+        "experimental/direct-hosting/src/direct_network.py"
+      ],
+      "depends_on": [
+        "The monotonic timer stops before select and resumes on dispatch. A bounded per-port queue separates forwarding from service log writes."
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_direct_network.ForwardingPauseTest.test_exclude_wait_and_exactly_fifty_ms",
+        "experimental/direct-hosting/test_direct_network.ForwardingPauseTest.test_active_time_includes_both_directions_and_prune"
+      ],
+      "in_game": "Pending a 30-minute Linux match with at least ten players, no forwarding pauses over 50 ms and no packet loss."
+    },
+    {
       "id": "local-play-page",
       "issues": [
         1085
@@ -2635,7 +2719,7 @@
     {
       "id": "flag-throw-lead",
       "issues": [],
-      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag along its arc by its replicated velocity and measured gravity x round trip (T3BackEndServer#1171, T3BackEndServer#1174): never past where a slowing flag stops or the first surface on the arc (a 3-segment line-trace sweep in arc_trace.lua, 30 cm short), at most 40 m and 10 s. The sweep runs the margin past the lead so the cap takes hold before the picture reaches a surface; the picture never steps back along the flag's horizontal travel after the ease (10 cm tolerance). Known limit: until the server's flag touches down nothing says how it will slide, so the picture waits at the landing point and may lag the perfect throw by up to one round trip of slide (9.2 m at 50 m/s and 300 ms); from the frame after touchdown it follows the server's slowing velocity. A lead grows no faster than the flag moves plus the whole lead over the 0.15 s turn fade, a turn over 60 degrees fades it out and in, the 10 s cap fades over 0.2 s; pickup, reattachment or return drop it at once. Picture only, local thrower only. A sweep that fails (refused) or returns a hit with no readable point (unreadable; ImpactPoint or Location, on the table or under OutHit) keeps the cap last read on this arc of this throw (cleared when the flag lands or lifts off, or once the server flag reaches it, as at a bounce), else leaves the lead uncapped as before the trace; if the first 3 sweeps of a match that hit or fail all fail, sweeping stops for the match and FLAG_RELEASE_LEAD_TRACE|unreadable|reason=unreadable or refused is logged once. Until two replicated samples measure the flag's gravity, the world's gravity is used.",
+      "summary": "After the release ease, the thrower's own flag art flies ahead of the trailing server flag along its arc by its replicated velocity and measured gravity x round trip (T3BackEndServer#1171, T3BackEndServer#1174): never past where a slowing flag stops or the first surface on the arc (a 3-segment line-trace sweep in arc_trace.lua, 30 cm short), at most 40 m and 10 s. The sweep runs the margin past the lead so the cap takes hold before the picture reaches a surface; the picture never steps back along the flag's horizontal travel after the ease (10 cm tolerance). Known limit: until the server's flag touches down nothing says how it will slide, so the picture waits at the landing point and may lag the perfect throw by up to one round trip of slide (9.2 m at 50 m/s and 300 ms); from the frame after touchdown it follows the server's slowing velocity. A lead grows no faster than the flag moves plus the whole lead over the 0.15 s turn fade, a turn over 60 degrees fades it out and in, the 10 s cap fades over 0.2 s; pickup, reattachment or return drop it at once. Picture only, local thrower only. A sweep that fails (refused) or returns a hit with no readable point (unreadable; ImpactPoint or Location, on the table or under OutHit) keeps the cap last read on this arc of this throw (cleared when the flag lands or lifts off, or once the server flag reaches it, as at a bounce), otherwise use the flag-landing-fallback limits for a first missing hit; if the first 3 sweeps of a match that hit or fail all fail, sweeping stops for the match and FLAG_RELEASE_LEAD_TRACE|unreadable|reason=unreadable or refused is logged once. Until two replicated samples measure the flag's gravity, the world's gravity is used.",
       "code": [
         "runtime-fixes/flag_release_handoff.lua",
         "runtime-fixes/arc_trace.lua",
@@ -2644,7 +2728,7 @@
       "depends_on": [
         "The flag-release-handoff ease starts the art at the thrower's hands and passes the local round trip (PlayerState ExactPing, else CompressedPing x 4).",
         "ReplicatedMovement.LinearVelocity carries the server flag's velocity on every movement update; gravity and slowing are measured from those updates. The server path trails the thrower's own by about one round trip.",
-        "KismetSystemLibrary.LineTraceSingleForObjects (WorldStatic, WorldDynamic; ignoring the flag and the local pawn) fills the OutHit table after a plain call; otherwise the lead is uncapped (the #842 behaviour).",
+        "KismetSystemLibrary.LineTraceSingleForObjects (WorldStatic, WorldDynamic; ignoring the flag and the local pawn) fills the OutHit table after a plain call; a blocked hit without coordinates and an outright refusal have distinct fallbacks.",
         "UILibrary.GetWorldSettings returns the world settings (bGlobalGravitySet, GlobalGravityZ), else PhysicsSettings.DefaultGravityZ; unreadable means a straight first sweep until gravity is measured.",
         "The attachment and owner replication report pickups and returns; a position step over the flag's replicated speed x the time since the last position change + 10 m means the flag went home."
       ],
@@ -7642,21 +7726,26 @@
     {
       "id": "lobby-finished-match-error",
       "issues": [
-        "T3BackEndServer#1181"
+        1095,
+        "T3BackEndServer#1181",
+        "T3BackEndServer#1600"
       ],
-      "summary": "The Starter's lobby line shows the server's reason for a stopped, ended or failed match (for example a host whose script did not load); with no reason it shows the phase alone, as before.",
+      "summary": "The lobby retains the last score or failure reason when returning to setup, alongside preparation progress. A prior score cannot hide a new failure.",
       "code": [
         "desktop_launcher.py"
       ],
       "depends_on": [
-        "The lobby room's top-level error being player-safe text (T3BackEndServer lobby_controller._sync)."
+        "The host keeps the lastResult scoreboard and a player-safe failure reason in setup. The client validates the scoreboard and the next start clears the reason."
       ],
       "guards": [
         "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_finished_match_shows_the_servers_reason",
         "test_lobby_finished_match_error.FinishedMatchErrorTests.test_without_an_error_the_text_is_unchanged",
-        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_running_match_keeps_its_progress_line"
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_a_running_match_keeps_its_progress_line",
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_guard_setup_keeps_the_previous_match_reason_and_preparation",
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_guard_setup_shows_the_last_score_only_until_the_next_match",
+        "test_lobby_finished_match_error.FinishedMatchErrorTests.test_guard_ordinary_setup_and_subsequent_start_keep_their_own_text"
       ],
-      "in_game": "pending: a test-server match whose host script does not load shows the server's message in the Starter lobby."
+      "in_game": "Pending test-server checks of the score after normal completion and the reason after a host stop. Neither should mask the next start."
     },
     {
       "id": "vehicle-steep-face",
