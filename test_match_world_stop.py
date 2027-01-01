@@ -28,8 +28,6 @@ function LoopAsync(ms, fn) loops[#loops+1] = fn; return "loop-handle" end
 function ExecuteWithDelay(ms, fn) delayed[#delayed+1] = fn; return "delay-handle" end
 function ExecuteAsync(fn) asyncs[#asyncs+1] = fn; return "async-handle" end
 function IsInGameThread() return true end
-keys = {}
-function RegisterKeyBind(k, f) keys[k] = f end
 function ExecuteInGameThreadWithDelay(_, fn) timers[#timers+1] = fn; return 4242 end
 function RegisterHook(path, pre, post) nativeHooks[path] = {pre=pre, post=post}; return 7, 8 end
 function fire_everything()
@@ -38,7 +36,7 @@ function fire_everything()
         if hook.pre then returned[#returned+1] = tostring(hook.pre("context")) end
         if hook.post then hook.post("context") end
     end
-    for _, k in pairs(keys) do k() end
+    press("Escape")
     new_projectile({id="after"})
     for _, fn in ipairs(notified) do returned[#returned+1] = tostring(fn("object")) end
     for _, fn in ipairs(loops) do returned[#returned+1] = tostring(fn()) end
@@ -59,19 +57,19 @@ handles.timer = ExecuteInGameThreadWithDelay(1000, bump("timer"))
 handles.saved = saved(1000, bump("saved_timer"))
 ExecuteInGameThreadAfterFrames(1, bump("frame"))
 handles.hook = {RegisterHook("/Script/Fixture.Fixture:Tick", bump("hook_pre"), bump("hook_post"))}
-RegisterKeyBind("esc", bump("key"))
+WatchKey(PC, Key.ESCAPE, bump("key"))
 NotifyOnNewObject("/Script/Valhalla.ValProjectile",bump("new_projectile"))
 handles.notify = NotifyOnNewObject("/Script/Engine.Actor", bump("new_object"))
-handles.loop = LoopAsync(100, bump("loop"))
-handles.delay = ExecuteWithDelay(100, bump("delay"))
-handles.async = ExecuteAsync(bump("async"))
+for _, name in ipairs({"RegisterKeyBind", "RegisterKeyBindAsync", "LoopAsync", "ExecuteAsync", "ExecuteWithDelay"}) do
+    local ok, why = pcall(_ENV[name], 100, bump(name))
+    refused[name] = not ok and tostring(why)
+end
 PhoenixStopPlayerRoll = function() cleanup_calls[#cleanup_calls+1] = MATCH_ID .. ":roll" end
 PhoenixStopVehicleExit = function() cleanup_calls[#cleanup_calls+1] = MATCH_ID .. ":exit" end
 loads[MATCH_ID] = (loads[MATCH_ID] or 0) + 1
 '''
 
-KINDS = ['timer', 'saved_timer', 'frame', 'hook_pre', 'hook_post', 'key', 'new_projectile', 'new_object', 'loop',
-         'delay', 'async']
+KINDS = ['timer', 'saved_timer', 'frame', 'hook_pre', 'hook_post', 'key', 'new_projectile', 'new_object']
 
 
 def registration():
@@ -92,7 +90,7 @@ class MatchWorldStopTests(unittest.TestCase):
         lua = LuaRuntime()
         lua.execute(FAKES)
         lua.execute(MORE_FAKES)
-        lua.execute('ran, loads, cleanup_calls, stopHooks, HANDLES = {}, {}, {}, {}, {}\n'
+        lua.execute('ran, loads, cleanup_calls, stopHooks, HANDLES, refused = {}, {}, {}, {}, {}, {}\n'
                     'function read() end\nfunction open_menu() end\nfunction valid(o) return o ~= nil end\n')
         if hook:
             lua.execute('function RegisterLoadMapPreHook(fn) stopHooks[#stopHooks+1] = fn end')
@@ -141,8 +139,8 @@ end
         lua.execute('load_map(); fire_everything()')
         self.assertEqual(self.ran(lua), {})
         g = lua.globals()
-        # A dropped loop and new-object notification ask UE4SS to stop calling them.
-        self.assertEqual(list(g.returned.values()).count('true'), 2)
+        # A dropped new-object notification asks UE4SS to stop calling it.
+        self.assertEqual(list(g.returned.values()).count('true'), 1)
         lines = self.lines(lua)
         stop = [line for line in lines if line.startswith('RETAIL_MATCH_WORLD_STOP|')]
         self.assertEqual(len(stop), 2)
@@ -152,8 +150,8 @@ end
         dropped = [line for line in lines if line.startswith('RETAIL_MATCH_CALLBACK_DROPPED|')]
         # Logged once per part: where the callback was written and what kind it is.
         kinds = sorted(re.search(r'part=(.*?)\|', line)[1].rsplit(' ', 1)[-1] for line in dropped)
-        self.assertEqual(kinds, sorted(['timer', 'frame', 'hook', 'key', 'new_projectile', 'new_object', 'loop',
-                                        'delay', 'async']))
+        # The key watch closes with the match without running a callback, so it drops none.
+        self.assertEqual(kinds, sorted(['timer', 'frame', 'hook', 'new_projectile', 'new_object']))
         self.assertTrue(all(line.endswith('|reason=load_map') for line in dropped))
         self.assertTrue(all(re.search(r'part=(client\.lua:\d+ \w+|new_projectile)\|', line) for line in dropped))
         lua.execute('fire_everything()')
@@ -165,13 +163,11 @@ end
         g = lua.globals()
         self.assertEqual(set(self.ran(lua)), set(KINDS))
         h = g.HANDLES[self.FIRST]
-        self.assertEqual((h.timer, h.saved, h.notify, h.loop, h.delay, h["async"]),
-                         (4242, 4242, 'notify-handle', 'loop-handle', 'delay-handle', 'async-handle'))
+        self.assertEqual((h.timer, h.saved, h.notify), (4242, 4242, 'notify-handle'))
         self.assertEqual((h.hook[1], h.hook[2]), (7, 8))
         # A running callback's own return value reaches UE4SS unchanged.
         self.assertIn('hook_pre', list(g.returned.values()))
         self.assertIn('new_object', list(g.returned.values()))
-        self.assertIn('loop', list(g.returned.values()))
 
     def test_the_map_load_hook_is_registered_once_and_returns_nothing(self):
         lua = self.lua()

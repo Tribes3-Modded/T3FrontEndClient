@@ -64,7 +64,6 @@ local readyToLoadAfter = 0
 local retailMatch, lastRetailMatch
 -- The Starter page the player left for a match (the lobby or Live matches); the menu reopens on it.
 local returnPage
-local keyHandlers = {}
 -- One native projectile creation hook per game process (it can't be removed); it calls only the current match's handlers.
 local projectileNotifyHooked = false
 
@@ -1251,6 +1250,36 @@ local function write_trail(record)
 end
 local TRAIL_HOME = trail_record("home")
 
+-- FIX(match-callback-trail-outer) #1130: the record names the outermost recorded part that is running, not the last one
+-- that started. A part that starts inside another one, such as a trace hook that fires during a call the vehicle timer
+-- makes, writes nothing: the record keeps the outer part, nothing has to be put back afterwards, and driving writes no
+-- more than before. A part that raises still ends its turn, so the next outermost part writes again.
+-- Depends on: every nesting part being a game-thread one started through run_part (owned() for hooks, game-thread
+-- timers, frame chains and watched keys; the menu's pause and hint steps). New-object callbacks never count as
+-- running, so a callback UE4SS ran on another thread could not keep a game-thread part from writing.
+local partDepth = 0
+local function end_part(ok, ...)
+    partDepth = partDepth - 1
+    if not ok then error((...), 0) end
+    return ...
+end
+local function run_part(record, callback, ...)
+    if partDepth > 0 then return callback(...) end
+    write_trail(record)
+    partDepth = partDepth + 1
+    return end_part(pcall(callback, ...))
+end
+local NESTING_KINDS = {hook=true, timer=true, frame=true, game_thread=true, key=true}
+-- The menu's own 80 ms timer is a part too ("menu tick"), so a crash in its reads names it. Inside it, its pause and
+-- hint steps name themselves when they have work; a match part started inside the menu still writes nothing.
+local TRAIL_MENU = trail_record("menu tick")
+local TRAIL_PAUSE = trail_record("menu pause_roster")
+local TRAIL_HINT = trail_record("menu mode_hint")
+local menuPart = false
+local function menu_step(record)
+    if partDepth == 0 or menuPart then write_trail(record) end
+end
+
 local function report_dropped(match)
     local parts = {}
     for part, count in pairs(match.dropped or {}) do parts[#parts+1] = part .. "=" .. count end
@@ -1359,10 +1388,12 @@ local function install_match_runtime(match)
         if not callback then return nil end
         local part = callback_part(callback) .. " " .. kind
         local record = trail_record("match " .. part)
+        local nests = NESTING_KINDS[kind]
         return function(...)
             if retailMatch == match and not match.returning and not match.worldGone then
                 if not world_left(match) then
                     match.last = part
+                    if nests then return run_part(record, callback, ...) end
                     write_trail(record)
                     return callback(...)
                 end
@@ -1389,25 +1420,78 @@ local function install_match_runtime(match)
             end
         end
     end
-    -- A process-wide key binding must not keep the last match and its world alive between joins.
-    match.keys = {}
-    env.RegisterKeyBind = function(key, callback)
-        if not keyHandlers[key] then
-            RegisterKeyBind(key, function(...)
-                local current = retailMatch
-                local handler = current and current.keys and current.keys[key]
-                if handler then return handler(...) end
-            end)
-            keyHandlers[key] = true
+    -- FIX(game-thread-only-callbacks) #1130 [MUST STAY ACTIVE]: UE4SS runs key binds on its own update thread and
+    -- LoopAsync, ExecuteAsync and ExecuteWithDelay on its async thread, on the Lua state its game-thread hooks and
+    -- timers use, which take no lock while they run. A key press during a game-thread call could change that call's
+    -- stack and close the game. Match code gets none of them; WatchKey reads keys on the game thread instead.
+    -- Depends on: match code resolving these names through env (test_match_world_stop checks it), and no shipped Lua
+    -- calling them itself (test_game_thread_only_callbacks).
+    for _, name in ipairs({"RegisterKeyBind", "RegisterKeyBindAsync", "LoopAsync", "ExecuteAsync", "ExecuteWithDelay"}) do
+        env[name] = function() error(name .. " is not available to match code: it runs off the game thread", 2) end
+    end
+    -- FIX(game-thread-only-callbacks) #1130 [MUST STAY ACTIVE]: WatchKey(pc, key, callback, active) calls back on the
+    -- game thread when the key goes down. One frame chain serves every watched key of the match and runs only while one
+    -- is watched, so normal play reads no keys. A key already down when its watch starts is no press. A watch ends when
+    -- active() stops returning true (checked each frame, before the key), when its callback returns false, and with the
+    -- match, its world and its controller.
+    -- Depends on: PlayerController:IsInputKeyDown; the chain closing with the match the way owned() does. The chain
+    -- itself writes no record; a key's callback writes its own when it runs.
+    match.watches = {}
+    local keyNames
+    local watch_keys
+    local function next_watch()
+        match.watching = true
+        ExecuteInGameThreadAfterFrames(1, watch_keys)
+    end
+    function watch_keys()
+        if retailMatch ~= match or match.returning or match.worldGone then
+            match.watching, match.watches = false, {}
+            return
         end
-        match.keys[key] = owned(callback, "key")
+        if world_left(match) then
+            match.watching, match.watches = false, {}
+            stop_match_world("world_left")
+            return
+        end
+        -- The chain counts as running until the end of this pass: a callback that watches another key adds it to the
+        -- new list, and no second chain starts.
+        local current = match.watches
+        match.watches = {}
+        local live = match.watches
+        for _, watch in ipairs(current) do
+            -- A watch that fails is reported and ends; the others go on.
+            local ok, keep = pcall(function()
+                if not valid(watch.pc) or (watch.active and watch.active() ~= true) then return false end
+                local down = watch.pc:IsInputKeyDown(watch.key) == true
+                local pressed = down and watch.down == false
+                watch.down = down
+                return not (pressed and watch.callback() == false)
+            end)
+            if ok and keep then live[#live+1] = watch
+            elseif not ok then report("RETAIL_MATCH_KEY_ERROR|detail=" .. tostring(keep):gsub("[\r\n|]", " "):sub(1, 200)) end
+        end
+        if #live > 0 then next_watch() else match.watching = false end
+    end
+    env.WatchKey = function(pc, key, callback, active)
+        if not keyNames then
+            keyNames = {}
+            for constant, name in pairs({ESCAPE="Escape", LEFT_MOUSE_BUTTON="LeftMouseButton",
+                    RIGHT_MOUSE_BUTTON="RightMouseButton", MIDDLE_MOUSE_BUTTON="MiddleMouseButton", F7="F7", F8="F8"}) do
+                keyNames[Key[constant]] = name
+            end
+        end
+        local name = assert(keyNames[key], "WatchKey: no game key name for this key")
+        assert(valid(pc) and type(callback) == "function", "WatchKey: controller and callback required")
+        assert(active == nil or type(active) == "function", "WatchKey: active must be a function")
+        assert(ExecuteInGameThreadAfterFrames, "WatchKey: this UE4SS has no frame callbacks")
+        match.watches[#match.watches+1] = {pc=pc, key={KeyName=FName(name)}, callback=owned(callback, "key"), active=active}
+        if not match.watching then next_watch() end
     end
     env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback, "game_thread")) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
         return ExecuteInGameThreadWithDelay(delay, owned(callback, "timer"))
     end
-    -- The other schedulers UE4SS offers. Match code uses none today; a module that starts to is gated all the same.
-    -- The gate is checked when a callback starts: one already running off the game thread is not stopped by it.
+    -- New-object notices: UE4SS queues them to the game thread; the gate is checked when a callback starts.
     -- FIX(projectile-launch-visual) #1007: the shipped runtime disables begin-play callbacks.
     -- Depends on: one process notification forwarding only to the active match.
     if NotifyOnNewObject then
@@ -1440,15 +1524,6 @@ local function install_match_runtime(match)
             end)
             projectileNotifyHooked = true
         end
-    end
-    if LoopAsync then
-        env.LoopAsync = function(delay, callback) return LoopAsync(delay, owned(callback, "loop", true)) end
-    end
-    if ExecuteWithDelay then
-        env.ExecuteWithDelay = function(delay, callback) return ExecuteWithDelay(delay, owned(callback, "delay")) end
-    end
-    if ExecuteAsync then
-        env.ExecuteAsync = function(callback) return ExecuteAsync(owned(callback, "async")) end
     end
     -- FIX(retail-match-frame-callbacks) #833: per-frame chains and projectile creation handlers belong to one match, like
     -- its timers and hooks. Ungated, a finished match's frame chains kept running and its projectile creation handler kept
@@ -1507,8 +1582,7 @@ end
 -- FIX(public-mode-vote) #981
 -- Depends on: retail Escape handling and the Starter checking the active seat before showing the roster.
 -- Do not take a key from gameplay or change the page to which the player returns.
-local function pause_roster(pc)
-    if not pc.bShowMouseCursor then return false end
+local function open_pause_roster(pc)
     local class = "WidgetBlueprintGeneratedClass /Game/UI/RallyHereUpdates/Shared/Scenes/UI_Scene_Menu_RH_v2.UI_Scene_Menu_RH_v2_C"
     for _, widget in ipairs(FindAllOf("UI_Scene_Menu_RH_v2_C") or {}) do
         if valid(widget) and widget:GetClass():GetFullName() == class
@@ -1519,6 +1593,15 @@ local function pause_roster(pc)
         end
     end
     return false
+end
+
+-- FIX(match-callback-trail-outer) #1130: the pause check has its own record, written only while the cursor shows and
+-- the check has work to do.
+-- Depends on: menu_step and the cursor being shown while any pause screen is open.
+local function pause_roster(pc)
+    if not pc.bShowMouseCursor then return false end
+    menu_step(TRAIL_PAUSE)
+    return open_pause_roster(pc)
 end
 
 local function update_pause_page(pc, match)
@@ -1555,6 +1638,7 @@ local function clear_mode_hint(match)
     if label then label:RemoveFromParent() end
 end
 
+local draw_mode_hint
 local function mode_hint(pc, match)
     local session = retailMatch
     local function active() return retailMatch == session and not match.returning and not match.worldGone end
@@ -1565,9 +1649,17 @@ local function mode_hint(pc, match)
     local text = ({ready="Esc  ·  Public roster and voting", open="Vote open  ·  Press Esc to vote",
                    passed="Vote passed  ·  Change applies next round"})[kind]
     if not text or id ~= match.id or tonumber(expires) <= now or tonumber(expires) > now + 30 then
-        if active() then clear_mode_hint(match) end
+        -- FIX(match-callback-trail-outer) #1130: the hint step has its own record, written only when it has a label to
+        -- clear or a hint to draw.
+        -- Depends on: menu_step.
+        if match.hintName and active() then menu_step(TRAIL_HINT); clear_mode_hint(match) end
         return
     end
+    menu_step(TRAIL_HINT)
+    return draw_mode_hint(pc, match, text, active)
+end
+
+function draw_mode_hint(pc, match, text, active)
     local world = pc:GetWorld()
     local canvas = StaticFindObject("/Script/UMG.CanvasPanel")
     local labelClass = StaticFindObject("/Script/UMG.TextBlock")
@@ -1988,7 +2080,11 @@ end
 
 local function schedule()
     ExecuteInGameThreadWithDelay(rotateShowcase and 40 or 80, function()
-        local ok, error = pcall(tick)
+        -- FIX(match-callback-trail-outer) #1130: the menu timer's own reads are recorded as "menu tick".
+        -- Depends on: run_part raising the tick's error unchanged, so the report below still sees it.
+        menuPart = true
+        local ok, error = pcall(run_part, TRAIL_MENU, tick)
+        menuPart = false
         if not ok and error ~= lastError then
             lastError = error
             report("MENU_ERROR|" .. tostring(error))

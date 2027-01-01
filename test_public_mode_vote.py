@@ -112,6 +112,7 @@ class ModeVoteTests(unittest.TestCase):
         lua.execute("""
             local pc, overlay, canvas, child, world, label, slot = {}, {}, {}, {}, {}, {}, {}
             local match={id=string.rep('a',32)}
+            local function menu_step() end  -- the callback record; not part of this test
             local function valid(o)return o~=nil end
             local function read()return wire end
             local os={time=function()return now end}
@@ -166,12 +167,13 @@ class ModeVoteTests(unittest.TestCase):
     def test_only_local_pause_requests_the_roster(self):
         source = (ROOT / 'lua/phoenix_retail_menu.lua').read_text(encoding='utf-8')
         lua = LuaRuntime()
-        start = source.index('local function pause_roster')
+        start = source.index('local function open_pause_roster')
         end = source.index('local function check_retail_match', start)
         lua.execute("""
             local STARTER_PANELS, pendingPage = true, nil
             local pages = {}
             local function publish_panel_page() table.insert(pages, pendingPage) end
+            local function menu_step() end  -- the callback record; not part of this test
             local pc, menu, world = {bShowMouseCursor=true}, {}, {}
             local owner, current = pc, world
             local function valid(obj) return obj ~= nil end

@@ -488,6 +488,20 @@ class DesktopRecoveryTests(unittest.TestCase):
   transport._request.assert_called_with('join-lobby', {'lobbyId': lobby_id, 'name': 'Pilot'}, use_lobby_token=False)
   self.assertEqual(transport.code, 'ABC234')
 
+ def test_guard_the_list_shows_when_the_match_details_are_out_of_date(self):
+  lobby_id, match_id = 'a' * 32, 'b' * 32
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport.server_maps = {'Katabatic': 'Katabatic'}
+  setup = dict(id=lobby_id, map='Katabatic', label='Katabatic', matchMode='ctf',
+               playerCount=1, playerCapacity=24, canJoin=True, joinReason='')
+  match = dict(id=match_id, map='Katabatic', label='Katabatic', playerCount=2, playerCapacity=24,
+               spectatorCount=0, spectatorCapacity=25, canSpectate=True)
+  reply = {'matches': [match], 'lobbies': [setup]}
+  for extra, label in (({}, None), ({'matchDetailsStale': True}, 'Updating'),
+                       ({'matchDetailsStale': True, 'matchStates': {match_id: 'ending'}}, 'Ending')):
+   transport._request = Mock(return_value={**reply, **extra})
+   self.assertEqual([row.get('stateLabel') for row in transport.live_matches()], [label, None])
+
  def test_guard_the_browser_says_when_a_match_or_lobby_is_between_two_states(self):
   lobby_id, match_id = 'a' * 32, 'b' * 32
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
