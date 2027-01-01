@@ -540,7 +540,8 @@
         "_keep_assets called for every file a ZIP import places outside a complete map receipt; _prune_store_cache reading the kept table (missing in ledgers from before #1110, then nothing is protected)."
       ],
       "guards": [
-        "test_map_sync.MapSyncTest.test_files_a_zip_import_kept_outlive_the_day_old_clean_up_until_the_cache_is_full"
+        "test_map_sync.MapSyncTest.test_files_a_zip_import_kept_outlive_the_day_old_clean_up_until_the_cache_is_full",
+        "test_map_sync.MapSyncTest.test_under_pressure_kept_zip_files_go_before_a_played_map"
       ],
       "in_game": "pending: a join days after an import only downloads the files the ZIP didn't have."
     },

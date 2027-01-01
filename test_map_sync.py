@@ -1500,6 +1500,21 @@ class MapSyncTest(unittest.TestCase):
             self.sync.cleanup_cached_maps()
         self.assertFalse(old.exists(), 'kept files go after KEPT_ASSET_NS like any other')
 
+    def test_under_pressure_kept_zip_files_go_before_a_played_map(self):
+        """Guard for zip-kept-files (T3FrontEndClient#1110): a big ZIP never pushes out maps people play."""
+        _, played = self.cache_store_revision('Outpost', {'old': b'played before'}, 'a'*64)
+        self.cache_store_revision('Outpost', {'new': b'played now'}, 'b'*64)
+        archive_path, rows = self._zip_rows('Big.zip', 3, leave_out=(2,))
+        with ZipFile(archive_path) as archive:
+            self.sync._cache_archive_cooked_map(archive, rows)
+        kept = [self.sync.session_path(entry['sha256'] + '.asset') for entry in rows[:2]]
+        cached = sum(path.stat().st_size for path in self.sync.session_path('x').parent.glob('*.asset'))
+        limit = cached - sum(path.stat().st_size for path in kept)
+        with (patch.object(self.sync, 'map_index', return_value=[]), patch('map_sync.MAP_CACHE_LIMIT', limit)):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(any(path.exists() for path in kept))
+        self.assertEqual(played['old'].read_bytes(), b'played before')
+
     def test_the_player_learns_before_unpacking_which_maps_are_another_version(self):
         """Guard for zip-version-notice (T3FrontEndClient#1110): said right after the ZIP is opened, and logged."""
         from desktop_launcher import MapImportProgress
@@ -1699,6 +1714,11 @@ class MapSyncTest(unittest.TestCase):
             write_zip(b'bad')
             self.assertTrue(self.sync.import_map_archive(archive)['rejected'])
             self.assertFalse(payload.exists())
+            with ZipFile(archive, 'w') as output:  # names this version but lacks its file: not "Restored" (#1110)
+                output.writestr('map-catalog.json', encode({'maps': {name: fingerprint}}))
+            partial = self.sync.import_map_archive(archive)
+            self.assertEqual((partial.get('restored'), partial.get('other version')), (None, None))
+            self.assertIn('1 of 1 files are not in the ZIP', partial['rejected'][0])
             write_zip(b'new')
             self.assertEqual(self.sync.import_map_archive(archive)['restored'], [name])
             self.assertEqual(payload.read_bytes(), b'new')

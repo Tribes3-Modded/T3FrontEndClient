@@ -734,6 +734,13 @@ class MapSync:
             # Least recently used first, and only under pressure. A version is never retired because the connected
             # server lists another one: a map's test and stable versions are both live, so each stays cached until
             # the cache passes its cap or the disk runs low (T3BackEndServer two live versions, Dec 9).
+            # Under pressure, files a ZIP import kept for maps nobody joined go first (oldest first), before any
+            # map version people have played, so a ZIP bigger than the cap never pushes those out (#1110).
+            for sha in sorted((sha for sha in protected if sha in known and not references[sha]), key=protected.get):
+                if size <= MAP_CACHE_LIMIT and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET:
+                    break
+                self._check_cancelled()
+                remove({sha})
             evictable = [revision for revision, _, _, _ in history if revision != latest]
             for revision in evictable:
                 self._check_cancelled()
@@ -744,11 +751,6 @@ class MapSync:
                     references.subtract(assets)
                     # Preserve small verified manifests and receipts for re-download.
                     db.execute('UPDATE revisions SET retired = 1 WHERE revision = ?', (revision,))
-            for sha in sorted((sha for sha in protected if sha in known and not references[sha]), key=protected.get):
-                if size <= MAP_CACHE_LIMIT and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET:
-                    break
-                self._check_cancelled()
-                remove({sha})
             if changed:
                 self.local_version += 1
 
@@ -1189,9 +1191,10 @@ class MapSync:
         if importing is not None and self._import_locked and self._joins_waiting and self._import_work():
             raise ImportPaused(MAP_IMPORT_PAUSED)
 
-    # FIX(zip-import-joins-first) #1110: a join (or a map download, or the lobby's map check) waiting for the map
-    # lock makes a running ZIP import stop after the current file, let it go, then take the same map again with
-    # the files it already placed.
+    # FIX(zip-import-joins-first) #1110: a sync_map caller (a join, a Maps page download or the lobby's prefetch)
+    # waiting in _timed_locks makes a running ZIP import stop after the current file, let it go, then take the same
+    # map again with the files it already placed. remove_map() and refresh() take self.lock directly: they aren't
+    # counted and wait for the current map.
     # Depends on: _timed_locks counting every waiter that isn't the import; _check_cancelled in every import loop
     # and download worker; _paused_for_joins around each import step that takes the map lock; the import keeping
     # its verified files when a map stops part way (zip-keep-verified).
@@ -1518,7 +1521,15 @@ class MapSync:
             cooked = [row for key, row in rows.items() if sources[key] is None and COOKED_PATH.fullmatch(key)]
             if not cooked:
                 return False
-            return self._cache_archive_cooked_map(archive, cooked, restore=(revision, name, receipt['manifestHash']))
+            counts = {}
+            placed = self._cache_archive_cooked_map(archive, cooked, restore=(revision, name, receipt['manifestHash']),
+                                                    counts=counts)
+            if counts.get('missing'):
+                # The ZIP names this version but lacks some of its files: like sync_map, the map is not installed,
+                # and the files it placed stay for the join (#1110). "Other version in the ZIP" is only for maps
+                # whose server version differs from the ZIP's (_preload_archive_maps).
+                raise CommunityError(MAP_ZIP_PARTIAL.format(missing=counts['missing'], total=counts['total']))
+            return placed
         return None
 
     def _store_map_document(self, base, key, *, expected_hash=None):
@@ -2129,6 +2140,8 @@ class MapSync:
                                               folder=manifest_path.parent, archive_only=selected_archive is not None,
                                               names=names)
                 if missing:
+                    # The ZIP names the server's version but lacks some of its files: not installed, the placed
+                    # files stay for the join. Maps whose server version differs go under "Other version" (#1110).
                     raise CommunityError(MAP_ZIP_PARTIAL.format(missing=len(missing), total=len(needed)))
         check()
         self._store(manifest_path, raw)
