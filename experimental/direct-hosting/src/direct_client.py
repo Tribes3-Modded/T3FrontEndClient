@@ -1313,13 +1313,17 @@ class LocalPlayPage:
 # capabilities request always fails, so that callback never comes. Every end writes a LOCAL_PLAY line.
 # Depends on: Desktop.poll rescheduling itself through self.poll and clearing busy when the first job's reply, success
 # or error, is read; Desktop.set_capabilities setting capabilities_loaded; play_local deciding by controls_busy.
+# A Starter that stays busy past LOCAL_PLAY_START_WAIT drops the request with a line, so a run never waits silently.
 class LocalPlayStartOptions:
     """Holds the start options' Local Play request until the Starter is free, then plays it, once."""
 
     start_options = None
+    start_options_due = None
+    start_options_clock = staticmethod(time.monotonic)
 
     def hold_start_options(self, request):
         self.start_options = request
+        self.start_options_due = self.start_options_clock() + LOCAL_PLAY_START_WAIT
 
     def poll(self):
         super().poll()
@@ -1334,7 +1338,12 @@ class LocalPlayStartOptions:
             print('LOCAL_PLAY|not started|the Starter closed first', flush=True)
             return
         if self.controls_busy:
-            return  # the first job (or another step) is still running; the next poll looks again
+            if self.start_options_clock() < self.start_options_due:
+                return  # the first job (or another step) is still running; the next poll looks again
+            self.start_options = None
+            self.local_play_not_started(request, 'The Starter stayed busy, so Local Play did not start. '
+                                                 'Select Local Play to try again.')
+            return
         self.start_options = None
         caps = 'ok' if getattr(self, 'capabilities_loaded', False) else 'failed'
         print(f'LOCAL_PLAY|start options|running after the first job|caps={caps}', flush=True)
@@ -6340,8 +6349,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             # FIX(local-play-start-options) #1101: the Local Play window finds the player name as the Starter does (its
             # Warrior Name or Steam name, with the same saved files), not from a copy taken when it opened.
             # Depends on: Desktop reading the same default name files; enter_lobby using the Steam loader.
+            # The Steam name the Starter already has is reused; only a Starter without one looks it up again.
+            loader = self.steam_name_loader
             self.local_desktop = LocalDesktop(window, client, factory, map_sync=local_sync,
-                                              steam_name_loader=self.steam_name_loader)
+                                              steam_name_loader=(lambda: self.steam_name or loader()) if loader else None)
             if self.name.get().strip():
                 self.local_desktop.name.set(self.name.get())
             window.title('Tribes Rivals: Clan Wars · Local Play')

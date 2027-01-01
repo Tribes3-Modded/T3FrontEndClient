@@ -370,6 +370,23 @@ class StartOptionsTest(unittest.TestCase):
         self.assertEqual(starter.calls, ['poll', 'poll'])
         self.assertEqual(lines, ['LOCAL_PLAY|not started|the Starter closed first'])
 
+    def test_a_starter_that_stays_busy_drops_it_with_a_line(self):
+        """Guard for local-play-start-options: a Starter busy past the wait drops the request and says so, once."""
+        starter, now = self.starter(), [1000.0]
+        starter.start_options_clock = lambda: now[0]
+        starter.hold_start_options({'bots': 12})
+
+        def later(seconds):
+            def step(_s):
+                now[0] += seconds
+            return step
+        lines = self.logged(starter, later(direct_client.LOCAL_PLAY_START_WAIT - 1), lambda s: s.poll(),
+                            later(1), lambda s: s.poll(), lambda s: s.poll())
+        self.assertEqual(starter.calls, ['poll', 'poll', 'poll'])
+        self.assertEqual(lines, ['LOCAL_PLAY|not started|The Starter stayed busy, so Local Play did not start. '
+                                 'Select Local Play to try again.'])
+        self.assertIn('stayed busy', starter.status.get())
+
     def test_a_dropped_request_is_logged(self):
         """Guard for local-play-start-options: a request that doesn't go ahead names why in the log."""
         starter = self.starter()
@@ -408,7 +425,8 @@ class StartOptionsTest(unittest.TestCase):
         self.assertIn("owner.local_play_not_started(request, 'Leave this lobby first", runner)
         self.assertIn("owner.local_play_not_started(request, f'No player name for Local Play: {exc}')", runner)
         self.assertIn('LocalDesktop(window, client, factory, map_sync=local_sync,\n'
-                      '                                              steam_name_loader=self.steam_name_loader)', SOURCE)
+                      '                                              steam_name_loader=(lambda: self.steam_name or '
+                      'loader()) if loader else None)', SOURCE)
 
 
 if __name__ == '__main__':
