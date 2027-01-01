@@ -2030,6 +2030,129 @@ step(.2)
 assert(#queue==0 and service.retire())
 ''', lua=runtime())
 
+    def test_catch_during_position_read_cancels_placement(self):
+        for own in (False, True):
+            for dead in (False, True):
+                for change in ('catch', 'transient', 'return', 'recatch', 'owner', 'holder',
+                               'attach', 'travel', 'none'):
+                    with self.subTest(own=own, dead=dead, change=change):
+                        self.run_overlap(f"local own,dead,change={str(own).lower()},{str(dead).lower()},'{change}'\n" + r'''
+local a,held=flag(0,own),{bReturned=false}
+function a:GetHeldBy() return held end
+a.carrier.bInitialized=true
+function a.carrier:IsAlive() return not dead end
+function a.detached()
+    local read=a.K2_GetActorLocation
+    function a:K2_GetActorLocation()
+        self.K2_GetActorLocation=read
+        if change=='catch' or change=='transient' then
+            held.Holder=object()
+            self.r_HeldBy=held.Holder
+            a.movement()
+            if change=='transient' then held.Holder,self.r_HeldBy=nil,nil end
+        elseif change=='return' then held.bReturned=true
+        elseif change=='recatch' then held.Holder=a.carrier
+        elseif change=='owner' then function self:GetOwner() return viewer end
+        elseif change=='holder' then self.r_HeldBy=object()
+        elseif change=='attach' then a.reattach()
+        elseif change=='travel' then assert(service.retire()) end
+        return read(self)
+    end
+end
+a.throw(182,.04)
+if change=='none' then
+    assert(a.writes==1 and a.x==0 and a.offset()==(dead and 0 or -182))
+    a.movement()
+    assert(a.writes==1)
+else
+    assert(a.writes==0 and a.x==-182 and a.offset()==0 and #queue==0)
+    if change=='travel' then return end
+    held.Holder,held.bReturned=nil,false
+    a.movement()
+    assert(a.writes==0 and #queue==0)
+end
+assert(service.retire())
+''')
+
+    def test_interrupted_placement_does_not_cancel_the_next_release_or_another_flag(self):
+        for change in ('target', 'root', 'read_error', 'other'):
+            with self.subTest(change=change):
+                self.run_overlap(f"local change='{change}'\n" + r'''
+local a,b=flag(0,false),flag(60,false)
+local owner,root=a.GetOwner,a.RootComponent
+function a.detached()
+    a.detached=nil
+    local read=a.K2_GetActorLocation
+    function a:K2_GetActorLocation()
+        self.K2_GetActorLocation=read
+        if change=='target' then self.ReplicatedMovement.Location.X=100
+        elseif change=='root' then self.RootComponent=object()
+        elseif change=='read_error' then function self:GetOwner() error('temporary') end
+        else b.throw(120,.04) end
+        return read(self)
+    end
+end
+a.throw(182,.04)
+if change=='other' then
+    assert(a.writes==1 and a.offset()==-182 and b.writes==1 and b.offset()==-120 and #queue==2)
+else
+    assert(a.writes==0 and a.offset()==0 and #queue==0)
+    a.GetOwner,a.RootComponent=owner,root
+    a.throw(120,.04)
+    assert(a.writes==1 and a.offset()==-120 and #queue==1)
+end
+assert(service.retire())
+''')
+
+    def test_new_throw_during_placement_keeps_its_own_position_and_picture(self):
+        for during in ('position', 'components', 'mesh', 'mesh_error'):
+            with self.subTest(during=during):
+                self.run_overlap(f"local during='{during}'\n" + r'''
+local a=flag(0,false)
+function a.detached()
+    a.detached=nil
+    local obj=during:find('mesh') and a.mesh or a
+    local key=during=='position' and 'K2_GetActorLocation' or
+        during=='components' and 'K2_GetComponentsByClass' or 'K2_GetComponentLocation'
+    local read=obj[key]
+    obj[key]=function(self,...)
+        obj[key]=read
+        a.reattach()
+        a.x=300
+        a.throw(156,.04,0,true)
+        if during=='mesh_error' then error('interrupted') end
+        return read(self,...)
+    end
+end
+a.throw(182,.04,0,during~='position')
+assert(a.x==300 and a.writes==0 and a.offset()==-156 and #queue==1)
+step(.016)
+assert(a.offset()>-156 and a.offset()<-140)
+a.reattach()
+step(.2)
+assert(a.offset()==0 and #queue==0 and service.retire())
+''', ping=0)
+
+    def test_catch_during_first_picture_read_never_moves_caught_art(self):
+        for during in ('components', 'mesh'):
+            with self.subTest(during=during):
+                self.run_overlap(f"local during='{during}'\n" + r'''
+local a,held=flag(0,true),{bReturned=false}
+function a:GetHeldBy() return held end
+local obj=during=='mesh' and a.mesh or a
+local key=during=='mesh' and 'K2_GetComponentLocation' or 'K2_GetComponentsByClass'
+local read=obj[key]
+obj[key]=function(self,...)
+    held.Holder=object()
+    return read(self,...)
+end
+local writes=0
+function a.mesh:K2_SetWorldLocation() writes=writes+1 end
+a.throw(182,.04,0,true)
+assert(a.x==0 and a.writes==0 and a.offset()==0 and writes==0 and #queue==0)
+assert(service.retire())
+''')
+
     def test_catch_or_return_before_owner_cancels_pending_release(self):
         for own in (True, False):
             for change in ('catch', 'return'):

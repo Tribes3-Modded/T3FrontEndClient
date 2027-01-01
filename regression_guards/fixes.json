@@ -2,6 +2,28 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "flag-placement-catch",
+      "issues": [
+        1173
+      ],
+      "summary": "Stop the flag handoff if a catch, return or new throw interrupts placement. Check again before moving the flag or easing its picture.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The movement and attachment hooks identify the flag whose placement they interrupt.",
+        "The same loose flag, root and replicated position must still belong to the release. Each picture update belongs to one blend."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_catch_during_position_read_cancels_placement",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_placement_does_not_cancel_the_next_release_or_another_flag",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_new_throw_during_placement_keeps_its_own_position_and_picture",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_catch_during_first_picture_read_never_moves_caught_art"
+      ],
+      "in_game": "Pending a catch during a throw or death drop, followed by a second throw, from both player viewpoints."
+    },
+    {
       "id": "match-watch-diagnostics",
       "issues": [
         1159
