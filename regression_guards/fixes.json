@@ -2,6 +2,24 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "ta-lava-splash-audio",
+      "issues": [
+        1160
+      ],
+      "summary": "Lava entry and exit stay silent when the selected Ascend environment has no usable cue for that crossing. Valid overrides still play.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "apply_pack sets sound_set only for a loaded environment and tries explicit overrides first.",
+        "The splash player tries the resolved candidates before consulting the liquid profile and map sounds."
+      ],
+      "guards": [
+        "test_damnation_water.DamnationWaterContactTests.test_guard_ta_lava_uses_only_the_bound_cue_for_each_crossing"
+      ],
+      "in_game": "Pending. Enter and leave lava with and without Ascend cues, check both splash visuals and repeat on an older map without a selected pack."
+    },
+    {
       "id": "vehicle-opening-ready",
       "issues": [
         1157

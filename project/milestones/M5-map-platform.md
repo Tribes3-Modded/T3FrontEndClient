@@ -16,6 +16,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #1160 Keep lava entry and exit silent when the selected Ascend environment lacks a usable sound
 - [ ] #1151 Check menu destination paths when match preparation retries in a shorter folder
 - [ ] #1143 Restore team access when an upright field arrives before its team
 - [ ] #1128 Keep team access consistent on tilted fields
@@ -326,3 +327,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: T3BackEndServer#1424 (dev/t24085) counts UTF-16 units in Windows game folders and replacement paths. Offline tests cover a cached sound pack, a requested map already in place and the unlimited path setting. A Windows join remains pending.
 - 2027-01-01: #1151 and T3BackEndServer#1424 (dev/t24085) check both folders on a menu fallback, including a failed slot probe. Offline checks cover Windows path limits for map files and whole sound and model packs. A packaged Windows menu join remains pending.
 - 2027-01-01: #1153 The busy sound store test skips only the simulated retry delay. Both download workers ran normally. All 37 offline sound pack tests passed, including cancellation during the wait and full checks of the installed packs. The runtime is unchanged.
+- 2027-01-01: #1160 on dev/t24085. Lava entry and exit now use the selected Ascend environment or its verified overrides. Missing cues stay silent. Offline tests covered the two splash visuals, older maps and #1146 level discovery. Player check pending.
