@@ -474,6 +474,23 @@
       "in_game": "pending: a player imports the map ZIP on Windows and on Linux and can tell at any moment which map, how far and how many are left."
     },
     {
+      "id": "map-cache-one-listing",
+      "issues": [
+        1053
+      ],
+      "summary": "A map check (join or ZIP import) reads the shared map cache folder's names once and opens only files that are there; a missing file is never looked up by name. Before, each new file was looked up about a dozen times by a name that wasn't there (resolve, symlink, is_file, exists). In Proton, where the Linux Starter runs, such a lookup may read the whole folder, which holds every map's files. Files that are there still get their size and SHA-256 check.",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "On the join and ZIP import paths, the workspace cache lock held from the listing until the map's files are placed, so the listing stays true (refresh() holds only self.lock; an overlapping write there is the same verified file); the destination folder of _fetch_pending being the one that was listed."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_zip_import_never_looks_up_a_missing_cache_file_by_name"
+      ],
+      "in_game": "pending: a Linux player's MAP_TIME lines show the lookup share before and after."
+    },
+    {
       "id": "test-logging-channel",
       "issues": [
         "T3BackEndServer#1512"

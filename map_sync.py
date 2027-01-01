@@ -77,6 +77,20 @@ def cache_path(workspace, name, *, session=False):
     return path
 
 
+# FIX(map-cache-one-listing) #1053: a map's files are looked up in one listing of the cache folder; only files that
+# are there are opened, and each of those still gets its size and SHA-256 check.
+# Depends on: the Linux Starter running in Proton, where a lookup of a missing name may read the whole folder to
+# look for another spelling; the join and ZIP import paths holding the workspace cache lock while a map is checked
+# (refresh() of the shared files holds only self.lock: an overlapping write there is the same verified file).
+def folder_names(folder):
+    """The names in a cache folder, read once; empty when the folder isn't there yet."""
+    try:
+        with os.scandir(folder) as entries:
+            return frozenset(entry.name for entry in entries)
+    except FileNotFoundError:
+        return frozenset()
+
+
 def cached_asset_identity(info):
     # Require the same file that the store download installed, even if the
     # player later places another file at that hash-addressed destination.
@@ -1471,12 +1485,19 @@ class MapSync:
             pending = {}
             rows = list(rows)
             self._import_step('checking files')
+            folder = self.session_path('store-downloads.sqlite3').parent
+            with self._timed('lookup'):
+                names = folder_names(folder)
             for checked, row in enumerate(rows, 1):
                 self._check_cancelled()
                 sha = row['sha256']
                 with self._timed('lookup'):
-                    path = self.session_path(sha + '.asset')
-                    exists = path.is_file()
+                    name = sha + '.asset'
+                    if name in names:
+                        path = self.session_path(name)
+                        exists = path.is_file()
+                    else:
+                        path, exists = folder / name, False
                 with self._timed('verify'):
                     present = exists and path.stat().st_size == row['bytes'] and digest(path) == sha
                 if not present:
@@ -1484,11 +1505,11 @@ class MapSync:
                 self.progress = (checked, len(rows))
             if not pending:
                 return False
-            folder = self.session_path('store-downloads.sqlite3').parent
             folder.mkdir(parents=True, exist_ok=True)
             try:
                 self._fetch_pending(list(pending.values()), archive, self._check_cancelled,
-                                    session=True, optional_paths=frozenset(), folder=folder, archive_only=True)
+                                    session=True, optional_paths=frozenset(), folder=folder, archive_only=True,
+                                    names=names)
                 for sha, (_, path) in pending.items():
                     self._record_store_asset(path, sha)
                 self._flush_store_assets()
@@ -1913,13 +1934,20 @@ class MapSync:
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         pending = []
         self._import_step('checking files')
+        folder = manifest_path.parent
+        with self._timed('lookup'):
+            names = folder_names(folder)
         for checked, (sha, row) in enumerate(needed.items(), 1):
             check()
             # 'lookup' is finding the file, 'verify' its size and SHA-256, so MAP_TIME tells a slow folder lookup
             # from hashing files that are already there (#1053).
             with self._timed('lookup'):
-                path = cache_path(self.workspace, sha + '.asset', session=session)
-                exists = path.is_file()
+                name = sha + '.asset'
+                if name in names:
+                    path = cache_path(self.workspace, name, session=session)
+                    exists = path.is_file()
+                else:
+                    path, exists = folder / name, False
             with self._timed('verify'):
                 present = exists and path.stat().st_size == row['bytes'] and digest(path) == sha
             if not present:
@@ -1931,12 +1959,14 @@ class MapSync:
                 archive = selected_archive if selected_archive is not None else stack.enter_context(
                     shared_map_zip(self.package))
                 self._fetch_pending(pending, archive, check, session=session, optional_paths=optional_paths,
-                                    folder=manifest_path.parent, archive_only=selected_archive is not None)
+                                    folder=manifest_path.parent, archive_only=selected_archive is not None,
+                                    names=names)
         check()
         self._store(manifest_path, raw)
         return needed.keys()
 
-    def _fetch_pending(self, pending, archive, check, *, session, optional_paths, folder, archive_only=False):
+    def _fetch_pending(self, pending, archive, check, *, session, optional_paths, folder, archive_only=False,
+                       names=None):
         """Place every pending asset with DOWNLOAD_WORKERS at a time (T3BackEndServer#277).
 
         Each file is still size- and SHA-256-checked before it is installed. The first failure or a cancel stops
@@ -1948,6 +1978,13 @@ class MapSync:
         state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] not in optional_paths)}
         state_lock, stop = threading.Lock(), threading.Event()
         created = []
+        # names: the destination folder's listing from the check before, so a file known to be missing is never
+        # looked up again (#1053). None means look each one up.
+        with self._timed('lookup'):
+            previous_names = folder_names(cache_path(self.workspace, 'x').parent) if session else frozenset()
+
+        def missing(path):
+            return path.name not in names if names is not None else not path.exists()
 
         def worker_check():
             if stop.is_set():
@@ -1972,13 +2009,14 @@ class MapSync:
                 started = state['started']
             self.status = (f'Syncing map files ({started:,}/{total:,})…' if session
                            else f'Downloading map updates ({started:,}/{total:,} files)...')
-            new_archive_file = archive_only and not path.exists()
+            new_archive_file = archive_only and missing(path)
             linked = False
-            previous = cache_path(self.workspace, row['sha256'] + '.asset') if session else None
+            previous_name = row['sha256'] + '.asset'
+            previous = cache_path(self.workspace, previous_name) if previous_name in previous_names else None
             with self._timed('verify'):
                 reusable = (previous is not None and previous.is_file()
                             and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
-            if reusable and not path.exists():
+            if reusable and missing(path):
                 try:
                     with self._timed('install'):
                         os.link(previous, path)

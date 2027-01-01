@@ -1,5 +1,5 @@
 from base64 import b64decode
-from contextlib import contextmanager, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from io import StringIO
 import gzip
 import hashlib
@@ -1382,6 +1382,28 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(result['cancelled'], ['1 of 2 maps'])
         self.assertTrue(self.sync.session_path('map-Outpost-' + 'b'*64 + '.json').is_file())
         self.assertIsNone(self.sync.importing)
+
+    def test_zip_import_never_looks_up_a_missing_cache_file_by_name(self):
+        """Guard for map-cache-one-listing (T3FrontEndClient#1053): missing files are known from one listing.
+
+        In Proton each lookup of a missing name may read the whole shared cache folder. Files that are there still
+        get their size and SHA-256 check (the other ZIP import tests)."""
+        asked = []
+        real = {name: getattr(Path, name) for name in ('is_file', 'exists', 'resolve', 'is_symlink', 'stat')}
+
+        def watch(name):
+            def call(path, *args, **kwargs):
+                if path.name.endswith('.asset') and not os.path.lexists(path):
+                    asked.append((name, path.name))
+                return real[name](path, *args, **kwargs)
+            return call
+
+        with ExitStack() as patches:
+            for name in real:
+                patches.enter_context(patch.object(Path, name, watch(name)))
+            result = self._progress_import(None, zip_name='Listing.zip')
+        self.assertEqual(result['installed'], ['Outpost Label'])
+        self.assertEqual(asked, [])
 
     def test_import_cancel_never_stops_a_join_sync(self):
         """Guard for map-import-progress (T3FrontEndClient#1106): only the import's own threads see its cancel."""
