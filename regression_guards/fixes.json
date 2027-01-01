@@ -11303,7 +11303,7 @@
       "issues": [
         1059
       ],
-      "summary": "T3FrontEndClient issue. The HUD minimap follow runs every frame. It builds a translation table only to write one, pins the static icons a second time only after it moved the view (the same frame's second pass repeated the first), reuses the kept icon set while the canvas holds the same children, and its pcall bodies are made once.",
+      "summary": "T3FrontEndClient issue. The HUD minimap follow (15 times a second since T3FrontEndClient#1072, minimap-follow-on-change) builds a translation table only to write one, pins the static icons a second time only after it moved the view, reuses the kept icon set while the canvas holds the same children, and its pcall bodies are made once.",
       "code": [
         "lua/client.lua"
       ],
@@ -11316,6 +11316,61 @@
         "test_frequent_job_garbage.MinimapFollowGarbageTest.test_guard_the_follow_allocates_little_per_frame"
       ],
       "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
+    },
+    {
+      "id": "minimap-follow-on-change",
+      "issues": [
+        1072
+      ],
+      "summary": "T3FrontEndClient issue. The HUD minimap follow steps 15 times a second (66 ms), not every frame, and acts only when the view moved: it compares the translation it works out with the one it last wrote, with no widget read, and only then writes it, shifts the pinned sensor and turret icons and aligns the terrain, once each. A still view costs one position read a step. The once-a-second service tick also compares the widget's own translations, so a native reset is put right within a second, and picks up an icon set the game bound while the view stood still. The full-screen map keeps its terrain on the player's pan at the same rate.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "This runtime being the only writer of the HUD minimap's translation between native resets.",
+        "minimap-sensor-icons-follow (#569): a set is pinned from the translation the game placed it at, read before the next write.",
+        "radar-follow-footprint and radar-frame-coverage (#586): the clamp and the terrain underlay.",
+        "ExecuteInGameThreadWithDelay on the game thread, as the other client timers use it."
+      ],
+      "guards": [
+        "test_radar_projection.RadarProjectionTest.test_guard_the_hud_follow_steps_at_most_fifteen_times_a_second",
+        "test_radar_projection.RadarProjectionTest.test_guard_a_still_view_reads_no_translation_and_scans_no_icons",
+        "test_radar_projection.RadarProjectionTest.test_undo_proof_a_still_view_reads_the_translations_without_the_fix",
+        "test_radar_projection.RadarProjectionTest.test_guard_a_native_reset_is_put_right_by_the_next_tick",
+        "test_radar_projection.RadarProjectionTest.test_sensor_icons_stay_on_their_sensors_while_the_hud_minimap_follows",
+        "test_frequent_job_garbage.MinimapFollowGarbageTest.test_guard_the_follow_allocates_little_per_frame"
+      ],
+      "in_game": "pending (#1072): player follow and fixed centre; sensor and turret icons on their sensors while running and turning; no gap at the map edges; zoom and rotation; after a respawn (back within a second); a T2 map with turrets; flag icons through carry and return; riding a vehicle; whether 15 steps a second look smooth at skiing speed, and whether the player arrow (the game's own, moved every frame) wobbles off centre between steps."
+    },
+    {
+      "id": "minimap-fixed-picture-check",
+      "issues": [
+        1072,
+        1037,
+        592
+      ],
+      "summary": "T3FrontEndClient issue. A HUD minimap fixed on the centre of the playfield has nothing to follow. The service tick places it once a second and switches modes within a second (the setting file is read once a second, not four times). The game can put its own texture and loading layer back at any time (#1037), in UI_Game_Map_C:UpdateTexture, a Blueprint function that the shipped runtime never calls a hook on. So, with our map picture, a step 15 times a second only reads what the map shows (the picture bound, the map image visible, the loading layer not) and binds the picture again only when that changed: no setting read, no translation read, nothing written while it holds. Without a picture a fixed view runs no steps. Player and flag icons are the game's own and move without us.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "minimap-fixed-background (#1037) and bind_map_image.",
+        "hud-minimap-center (#592): the Starter's setting file, read by the service tick.",
+        "minimap-follow-on-change: the same 66 ms step and follow_pawn for the switch.",
+        "The shipped UE4SS runtime calling no hook on a Blueprint function (regression_guards/ue4ss_shipped_hooks.json), which is why this checks instead of reacting."
+      ],
+      "guards": [
+        "test_radar_projection.RadarProjectionTest.test_guard_a_fixed_view_step_only_checks_its_picture",
+        "test_radar_projection.RadarProjectionTest.test_guard_the_game_reset_is_put_right_by_the_next_step",
+        "test_radar_projection.RadarProjectionTest.test_undo_proof_the_reset_waits_for_the_tick_without_the_check",
+        "test_radar_projection.RadarProjectionTest.test_guard_a_fixed_view_without_a_picture_runs_no_steps",
+        "test_radar_projection.RadarProjectionTest.test_guard_the_setting_is_read_once_a_second",
+        "test_radar_projection.RadarProjectionTest.test_fixed_hud_keeps_only_authored_background_across_switch_and_reset",
+        "test_radar_projection.RadarProjectionTest.test_live_hud_center_switch_keeps_icon_projection_and_restores_follow",
+        "test_radar_projection.RadarProjectionTest.test_retail_center_uses_capture_origin_or_zero_and_keeps_native_zoom",
+        "test_frequent_job_garbage.MinimapFollowGarbageTest.test_guard_a_fixed_view_step_only_checks_its_picture"
+      ],
+      "in_game": "pending (#1072): centre on playfield shows only our map picture, no white playfield, also after a respawn and after opening and closing the full-screen map (a flash shorter than a step may remain); player and flag icons move; switching the setting in the Starter mid-match takes effect within a second both ways. Open question for the local match: how often the game restores its texture (a cause-side fix needs that)."
     },
     {
       "id": "tdm-bar-not-on-ctf",

@@ -248,6 +248,12 @@ function UnregisterHook(path,pre,post)
     assert(path=='/Script/Topaz.TopRadarSensor:SetRadarStatus' and pre==1 and post==2 and radarPost)
     radarPost=nil
 end
+-- The game resets the map: its own UpdateTexture, with its loading layer shown.
+function f.native_texture(w)
+    w=w or f.widget
+    w:UpdateTexture()
+    w.EmptyTexture:SetVisibility(0)
+end
 function f.add_teams()
     for id=1,2 do
         local team=object('TeamState')
@@ -318,6 +324,13 @@ end
 f.queued={}
 function ExecuteInGameThreadAfterFrames(frames,fn)
     assert(frames==1)
+    if f.frames_fail then error('frames refused') end
+    f.queued[#f.queued+1]=fn
+end
+-- #1072: the HUD follow steps 15 times a second (66 ms); next_frame runs the next step.
+f.delays={}
+function ExecuteInGameThreadWithDelay(ms,fn)
+    f.delays[#f.delays+1]=ms
     if f.frames_fail then error('frames refused') end
     f.queued[#f.queued+1]=fn
 end
@@ -421,14 +434,18 @@ class RadarProjectionTest(unittest.TestCase):
                 self.assertAlmostEqual(w.CachedMapTranslation.X, -10000*w.MapScale)
                 if layer == 'Turrets':
                     w.Turrets, w.RadarSensors = w.RadarSensors, None
+                # #1072: the setting is read once a second; a fixed view has no follow loop, and the service
+                # tick starts it again for the player.
                 for now, mode, pawn, center in (
-                        (0.3, 'playfield', (12000, 7000), (1500, -4000)),
-                        (0.6, 'playfield', (-25000, -9000), (1500, -4000)),
-                        (0.9, 'player', (60000, 3000), (46500, 3000))):
+                        (1, 'playfield', (12000, 7000), (1500, -4000)),
+                        (2, 'playfield', (-25000, -9000), (1500, -4000)),
+                        (3, 'player', (60000, 3000), (46500, 3000))):
                     player_profile.save_minimap_center(mode)
                     self.lua.globals().clock = now
                     f.set_pawn(*pawn)
-                    self.assertEqual(f.next_frame(), 1)
+                    f.next_frame()
+                    self.assertTrue(f.tick())
+                    self.assertEqual(len(f.queued), 0 if mode == 'playfield' else 1, mode)
                     self.assertAlmostEqual(w.CachedMapTranslation.X, -center[0]*w.MapScale)
                     self.assertAlmostEqual(w.CachedMapTranslation.Y, -center[1]*w.MapScale)
                     self.assert_icons_on_their_sensors(f, mode)
@@ -457,9 +474,10 @@ class RadarProjectionTest(unittest.TestCase):
             self.assertAlmostEqual(w.CachedMapTranslation.Y, -y*w.MapScale)
             if not bound:
                 self.assertIsNone(w.MinimapCapture)
+            self.assertEqual(len(f.queued), 0, 'a fixed view keeps a follow loop')
             player_profile.save_minimap_center('player')
             self.lua.globals().clock = 1
-            f.next_frame()
+            self.assertTrue(f.tick())
             self.assertAlmostEqual(w.CachedMapTranslation.X, -23000*w.MapScale)
             self.assertEqual((w.MapScale, w.DefaultZoom, w.CachedZoom), before)
             self.assertEqual((f.spawns, f.requests), (0, 0))
@@ -534,23 +552,119 @@ class RadarProjectionTest(unittest.TestCase):
         f.set_pawn(10000, 2000)
         self.assertTrue(f.tick())
         w = f.widget
-        for now, mode, terrain in ((0, 'playfield', 1), (.3, 'player', 3), (.6, 'playfield', 1)):
+        # #1072 minimap-fixed-picture-check: the next step finds the game's reset.
+        for now, mode, terrain in ((1, 'playfield', 1), (2, 'player', 3), (3, 'playfield', 1)):
             player_profile.save_minimap_center(mode)
             self.lua.globals().clock = now
-            self.assertEqual(f.next_frame(), 1)
-            self.assertEqual(f.terrain.visibility, terrain)
-            if mode == 'playfield':
-                w.MapTexture.Brush.ResourceObject = w.Material
-                w.EmptyTexture.visibility = 0
-                f.brush_lost = True
-                self.assertEqual(f.next_frame(), 1)
-                f.brush_lost = False
-                self.assertEqual(f.next_frame(), 1)
-                self.assertEqual(w.EmptyTexture.visibility, 1)
-                image = w.MapTexture.Brush.ResourceObject
-                self.assertEqual(image.GetFullName(image), 'valid.png')
+            f.next_frame()
             self.assertTrue(f.tick())
             self.assertEqual(f.terrain.visibility, terrain)
+            self.assertEqual(len(f.queued), 1, mode)
+            if mode == 'playfield':
+                f.native_texture()
+                self.assertEqual(f.next_frame(), 1)
+                self.assertEqual(w.EmptyTexture.visibility, 1, 'the loading layer stayed after the reset')
+                image = w.MapTexture.Brush.ResourceObject
+                self.assertEqual(image.GetFullName(image), 'valid.png')
+                f.brush_lost = True  # a reset the game has not finished yet
+                f.native_texture()
+                self.assertEqual(f.next_frame(), 1)
+                f.brush_lost = False
+            self.assertTrue(f.tick())
+            self.assertEqual(f.terrain.visibility, terrain)
+            image = w.MapTexture.Brush.ResourceObject
+            self.assertEqual(image.GetFullName(image), 'valid.png')
+
+    # FIX(minimap-fixed-picture-check) guards (#1072).
+    def fixed_view(self, picture=True):
+        self.private_settings()
+        player_profile.save_minimap_center('playfield')
+        f = self.cropped_hud() if picture else self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.next_frame()
+        self.assertTrue(f.tick())
+        return f
+
+    COUNT_WRITES = '''
+function(f)
+    local w=f.widget
+    f.binds,f.translation_reads=0,0
+    local set=w.MapTexture.SetBrushFromTexture
+    w.MapTexture.SetBrushFromTexture=function(self,...) f.binds=f.binds+1;return set(self,...) end
+    local store={TargetTranslation=rawget(w,'TargetTranslation'),DefaultMapTranslation=rawget(w,'DefaultMapTranslation')}
+    rawset(w,'TargetTranslation',nil);rawset(w,'DefaultMapTranslation',nil)
+    setmetatable(w,{__index=function(_,k)
+        if k=='TargetTranslation' or k=='DefaultMapTranslation' then f.translation_reads=f.translation_reads+1;return store[k] end
+    end,__newindex=function(_,k,v)
+        if k=='TargetTranslation' or k=='DefaultMapTranslation' then store[k]=v else rawset(w,k,v) end
+    end})
+end
+'''
+
+    def test_guard_a_fixed_view_step_only_checks_its_picture(self):
+        f = self.fixed_view()
+        self.lua.eval(self.COUNT_WRITES)(f)
+        opens = self.lua.eval('''function(path)
+            local count,open={n=0},io.open
+            io.open=function(name,...) if name==path then count.n=count.n+1 end return open(name,...) end
+            return count end''')(self.preference.as_posix())
+        before = len(f.delays)
+        for _ in range(20):
+            f.set_pawn(20000, 2000)
+            self.assertEqual(f.next_frame(), 1)
+        self.assertEqual((f.binds, f.translation_reads, opens.n), (0, 0, 0), 'work done while the fixed view held')
+        self.assertEqual(len(f.delays) - before, 20)
+        self.assertEqual(set(f.delays.values()), {66})
+
+    def test_guard_the_game_reset_is_put_right_by_the_next_step(self):
+        f = self.fixed_view()
+        w = f.widget
+        f.native_texture()
+        self.assertEqual(w.EmptyTexture.visibility, 0)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertEqual(w.EmptyTexture.visibility, 1, 'the loading layer stayed after the game reset the map')
+        image = w.MapTexture.Brush.ResourceObject
+        self.assertEqual(image.GetFullName(image), 'valid.png')
+
+    def test_undo_proof_the_reset_waits_for_the_tick_without_the_check(self):
+        global SOURCE
+        kept = SOURCE
+        undone = SOURCE.replace('  bind_map_image(widget,record,state.texture,background,true)\n  return true\n end', '  return true\n end', 1)
+        self.assertNotEqual(undone, SOURCE)
+        SOURCE = undone
+        try:
+            f = self.fixed_view()
+            f.native_texture()
+            f.next_frame()
+            self.assertEqual(f.widget.EmptyTexture.visibility, 0)
+        finally:
+            SOURCE = kept
+
+    def test_guard_a_fixed_view_without_a_picture_runs_no_steps(self):
+        f = self.fixed_view(picture=False)
+        self.assertEqual(len(f.queued), 0, 'a fixed view without a picture keeps a follow loop')
+        for _ in range(3):
+            self.assertTrue(f.tick())
+            self.assertEqual(len(f.queued), 0)
+
+    def test_guard_the_setting_is_read_once_a_second(self):
+        self.private_settings()
+        player_profile.save_minimap_center('player')
+        f = self.cropped_hud()
+        opens = self.lua.eval('''function(path)
+            local count,open={n=0},io.open
+            io.open=function(name,...) if name==path then count.n=count.n+1 end return open(name,...) end
+            return count end''')(self.preference.as_posix())
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        for step in range(45):  # three seconds of follow steps, one tick a second
+            self.lua.globals().clock = step / 15
+            f.set_pawn(10000 + 100*step, 2000)
+            f.next_frame()
+            if step % 15 == 14:
+                self.assertTrue(f.tick())
+        self.assertLessEqual(opens.n, 4, 'the setting file is read more than once a second')
 
     def test_visible_hud_corners_stay_on_terrain_during_follow_and_alt_tab(self):
         # Synthetic Slate geometry in local units, independent of desktop DPI.
@@ -832,7 +946,7 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertAlmostEqual(w.TargetTranslation.Y, 4000*w.MapScale)
 
     def test_hud_follow_runs_every_frame_between_ticks(self):
-        # #560: the client tick is 1 s; the follow loop moves the view each frame.
+        # #560: the client tick is 1 s; the follow loop moves the view between ticks (#1072: 15 times a second).
         f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
         f.set_pawn(10000, 2000)
         self.assertTrue(f.tick())
@@ -988,6 +1102,81 @@ end
                 self.assertEqual(modes, [f'MINIMAP_STATIC_LAYER|layer=RadarSensors|mode={want}|map={MAPS[-1][0]}'])
                 if inside:
                     self.assertEqual(f.icon_writes(), 2, 'a layer that already moves is never shifted')
+
+    # FIX(minimap-follow-on-change) guards (#1072): 15 steps a second at most, and a still view costs one position read.
+    COUNTERS = '''
+function(f)
+    local w=f.widget
+    local store={TargetTranslation=rawget(w,'TargetTranslation'),DefaultMapTranslation=rawget(w,'DefaultMapTranslation')}
+    rawset(w,'TargetTranslation',nil);rawset(w,'DefaultMapTranslation',nil)
+    f.translation_reads,f.updates,f.scans=0,0,0
+    f.store=store
+    setmetatable(w,{__index=function(_,k)
+        if k=='TargetTranslation' or k=='DefaultMapTranslation' then f.translation_reads=f.translation_reads+1;return store[k] end
+    end,__newindex=function(_,k,v)
+        if k=='TargetTranslation' or k=='DefaultMapTranslation' then store[k]=v else rawset(w,k,v) end
+    end})
+    local update=w.UpdateTranslation
+    rawset(w,'UpdateTranslation',function(self,d,i) f.updates=f.updates+1;return update(self,d,i) end)
+    local layer=w.RadarSensors
+    local count=layer.GetChildrenCount
+    layer.GetChildrenCount=function(self) f.scans=f.scans+1;return count(self) end
+end
+'''
+
+    def still_follow(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        self.lua.eval(self.STATIC_LAYER_TREE)(f, False, False)
+        f.add_teams()
+        f.add_radars()
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        for step in range(1, 4):
+            f.set_pawn(10000 + 3000*step, 2000)
+            self.assertEqual(f.next_frame(), 1)
+        self.lua.eval(self.COUNTERS)(f)
+        return f
+
+    def test_guard_the_hud_follow_steps_at_most_fifteen_times_a_second(self):
+        f = self.still_follow()
+        before = len(f.delays)
+        for _ in range(5):
+            self.assertEqual(f.next_frame(), 1)
+        self.assertEqual(len(f.delays) - before, 5, 'a step was scheduled for the next frame')
+        self.assertEqual(set(f.delays.values()), {66}, 'the follow is scheduled faster than 15 times a second')
+
+    def test_guard_a_still_view_reads_no_translation_and_scans_no_icons(self):
+        f = self.still_follow()
+        for _ in range(20):
+            self.assertEqual(f.next_frame(), 1)
+        self.assertEqual((f.translation_reads, f.updates, f.scans), (0, 0, 0), 'work done while the view stood still')
+        f.set_pawn(22000, 2000)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertEqual(f.updates, 1, 'a moved view is written once')
+        self.assert_icons_on_their_sensors(f, 'after the move')
+
+    def test_undo_proof_a_still_view_reads_the_translations_without_the_fix(self):
+        global SOURCE
+        kept = SOURCE
+        SOURCE = SOURCE.replace('  if not moved and verify then\n', '  if not moved then\n', 1)
+        try:
+            f = self.still_follow()
+            for _ in range(20):
+                f.next_frame()
+            self.assertEqual(f.translation_reads, 40)
+        finally:
+            SOURCE = kept
+
+    def test_guard_a_native_reset_is_put_right_by_the_next_tick(self):
+        f = self.still_follow()
+        w = f.widget
+        want = -19000*w.MapScale
+        self.assertAlmostEqual(f.store.TargetTranslation.X, want)
+        f.store.TargetTranslation = f.point(5, 5)  # the game resets the view
+        f.next_frame()
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(f.store.TargetTranslation.X, want, msg='the reset was not put right by the tick')
+        self.assert_icons_on_their_sensors(f, 'after the reset')
 
     def test_fullscreen_map_ignores_the_pawn_and_keeps_pan(self):
         f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},frame={width=420,height=260}}")

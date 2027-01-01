@@ -252,7 +252,8 @@ return pass,frameBytes,eventBytes,f.hooks[root..'UpdatePosition_Vector']~=nil
 
 
 class MinimapFollowGarbageTest(unittest.TestCase):
-    """minimap-follow-garbage: bytes per frame of the HUD minimap follow, with pinned sensor icons."""
+    """minimap-follow-garbage: bytes per step of the HUD minimap follow, with pinned sensor icons. Since #1072 a step
+    runs 15 times a second (minimap-follow-on-change), where it ran every frame."""
 
     def per_frame(self):
         test = radar.RadarProjectionTest('test_sensor_icons_stay_on_their_sensors_while_the_hud_minimap_follows')
@@ -284,10 +285,48 @@ class MinimapFollowGarbageTest(unittest.TestCase):
             return total * 1024 / CALLS
         return run(False), run(True)
 
+    def fixed_view(self):
+        """The HUD minimap fixed on the playfield, with the map picture: bytes per step between service ticks."""
+        import tempfile
+        from unittest.mock import patch
+        import player_profile
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch('player_profile.user_profile_root', return_value=Path(folder)))
+        test = radar.RadarProjectionTest('test_sensor_icons_stay_on_their_sensors_while_the_hud_minimap_follows')
+        test.preference = player_profile.minimap_center_path()
+        player_profile.save_minimap_center('playfield')
+        f = test.fixture(*radar.MAPS[-1], minimap=(
+            "{center={1500,-4000},extent={60000,100000},image_file='valid.png',"
+            "image_bounds={{-28500,-54000},{31500,46000}}}"))
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.next_frame()
+        self.assertTrue(f.tick())
+        count = test.lua.eval('function() return collectgarbage("count") end')
+        gc = test.lua.eval('function(x) return collectgarbage(x) end')
+        total, steps = 0.0, 0
+        gc('collect')
+        gc('stop')
+        for i in range(CALLS):
+            f.set_pawn(20000 + 30 * (i % 50), 2000)
+            before = count()
+            steps += f.next_frame()
+            total += count() - before
+        gc('restart')
+        return total * 1024 / CALLS, steps
+
+    def test_guard_a_fixed_view_step_only_checks_its_picture(self):
+        # minimap-fixed-picture-check (#1072): a fixed view's step reads what the map shows and writes nothing.
+        # About 90 bytes a step here, 56 of them the fixture's own queue table; before, about 390 every frame.
+        per_step, steps = self.fixed_view()
+        self.assertEqual(steps, CALLS)
+        self.assertLess(per_step, 200)
+
     def test_guard_the_follow_allocates_little_per_frame(self):
         still, moving = self.per_frame()
-        # With the fix about 490 bytes standing still and 1,800 moving; without it about 2,410 and 3,040.
-        self.assertLess(still, 1000, 'standing still')
+        # About 250 bytes standing still and 1,820 moving a step. #1059's per-frame follow: about 490 and 1,800 a frame,
+        # and without #1059 about 2,410 and 3,040.
+        self.assertLess(still, 600, 'standing still')
         self.assertLess(moving, 2400, 'moving')
 
 
