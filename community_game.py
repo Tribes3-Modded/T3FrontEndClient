@@ -14,13 +14,16 @@ from client_preparation import (MAX_PREPARED_IDENTITIES, empty_client_job, logge
 # FIX(vehicle-pad-fleet) #258, #785
 # Depends on: the verified Direct announcement naming the full station and vehicle pair.
 from asset_pack_contract import vehicle_session
-from community_transport import CommunityError
+from community_transport import LOBBY_REMOVED, CommunityConnectionError, CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
 from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase, archive_caption
 
 PUBLIC_CONNECT_SECONDS = 150
 JOIN_REQUEST = 'JOIN_REQUESTED'
+LOBBY_CHECK_SECONDS = 5  # how often the Starter checks its lobby while it prepares a match
+MATCH_PLACE_SECONDS = 60  # how long prepared files wait for the match to let this player in
+MATCH_STARTED = "Match started. You'll join as soon as your files are ready."
 
 
 def _cancelled_job_receipt(error, argv, artifacts):
@@ -36,6 +39,103 @@ def _cancelled_job_receipt(error, argv, artifacts):
             and 'job_active_processes_after_cleanup' in receipt and empty_client_job(receipt)):
         return receipt
     return None
+
+
+PLACE_LOST = ('The match started while your files were being prepared, and this server gave your place away. '
+              'Join the match again from Play.')
+
+
+class MatchOver(CommunityError):
+    """The match ended or was replaced while this Starter prepared it. The player is still in the lobby."""
+
+
+# FIX(join-keeps-place-while-preparing) T3BackEndServer#1618: preparing a match can take longer than the match waits.
+# The Starter's window makes no lobby check while a join runs, so the host took the player for gone and nobody told them.
+# Depends on: the host keeping the place of a Starter whose own lobby session was used in the last 90 seconds
+# (lobby_controller._starter_present); a host without that answering session_invalid once the place is gone; only a
+# private match as a player making this check, so ranked, public and spectator joins stay as they are.
+class LobbyWatch:
+    """Checks the lobby while this Starter prepares one private match, and stops preparing when it no longer helps."""
+
+    def __init__(self, game, match_id):
+        self.game, self.match_id = game, match_id
+        self.ended = None
+        # The lobby is fine, but the match has not let this player in yet. The host shows a running match as starting
+        # to a player it has not taken back, so this also covers a match that the others already play.
+        self.waiting = False
+        self.reason = None  # what the server says this player waits for
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._run, name='lobby-while-preparing', daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.done.wait(LOBBY_CHECK_SECONDS):
+            if self.ended is None:
+                self.look()
+            if self.ended is not None:
+                self.game.stop_useless_preparation(self)
+
+    def look(self):
+        """Read the lobby once. Keeps the reason when this match can't be joined any more."""
+        try:
+            room = self.game.lobby.action('state')
+        except CommunityConnectionError:
+            return  # a lost connection says nothing about the match; the next check tries again
+        except CommunityError as exc:
+            if exc.code in ('lobby_missing', 'session_invalid'):
+                self.ended = self.lost(exc)
+            return
+        match = room.get('match')
+        self.waiting = not (isinstance(match, dict) and room.get('phase') == match.get('status') == 'ready')
+        loading = match.get('loading') if isinstance(match, dict) else None
+        progress = match.get('progress') if isinstance(match, dict) else None
+        self.reason = progress.strip() if isinstance(progress, str) and progress.strip() else None
+        if not isinstance(match, dict) or match.get('id') != self.match_id or room.get('phase') not in ('starting', 'ready'):
+            reason = room.get('error')
+            reason = reason.strip() + ' ' if isinstance(reason, str) and reason.strip() else ''
+            self.ended = MatchOver(reason + 'This match ended while your files were being prepared. '
+                                   "You're still in the lobby.")
+        elif isinstance(loading, dict) and loading.get('state') == 'playing':
+            with self.game.lock:
+                if not self.done.is_set():  # an answer that arrives after this join says nothing about the next one
+                    self.game.join_notice = MATCH_STARTED
+
+    @staticmethod
+    def lost(exc):
+        return exc if exc.code == 'lobby_missing' or str(exc) == LOBBY_REMOVED else CommunityError(PLACE_LOST, exc.code)
+
+    def check(self):
+        if self.ended is not None:
+            raise self.ended
+
+    def place(self, target_loader):
+        """The match's fresh target, once the match lets this player in."""
+        until = time.monotonic() + MATCH_PLACE_SECONDS
+        retried = False
+        while True:
+            self.check()
+            if self.game.stop_requested:
+                return None
+            try:
+                return target_loader()
+            except CommunityError as exc:
+                if exc.code in ('lobby_missing', 'session_invalid'):
+                    raise self.lost(exc) from exc
+                self.look()
+                self.check()
+                # Once more when the match let the player in between the two requests; then the error is a real one.
+                if not self.waiting and retried:
+                    raise
+                retried = not self.waiting
+                if time.monotonic() >= until:
+                    raise CommunityError('The match did not let you in within a minute. You are still in the lobby. '
+                                         f'The server says: {self.reason or exc}') from exc
+                with self.game.lock:
+                    self.game.startup_phase = 'waiting_match_place'
+            self.done.wait(1)
+
+    def close(self):
+        self.done.set()
 
 
 class CommunityGame:
@@ -75,6 +175,7 @@ class CommunityGame:
         self.failure_reason = None
         self.cancellation_written = False
         self.startup_phase = None
+        self.join_notice = None  # what happened in the lobby's match while this join prepares
         self.archive_caption = None
         self.startup_failure = None
         self.preparation_status = 'idle'
@@ -288,7 +389,8 @@ class CommunityGame:
             self.failure_reason, self.cancellation_written = None, False
             self.startup_phase = 'checking_match'
             self.startup_failure = None
-        prepared = None
+            self.join_notice = None
+        prepared = watch = None
         try:
             public_reserved = False
             def reserve_public():
@@ -336,15 +438,25 @@ class CommunityGame:
             vehicle_packs = None
             if startup_contract=='prepared-client-v1':
                 revision = None
+                if (watch_id is None and public_name is None and pug_target is None
+                        and callable(getattr(self.lobby, 'action', None))):
+                    watch = LobbyWatch(self, target.get('matchId'))
                 if self.map_sync is not None:
                     with self.lock:self.startup_phase='checking_maps'
                     revision = self._map_revision(target)
+                    if watch is not None:
+                        watch.check()
                 if (public_name is None and pug_target is None
                         and vehicle_session(target.get('assetPacks'))):
                     vehicle_packs = self._asset_packs(target, startup_contract)
                 with self.lock:self.startup_phase='preparing_client'
-                prepared=(self._prepared_for_join(revision, vehicle_packs=vehicle_packs)
-                          if vehicle_packs else self._prepared_for_join(revision))
+                try:
+                    prepared=(self._prepared_for_join(revision, vehicle_packs=vehicle_packs)
+                              if vehicle_packs else self._prepared_for_join(revision))
+                except CommunityError:
+                    if watch is not None:
+                        watch.check()  # a preparation stopped by the lobby check says why, not that it was stopped
+                    raise
                 if prepared is None:
                     with self.lock:self.status='stopped'
                     self._release_watch()
@@ -402,7 +514,10 @@ class CommunityGame:
                 # Only the match itself must be unchanged. A direct host's endpoint is this client's local UDP
                 # proxy for the current admission grant, which a long map preparation can outlive; join through
                 # the fresh one (Quagmire and Arx on GameServer01, Dec 3).
-                verified = target_loader()
+                verified = target_loader() if watch is None else watch.place(target_loader)
+                if verified is None:
+                    with self.lock:self.status = 'stopped'
+                    return self.status
                 if ({key: value for key, value in verified.items() if key not in ('endpoint', 'networkBudget')}
                         != {key: value for key, value in target.items() if key not in ('endpoint', 'networkBudget')}):
                     raise CommunityError('The match changed while verifying your map. Please try again.')
@@ -511,10 +626,13 @@ class CommunityGame:
             return self.status
         except Exception as exc:
             with self.lock:
-                self.status, self.error = ('stopped', None) if self.stop_requested else ('failed', str(exc))
+                self.status, self.error = (('stopped', None) if self.stop_requested or isinstance(exc, MatchOver)
+                                           else ('failed', str(exc)))
             self._release_watch()
             raise
         finally:
+            if watch is not None:
+                watch.close()
             if prepared is not None:
                 self._retire_payload(Path(prepared['path']).parent)
 
@@ -848,6 +966,8 @@ class CommunityGame:
                 progress=preparation['progress']
             if self.status=='starting' and self.startup_phase=='checking_maps':
                 progress=self.map_sync.status or 'Checking map files…'
+            if self.status=='starting' and self.join_notice and self.startup_phase in ('checking_maps','preparing_client'):
+                progress=' '.join(filter(None, (self.join_notice, progress)))
             return {'status':self.status, 'error':self.error, 'run':str(self.run) if self.run else None,
                     'role':self.role, 'watchId':self.watch_id, 'matchId':self.match_id,
                     'progress':progress,
@@ -905,6 +1025,12 @@ class CommunityGame:
         if self.current_artifacts is not None and not self.cancellation_written:
             self._request_cancel()
         return True
+
+    def stop_useless_preparation(self, watch):
+        """Stop preparing a match that can't be joined any more; the join itself reports watch.ended."""
+        with self.lock:
+            if not watch.done.is_set() and self.status == 'starting' and self.preparation_status == 'preparing':
+                self._cancel_preparation()
 
     def _cancel_preparation(self):
         self.preparation_stop_requested=True
