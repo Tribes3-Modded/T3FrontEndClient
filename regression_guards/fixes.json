@@ -10916,7 +10916,7 @@
         "T3BackEndServer#1535",
         "T3BackEndServer#1645"
       ],
-      "summary": "On a Starter on the test channel only (#1512), one VEHICLE_SHOT_SEEN line for each of this player's own shots (their body's or their vehicle's) that stops on a vehicle's hull, past one (its line from the shooter crossed a hull box) or within 400 cm of one, as this game saw it: direct, through or near, the hull id and role, the distance, whether it was the predicted or the replicated copy, and the weapon (projectile class), its collision channel and the hull box's answer to that channel (0 ignore, 1 overlap, 2 block), the same three the host's VEHICLE_SHOT line carries. Read only; no player names; at most 400 lines a match; nothing on stable.",
+      "summary": "On a Starter on the test channel only (#1512), one VEHICLE_SHOT_SEEN line for each of this player's own shots (their body's or their vehicle's) that stops on a vehicle's hull, past one (its line from the shooter crossed a hull box) or within 400 cm of one, as this game saw it: direct, through or near, the hull id and role, the distance, whether it was the predicted or the replicated copy, and the weapon (projectile class), its collision channel the hull box's answer to that channel (0 ignore, 1 overlap, 2 block) and the shot's own answer to the box's channel (sees=; the engine stops it only when both block), the same four the host's VEHICLE_SHOT line carries. Read only; no player names; at most 400 lines a match; nothing on stable.",
       "code": [
         "runtime-fixes/vehicle_shot_log.lua",
         "runtime-fixes/vehicle_client.lua"
@@ -10933,6 +10933,30 @@
         "test_vehicle_shot_log.VehicleShotSeenTests.test_undo_proof_the_guards_fail_without_the_fix"
       ],
       "in_game": "pending (T3BackEndServer#1535): one test match; the Starter's lines and the host's lines for the same shots agree or show where they part."
+    },
+    {
+      "id": "vehicle-box-shot-channel",
+      "issues": [
+        "T3BackEndServer#1645"
+      ],
+      "summary": "Hull boxes block each projectile class's own object channel, read at run time from the class defaults (ValProjectile:GetCollisionComp on Default__<class>), so a disc stops on a hull as on a wall. The cause is read from the code, not yet seen in a match: the boxes copy the capsule's answers, capsules ignore the game's own Projectile channel (grenade_launcher.lua), and the boxes added blocks only on 1, 15 and 23, so the disc flew through hulls and only its splash reached them. The classes are the projectile parent, the grenade parent, the base turret and every player weapon (community_transport.py PROJECTILE_INHERITANCE_CLASSES). The capsule's own channel and the character mesh's are never changed, and the capsule's answers are never touched, so players move and are hit as before; without the mesh channel nothing is added. A class that cannot be read adds nothing. One line per match world, VEHICLE_BOX_SHOT|ready or unavailable|blocked=|read=|unread=|box_channel=|meets=, says which channels were added and how each read class answers the box's own channel (the engine stops a shot only when both sides block; the shot lines' sees= field shows the same per shot). vehicle_spawn.lua is the same file on the host and in every Starter, and both build boxes in build(). Vehicle guns are Lua flights and riders hold no weapons, so no crew shot meets its own hull; a shot's direct hit and its blast are charged once (the larger).",
+      "code": [
+        "runtime-fixes/vehicle_spawn.lua"
+      ],
+      "depends_on": [
+        "LoadAsset and StaticFindObject, and ValProjectile:GetCollisionComp answering on a class default.",
+        "BP_ValChar_Master's default Mesh giving the character mesh's channel.",
+        "spawn() (host) and bind_replica() (Starter) both building their boxes in build()."
+      ],
+      "guards": [
+        "test_vehicle_box_shot_channel.VehicleBoxShotChannelTests.test_guard_a_hull_box_blocks_each_projectile_classes_own_channel",
+        "test_vehicle_box_shot_channel.VehicleBoxShotChannelTests.test_guard_a_player_bodys_channels_are_never_changed",
+        "test_vehicle_box_shot_channel.VehicleBoxShotChannelTests.test_guard_a_class_that_cannot_be_read_adds_nothing_and_is_named_once",
+        "test_vehicle_box_shot_channel.VehicleBoxShotChannelTests.test_guard_without_the_character_mesh_channel_nothing_is_added",
+        "test_vehicle_box_shot_channel.VehicleBoxShotChannelTests.test_guard_host_and_starter_build_their_boxes_in_the_same_place",
+        "test_vehicle_box_shot_channel.VehicleBoxShotChannelTests.test_undo_proof_the_guards_fail_without_the_block"
+      ],
+      "in_game": "pending (#1645): a disc fired at a hull stops on it; VEHICLE_BOX_SHOT|ready with meets=block for the disc, and the shot lines say direct and box=2|sees=2."
     },
     {
       "id": "vehicle-rider-pose",

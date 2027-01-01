@@ -2,6 +2,45 @@
 local seats={grav_cycle={'Seat_Driver','Seat_Rear'},assault_tank={'Seat_Driver','Seat_Top'},
              scout_flier={'Seat_Driver'}}
 local identity={position_cm={0,0,0},rotation_xyzw={0,0,0,1}}
+-- FIX(vehicle-box-shot-channel) T3BackEndServer#1645: each projectile class whose own object channel the hull boxes must
+-- block, read from the class's defaults at run time (never a typed channel). The boxes copy the capsule's answers, and
+-- capsules ignore the game's own Projectile channel, so a disc flew through every hull and only its splash reached it.
+-- The projectile parent, the grenade parent, the base turret and every player weapon (community_transport.py
+-- PROJECTILE_INHERITANCE_CLASSES; a test keeps both lists equal). Host and every Starter read this one file.
+-- Depends on: ValProjectile:GetCollisionComp answering on a class default; BP_ValChar_Master's mesh channel.
+local SHOT_CLASSES={
+ '/Game/Common/Projectiles/BP_Projectile_Master.BP_Projectile_Master_C',
+ '/Game/Abilities/Devices/Grenade/BP_Projectile_Grenade_Master.BP_Projectile_Grenade_Master_C',
+ '/Game/Topaz/Abilities/Weapons/Base_Turret/BP_Topaz_Projectile_BaseTurret.BP_Topaz_Projectile_BaseTurret_C',
+ '/Game/Topaz/Abilities/Weapons/AssaultRifle/BP_Projectile_Topaz_AssaultRifle.BP_Projectile_Topaz_AssaultRifle_C',
+ '/Game/Topaz/Abilities/Weapons/BoltLauncher/BP_Projectile_Topaz_BoltLauncher.BP_Projectile_Topaz_BoltLauncher_C',
+ '/Game/Topaz/Abilities/Weapons/BXT1Rifle/BP_Projectile_Topaz_BXT1Rifle.BP_Projectile_Topaz_BXT1Rifle_C',
+ '/Game/Topaz/Abilities/Weapons/ChainCannon/BP_Projectile_Topaz_ChainCannon.BP_Projectile_Topaz_ChainCannon_C',
+ '/Game/Topaz/Abilities/Weapons/Chaingun/BP_Projectile_Topaz_Chaingun.BP_Projectile_Topaz_Chaingun_C',
+ '/Game/Topaz/Abilities/Weapons/FusionMortar/BP_Projectile_FusionMortar.BP_Projectile_FusionMortar_C',
+ '/Game/Topaz/Abilities/Weapons/Gladiator/BP_Projectile_Gladiator.BP_Projectile_Gladiator_C',
+ '/Game/Topaz/Abilities/Weapons/GrenadeLauncher/BP_Projectile_GrenadeLauncher.BP_Projectile_GrenadeLauncher_C',
+ '/Game/Topaz/Abilities/Weapons/HeavyBoltLauncher/BP_Projectile_Topaz_HeavyBoltLauncher.BP_Projectile_Topaz_HeavyBoltLauncher_C',
+ '/Game/Topaz/Abilities/Weapons/HeavyHonorfusor/BP_Projectile_Topaz_HeavyHonorfusor.BP_Projectile_Topaz_HeavyHonorfusor_C',
+ '/Game/Topaz/Abilities/Weapons/HeavySpinfusor/BP_Projectile_Topaz_HeavySpinfusor.BP_Projectile_Topaz_HeavySpinfusor_C',
+ '/Game/Topaz/Abilities/Weapons/HeavySpinfusorXD/BP_Projectile_Topaz_HeavySpinfusorXD.BP_Projectile_Topaz_HeavySpinfusorXD_C',
+ '/Game/Topaz/Abilities/Weapons/Honorfusor/BP_Projectile_Topaz_Honorfusor.BP_Projectile_Topaz_Honorfusor_C',
+ '/Game/Topaz/Abilities/Weapons/Jackal/BP_Projectile_Jackal.BP_Projectile_Jackal_C',
+ '/Game/Topaz/Abilities/Weapons/LightChaingun/BP_Projectile_Topaz_LightChaingun.BP_Projectile_Topaz_LightChaingun_C',
+ '/Game/Topaz/Abilities/Weapons/LightHonorfusor/BP_Projectile_Topaz_LightHonorfusor.BP_Projectile_Topaz_LightHonorfusor_C',
+ '/Game/Topaz/Abilities/Weapons/LightSpinfusor/BP_Projectile_Topaz_LightSpinfusor.BP_Projectile_Topaz_LightSpinfusor_C',
+ '/Game/Topaz/Abilities/Weapons/LightSpinfusorXD/BP_Projectile_Topaz_LightSpinfusorXD.BP_Projectile_Topaz_LightSpinfusorXD_C',
+ '/Game/Topaz/Abilities/Weapons/NovaColt/BP_Projectile_Topaz_NovaColt.BP_Projectile_Topaz_NovaColt_C',
+ '/Game/Topaz/Abilities/Weapons/PhaseRifle/BP_Projectile_Topaz_PhaseRifle.BP_Projectile_Topaz_PhaseRifle_C',
+ '/Game/Topaz/Abilities/Weapons/PlasmaGun/BP_Projectile_Topaz_PlasmaGun.BP_Projectile_Topaz_PlasmaGun_C',
+ '/Game/Topaz/Abilities/Weapons/SaberLauncher/BP_Projectile_Topaz_SaberLauncher.BP_Projectile_Topaz_SaberLauncher_C',
+ '/Game/Topaz/Abilities/Weapons/Sparrow/BP_Projectile_Topaz_Sparrow.BP_Projectile_Topaz_Sparrow_C',
+ '/Game/Topaz/Abilities/Weapons/Spinfusor/BP_Projectile_Topaz_Spinfusor.BP_Projectile_Topaz_Spinfusor_C',
+ '/Game/Topaz/Abilities/Weapons/SpinfusorXD/BP_Projectile_Topaz_SpinfusorXD.BP_Projectile_Topaz_SpinfusorXD_C',
+ '/Game/Topaz/Abilities/Weapons/ThrowingKnives/BP_Projectile_Topaz_ThrowingKnives.BP_Projectile_Topaz_ThrowingKnives_C',
+ '/Game/Topaz/Abilities/Weapons/Thumper/BP_Projectile_Topaz_Thumper.BP_Projectile_Topaz_Thumper_C',
+}
+local CHARACTER='/Game/Common/Character/BP_ValChar_Master.BP_ValChar_Master_C'
 local replicas={}
 local function bounded(n,limit) return type(n)=='number' and math.abs(n)<=limit end
 local function xyz(v,limit) return v and bounded(v.X,limit) and bounded(v.Y,limit) and bounded(v.Z,limit) end
@@ -46,6 +85,54 @@ return function(env)
   owned[key]=nil
   return true
  end
+ -- FIX(vehicle-box-shot-channel) T3BackEndServer#1645: the channels read once per match world. A class that cannot
+ -- be read adds nothing and is named once; without the character mesh's channel nothing is added at all, so no
+ -- answer a player's body uses can change.
+ -- Depends on: LoadAsset and StaticFindObject (UE4SS); a Blueprint class's defaults being Default__<class>.
+ local shots
+ local function channel(n) return math.type(n)=='integer' and n>=0 and n<32 end
+ local function defaults(path)
+  local class=LoadAsset(path)
+  assert(valid(class) and class:GetFullName()=='BlueprintGeneratedClass '..path,'class unavailable')
+  local object=StaticFindObject((path:gsub('%.([%w_]+)$','.Default__%1')))
+  assert(valid(object),'class defaults unavailable')
+  return object
+ end
+ local function shotChannels()
+  if shots then return shots end
+  shots={channels={},parts={},unread={}}
+  local ok,mesh=pcall(function() return defaults(CHARACTER).Mesh:GetCollisionObjectType() end)
+  shots.mesh=ok and channel(mesh) and mesh or nil
+  for _,path in ipairs(SHOT_CLASSES) do
+   local fine,part,ch=pcall(function()
+    local part=defaults(path):GetCollisionComp()
+    assert(valid(part),'collision part unavailable')
+    return part,part:GetCollisionObjectType()
+   end)
+   if fine and channel(ch) then
+    shots.channels[ch]=true
+    shots.parts[#shots.parts+1]=part
+   else
+    shots.unread[#shots.unread+1]=path:match('%.([%w_]+)$')
+   end
+  end
+  return shots
+ end
+ -- One line per match world: which channels the boxes block, which classes could not be read, and how each read
+ -- class answers the box's own channel (the engine stops a shot only when both sides block).
+ local function shotNote(s,kept,blocked)
+  if s.noted or not env.report then return end
+  s.noted=true
+  local meets={[0]=0,[1]=0,[2]=0}
+  for _,part in ipairs(s.parts) do
+   local ok,answer=pcall(function() return part:GetCollisionResponseToChannel(kept) end)
+   if ok and meets[answer] then meets[answer]=meets[answer]+1 end
+  end
+  table.sort(blocked)
+  pcall(env.report,('VEHICLE_BOX_SHOT|%s|blocked=%s|read=%d|unread=%s|box_channel=%d|meets=block:%d,overlap:%d,ignore:%d')
+   :format(s.mesh and 'ready' or 'unavailable',#blocked>0 and table.concat(blocked,',') or '-',#s.parts,
+    #s.unread>0 and table.concat(s.unread,',') or '-',kept,meets[2],meets[1],meets[0]))
+ end
  local function attach(pawn,kind,parent,made)
   local c=pawn:AddComponentByClass(env.load_class(kind),true,
     transform({X=0,Y=0,Z=0},{X=0,Y=0,Z=0,W=1}),false)
@@ -67,6 +154,20 @@ return function(env)
   -- Only hull boxes receive the physical disc, stock blast test and
   -- mortar. Never change the parked infantry's collision profile.
   responses[1],responses[15],responses[23]=2,2,2
+  -- FIX(vehicle-box-shot-channel) T3BackEndServer#1645: and each projectile class's own channel, so a disc stops on a
+  -- hull as on a wall. Never the capsule's own channel or the character mesh's: players move and are hit as before.
+  -- Depends on: shotChannels() above; both spawn() and bind_replica() building their boxes here.
+  local kept=capsule:GetCollisionObjectType()
+  local s,blocked=shotChannels(),{}
+  if s.mesh then
+   for ch in pairs(s.channels) do
+    if ch~=kept and ch~=s.mesh then
+     if responses[ch]~=2 then blocked[#blocked+1]=ch end
+     responses[ch]=2
+    end
+   end
+  end
+  shotNote(s,kept,blocked)
   for i,shape in ipairs(shapes) do
    local c=attach(pawn,'BoxComponent',body,made)
    c:K2_SetRelativeTransform(transform(shape.location,shape.rotation),false,{},true)

@@ -1,0 +1,188 @@
+"""FIX(vehicle-box-shot-channel) T3BackEndServer#1645: hull boxes block each projectile class's own channel.
+
+vehicle_spawn.lua is the same file on the host and in every Starter (shared-contracts.json), and both build their
+boxes in build(), so these guards hold for both sides.
+"""
+
+from pathlib import Path
+import re
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+
+SPAWN = Path(__file__).parent / 'runtime-fixes/vehicle_spawn.lua'
+DISC = '/Game/Topaz/Abilities/Weapons/Spinfusor/BP_Projectile_Topaz_Spinfusor.BP_Projectile_Topaz_Spinfusor_C'
+CHARACTER = '/Game/Common/Character/BP_ValChar_Master.BP_ValChar_Master_C'
+
+FIXTURE = r"""
+local function object(name)
+ local o={}
+ function o:GetAddress() return self end
+ function o:GetFullName() return name end
+ return o
+end
+function FName(name) return name end
+reports,capsuleChanges={},0
+local world=object('world')
+local classes={}
+local function class(name)
+ classes[name]=classes[name] or object('Class /Script/Engine.'..name)
+ return classes[name]
+end
+-- The capsule's own answers: it blocks Pawn (2), overlaps the character mesh's channel (18), ignores the rest.
+local function capsuleAnswer(ch) if ch==2 then return 2 elseif ch==18 then return 1 end return 0 end
+local function component(owner,capsule)
+ local c=object('component')
+ c.mode,c.responses=1,{}
+ function c:GetOwner() return owner end
+ function c:SetCollisionEnabled(mode) self.mode=mode end
+ function c:GetCollisionEnabled() return self.mode end
+ function c:GetCollisionObjectType() return 2 end
+ function c:GetCollisionResponseToChannel(ch)
+  if self.responses[ch]~=nil then return self.responses[ch] end
+  return capsuleAnswer(ch)
+ end
+ function c:K2_AttachToComponent(parent) self.parent=parent;return true end
+ function c:K2_DestroyComponent() self.dead=true end
+ function c:SetBoxExtent() owner.box=self end
+ function c:SetMobility() end
+ function c:K2_SetRelativeRotation() end
+ function c:K2_SetRelativeTransform() end
+ function c:SetCollisionObjectType() end
+ function c:SetCollisionResponseToChannel(ch,v)
+  if capsule then capsuleChanges=capsuleChanges+1 end
+  self.responses[ch]=v
+ end
+ return c
+end
+function replica()
+ local a=object('replica')
+ local capsule=component(a,true)
+ capsule.mode=3
+ a.CapsuleComponent,a.RootComponent,a.bReplicates=capsule,capsule,true
+ function a:HasAuthority() return false end
+ function a:GetWorld() return world end
+ function a:GetClass() return class('Character') end
+ function a:AddComponentByClass() return component(self) end
+ return a
+end
+-- The game's classes: each projectile class's channel (nil: that class cannot be read).
+channels,meshChannel,loads={},18,0
+function LoadAsset(path)
+ loads=loads+1
+ if path~=CHARACTER and channels[path]==nil then error('no such class') end
+ return object('BlueprintGeneratedClass '..path)
+end
+function StaticFindObject(path)
+ local base=path:gsub('%.Default__([%w_]+)$','.%1')
+ if base==CHARACTER then
+  if meshChannel==nil then return nil end
+  return {Mesh={GetCollisionObjectType=function() return meshChannel end}}
+ end
+ local ch=channels[base]
+ if ch==nil then return nil end
+ return {GetCollisionComp=function() return {GetCollisionObjectType=function() return ch end,
+  GetCollisionResponseToChannel=function(_,n) return n==2 and 1 or 2 end} end}
+end
+local box={kind='box',location={X=0,Y=0,Z=0},extent={X=80,Y=40,Z=20}}
+local role={pack='TA-VEH',shapes={box}}
+function start()
+ service=factory{
+  world=world,replica=true,scope=function()end,
+  valid=function(o) return o~=nil and not o.dead end,
+  destroyed=function(o) return o==nil or o.dead end,
+  paired=function(w) return w==world end,
+  sys={IsStandalone=function() return false end,IsServer=function() return false end},
+  load_class=class,
+  rows={roles={grav_cycle=role,assault_tank=role,scout_flier=role},cm_per_unit=1},
+  shapes={world_shapes=function(row) return row.shapes end},
+  report=function(line) reports[#reports+1]=line end,
+ }
+end
+function answers()
+ local a=replica()
+ assert(service.bind_replica(a,'grav_cycle'))
+ local got={}
+ for ch=0,31 do got[ch+1]=tostring(a.box:GetCollisionResponseToChannel(ch)) end
+ return table.concat(got)
+end
+"""
+
+
+def classes_in(source):
+    return re.findall(r"^ '(/Game/[^']+)',$", source, re.M)
+
+
+class VehicleBoxShotChannelTests(unittest.TestCase):
+    def boxes(self, channels, source=None, mesh=18, binds=1):
+        vm = LuaRuntime()
+        vm.globals().factory = vm.execute(source or SPAWN.read_text(encoding='utf-8'))
+        vm.globals().CHARACTER = CHARACTER
+        vm.execute(FIXTURE)
+        table = vm.globals().channels
+        for path, channel in channels.items():
+            table[path] = channel
+        vm.globals().meshChannel = mesh
+        vm.execute('start()')
+        got = [vm.execute('return answers()') for _ in range(binds)]
+        return got, list(vm.globals().reports.values()), vm.globals().capsuleChanges
+
+    def every(self, channel=14, **special):
+        listed = classes_in(SPAWN.read_text(encoding='utf-8'))
+        return {path: special.get(path.rsplit('.', 1)[1], channel) for path in listed}
+
+    @staticmethod
+    def expected(blocked):
+        row = ['2' if ch == 2 else '1' if ch == 18 else '0' for ch in range(32)]
+        for ch in (1, 15, 23, *blocked):
+            row[ch] = '2'
+        return ''.join(row)
+
+    def test_guard_a_hull_box_blocks_each_projectile_classes_own_channel(self):
+        got, reports, capsule = self.boxes(self.every(
+            BP_Projectile_GrenadeLauncher_C=1, BP_Projectile_FusionMortar_C=23, BP_Projectile_Topaz_Thumper_C=27))
+        self.assertEqual(got, [self.expected((14, 27))])
+        self.assertEqual(capsule, 0, "the capsule's own answers were changed")
+        self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=14,27|read=30|unread=-|box_channel=2'
+                                   '|meets=block:0,overlap:30,ignore:0'])
+
+    def test_guard_a_player_bodys_channels_are_never_changed(self):
+        # A class on the capsule's own channel (Pawn) or the character mesh's leaves both answers as they were.
+        got, _, capsule = self.boxes(self.every(BP_Projectile_Topaz_Chaingun_C=2, BP_Projectile_Topaz_NovaColt_C=18))
+        self.assertEqual(got, [self.expected((14,))])
+        self.assertEqual(got[0][2], '2')
+        self.assertEqual(got[0][18], '1')
+        self.assertEqual(capsule, 0)
+
+    def test_guard_a_class_that_cannot_be_read_adds_nothing_and_is_named_once(self):
+        channels = self.every(channel=20)
+        channels[DISC] = None
+        got, reports, _ = self.boxes(channels, binds=2)
+        self.assertEqual(got, [self.expected((20,))] * 2, 'the unread disc class added a channel')
+        self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=20|read=29|unread=BP_Projectile_Topaz_Spinfusor_C'
+                                   '|box_channel=2|meets=block:0,overlap:29,ignore:0'])
+
+    def test_guard_without_the_character_mesh_channel_nothing_is_added(self):
+        got, reports, _ = self.boxes(self.every(), mesh=None)
+        self.assertEqual(got, [self.expected(())])
+        self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|unavailable|blocked=-|'), reports)
+
+    def test_guard_host_and_starter_build_their_boxes_in_the_same_place(self):
+        source = SPAWN.read_text(encoding='utf-8')
+        self.assertEqual(source.count('  local s,blocked=shotChannels(),{}\n'), 1)
+        self.assertEqual(source.count('build(pawn,record,shapes,{})'), 1)       # spawn(), the host
+        self.assertEqual(source.count('pcall(build,pawn,record,shapes,made)'), 1)  # bind_replica(), every Starter
+        self.assertNotIn('env.replica', source[source.index(' local function shotChannels()'):
+                                               source.index(' local function prepare(')])
+
+    def test_undo_proof_the_guards_fail_without_the_block(self):
+        source = SPAWN.read_text(encoding='utf-8')
+        line = '     responses[ch]=2\n'
+        self.assertEqual(source.count(line), 1)
+        got, _, _ = self.boxes(self.every(), source.replace(line, ''))
+        self.assertNotEqual(got, [self.expected((14,))])
+        keep = '    if ch~=kept and ch~=s.mesh then\n'
+        self.assertEqual(source.count(keep), 1)
+        got, _, _ = self.boxes(self.every(BP_Projectile_Topaz_NovaColt_C=18), source.replace(keep, '    do\n'))
+        self.assertNotEqual(got[0][18], '1')

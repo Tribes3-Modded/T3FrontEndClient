@@ -60,17 +60,21 @@ return function(env,view)
   if best then return best,along*math.sqrt(n2) end
  end
  local function facts(projectile,r)
-  local weapon,channel,answer='?','?','?'
+  local weapon,channel,answer,sees='?','?','?','?'
   pcall(function() weapon=projectile:GetClass():GetFName():ToString() end)
+  local part
   pcall(function()
-   local c=projectile:GetCollisionComp():GetCollisionObjectType()
+   part=projectile:GetCollisionComp()
+   local c=part:GetCollisionObjectType()
    if finite(c) then channel=c end
   end)
   local box=boxes(r)[1]
   if finite(channel) and box then
    pcall(function() answer=box.component:GetCollisionResponseToChannel(channel) end)
+   -- The shot's own answer to the box's channel: the engine stops it only when both sides block (backend #1645).
+   pcall(function() sees=part:GetCollisionResponseToChannel(box.component:GetCollisionObjectType()) end)
   end
-  return ('weapon=%s|ch=%s|box=%s'):format(tostring(weapon),tostring(channel),tostring(answer))
+  return ('weapon=%s|ch=%s|box=%s|sees=%s'):format(tostring(weapon),tostring(channel),tostring(answer),tostring(sees))
  end
  local function line(kind,r,distance,projectile,predicted)
   lines=lines+1

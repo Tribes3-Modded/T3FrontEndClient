@@ -20,6 +20,7 @@ local function box(x,channel)
  local c=object{}
  function c:K2_GetComponentLocation() return {X=x,Y=0,Z=0} end
  function c:GetCollisionResponseToChannel(n) return n==channel and 2 or 0 end
+ function c:GetCollisionObjectType() return 2 end
  return {component=c,extent={X=100,Y=50,Z=50}}
 end
 pawn=object{}
@@ -35,7 +36,8 @@ service=assert(load(source))()(env,view)
 function shot(instigator,channel,predicted)
  local p=object{Instigator=instigator,bIsClientProjectile=predicted}
  function p:GetClass() return {GetFName=function() return {ToString=function() return 'BP_Proj_Disc_C' end} end} end
- function p:GetCollisionComp() return {GetCollisionObjectType=function() return channel end} end
+ function p:GetCollisionComp() return {GetCollisionObjectType=function() return channel end,
+  GetCollisionResponseToChannel=function(_,n) return n==2 and 1 or 0 end} end
  return p
 end
 function stop(projectile,at,actor)
@@ -72,13 +74,13 @@ return out
     def test_each_own_shot_says_where_it_stopped_with_the_hosts_facts(self):
         got = self.lines()
         self.assertEqual(got['direct'],
-                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0')
+                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1')
         self.assertEqual(got['block'],
-                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|replicated|weapon=BP_Proj_Disc_C|ch=1|box=2')
+                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|replicated|weapon=BP_Proj_Disc_C|ch=1|box=2|sees=1')
         self.assertEqual(got['through'],
-                         'VEHICLE_SHOT_SEEN|through|42|grav_cycle|1000.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0')
+                         'VEHICLE_SHOT_SEEN|through|42|grav_cycle|1000.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1')
         self.assertEqual(got['near'],
-                         'VEHICLE_SHOT_SEEN|near|42|grav_cycle|300.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0')
+                         'VEHICLE_SHOT_SEEN|near|42|grav_cycle|300.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1')
         self.assertEqual(got['far'], '')
         self.assertEqual(got['other'], '')
         self.assertTrue(got['closed'])
@@ -102,7 +104,7 @@ return n
         self.assertNotEqual(source, undone)
         with self.assertRaises(AssertionError):
             self.assertEqual(self.lines(undone)['direct'],
-                             'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0')
+                             'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1')
         client = CLIENT.read_text(encoding='utf-8').replace(
             "cosmetic(env.test_logging==true and view.eachReplica,'shot_log')", "cosmetic(view.eachReplica,'shot_log')")
         with self.assertRaises(AssertionError):
