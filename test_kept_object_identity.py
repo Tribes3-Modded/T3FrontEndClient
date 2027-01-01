@@ -515,10 +515,12 @@ KEPT_STORES = {
         'sharedWorld,sharedPaint=keep(world),{}',
         'fadedMap=keep(pc)',
         'mesh=keep(mesh)',
-        'pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),',
+        'local id=flag:GetAddress()\n  pending[id],placing[id]=nil,nil',
+        'pending[id]={flag=keep(flag),root=keep(root),',
     ],
     'runtime-fixes/flag_release_handoff.lua': [
-        'pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),',
+        'local id=flag:GetAddress()\n  pending[id],placing[id]=nil,nil',
+        'pending[id]={flag=keep(flag),root=keep(root),',
         'mesh=keep(mesh),home=home',
     ],
     'runtime-fixes/turret_anim.lua': ['item.pose=keep(p)', 'item.fireAnims[index]=keep(anim)',
@@ -556,6 +558,18 @@ class KeptStoreTests(unittest.TestCase):
             text = (ROOT / path).read_text(encoding='utf-8')
             return text.replace('record.terrain=keep(terrain)', 'record.terrain=terrain') if path == 'lua/client.lua' else text
         self.assertEqual(missing_stores(read), ['lua/client.lua: record.terrain=keep(terrain)'])
+
+    def test_guard_both_release_copies_pin_the_flag_and_its_root(self):
+        store = 'pending[id]={flag=keep(flag),root=keep(root),'
+        for path in ('lua/client.lua', 'runtime-fixes/flag_release_handoff.lua'):
+            for obj in ('flag', 'root'):
+                with self.subTest(path=path, obj=obj):
+                    original = (ROOT / path).read_text(encoding='utf-8')
+                    self.assertEqual(original.count(store), 1)
+                    changed = original.replace(store, store.replace(f'keep({obj})', obj))
+                    def read(name):
+                        return changed if name == path else (ROOT / name).read_text(encoding='utf-8')
+                    self.assertEqual(missing_stores(read), [f'{path}: {store}'])
 
     def test_guard_every_block_with_a_plain_fallback_sees_client_luas_keep(self):
         # In the game each `local keep=keep or ...` reads client.lua's keep, defined above all of them; the plain
