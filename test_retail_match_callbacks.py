@@ -76,7 +76,7 @@ def marker_runtime():
     adapter = adapter.replace('local markerScale=1.0', 'local markerScale=0.5', 1)
     setup = r'''
 f.reports={}
-local observe=flag_marker_policy({enabled=true,scope=function()end,valid=valid,signature=function() end,
+local observe=flag_marker_policy({enabled=true,placement='hook',scope=function()end,valid=valid,signature=function() end,
     flag_holder=flag_hud_holder,report=function(line) f.reports[#f.reports+1]=line end})
 local function tick(now) f.now=now; observe(pc,ps,gs) end
 '''
@@ -90,6 +90,56 @@ results[MATCH_ID..':marker']=function()
     if not native then return 'no hook' end
     native.post({get=function() return widget end},{},{get=function() return target end})
     return drawn(widget)==0.5 and position(widget).Y<ui(target).Y and 'placed' or 'not placed'
+end
+'''
+    return 'do\n' + marker_test.FIXTURE + adapter + setup + marker_test.PLACEMENT + case + '\nend\n'
+
+
+def marker_state_runtime():
+    """client.lua's flag marker service on its flag event path (#1072), with the runtime's frames."""
+    source = CLIENT
+    start = source.index('local function flag_marker_placement(env)')
+    adapter = source[start:source.index('local shockLanceVisualFailed', start)]
+    helper = source.index('local function flag_hud_holder(flag,info,previousAttachment)')
+    adapter = source[helper:source.index('\nlocal ', helper + 10)] + '\n' + adapter
+    adapter = adapter.replace('local markerScale=1.0', 'local markerScale=0.5', 1)
+    setup = r'''
+f.reports={}
+local observe=flag_marker_policy({enabled=true,scope=function()end,valid=valid,signature=function() end,
+    flag_holder=flag_hud_holder,clock=function() return f.now end,
+    report=function(line) f.reports[#f.reports+1]=line end})
+local function tick(now) f.now=now; observe(pc,ps,gs) end
+'''
+    case = r'''
+f.overlay();tick(1)
+local flag=world_flag({X=2000,Y=0,Z=-200})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+local stand={at={X=2000,Y=0,Z=-200}}
+function stand:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
+function stand:GetAddress() return self end
+rawset(widget,'CachedTopFlagStandActor',stand)
+local overlay=f.overlays[#f.overlays]
+overlay.FlagStands.items[#overlay.FlagStands.items+1]=widget
+tick(2)
+-- The flag handoff's replication hooks reach this match's stands through this runtime's table, and the frame step
+-- runs on this runtime's frames.
+results[MATCH_ID..':flag_event']=function()
+    local event=flagStandEvents[flag:GetAddress()]
+    if not event then return 'no handler' end
+    flag.heldBy={bReturned=false}
+    event(flag:GetAddress())
+    local away=widget.Container.RenderTransform.Translation.Y==0
+    flag.heldBy={bReturned=true}
+    event(flag:GetAddress())
+    return away and widget.Container.RenderTransform.Translation.Y<0 and 'set' or 'not set'
+end
+results[MATCH_ID..':edge']=function()
+    rawset(widget,'bIsOffScreen',true)
+    run_frames(1)
+    local held=widget.Container.RenderTransform.Translation.Y==0
+    rawset(widget,'bIsOffScreen',false)
+    run_frames(1)
+    return held and widget.Container.RenderTransform.Translation.Y<0 and 'followed' or 'not followed'
 end
 '''
     return 'do\n' + marker_test.FIXTURE + adapter + setup + marker_test.PLACEMENT + case + '\nend\n'
@@ -372,6 +422,21 @@ class RetailMatchCallbackTests(unittest.TestCase):
         lua.execute(f'join("{second}")')
         # #848: a process-wide "hooked" flag left the second match without the hook it needs.
         self.assertEqual(g.results[f'{second}:marker'](), 'placed')
+
+    def test_flag_stand_events_and_the_frame_step_belong_to_each_match(self):
+        # flag-marker-hook-per-match for #1072's stand lift: each match's runtime has its own flag events table and
+        # frame step, with no native hook of its own.
+        first, second = self.FIRST, self.SECOND
+        lua = self.lua_with_matches(marker_state_runtime())
+        lua.execute(f'join("{first}")')
+        g = lua.globals()
+        self.assertEqual(g.results[f'{first}:flag_event'](), 'set')
+        self.assertEqual(g.results[f'{first}:edge'](), 'followed')
+        lua.execute('leave()')
+        lua.execute(f'join("{second}")')
+        self.assertEqual(g.results[f'{second}:flag_event'](), 'set')
+        self.assertEqual(g.results[f'{second}:edge'](), 'followed')
+        self.assertIsNone(g.nativeHooks['/Script/Topaz.TopFlagStand:OnFlagHeldByChanged'])
 
     def test_second_match_runs_the_flag_handoff_and_lead_frames(self):
         first, second = self.FIRST, self.SECOND

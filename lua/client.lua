@@ -4588,10 +4588,11 @@ end)()
 -- bottom edge sits just above the top of the flag mesh. Each lift is worked out from the game's
 -- latest position, never added to an earlier lift, and both run right after every native write
 -- before the frame is drawn.
--- FIX(flag-marker-hook-garbage) T3FrontEndClient#1059: the placement runs after every native placement, two to
--- three times a frame, so it makes no garbage it can avoid: a read is a pcall without a new closure, a widget's
--- kind comes from its class object (kept, so a reused slot is read again) instead of the class name, the owning
--- player is read once, and screen points and lifts are plain numbers. A table is built only for an engine call.
+-- FIX(flag-marker-hook-garbage) T3FrontEndClient#1059: the placement (since #1072 only where the game ignores the
+-- stand offset, flag-stand-lift-on-state) runs after every native placement, two to three times a frame, so it
+-- makes no garbage it can avoid: a read is a pcall without a new closure, a widget's kind comes from its class object
+-- (kept, so a reused slot is read again) instead of the class name, the owning player is read once, and screen points
+-- and lifts are plain numbers. A table is built only for an engine call.
 -- Depends on: keep and valid (kept-object-identity); flag-marker-hook-per-match; the #416, #491 and #522 rules below.
 local function flag_marker_placement(env)
     local valid,report=env.valid,env.report
@@ -4685,6 +4686,26 @@ local function flag_marker_placement(env)
         if (at.X-target.X)^2+(at.Y-target.Y)^2>400^2 then return end
         return flag
     end
+    -- The stand icon's unscaled bottom edge below the point the game places, and its half height.
+    -- The icon is centred on that point, and retail draws the distance text below it
+    -- (DistanceText at +24). The lowest of the two is the bottom edge. nil when unreadable.
+    local function icon_bottom(widget,container)
+        local size=container:GetDesiredSize()
+        if type(size.Y)~='number' or size.Y<=0 then return end
+        local bottom=size.Y/2
+        local text=read(widget,'DistanceText')
+        local textSlot=valid(text) and read(text,'Slot')
+        if valid(textSlot) then
+            local shown=text:GetVisibility()
+            if shown~=1 and shown~=2 then
+                local at,textSize=textSlot:GetPosition(),text:GetDesiredSize()
+                if type(at.Y)=='number' and type(textSize.Y)=='number' then
+                    bottom=math.max(bottom,at.Y+textSize.Y)
+                end
+            end
+        end
+        return bottom,size.Y/2
+    end
     -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
     -- Returns the lift's parts, or nil and a reason. 'away' (flag off its stand) and
     -- 'off_screen' (native edge clamp) mean no lift; any other reason is a failed read.
@@ -4704,25 +4725,11 @@ local function flag_marker_placement(env)
         -- screen; requiring it on screen dropped the lift there (#491).
         local toX,toY=on_screen(pc,top,dpi)
         if not toX then return nil,'flag_top_behind' end
-        local size=container:GetDesiredSize()
-        if type(size.Y)~='number' then return nil,'icon_size' end
-        -- The stand icon is centred on the native target, and retail draws the distance
-        -- text below it (DistanceText at +24). The lowest of the two is the bottom edge.
-        local bottom=size.Y/2
-        local text=read(widget,'DistanceText')
-        local textSlot=valid(text) and read(text,'Slot')
-        if valid(textSlot) then
-            local shown=text:GetVisibility()
-            if shown~=1 and shown~=2 then
-                local at,textSize=textSlot:GetPosition(),text:GetDesiredSize()
-                if type(at.Y)=='number' and type(textSize.Y)=='number' then
-                    bottom=math.max(bottom,at.Y+textSize.Y)
-                end
-            end
-        end
+        local bottom,half=icon_bottom(widget,container)
+        if not bottom then return nil,'icon_size' end
         -- The lift in parts that do not depend on the size: the gap from the stand target up
         -- to the flag top, and the icon's unscaled bottom edge. lift = gap + bottom * size.
-        return {X=toX-fromX,gap=fromY-toY+margin,bottom=bottom,top=fromY,half=size.Y/2}
+        return {X=toX-fromX,gap=fromY-toY+margin,bottom=bottom,top=fromY,half=half}
     end
     -- The last good lift parts per icon, so a failed read rescales them to the current size
     -- instead of keeping a pixel lift made for another size (#491).
@@ -4736,7 +4743,8 @@ local function flag_marker_placement(env)
         return parts.X,-lift
     end
 
-    return function(widget,target,markerScale)
+    -- The placement hook's handler: used only when the game does not apply a stand's VectorOffset (check_stand).
+    local function place(widget,target,markerScale)
         if not valid(widget) then return end
         local kind=kind_of(widget)
         if not kind then return end
@@ -4775,15 +4783,202 @@ local function flag_marker_placement(env)
         container:SetRenderTranslation({X=x,Y=y})
         return true
     end
+
+    -- FIX(flag-stand-lift-on-state) T3FrontEndClient#1072: the home-stand lift is set when something changes, never
+    -- per placement: the stand's flag taken, dropped, returned or captured (its replication, in the frame it arrives),
+    -- a stand icon appearing, a new size, the game holding a lifted icon at the screen edge or letting it go (read each
+    -- frame while an icon is lifted), and a once-a-second pass as backstop. The game places the stand icon at its stand plus the
+    -- widget's VectorOffset. With that offset moved to the flag top (world units, measured once per stand widget the
+    -- first time its flag is home on it), the game's own projection keeps the placed point on the flag top at every
+    -- range and view, and one render translation, the icon's bottom edge plus the margin at this size, lifts it clear.
+    -- A flag away puts the widget's own offset back and no translation: the stand icon at the ground (#522). At the
+    -- screen edge there is no translation, so the native clamp keeps the icon on screen (#491).
+    -- Depends on: the game adding VectorOffset to the stand's location when it places the icon, checked once a match
+    -- (check_stand; the placement hook takes over when it isn't); #522 (home by held state, a failed read keeps what is
+    -- set); #491 (a new size applies in the match); retail never writing Container's render translation (#416);
+    -- flag-release-handoff's Actor:OnRep_AttachmentReplication and OnRep_ReplicatedMovement hooks passing each flag
+    -- actor's address to flagStandEvents; bIsOffScreen as the game's own edge state (read by #534's wake too).
+    local standLifts={} -- stand widget address -> {widget, original offset, home offset, applied, y, scale, edge}
+    local function vector_of(value)
+        if value==nil then return end
+        local ok,x,y,z=pcall(function() return value.X,value.Y,value.Z end)
+        if ok and type(x)=='number' and type(y)=='number' and type(z)=='number' then return {X=x,Y=y,Z=z} end
+    end
+    local function stand_entry(widget)
+        local address=widget:GetAddress()
+        local entry=standLifts[address]
+        if entry and valid(entry.widget) then return entry end
+        local original=vector_of(read(widget,'VectorOffset'))
+        if not original then unavailable('UI_Game_Overlay_FlagBase_C','VectorOffset');return end
+        entry={widget=remember(widget),original=original}
+        standLifts[address]=entry
+        return entry
+    end
+    -- The offset that puts the placed point on the flag top, from the stand's location.
+    local function home_offset(widget,entry)
+        local stand=read(widget,'CachedTopFlagStandActor')
+        if not valid(stand) then unavailable('UI_Game_Overlay_FlagBase_C','CachedTopFlagStandActor');return nil,'stand' end
+        -- The offset belongs to the stand it was measured on: a widget the overlay gives to another stand measures again.
+        local standAddress=stand:GetAddress()
+        if entry.offset and entry.stand==standAddress then return entry.offset end
+        entry.offset,entry.base,entry.stand=nil,nil,nil
+        if entry.applied=='home' then entry.applied=nil end
+        local base=vector_of(stand:K2_GetActorLocation())
+        if not base then return nil,'stand' end
+        local own=entry.original
+        local flag,why=home_flag(widget,{X=base.X+own.X,Y=base.Y+own.Y,Z=base.Z+own.Z})
+        if not flag then return nil,why or 'away' end
+        local top=flag_top(flag)
+        if not top then return nil,'flag_bounds' end
+        entry.base=base
+        entry.offset={X=top.X-base.X,Y=top.Y-base.Y,Z=top.Z-base.Z}
+        entry.stand=standAddress
+        return entry.offset
+    end
+    local function lift_once(why)
+        if missing['lift'..why] then return end
+        missing['lift'..why]=true
+        report('FLAG_STAND_LIFT_KEPT|reason='..why)
+    end
+    -- Sets what a stand icon needs for its flag's state. Returns true once it is set; false while the flag says home
+    -- but isn't on its stand yet (its place can arrive after its state), so the next pass sets it.
+    local function set_stand(widget,home,markerScale)
+        local entry=stand_entry(widget)
+        if not entry then return end
+        local container=read(widget,'Container')
+        if not valid(container) then unavailable('UI_Game_Overlay_FlagBase_C','Container');return end
+        local scale=markerScale or 1
+        local offset,why
+        if home then
+            offset,why=home_offset(widget,entry)
+            if not offset then
+                if why~='away' then lift_once(why) end
+                return false
+            end
+            -- The icon has no size until the game first lays it out; the next try reads it. Said only when that fails too.
+            local bottom=icon_bottom(widget,container)
+            if bottom then entry.bottom,entry.sizeMisses=bottom,nil
+            elseif not entry.bottom then
+                entry.sizeMisses=(entry.sizeMisses or 0)+1
+                if entry.sizeMisses>=2 then lift_once('icon_size') end
+            end
+        end
+        -- Away, the edge doesn't matter and isn't watched; coming home reads it fresh.
+        if home or entry.edge==nil then entry.edge=read(widget,'bIsOffScreen')==true end
+        local state=home and 'home' or 'away'
+        if entry.applied~=state then
+            widget.VectorOffset=home and {X=offset.X,Y=offset.Y,Z=offset.Z} or entry.original
+            entry.applied=state
+        end
+        local y=0
+        if home and not entry.edge then y=-(margin+(entry.bottom or 0)*scale) end
+        if entry.y~=y then
+            container:SetRenderTranslation({X=0,Y=y})
+            entry.y=y
+        end
+        entry.scale=scale
+        entry.done=entry.bottom~=nil or not home
+        return entry.done
+    end
+    local function stand_state(widget)
+        local entry=standLifts[widget:GetAddress()]
+        if not entry or not valid(entry.widget) then return end
+        if entry.stand then
+            -- A widget the overlay gave to another stand is set again, with the offset measured there.
+            local stand=read(widget,'CachedTopFlagStandActor')
+            if valid(stand) and stand:GetAddress()~=entry.stand then return nil,entry.scale,false end
+        end
+        return entry.applied,entry.scale,entry.done
+    end
+    -- The game holds the icon at the screen edge, or lets it go: no lift at the edge. Only a stand icon this sets is
+    -- read. True when a lifted icon changed, the only change anyone sees.
+    local function set_edge(widget)
+        local entry=standLifts[widget:GetAddress()]
+        if not entry or not valid(entry.widget) then return end
+        local off=read(widget,'bIsOffScreen')==true
+        if entry.edge==off then return false end
+        entry.edge=off
+        if entry.applied~='home' then return false end
+        entry.applied=nil
+        set_stand(widget,true,entry.scale)
+        return true
+    end
+    -- The frame step's edge read: every lifted stand icon (at most one per team, level or local). Returns how many
+    -- are lifted; none means the step can stop. One bool read per lifted icon, a write only when it flips.
+    local function watch_edges()
+        local lifted=0
+        for _,entry in pairs(standLifts) do
+            if entry.applied=='home' and valid(entry.widget) then
+                lifted=lifted+1
+                set_edge(entry.widget)
+            end
+        end
+        return lifted
+    end
+    -- Once a match, after a home lift: 'used' when the game drew the icon at the flag top, 'unused' when at the
+    -- stand's own target. nil while it can't tell (either point off screen, or the two too close on screen).
+    local function check_stand(widget,pc)
+        local entry=standLifts[widget:GetAddress()]
+        if not entry or not valid(entry.widget) or entry.applied~='home' or entry.edge then return end
+        local container=read(widget,'Container')
+        local slot=valid(container) and read(container,'Slot')
+        if not valid(slot) then return end
+        local viewport=layout:GetViewportSize(pc)
+        local dpi=layout:GetViewportScale(pc)
+        if type(dpi)~='number' or dpi<=0 or viewport.X<=0 or viewport.Y<=0 then return end
+        local width,height=viewport.X/dpi,viewport.Y/dpi
+        local base,lift,own=entry.base,entry.offset,entry.original
+        local topX,topY=on_screen(pc,{X=base.X+lift.X,Y=base.Y+lift.Y,Z=base.Z+lift.Z},dpi,width,height)
+        local ownX,ownY=on_screen(pc,{X=base.X+own.X,Y=base.Y+own.Y,Z=base.Z+own.Z},dpi,width,height)
+        if not topX or not ownX then return end
+        local apart=math.sqrt((topX-ownX)^2+(topY-ownY)^2)
+        if apart<16 then return end
+        local at=slot:GetPosition()
+        if type(at.X)~='number' or type(at.Y)~='number' then return end
+        local fromTop=math.sqrt((at.X-topX)^2+(at.Y-topY)^2)
+        local fromOwn=math.sqrt((at.X-ownX)^2+(at.Y-ownY)^2)
+        if fromTop<apart*0.25 then return 'used' end
+        if fromOwn<apart*0.25 then return 'unused' end
+        return nil,fromTop,fromOwn
+    end
+    -- Every stand icon back to the game's own offset and no translation (before the placement hook takes over).
+    local function restore_stands()
+        for address,entry in pairs(standLifts) do
+            local widget=entry.widget
+            if valid(widget) then
+                widget.VectorOffset=entry.original
+                local container=read(widget,'Container')
+                if valid(container) and entry.y~=0 then container:SetRenderTranslation({X=0,Y=0}) end
+            end
+            standLifts[address]=nil
+        end
+    end
+    -- The size, for any flag icon: once per widget and size (flag-marker-size-once).
+    local function size_widget(widget,markerScale)
+        local kind=kind_of(widget)
+        if not kind then return end
+        local container=read(widget,'Container')
+        local slot=valid(container) and read(container,'Slot')
+        if not valid(slot) then unavailable(kind=='flag' and 'UI_Game_Overlay_FlagObjective_C' or 'UI_Game_Overlay_FlagBase_C','Container');return end
+        apply_size(widget,container,slot,markerScale)
+        return kind
+    end
+
+    return place,{size=size_widget,stand=set_stand,state=stand_state,edge=set_edge,edges=watch_edges,check=check_stand,
+        restore=restore_stands}
 end
 
 -- Use the retail Blueprint to own objective updates and the flag stand handoff.
--- FIX(flag-marker-hook-per-match) #848: the placement hook belongs to this runtime, not the game process. The retail
--- home loads a fresh runtime per match and removes its hooks when the match ends, so a process-wide flag kept the
--- next match from registering the hook again and its flag markers were never placed.
+-- FIX(flag-marker-hook-per-match) #848: the marker hooks belong to this runtime, not the game process: the placement
+-- hook where it is used, and the flag events table (flag-stand-lift-on-state). The retail home loads a fresh runtime
+-- per match and removes its hooks when the match ends, so a process-wide flag kept the next match from registering
+-- the hook again and its flag markers were never placed.
 -- Depends on: one runtime per match in the retail home (phoenix_retail_menu.lua install_match_runtime) and one
 -- marker service per runtime, so this stays one hook per match (#416).
 local flagMarkerPlacementHook=nil
+-- flag-stand-lift-on-state: stand flag address -> the marker service's handler, one table per runtime. The flag
+-- handoff's replication hooks look each actor up here; the marker service fills it once a second.
+local flagStandEvents={}
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
     local keep=keep or function(o) return o end  -- kept-object-identity: client.lua's keep (plain where a test cuts this out)
@@ -5398,9 +5593,16 @@ local function flag_marker_policy(env)
 
     local overlayState={name='overlay'}
     local placementState={name='placement'}
-    local place
+    local liftState={name='stand_lift'}
+    local place,lifts
+    -- flag-stand-lift-on-state: nil until the first home lift on screen shows whether the game applies the stand's
+    -- VectorOffset: 'used', 'unused' (the placement hook takes over) or 'unchecked' (no verdict in 30 tries).
+    local offsetCheck
+    local checkTries=0
+    local lateReported=false
+    local edgeLateReported,eventSeen=false,false
+    -- The placement hook: only when the game ignores the stand offset (offsetCheck 'unused').
     local function install_placement()
-        place=flag_marker_placement(env)
         -- One hook per runtime: a later service in the same runtime replaces the
         -- handler instead of adding a second hook (seen as duplicate registrations, #416).
         local shared=flagMarkerPlacementHook
@@ -5427,10 +5629,178 @@ local function flag_marker_policy(env)
         end
         report('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..markerScale)
     end
+
+    -- flag-stand-lift-on-state: the stand's flag is home (true), away (false) or unreadable (nil).
+    local function stand_home(widget)
+        local flag=widget.CachedFlag
+        if not valid(flag) then return end
+        local info=flag:GetHeldBy()
+        local home=info and info.bReturned
+        if type(home)=='boolean' then return home end
+    end
+    local function local_stand(widget)
+        local stand=widget.CachedTopFlagStandActor
+        return same_object(stand,localStands.byTeam[1]) or same_object(stand,localStands.byTeam[2])
+    end
+    -- Sets a stand icon for its flag's state when that differs from what is set. False while it isn't settled: the
+    -- state unreadable, or home but the flag not on its stand yet (its place and state can come in separate packets).
+    local function settle_stand(widget)
+        local home=stand_home(widget)
+        if home==nil then return false end
+        local applied,scale,done=lifts.state(widget)
+        if applied==(home and 'home' or 'away') and scale==markerScale and done then return true end
+        return lifts.stand(widget,home,markerScale)==true
+    end
+
+    -- The frame step: what must not wait for the once-a-second pass. Each frame while a stand icon is lifted it reads
+    -- the game's edge state of the lifted icons (lifts.edges), and for SETTLE_S after a stand flag's replication it
+    -- sets that stand from its state each frame: the held state can arrive in a later update than the attachment or
+    -- the move. It stops when neither has work and starts again from an event or the pass, so an error or a skipped
+    -- frame never ends it for good.
+    local stepState={name='stand_step'}
+    local SETTLE_S=0.5
+    local clock=env.clock or os.clock
+    local settling={} -- stand widget address -> {widget, endAt}
+    local standByFlag={} -- stand flag address -> its stand widget, refreshed by the pass
+    local stepping=false -- os.clock when the queued step was asked for; false when none is queued
+    local step
+    -- Only the newest queued step runs: a step taken as lost may only be late (a frame over a second), and two
+    -- running would each queue again, two chains for the rest of the match. A new callback is made only then.
+    local stepGen=0
+    local function step_for(gen) return function() if gen==stepGen then step() end end end
+    local queuedStep=step_for(0)
+    local function schedule()
+        -- A step queued over a second ago and never run is taken as lost (a failed queue, a torn-down frame).
+        if stepping and clock()-stepping<1 then return end
+        if stepping then
+            stepGen=stepGen+1
+            queuedStep=step_for(stepGen)
+        end
+        local after=env.after_frames or ExecuteInGameThreadAfterFrames
+        after(1,queuedStep)
+        stepping=clock()
+    end
+    local function frame_step()
+        env.scope()
+        if not lifts or offsetCheck=='unused' then return end
+        if next(settling) then
+            local now=clock()
+            for address,row in pairs(settling) do
+                if now>row.endAt or not valid(row.widget) then settling[address]=nil else settle_stand(row.widget) end
+            end
+        end
+        if lifts.edges()>0 or next(settling) then schedule() end
+    end
+    -- Not guarded(): its wait after an error would stop the step for seconds. An error is reported once and the step
+    -- is queued again; after three in a row it waits for the pass (a match being left fails the same way each frame).
+    local stepErrors=0
+    step=function()
+        stepping=false
+        local ok,why=pcall(frame_step)
+        if ok then stepErrors=0 else
+            stepErrors=stepErrors+1
+            if not stepState.reported then
+                stepState.reported=true
+                report('OPTIONAL_FLAG_MARKER_ERROR|'..stepState.name..'|'..tostring(why):sub(1,500))
+            end
+            if stepErrors<3 then schedule() end
+        end
+    end
+    -- A stand flag's attachment or movement replicated (taken, dropped, thrown, returned, captured): its stand is set
+    -- now, and from its state each frame for SETTLE_S more. The window opens first, so a failed read here is retried.
+    local function flag_event(id)
+        env.scope()
+        local widget=standByFlag[id]
+        if not widget or offsetCheck=='unused' then return end
+        if not eventSeen then eventSeen=true;report('FLAG_STAND_FLAG_EVENT_SEEN') end
+        if not valid(widget) then return end
+        local address=widget:GetAddress()
+        local row=settling[address]
+        if row then row.endAt=clock()+SETTLE_S else settling[address]={widget=widget,endAt=clock()+SETTLE_S} end
+        schedule()
+        settle_stand(widget)
+    end
+    local eventState={name='stand_flag_event'}
+    local function on_flag_event(id)
+        guarded(eventState,flag_event,id)
+    end
+    local function offset_verdict(widget,pc)
+        local verdict,fromTop,fromOwn=lifts.check(widget,pc)
+        if verdict=='used' then
+            offsetCheck='used'
+            report('FLAG_STAND_OFFSET|used')
+        elseif verdict=='unused' then
+            offsetCheck='unused'
+            lifts.restore()
+            report('FLAG_STAND_OFFSET|unused|placement=hook')
+            install_placement()
+        elseif fromTop then
+            checkTries=checkTries+1
+            if checkTries>=30 then
+                offsetCheck='unchecked'
+                report(('FLAG_STAND_OFFSET|unchecked|fromTop=%.0f|fromOwn=%.0f'):format(fromTop,fromOwn))
+            end
+        end
+    end
+    -- Once a second, with the overlay refresh: size icons that appeared, set stand icons that appeared or whose state
+    -- or size changed, the one verdict on the stand offset, and which flag belongs to which stand for the flag events.
+    -- A state change or an edge the frame step should have set first, found here instead, is reported once a match.
+    local function lift_pass(pc)
+        local overlay=activeOverlay
+        if not valid(overlay) then return end
+        local flags=overlay.Flags
+        if valid(flags) then
+            for index=0,flags:GetChildrenCount()-1 do lifts.size(flags:GetChildAt(index),markerScale) end
+        end
+        local stands=overlay.FlagStands
+        if not valid(stands) then return end
+        for address in pairs(standByFlag) do standByFlag[address]=nil end
+        for address in pairs(flagStandEvents) do flagStandEvents[address]=nil end
+        for index=0,stands:GetChildrenCount()-1 do
+            local widget=stands:GetChildAt(index)
+            if lifts.size(widget,markerScale)=='stand' and offsetCheck~='unused' then
+                local flag=widget.CachedFlag
+                if valid(flag) then
+                    local id=flag:GetAddress()
+                    standByFlag[id]=widget
+                    flagStandEvents[id]=on_flag_event
+                end
+                local home=stand_home(widget)
+                local applied,scale,done=lifts.state(widget)
+                local want=home and 'home' or 'away'
+                if home~=nil and (applied~=want or scale~=markerScale or not done) then
+                    if applied~=nil and applied~=want and done and not lateReported then
+                        lateReported=true
+                        report('FLAG_STAND_LIFT_LATE|from='..applied..'|to='..want..'|stand='..
+                            (local_stand(widget) and 'local' or 'level'))
+                    end
+                    lifts.stand(widget,home,markerScale)
+                end
+                if lifts.edge(widget) and not edgeLateReported then
+                    edgeLateReported=true
+                    report('FLAG_STAND_EDGE_LATE')
+                end
+                if offsetCheck==nil then offset_verdict(widget,pc) end
+            end
+        end
+        if offsetCheck~='unused' and lifts.edges()>0 then schedule() end
+    end
+    local function install_markers()
+        place,lifts=flag_marker_placement(env)
+        if env.placement=='hook' then
+            offsetCheck='unused'
+            install_placement()
+            return
+        end
+        -- No hook of its own: the flag's replication reaches it through flagStandEvents (flag-release-handoff's hooks)
+        -- and the edge through the frame step.
+        report('FLAG_MARKER_STATE_READY|owner=flag_replication_and_stand_offset|size='..markerScale)
+    end
     return function(pc,ps,gs)
         follow_saved_size()
-        if not place then guarded(placementState,install_placement) end
+        if not lifts then guarded(placementState,install_markers) end
         guarded(overlayState,refresh,pc,ps,gs)
+        if lifts then guarded(liftState,lift_pass,pc) end
     end
 end
 
@@ -8688,6 +9058,11 @@ return function(env)
  local keep=env.keep or function(o) return o end
  local attach='/Script/Engine.Actor:OnRep_AttachmentReplication'
  local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
+ -- FIX(flag-stand-lift-on-state) T3FrontEndClient#1072: a stand flag's replication, passed on by address (stand
+ -- flag address -> handler), sets its stand icon in that frame. One table lookup a call; called under pcall, so a
+ -- failing handler never stops this service.
+ -- Depends on: the flag marker service filling env.flag_events (client.lua flagStandEvents) once a second.
+ local standEvents=env.flag_events or {}
  local flagClass='BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
  local world=env.world
  local active,logged=true,0
@@ -9195,6 +9570,8 @@ return function(env)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  local event=standEvents[id]
+  if event then pcall(event,id) end
   local blend=blends[id]
   if blend and blend.lead then sample_lead(blend.lead,flag) end
   local release=pending[id]
@@ -9269,6 +9646,8 @@ return function(env)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  local event=standEvents[id]
+  if event then pcall(event,id) end
   if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id,'reattached') end
  end
  local pre,post=RegisterHook(attach,guarded(before_attach),guarded(after_attach))
@@ -9477,7 +9856,7 @@ local function ensure_flag_release_handoff(gs,pc)
  end
  flagReleaseWorld=world
  local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,keep=keep,scope=scope,signature=signature,report=report,world=world,
-  arcTrace=arcTrace})
+  arcTrace=arcTrace,flag_events=flagStandEvents})
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
 end

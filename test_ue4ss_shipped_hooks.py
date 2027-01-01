@@ -30,6 +30,11 @@ HOOK_SWITCH = {
 }
 REGISTER = re.compile(r'\bRegister(' + '|'.join(sorted(HOOK_SWITCH, key=len, reverse=True)) + r')(?:Pre|Post)Hook\b')
 
+# A hook registration and its path argument: called directly, or through pcall (T3FrontEndClient#1072: a /Game/ path in
+# pcall(RegisterHook,path,...) passed this check unseen).
+HOOK_CALL = re.compile(r'\b(?:(?:RegisterHook|register)\s*\(|pcall\s*\(\s*(?:RegisterHook|register)\s*,)\s*'
+                       r'([A-Za-z_]\w*|\'[^\']*\'|"[^"]*")')
+
 # Known registrations of a hook that is off, each with what tracks it. A new one fails; so does one that is gone,
 # so this list stays true.
 KNOWN_OFF = {
@@ -64,10 +69,9 @@ class ShippedHookTests(unittest.TestCase):
         # as a literal or a local string in the same file is checked; a path passed in from elsewhere is not.
         self.assertEqual((SHIPPED['hooks']['HookProcessInternal'], SHIPPED['hooks']['HookProcessLocalScriptFunction']),
                          (0, 0))
-        call = re.compile(r'\b(?:RegisterHook|register)\s*\(\s*([A-Za-z_]\w*|\'[^\']*\'|"[^"]*")')
         for path in shipped_lua():
             text = code(path)
-            for match in call.finditer(text):
+            for match in HOOK_CALL.finditer(text):
                 argument = match[1]
                 if argument[0] in '\'"':
                     target = argument[1:-1]
@@ -77,6 +81,12 @@ class ShippedHookTests(unittest.TestCase):
                         continue
                     target = assigned[-1][1]
                 self.assertFalse(target.startswith('/Game/'), f'{path.name}: {target}')
+
+    def test_the_hook_pattern_sees_every_form_of_registration(self):
+        forms = ("RegisterHook('/Game/A.B_C:F',pre,post)", 'register("/Game/A.B_C:F",pre,post)',
+                 "pcall(RegisterHook,'/Game/A.B_C:F',pre,post)", 'pcall( register , path ,pre,post)')
+        self.assertEqual([m[1] for f in forms for m in HOOK_CALL.finditer(f)],
+                         ["'/Game/A.B_C:F'", '"/Game/A.B_C:F"', "'/Game/A.B_C:F'", 'path'])
 
     def test_game_thread_callbacks_run_from_a_hook_that_is_on(self):
         # ExecuteInGameThread, its delayed and per-frame forms and every match timer run from this hook.
