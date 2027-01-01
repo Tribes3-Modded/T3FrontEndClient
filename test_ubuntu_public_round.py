@@ -71,8 +71,9 @@ class UbuntuPublicRoundTests(unittest.TestCase):
                 game.snapshot = lambda: next(stages, dict(status=final, error=error))
                 closing = 'Round ended. The Starter is closing TRIBES 3 to start the next round.'
 
-                def advance(next_round, *, on_stopping=None):
+                def advance(next_round, *, on_stopping=None, cancel=None):
                     self.assertEqual(next_round, (self.server, 2))
+                    self.assertFalse(cancel.is_set())
                     if on_stopping:
                         on_stopping(closing)
                     seen = self.handoff.snapshot()

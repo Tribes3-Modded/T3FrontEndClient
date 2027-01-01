@@ -1,4 +1,5 @@
 import gc
+import os
 import sys
 import json
 import tempfile
@@ -263,6 +264,62 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
         self.assertEqual(self.calls.count(('join', 'Player')), 1)
         self.assertIsNone(self.game.snapshot()['progress'])
+
+    def test_leave_during_cleanup_releases_without_starting_a_successor(self):
+        cancel = threading.Event()
+        thread, results = self.begin_rotation(cancel=cancel)
+        with patch.object(self.game, 'start_public', wraps=self.game.start_public) as start:
+            cancel.set()
+            self.cleanup_allowed.set()
+            thread.join(5)
+            self.assertEqual(results, ['stopped'])
+            start.assert_not_called()
+        self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
+
+    def test_ubuntu_leave_while_closing_does_not_start_the_next_round(self):
+        import ubuntu_join_worker as worker
+
+        directory = self.game.workspace / 'handoff'
+        directory.mkdir()
+        request = directory / 'claimed.json'
+        request.write_text(json.dumps(dict(role='public', name='Player', connection={},
+                                           code='test', token='test', player='test')))
+        stamp = time.time() - 1  # Keep the handoff in the past even with a coarse Windows clock.
+        os.utime(request, (stamp, stamp))
+        lobby = self.game.lobby
+        lobby.capabilities, lobby.close = lambda: {}, Mock()
+
+        def poll(*, renew):
+            self.current = ('public-server', 2)
+            return dict(id=self.current[0], phase='playing', round=2)
+
+        def play(*args, **kwargs):
+            run = self.game.workspace / 'client-000000000001'
+            run.mkdir(exist_ok=True)
+            (run / 'events.txt').write_text('REMOTE_PAWN_READY|role=client\n')
+            self.game.run = run
+            return self.run_owned_job(*args, **kwargs)
+
+        publish = worker.status
+
+        def leave(path, phase, **kwargs):
+            publish(path, phase, **kwargs)
+            if phase == 'stopping':
+                self.assertTrue(self.closing.wait(5))
+                (path / 'cancel').touch()  # The GUI can still receive Leave while the worker waits.
+                self.cleanup_allowed.set()
+
+        lobby.public_state = poll
+        self.game.owner.run_owned_job = play
+        direct = SimpleNamespace(DirectClient=Mock(return_value=lobby), DirectGame=Mock(return_value=self.game))
+        with (patch.dict(sys.modules, direct_client=direct, map_sync=SimpleNamespace(MapSync=Mock())),
+              patch.object(worker, 'status', side_effect=leave),
+              patch.object(self.game, 'start_public', wraps=self.game.start_public) as start):
+            self.assertEqual(worker.serve(directory, directory, directory, directory, None), 0)
+        self.assertEqual(self.calls, [('join', 'Player'), ('process', ('public-server', 1)),
+                                      ('cleaned', ('public-server', 1)), ('leave', None)])
+        start.assert_called_once_with('Player')
+        self.assertEqual(json.loads((directory / 'status.json').read_text())['status'], 'stopped')
 
     def test_public_stop_and_failed_handoff_do_not_claim_a_restart(self):
         self.assertEqual(self.game.start_public('Player'), 'starting')

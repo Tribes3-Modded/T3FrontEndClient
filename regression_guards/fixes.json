@@ -207,12 +207,14 @@
         "ubuntu_join_worker.py"
       ],
       "depends_on": [
-        "DirectGame retains the seat across rotation and passes its cancellation event only to the successor. The Ubuntu worker publishes the notice before it waits.",
+        "DirectGame retains the seat during cleanup and releases it once if Leave cancels the handoff. The Ubuntu worker passes a fresh event that also checks the GUI's cancel file.",
         "Ranked starts use the player role and report starting when accepted."
       ],
       "guards": [
         "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_successor_waits_for_cleanup_and_keeps_seat",
         "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_while_old_round_closes_cancels_successor",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_during_cleanup_releases_without_starting_a_successor",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_ubuntu_leave_while_closing_does_not_start_the_next_round",
         "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_public_stop_and_failed_handoff_do_not_claim_a_restart",
         "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_unexpected_exit_in_the_successor_has_no_transition_notice",
         "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_public_menu_travel_does_not_announce_process_closure",

@@ -215,15 +215,16 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         failure = []
         offer_stopped = threading.Event()
 
-        class OfferCancellation:
+        class PublicCancellation(threading.Event):
             def is_set(self):
-                return (directory/'cancel').exists()
+                # During a rotation the worker cannot poll Leave until the old game has closed.
+                return super().is_set() or (directory/'cancel').exists()
 
         def join():
             try:
                 if public:
                     if queued_offer:
-                        if game.start_public(request['name'], team=team, cancel=OfferCancellation()) == 'stopped':
+                        if game.start_public(request['name'], team=team, cancel=PublicCancellation()) == 'stopped':
                             offer_stopped.set()
                     elif team == 'auto':
                         game.start_public(request['name'])
@@ -267,7 +268,8 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
                             and type(state.get('round')) is int and state['round'] > current[1]):
                         # A failed handoff also changes status. Never publish the old playing snapshot over it.
                         with suppress(RuntimeError, OSError):
-                            game.continue_public((current[0],state['round']), on_stopping=on_stopping)
+                            game.continue_public((current[0],state['round']), on_stopping=on_stopping,
+                                                 cancel=PublicCancellation())
                         last = None
                         continue
             if offer_stopped.is_set() and not launch.is_alive() and phase == 'idle':

@@ -2494,14 +2494,16 @@ class DirectGame(CommunityGame):
             self.release_public()
         return status
 
-    def continue_public(self, next_round, *, on_stopping=None):
+    def continue_public(self, next_round, *, on_stopping=None, cancel=None):
         with self.lock:
             current = self.public_round
             if (self.role != 'public' or self.status not in ('starting', 'playing') or self.thread is None
                     or self.round_change is not None or current is None
                     or current[0] != next_round[0] or current[1] >= next_round[1]):
                 return None
-            cancel = self.round_change = threading.Event()
+            if cancel is None:
+                cancel = threading.Event()
+            self.round_change = cancel
             self.retiring_public_session = self.current_artifacts
             old_thread = self.thread
         try:
@@ -2517,6 +2519,10 @@ class DirectGame(CommunityGame):
                 if old_thread.is_alive() or self.status == 'quarantined':
                     raise CommunityError('The previous round is still closing. Wait for it to close before rejoining.')
                 self.retiring_public_session = None
+            # The retiring session kept the seat. On Leave there is no successor to release it.
+            if cancel.is_set():
+                self.release_public()
+                return 'stopped'
             return self.start_public(self.public_name, cancel=cancel)
         finally:
             with self.lock:
