@@ -12,8 +12,8 @@
 -- TerminalVelocityOverride 18000, MaxSkiSpeed 6200 (223 km/h), MaxMoveSpeedWhileHoldingFlag 5700 (205 km/h; the game
 -- slows a faster carrier by FlagDecelRateWhenFasterThanMaxSpeed, left alone) and AirResistanceWithFlag 0.010
 -- (Medium 0.015, Heavy 0.020; unit not decoded, so only on or off). Each original value is saved and written back when the match's rules end.
--- The fields are 32-bit floats: what the game stores after a write (8333.333 for 300 km/h) is kept and compared,
--- never the Lua number written, so a field is rewritten only when the game changed it, and restored at the end.
+-- Accept the requested number or its 32-bit Float representation. Keep the value actually read back
+-- (8333.333 for 300 km/h), so a rounded field needs no repeated writes.
 --
 -- An armor with a lobby speed cap (env.caps, km/h per armor as the lobby's Speed caps field: 0 is T3, 1..999 a cap,
 -- 1000 no limit) has every limit its rules leave at the game's own value lifted (km/h rules 0) and the jets' braking
@@ -101,7 +101,60 @@ return function(env)
  end
 
  -- Saved originals, per component and field, so the match's end puts every value back.
- local saved,order,warned={},{},false
+ local saved,order,warned,polls={},{},false,0
+ -- FIX(movement-limit-readback) T3FrontEndClient#1148. A setter can return without changing the field.
+ -- Depends on: the same player owning this component and the game's Float fields rounding to binary32.
+ -- Allow a delayed result, then retry once after 100 ms on the existing poll. Never queue a second writer.
+ local RETRY_POLLS=4
+ local function matches(actual,wanted)
+  return actual==wanted or actual==(string.unpack('f',string.pack('f',wanted)))
+ end
+ local function owns(entry)
+  local m=entry.object
+  if not valid(m) or m:GetAddress()~=entry.address then return false end
+  local p=m:GetOwner()
+  return valid(p) and p:GetAddress()==entry.owner and same(p.CharacterMovement,m)
+ end
+ local function current(entry,value)
+  -- The field can change during the ownership check.
+  return owns(entry) and entry.object[entry.property]==value
+ end
+ local function warn(entry)
+  if warned then return end
+  warned=true
+  report('MOVEMENT_LIMIT_ERROR|'..entry.property)
+ end
+ local function set(object,property,value) object[property]=value end
+ local function write(entry,value)
+  -- A setter can throw before or after the assignment. Read back in either case.
+  pcall(set,entry.object,entry.property,value)
+  local got=entry.object[entry.property]
+  if matches(got,value) and current(entry,got) then return got end
+ end
+ local function confirm(entry,rule,got)
+  entry.stored,entry.retry,entry.retried=got,nil,nil
+  if not entry.reported then
+   entry.reported=true
+   report('MOVEMENT_LIMIT_SET|'..rule.name..'|'..entry.property..'|from='..tostring(entry.original)..'|to='..tostring(entry.value))
+  end
+ end
+ local function update(entry,rule)
+  if entry.retired then return end
+  local seen=entry.object[entry.property]
+  if entry.stored~=nil and seen==entry.stored then return end
+  if type(seen)~='number' then return end
+  if entry.retry then
+   if matches(seen,entry.value) and current(entry,seen) then confirm(entry,rule,seen);return end
+   if seen~=entry.before then entry.retired=true;warn(entry);return end
+   if polls<entry.retry then return end
+   if entry.retried or polls>entry.retry then entry.retired=true;warn(entry);return end
+   entry.retried=true
+  end
+  if not current(entry,seen) then entry.retired=true;return end
+  entry.stored,entry.before,entry.retry=nil,seen,polls+RETRY_POLLS
+  local got=write(entry,entry.value)
+  if got~=nil then confirm(entry,rule,got) end
+ end
  -- FIX(movement-limit-lifetime) T3BackEndServer#1536: respawns must not keep old components until match end.
  -- Depends on: valid rejecting destroyed components. A valid body can leave the roster temporarily.
  local function forget_destroyed()
@@ -120,7 +173,8 @@ return function(env)
  local function apply(pawn)
   local movement,armor=player_movement(pawn)
   if not movement then return end
-  local base=tostring(movement:GetAddress())
+  local address,owner=movement:GetAddress(),pawn:GetAddress()
+  local base=tostring(address)
   for _,rule in ipairs(byArmor[armor] or active) do
    for _,field in ipairs(rule.fields) do
     local k=base..'|'..field.property
@@ -132,28 +186,34 @@ return function(env)
       if not warned then warned=true;report('MOVEMENT_LIMIT_FIELD_MISSING|'..rule.name..'|'..field.property) end
       goto next_field
      end
-     entry={object=movement,property=field.property,original=original,value=field.value(rule.value,original)}
+     entry={object=movement,address=address,owner=owner,armor=armor,property=field.property,
+            original=original,value=field.value(rule.value,original)}
      -- Replacing an invalid component at the same address reuses its slot in the restore order.
      if not saved[k] then order[#order+1]=k end
      saved[k]=entry
-     report('MOVEMENT_LIMIT_SET|'..rule.name..'|'..field.property..'|from='..tostring(original)..'|to='..tostring(entry.value))
     end
-    if entry.stored==nil or movement[field.property]~=entry.stored then
-     movement[field.property]=entry.value;entry.stored=movement[field.property]
-    end
+    if entry.armor==armor and not pcall(update,entry,rule) then warn(entry) end
     ::next_field::
    end
   end
   return movement
  end
 
+ local function restore_field(entry)
+  if entry.retired or not owns(entry) then return end
+  local seen=entry.object[entry.property]
+  if (entry.stored~=nil and seen==entry.stored or entry.retry and matches(seen,entry.value))
+     and current(entry,seen) then
+   if write(entry,entry.original)~=nil then return true end
+   warn(entry)
+  end
+ end
  local function restore()
   local count=0
   for _,k in ipairs(order) do
    local entry=saved[k]
-   if entry and valid(entry.object) and entry.stored~=nil and entry.object[entry.property]==entry.stored then
-    entry.object[entry.property]=entry.original;count=count+1
-   end
+   local ok,done=pcall(restore_field,entry)
+   if not ok then warn(entry) elseif done then count=count+1 end
   end
   saved,order={},{}
   return count
@@ -169,6 +229,7 @@ return function(env)
    local ok,again=pcall(function()
     if not live() then return false end
     if env.scope then env.scope() end
+    polls=polls+1
     elapsed=elapsed+POLL_MS
     if elapsed>=1000 then elapsed=0;forget_destroyed() end
     for _,pawn in ipairs(pawns()) do

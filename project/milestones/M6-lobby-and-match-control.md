@@ -115,6 +115,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [x] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
 - [ ] #1045 Speed caps: T3, a number or No limit per armor
 - [ ] #1131 Play list: refresh every 3 seconds, also while the Starter does other work (host + client)
+- [ ] #1148 Verify movement settings on the local player after applying them
 
 ## Progress log
 
@@ -384,3 +385,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1131. The Play list shows Updating for a match when the server says its details are out of date. Goes with the host half. Tests and undo proofs passed; not checked in the game.
 - 2027-01-01: #1145 Check the same base light and its owner on each power or blink change. Mocked ticks reproduced a change to a replacement light and verified that nearby lights still follow power. No extra scans on unchanged ticks. In-game check pending.
 - 2027-01-01: #1144 for dev/t24085. Explain automatic public round changes in both launchers and restore player notices when a ranked join succeeds after leaving a private lobby. Simulated on Windows with the Ubuntu handoff. Packaged play remains unverified.
+- 2027-01-01: Refs #1148. The Starter and host check each movement setting after applying it, including rounding to 32 bits. An ignored write gets one retry on the same player. Offline checks covered delays, refusals, respawns and restoration. In-game checks remain open.

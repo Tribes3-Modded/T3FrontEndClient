@@ -2,6 +2,32 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "movement-limit-readback",
+      "issues": [
+        1148
+      ],
+      "summary": "Confirm each movement setting on the same player before reporting success. Retry an unchanged field once and restore only values that still belong to this match.",
+      "code": [
+        "runtime-fixes/movement_limits.lua"
+      ],
+      "depends_on": [
+        "The movement component belongs to the same player. The game can round the requested value to a 32-bit Float. The existing poll runs every 25 ms."
+      ],
+      "guards": [
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_retry_once_for_same_body_and_accept_returned_float",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_delayed_value_needs_no_second_write",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_exact_receipt_after_late_exception_and_wrong_rounding",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_permanent_refusal_is_bounded_and_other_fields_still_work",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_do_not_overwrite_changed_value_or_owner",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_check_the_target_again_before_writing",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_fresh_body_and_new_setting_do_not_inherit_a_retry",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_an_absent_body_misses_its_retry_window",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_restore_never_changes_a_reassigned_body",
+        "test_movement_limit_readback.MovementReadbackTests.test_guard_restoration_checks_each_field_and_survives_setter_failure"
+      ],
+      "in_game": "Pending a paired check of all three armor classes, numeric limits, No limit and a return to T3."
+    },
+    {
       "id": "linux-selected-base-fallback",
       "issues": [1150],
       "summary": "When a saved Linux base release is damaged and has no same-tag repair, use the newest intact earlier copy on its channel.",
