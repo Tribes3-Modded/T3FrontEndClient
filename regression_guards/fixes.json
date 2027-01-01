@@ -9302,6 +9302,37 @@
       "in_game": "pending (T3BackEndServer#1624): on a test server, the Grav Cycle and Shrike views are a little wider and the Beowulf's a little narrower than before, for driver and passenger; shots still go to the crosshair."
     },
     {
+      "id": "vehicle-view-switch",
+      "issues": [
+        "T3BackEndServer#1626",
+        "T3BackEndServer#1377"
+      ],
+      "summary": "Getting in and out of a vehicle draws nothing in between. The engine makes a newly possessed pawn the view target itself (PlayerController.ClientRestart, bAutoManageActiveCameraTarget), a frame or more before the Starter's Lua runs: a boarding drew the seat pawn's own eye point (a bare Character, inside the seated body) until the chase camera opened, and an exit drew the body before it had settled and its one view cycle had run (the chest moments). While a boarding is asked, a ride is on, or the view after it is put right, that switch is held off and every switch is the Starter's, straight from one view to the next: the eyes to the chase camera, one chase camera to the next on a change of seat, the chase camera to the eyes on the frame the cycle ends (or at the settle deadline). The same path covers driver and passenger on all three vehicles, a wreck, and a short gap with no pawn between seat and body. Every way out gives the switch back: a death or spectator view at once; a body or view that never comes right at the settle deadline; a kept camera nothing takes over after SEAT_S s; a boarding whose request ends, or whose seat's wait ends on a death or new life; the vehicles stopping, the world going or the shutdown timer ending however the restore ended. An unwritable flag changes nothing and says VEHICLE_VIEW_HOLD|unwritable once.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "PlayerController.bAutoManageActiveCameraTarget (UE 5.3) deciding whether ClientRestart switches the view; FTViewTarget.CheckViewTarget falling back to the pawn when a kept camera is gone.",
+        "vehicle_client.lua's board and order requests and seatWait bounding a boarding hold; vehicle_view.lua's release(), open(), restoreEyes() and tick() taking, moving and giving it back.",
+        "vehicle-exit-view-settle's one cycle still putting the body's view right while the chase camera is on screen (not seen in game yet)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_driver_goes_straight_between_eyes_and_chase_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_passenger_goes_straight_between_eyes_and_chase_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_wreck_goes_straight_to_the_eyes_too",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_death_or_a_seat_nothing_takes_over_gives_the_switch_back",
+        "test_vehicle_client.VehicleClientTests.test_guard_an_unwritable_switch_changes_nothing_else_and_says_so_once",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_view_switch_guards_fail_without_their_parts",
+        "test_vehicle_client.VehicleClientTests.test_guard_an_exit_holds_the_switch_only_until_its_view_is_put_right",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_engine_gets_its_switch_back_on_every_way_out",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_boarding_gives_the_switch_back_on_every_way_out",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_every_way_out_needs_its_give_back",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_boarding_needs_its_give_backs"
+      ],
+      "in_game": "pending (T3BackEndServer#1626): on a test server, get in and out as driver and passenger (Grav Cycle, Beowulf, Shrike) and once in a wreck: no moment inside the chest either way; the exit line still reads restored|cycles=1; no VEHICLE_VIEW_HOLD line."
+    },
+    {
       "id": "scout-flier-gun",
       "issues": [
         927

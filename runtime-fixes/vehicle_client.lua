@@ -344,6 +344,78 @@ return function(env)
   if w and same(controller,pc) and same(pawn,w.pawn) and same(pc.Pawn,pawn) and same(pc.PlayerState,w.state)
      and type(now)=='number' and now<w.untilTime then return w end
  end
+ -- FIX(vehicle-view-switch) T3BackEndServer#1626: the engine makes a newly possessed pawn the view target itself, in
+ -- PlayerController.ClientRestart (bAutoManageActiveCameraTarget), a frame or more before this Lua can act. So a
+ -- boarding drew the seat pawn's own eye point (a bare Character, with no camera: inside the seated body) until the
+ -- chase camera opened, and an exit drew the body before it had settled and been put right. While a boarding is asked,
+ -- a ride is on, or the view after it is being put right, that switch is held off here and every switch is ours,
+ -- straight from one view to the next: the eyes to the chase camera, one chase camera to the next on a change of seat,
+ -- the chase camera to the eyes once the body is ready. on is what stays on screen through the change of pawn: the body
+ -- the boarding was asked from (why='board'), or our last chase camera (why='between', mine: ours to remove); none
+ -- while a ride's own camera is up (why='ride'). A controller whose flag was already off is never turned on.
+ -- Depends on: PlayerController.bAutoManageActiveCameraTarget (UE 5.3 PlayerController.h), written and read back;
+ -- vehicle_view.lua taking, moving and giving back the hold; the engine's own fallback to the pawn
+ -- (FTViewTarget.CheckViewTarget) when a kept camera is gone; tick() giving back a boarding hold no request or seat
+ -- keeps.
+ view.viewHold={}
+ function view.viewHold.line(word)
+  if not view.viewHold.said then view.viewHold.said=true;pcall(env.report,'VEHICLE_VIEW_HOLD|'..word) end
+ end
+ function view.viewHold.peek() return view.viewHold.h end
+ function view.viewHold.get(controller)
+  local h=view.viewHold.h
+  if h and same(h.pc,controller) then return h end
+ end
+ -- The hold ends: the view goes to `to` when what we kept is still on screen (or nothing is), a kept camera of ours
+ -- goes, and the engine's own switch comes back.
+ function view.viewHold.give(controller,to)
+  local h=view.viewHold.h
+  if not h or (controller and not same(h.pc,controller)) then return end
+  view.viewHold.h=nil
+  local ok,why=pcall(function()
+   local shown=valid(h.pc) and h.pc:GetViewTarget()
+   if valid(to) and valid(h.pc) and (not valid(shown) or (h.on and same(shown,h.on))) and not same(shown,to) then
+    env.signature('/Script/Engine.PlayerController:SetViewTargetWithBlend',{{'NewViewTarget','ObjectProperty',0},
+     {'BlendTime','FloatProperty',8},{'BlendFunc','ByteProperty',12},{'BlendExp','FloatProperty',16},
+     {'bLockOutgoing','BoolProperty',20}})
+    h.pc:SetViewTargetWithBlend(to,0,0,0,false)
+   end
+  end)
+  if h.mine and valid(h.on) then pcall(function() h.on:K2_DestroyActor() end) end
+  if h.was and valid(h.pc) then
+   pcall(function() if h.pc.bAutoManageActiveCameraTarget==false then h.pc.bAutoManageActiveCameraTarget=true end end)
+  end
+  if not ok then view.viewHold.line('error|'..tostring(why):gsub('[%c|]',' '):sub(1,120)) end
+ end
+ -- vehicle-view-switch: a boarding keeps the body it was asked from on screen; an earlier ride's camera still up
+ -- (an exit being put right) stays, for the next ride to take over.
+ function view.viewHold.board(body,now)
+  local h=view.viewHold.get(pc)
+  if not (h and h.why~='board') then view.viewHold.take(pc,'board',body,false,now) end
+ end
+ -- Held for why, keeping on on screen; a kept camera of ours that is no longer on goes. nil when the flag can't be
+ -- read or written: then the engine switches as before.
+ function view.viewHold.take(controller,why,on,mine,now)
+  local h=view.viewHold.h
+  if h and not same(h.pc,controller) then view.viewHold.give(h.pc);h=nil end
+  if not h then
+   local read,was=pcall(function() return controller.bAutoManageActiveCameraTarget end)
+   if not read or type(was)~='boolean' then return view.viewHold.line('unreadable') end
+   if was then
+    local wrote=pcall(function() controller.bAutoManageActiveCameraTarget=false end)
+    local off,now_off=pcall(function() return controller.bAutoManageActiveCameraTarget end)
+    if not (wrote and off and now_off==false) then
+     pcall(function() controller.bAutoManageActiveCameraTarget=true end)
+     return view.viewHold.line('unwritable')
+    end
+   end
+   h={pc=controller,was=was}
+   view.viewHold.h=h
+  end
+  if h.mine and valid(h.on) and not same(h.on,on) then pcall(function() h.on:K2_DestroyActor() end) end
+  h.why,h.on,h.mine,h.since=why,on,mine==true,now
+  return h
+ end
  local function missingOwner()
    if not valid(pc) or not localPlayer() or not valid(order.pawn) then return false end
    local p=order.pawn
@@ -475,6 +547,7 @@ return function(env)
      -- for this vehicle's id only, within the host's 15 s to bind (GS01 .005: the receipt was dropped, no request).
      -- Depends on: orderReply() matching request.id; vehicle_fleet.lua pilot() taking it as asked.
      request={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=car.role,id=car.id,untilTime=now+15}
+     view.viewHold.board(p,now) -- vehicle-view-switch
      env.report('VEHICLE_ACTION|board|'..car.id)
      waiting,hint=now+1,'Boarding '..titles[car.role]
     elseif selection and allowed and armed==allowed then
@@ -482,6 +555,7 @@ return function(env)
      order={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=selection[2],
            station=station,focus=selection.index,at=now,untilTime=now+RECEIPT}
      request=order
+     view.viewHold.board(p,now) -- vehicle-view-switch
      release()
      due=0
      env.report('VEHICLE_ACTION|'..selection[2]..'|0')
@@ -1689,6 +1763,13 @@ return function(env)
      or (valid(pc.Pawn) and env.infantry(pc.Pawn) and not same(pc.Pawn,request.pawn))) then
    request=nil
   end
+  -- vehicle-view-switch: a boarding hold lasts while its request, or the seat the host gave for it, waits; then the
+  -- view is the pawn's, as the engine would have made it.
+  local boarding=view.viewHold.get(pc)
+  if boarding and boarding.why=='board' and not request
+     and not (view.awaiting(pc,pc.Pawn,now) and pc.PlayerState.r_bDead==false) then
+   view.viewHold.give(pc,valid(pc.Pawn) and pc.Pawn or nil)
+  end
   -- vehicle-station-stop: the hold ends on time, on a new body, a time reset or when the player is no longer admitted.
   if held and (now>=held.untilTime or now<lastTick or not owner or not same(pc.Pawn,held.pawn)) then release() end
   local ok=owner and not pc.bShowMouseCursor and (held~=nil or not pc:IsMoveInputIgnored()) and not pc:IsLookInputIgnored()
@@ -1956,6 +2037,11 @@ return function(env)
   end
   step('input',env.seatInput,false,true)
   step('view',view.close)
+  -- vehicle-view-switch: a boarding hold ends with the vehicles; a ride's or an exit's is vehicle_view.lua's.
+  step('hold',function()
+   local h=view.viewHold.h
+   if h and h.why=='board' then view.viewHold.give(h.pc,valid(h.pc.Pawn) and h.pc.Pawn or nil) end
+  end)
   step('gun',restoreGun)
   step('sight',giveSightBack)
   step('poses',function() for id,r in pairs(poses) do clearPose(id,r) end end)
