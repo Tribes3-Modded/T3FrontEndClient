@@ -140,10 +140,12 @@ return function(env)
   -- Depends on: vehicle_host.lua's heldAhead() reading the third value.
   local function into(body)
    local c=body:K2_GetActorLocation()
+   local r,h
    local ok,ways,met=pcall(function()
     assert(readable)
     local cap=body.CapsuleComponent
-    local r,h=cap:GetScaledCapsuleRadius(),cap:GetScaledCapsuleHalfHeight()
+    r=cap:GetScaledCapsuleRadius()
+    h=cap:GetScaledCapsuleHalfHeight()
     assert(finite(r) and finite(h) and r>0 and h>=r)
     local span=h-r
     local function gap(s,go,f,steps)
@@ -170,6 +172,15 @@ return function(env)
     end
    end)
    if ok then return ways,met,'side' end
+   -- FIX(vehicle-level-side) T3FrontEndClient#1117 [MUST STAY ACTIVE]: keep a straight line alongside a teammate.
+   -- Depends on: one level box spanning the centre of an upright player. That point is as close to the box as
+   -- any point on the capsule axis, so its horizontal normal is exact even while the height is unavailable.
+   local one=readable and #shapes==1 and shapes[1]
+   if one and finite(r) and r>0 and h==nil and one.axes[3][1]==0 and one.axes[3][2]==0
+      and math.abs(c.Z-one.p.Z)<=one.axes[3][4] and armored(body) then
+    local d,x,y=out(one,c.X,c.Y,c.Z)
+    if d>1e-6 then return {{X=x/d,Y=y/d,Z=0}},function() return false end,'side' end
+   end
    -- Unread, or deep inside: only away from it, centre from centre.
    local n=unit({X=c.X-at.X,Y=c.Y-at.Y,Z=c.Z-at.Z})
    return n and {n} or {{X=0,Y=0,Z=1},{X=0,Y=0,Z=-1},{X=1,Y=0,Z=0},{X=-1,Y=0,Z=0},{X=0,Y=1,Z=0},{X=0,Y=-1,Z=0}},

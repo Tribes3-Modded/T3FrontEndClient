@@ -66,6 +66,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #1004 Log the host's boarding reason on the player's computer
 - [ ] #1088 Keep the vehicle field query in step with the host (T3BackEndServer#997)
 - [ ] #1114 Vehicles: keep steering limits and damping together in prediction (T3BackEndServer#1037)
+- [ ] #1117 Keep straight driving alongside a teammate on level ground
 
 ## Progress log
 
@@ -266,3 +267,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-31: T3BackEndServer#1590 on dev/aoakeley: Starter pins TA-VEH 2026.12.31.001 (Map Tool 1fffc6ee): the vehicle cook mounts 176 files, 34 of them the riders' sitting clips and their small meshes beside the Grav Cycle and Shrike. Nothing plays them yet (T3BackEndServer#1452). Not checked in game.
 - 2026-12-31: #1088 paired with T3BackEndServer#997 on dev/t24085. Match the host ground trace and pin for vehicle splash through powered fields. Starter traces supply no exclusions. Offline guards cover two fields and a wall behind a field. Match verification pending.
 - 2027-01-01: #1114 paired with T3BackEndServer#1037. The Starter and host share the same fallback for invalid steering coefficients and unusable turn rates. Combined mouse and keyboard steering passed offline. Driving in a match remains unverified.
+- 2027-01-01: #1117 on dev/t24085. Keep the drive straight alongside a teammate on a single level hull. Both sides and three frame rates passed offline. Match check pending.
