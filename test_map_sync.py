@@ -1389,11 +1389,11 @@ class MapSyncTest(unittest.TestCase):
         In Proton each lookup of a missing name may read the whole shared cache folder. Files that are there still
         get their size and SHA-256 check (the other ZIP import tests)."""
         asked = []
-        real = {name: getattr(Path, name) for name in ('is_file', 'exists', 'resolve', 'is_symlink', 'stat')}
+        real = {name: getattr(Path, name) for name in ('is_file', 'exists', 'resolve', 'is_symlink', 'stat', 'unlink')}
 
         def watch(name):
             def call(path, *args, **kwargs):
-                if path.name.endswith('.asset') and not os.path.lexists(path):
+                if '.asset' in path.name and not os.path.lexists(path):
                     asked.append((name, path.name))
                 return real[name](path, *args, **kwargs)
             return call
@@ -1404,6 +1404,19 @@ class MapSyncTest(unittest.TestCase):
             result = self._progress_import(None, zip_name='Listing.zip')
         self.assertEqual(result['installed'], ['Outpost Label'])
         self.assertEqual(asked, [])
+
+    def test_a_retail_map_in_the_zip_is_already_there_not_rejected(self):
+        """Guard for map-import-progress (T3FrontEndClient#1106): retail maps come with the game."""
+        self.assertTrue(map_sync.BY_ID['Torment'].native)
+        self.sync.start(2, session_version=3)
+        archive = self.root / 'Retail.zip'
+        with ZipFile(archive, 'w') as output:
+            output.writestr('map-catalog.json', encode({'maps': {'Torment': 'd'*64}}))
+        with (patch.object(self.sync, 'map_index', return_value=[]),
+              patch.object(self.sync, '_store_map_document', side_effect=AssertionError('Unexpected Store read')),
+              redirect_stdout(StringIO())):
+            result = self.sync.import_map_archive(archive)
+        self.assertEqual((result['skipped'], result['rejected']), (['Torment'], []))
 
     def test_import_cancel_never_stops_a_join_sync(self):
         """Guard for map-import-progress (T3FrontEndClient#1106): only the import's own threads see its cancel."""

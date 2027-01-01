@@ -1032,8 +1032,11 @@ class MapSync:
         checksum = hashlib.sha256()
         times, clock = self._times(), time.perf_counter
         read = write = hashed = 0.0
+        moved = False
         try:
-            with temporary.open('xb') as stream:
+            with self._timed('create'):  # a new name in the shared cache folder, timed apart for #1053
+                stream = temporary.open('xb')
+            with stream:
                 remaining = length
                 while True:
                     began = clock()
@@ -1056,6 +1059,9 @@ class MapSync:
                 raise ValueError('Map download failed SHA-256 verification.')
             with self._timed('install'):
                 installed = self._install_asset(temporary, output, sha, length)
+            # On Windows (and in Proton) a successful install renamed the temporary file away; removing it again
+            # would be one more lookup of a missing name in the shared cache folder (#1053).
+            moved = installed and os.name == 'nt'
             if times is not None:
                 times.placed(length)
             return installed
@@ -1064,7 +1070,8 @@ class MapSync:
                 times.add('read', read)
                 times.add('write', write)
                 times.add('hash', hashed)
-            temporary.unlink(missing_ok=True)
+            if not moved:
+                temporary.unlink(missing_ok=True)
 
     @staticmethod
     def _install_asset(temporary, output, sha, length):
@@ -1309,7 +1316,13 @@ class MapSync:
             if progress is not None:
                 progress.begin_map(name, label)
             installed, worked = False, True
-            if item is None or item['contentHash'] != fingerprint:
+            builtin = BY_ID.get(name)
+            if builtin is not None and builtin.native and (item is None or item['contentHash'] != fingerprint):
+                # A retail map comes with the game: there is nothing to install from a ZIP, so it is already
+                # there, never "not installed" (#1106). Its own server version still goes through sync_map below.
+                result['skipped'].append(label)
+                worked = False
+            elif item is None or item['contentHash'] != fingerprint:
                 try:
                     with self._map_times(name, 'zip'):
                         restored = self._restore_archive_map(archive, name, fingerprint)
