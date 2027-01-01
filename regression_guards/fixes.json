@@ -2,6 +2,31 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-opening-ready",
+      "issues": [
+        1157
+      ],
+      "summary": "A vehicle order received during model preparation starts each verified opening at its elapsed position. Past cues and expired clips stay silent.",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "The station and pad verify their own rest poses. The order serial and original request time identify the pending opening until boarding, cancellation or expiry."
+      ],
+      "guards": [
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_first_order_during_binding_keeps_both_clocks",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_opening_waits_for_each_model_and_ignores_older_orders",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_late_opening_skips_past_cues_and_expired_clips",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_opening_retains_trigger_delay",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_pending_opening_cannot_survive_end_or_changed_model",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_superseded_order_during_ready_callback",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_legacy_order_keeps_its_unnumbered_opening",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_opening_expires_at_the_existing_order_limit",
+        "test_vehicle_pack_effects.VehicleEffectsTest.test_first_order_starts_the_spin_after_pose_verification"
+      ],
+      "in_game": "Pending first order during model loading. Check station closure, opening, spin and one effect, then cancel or board before the models are ready."
+    },
+    {
       "id": "menu-rotation-player",
       "issues": [1155],
       "summary": "During travel, wait for a local controller in the viewport's world before updating the menu or restarting the match.",
