@@ -1794,6 +1794,31 @@ assert(a.offset()==0 and a.writes==0 and writes==phase and resets==phase)
 assert(service.retire())
 ''', ping=0, lua=runtime())
 
+    def test_a_frame_cannot_finish_a_new_throw_during_mesh_reset(self):
+        for local in (True, False):
+            for interrupted in (True, False):
+                with self.subTest(local=local, interrupted=interrupted):
+                    self.run_overlap(f"local own,interrupted={str(local).lower()},{str(interrupted).lower()}\n" + r'''
+local a=flag(0,own)
+a.throw(182,.04,0,true)
+local reset=a.mesh.K2_SetRelativeLocation
+function a.mesh:K2_SetRelativeLocation(...)
+    self.K2_SetRelativeLocation=reset
+    reset(self,...)
+    a.reattach()
+    self.RelativeLocation=vec(5)
+    a.throw(156,.04,0,true)
+    if interrupted then error('old reset interrupted') end
+end
+step(.016)
+assert(a.offset()==-156,a.offset())
+step(.016)
+assert(a.offset()>-156 and a.offset()<-140,a.offset())
+a.reattach()
+step(.2)
+assert(a.offset()==0 and #queue==0)
+''', ping=0)
+
     def test_interrupted_flag_picture_write_leaves_a_new_pose_or_release_alone(self):
         from test_kept_object_identity import runtime
 

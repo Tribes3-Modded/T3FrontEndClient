@@ -9867,6 +9867,8 @@ return function(env)
     end
     ExecuteInGameThreadAfterFrames(1,frame)
    end)
+   -- A pickup and a new throw can replace this blend during a mesh update.
+   if blends[id]~=blend then return end
    if not ok then
     finish(id,'error')
     if leadOK and blend.lead then

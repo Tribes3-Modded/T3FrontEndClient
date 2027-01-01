@@ -83,7 +83,8 @@
       ],
       "guards": [
         "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_flag_picture_write_restores_through_the_next_death",
-        "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_flag_picture_write_leaves_a_new_pose_or_release_alone"
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_flag_picture_write_leaves_a_new_pose_or_release_alone",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_a_frame_cannot_finish_a_new_throw_during_mesh_reset"
       ],
       "in_game": "Pending pickup, return and a second drop from the thrower and another player's views."
     },
