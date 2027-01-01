@@ -29,6 +29,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1106 Map ZIP import: show which map, how far along and how many are left
 - [ ] #1108 Classic Linux Starter: log lines go only to the terminal
 - [ ] #1109 Map cache: sub-folders by hash prefix if new-name steps still dominate on Linux
+- [ ] #1121 Joining on Linux takes minutes: measure and shorten preparing the game files
 - [ ] #1110 Map ZIP import: outdated maps waste hours, and a running import blocks joining a match
 - [ ] #1118 Maps page reads every installed map again after each download
 - [ ] #1120 TA sound packs are read and hashed in full at every map download and every join
@@ -304,3 +305,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1110 follow-up (dev/aoakeley, PR into test): under cache pressure, files a ZIP import kept for maps nobody joined go before played map versions; a restore the ZIP lacks files for is 'Not installed' with the count, not 'Restored'; join-first comment narrowed. Offline tests on Windows only.
 - 2027-01-01: #1118 (dev/aoakeley, PR into test): the Maps list checks cache files with one lstat and the shared process digest cache, one folder check and one listing, no per-file resolve; progress line only after 1 s. Whether rehashing or the per-file lookups were the real cost on Linux is not measured. Offline tests on Windows only.
 - 2027-01-01: #1120 (dev/aoakeley, PR into test): the sound pack full check hashes through the shared process digest cache, so unchanged TA-ENV/TA-MUS files are read once per Starter run; damaged files are still found and downloaded again. Offline tests on Windows only.
+- 2027-01-01: #1121 (dev/aoakeley, local, PR into test after PR 1122): a menu start keeps prepared map files whose record still matches and whose map version is still installed, up to 16 GiB; unknown, changed and outdated files are removed. Not yet run: no unit tests, no Linux check.

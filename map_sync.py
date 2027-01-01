@@ -94,6 +94,40 @@ def folder_names(folder):
         return frozenset()
 
 
+
+# FIX(menu-keeps-played-maps) T3FrontEndClient#1121: the game files of every installed map version, so a menu start keeps
+# the prepared files of maps played before instead of linking them all again on the next join.
+# Depends on: cached map manifests named <sha256 of their bytes>.json beside their <sha>.asset files, and their
+# 'files' rows naming content/<path> (cooked_rows); client_preparation mapping content/ to Topaz/Content/.
+def installed_map_files(workspace):
+    """{game-relative path: {sha256, ...}} of every cached map version whose file is still in the cache.
+
+    An unreadable manifest counts as not installed: its files are then prepared again, never kept unchecked."""
+    result = {}
+    for session in (True, False):
+        try:
+            folder = cache_path(workspace, 'x', session=session).parent
+        except ValueError:
+            continue
+        names = folder_names(folder)
+        for name in names:
+            stem = name[:-len('.json')]
+            if not name.endswith('.json') or not valid_sha(stem):
+                continue
+            try:
+                with (folder / name).open('rb') as stream:
+                    raw = bounded_read(stream)
+                if hashlib.sha256(raw).hexdigest() != stem:
+                    continue
+                rows = json.loads(raw)['files']
+                rows = cooked_rows(rows) if rows else {}
+            except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                continue
+            for path, row in rows.items():
+                if path.startswith('content/') and row['sha256'] + '.asset' in names:
+                    result.setdefault('Topaz/Content/' + path[len('content/'):], set()).add(row['sha256'])
+    return result
+
 class ImportPaused(CommunityError):
     """A join asked for the map lock: the ZIP import lets it go first and then takes the same map again (#1110)."""
 

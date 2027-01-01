@@ -634,6 +634,34 @@ def _too_long(paths,path_limit):
  return longest if longest>path_limit else 0
 
 
+# FIX(menu-keeps-played-maps) T3FrontEndClient#1121: a menu start keeps the prepared files of maps played before, so
+# the first join after a Starter start doesn't link every file of its map again (minutes on Linux). A file is kept
+# only when its last preparation record (hash and identity) still matches, its map version is still installed, and
+# the kept files stay under MAP_KEEP_LIMIT bytes. Everything else outside this start's inventory is removed: unknown,
+# changed and outdated files, sound and model packs, and every per-run file.
+# Depends on: map_sync.installed_map_files; the ready record's bulk listing [sha256, identity] for every staged file;
+# a join adding a map between matches replacing an older kept file (replace_stale, menu-stale-community-files).
+MAP_KEEP_LIMIT=16*1024**3  # the map download cache's own cap: with hard links a kept file takes no extra space
+
+
+def _kept_map_files(existing,wanted,prior,installed):
+ """{name: [sha256, identity]} of prepared map files a non-additive start may leave in the kept game."""
+ kept,size={},0
+ for name in sorted(existing):
+  path=existing[name]
+  if os.path.normcase(str(path)) in wanted or not name.startswith(STALE_REPLACEABLE):continue
+  record=prior.get(name)
+  if not isinstance(record,list) or len(record)!=2 or record[0] not in installed.get(name,()):continue
+  try:
+   current=list(identity(path))
+  except (OSError,ValueError):
+   continue
+  if current!=record[1] or size+current[2]>MAP_KEEP_LIMIT:continue
+  size+=current[2]
+  kept[name]=record
+ return kept
+
+
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
           emit=print,cache_factory=BulkStageCache,patches=PATCHES,map_overlay=None,custom_maps=None,
           objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=(),
@@ -848,9 +876,19 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   raise ValueError('A map file path is too long for Windows in this game folder ('+str(length)+' characters, limit '
                    +str(path_limit)+'): '+name)
  if stable:
+  kept_maps={}
+  if not additive:
+   try:
+    from map_sync import installed_map_files
+    installed=installed_map_files(workspace)
+   except (OSError,ValueError):
+    installed={}  # nothing known to be installed: nothing is kept
+   kept_maps=_kept_map_files(existing,wanted,prior,installed)
+   emit('CLIENT_PREPARATION_KEPT_MAPS|'+str(len(kept_maps)))
   # Remove only unexpected files in the owned game tree, including prior per-run Lua.
-  for path in existing.values():
-   if os.path.normcase(str(path)) not in wanted:path.unlink()
+  for name,path in existing.items():
+   if os.path.normcase(str(path)) not in wanted and name not in kept_maps:path.unlink()
+  wanted|={os.path.normcase(str(game/name)) for name in kept_maps}
  if additive:
   # The menu staged and verified this executable when it took the slot; it is running now.
   exe_sha=_patched_digest(_member(source,EXECUTABLE.as_posix()),original['executable_sha256'],patches)
@@ -924,6 +962,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  if stable:
   bulk={dst.relative_to(game).as_posix():[expected,outputs[dst.relative_to(game).as_posix()]]for _,dst,expected,_,_ in jobs}
   if additive:bulk={**prior,**bulk}
+  else:bulk={**{name:[record[0],outputs[name]] for name,record in kept_maps.items()},**bulk}
   _replace_file(stable.ready,lambda temp:_write(temp,{'run':str(run),'bulk':bulk,'descriptor_sha256':sha}))
  emit('BULK_STAGE_SUMMARY|'+json.dumps(cache.snapshot(),separators=(',',':')))
  result={'path':str(path),'sha256':sha}
