@@ -184,6 +184,28 @@ class Switching(unittest.TestCase):
         self.assertEqual(self.calls, [])  # nothing from the test channel is downloaded
         self.assertEqual(ri.selected_channel(self.base), 'stable')
 
+    def test_settings_identify_the_running_copy_with_newer_releases_installed(self):
+        stable = self.add_release('v2026.12.03.002')
+        beta = self.add_release(BETA_TAG)
+        newest = self.add_release(NEWER_BETA)
+        ri.select(self.base, NEWER_BETA, channel='test')
+        selection = (self.top / ri.SELECTION).read_bytes()
+        self.assertEqual(rc.versions_text(self.base),
+                         f'Stable {STABLE_TAG} (current) · {stable.name} installed\nBeta {NEWER_BETA}')
+        self.assertEqual(rc.versions_text(beta),
+                         f'Stable {stable.name}\nBeta {BETA_TAG} (current) · {NEWER_BETA} installed')
+        self.assertEqual(rc.versions_text(newest), f'Stable {stable.name} / Beta {NEWER_BETA} (current)')
+        self.assertEqual((self.top / ri.SELECTION).read_bytes(), selection)
+
+    def test_settings_do_not_guess_the_running_tag_from_a_saved_choice(self):
+        newer = self.add_release('v2026.12.03.002')
+        ri.select(self.base, newer.name, channel='stable')
+        record = self.base / RELEASE_FILE
+        record.unlink()
+        self.assertEqual(rc.versions_text(self.base), f'Stable {newer.name} / Beta not installed')
+        record.write_bytes(b'broken')
+        self.assertEqual(rc.versions_text(self.base), f'Stable {newer.name} / Beta not installed')
+
     def test_first_beta_choice_installs_the_newest_test_release_and_remembers_it(self):
         folder = self.switch('test', NewestRelease.RELEASES)
         self.assertEqual(self.calls, [BETA_TAG])

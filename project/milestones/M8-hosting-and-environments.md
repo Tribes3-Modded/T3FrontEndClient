@@ -18,6 +18,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 
 ## Issues
 
+- [ ] #1167 Show the running Starter version and the newest installed versions in Settings
 - [ ] #1150 Start an earlier working Linux release when the selected base is damaged
 - [ ] #1137 Recover from a temporary Windows denial when installing a release
 - [ ] #1154 Retry a briefly locked Windows Starter update file without overwriting a newer change
@@ -164,3 +165,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2027-01-01. #1150 on dev/t24085. A damaged Linux installation can use a verified repair of the selected release or an intact earlier copy on its channel. Offline tests covered empty and damaged repair folders, missing base files, staged updates and unchanged selections. Packaged Linux startup pending.
 - 2027-01-01: #1154 on dev/t24085. Retry a Windows file replacement after a brief denial only if both files still match. Immediate rollback restores only unchanged writes from this attempt. Offline tests passed for real NTFS locks, competing updates, cleanup and recovery. No packaged update run.
 - 2027-01-01: #1154 on dev/t24085. Record each replaced file before checking the destination again. A failed read after either the payload or inventory swap restores both originals. An immediate replacement by another writer keeps its identity. Offline NTFS tests only. Packaged startup remains unverified.
+- 2027-01-01: #1167 on dev/t24085. Settings marks the running Windows or Linux Starter version as current and keeps each channel's newest installed tag visible. Offline tests passed for Stable, Beta and missing or unreadable release records. Packaged Settings checks are pending.

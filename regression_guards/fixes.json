@@ -2,6 +2,21 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "settings-running-release",
+      "issues": [1167],
+      "summary": "Settings marks the running Starter tag as current and shows a different installed tag separately.",
+      "code": ["release_channel.py", "linux_release.py"],
+      "depends_on": [
+        "Windows reads the running folder's RELEASE.json and Linux also checks its support record.",
+        "The installed release lists provide the newest local tag for each channel independently of the saved choice."
+      ],
+      "guards": [
+        "test_release_channel.Switching.test_settings_identify_the_running_copy_with_newer_releases_installed",
+        "test_linux_release.LinuxReleaseTests.test_settings_identify_the_running_copy_with_newer_releases_installed"
+      ],
+      "in_game": "Settings only. Check both packaged Starters with an older release running and a newer one installed."
+    },
+    {
       "id": "flag-backward-handoff",
       "issues": [
         1165

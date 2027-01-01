@@ -88,6 +88,27 @@ class LinuxReleaseTests(unittest.TestCase):
         linux.select(folder, restored)
         self.assertEqual(linux.active_folder(folder), self.base)
 
+    def test_settings_identify_the_running_copy_with_newer_releases_installed(self):
+        stable = self.install('v2026.12.03.012')
+        beta = self.install(self.beta)
+        newest = self.install('test-v2026.12.03.013')
+        linux.select(self.base, newest)
+        self.assertEqual(linux.versions_text(self.base),
+                         f'Stable {self.stable} (current) · {stable.name} installed\nBeta {newest.name}')
+        self.assertEqual(linux.versions_text(beta),
+                         f'Stable {stable.name}\nBeta {self.beta} (current) · {newest.name} installed')
+        self.assertEqual(linux.versions_text(newest), f'Stable {stable.name} / Beta {newest.name} (current)')
+        self.assertEqual(linux.active_folder(self.base), newest)
+
+    def test_settings_do_not_guess_the_running_tag_from_a_saved_choice(self):
+        newer = self.install('v2026.12.03.012')
+        linux.select(self.base, newer)
+        record = self.base / 'RELEASE.json'
+        record.unlink()
+        self.assertEqual(linux.versions_text(self.base), f'Stable {newer.name} / Beta not installed')
+        record.write_bytes(b'broken')
+        self.assertEqual(linux.versions_text(self.base), f'Stable {newer.name} / Beta not installed')
+
     def test_menu_entry_channel_starts_an_installed_release_for_this_launch_only(self):
         folder = self.install(self.beta)
         self.addCleanup(os.environ.pop, LAUNCH_ENV, None)

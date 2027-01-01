@@ -159,17 +159,14 @@ def active_folder(root):
 
 
 def versions_text(root):
-    from release_channel import label
+    from release_channel import format_versions
 
+    # FIX(settings-running-release) #1167
+    # Depends on: installed_tag reading this process's folder even when another release is selected or staged.
     base = base_folder(root)
     top = store(base)
-    descriptions = []
-    selected = installed_tag(root)
-    for channel in ('stable', 'test'):
-        tag, _ = _newest_local(base, top, channel)
-        description = f'{label(channel)} {tag}' if tag else f'{label(channel)} not installed'
-        descriptions.append(description + (' (current)' if tag and tag == selected else ''))
-    return ' / '.join(descriptions)
+    installed = {channel: _newest_local(base, top, channel) for channel in ('stable', 'test')}
+    return format_versions(installed, installed_tag(root))
 
 
 def has_linux_record(release):
