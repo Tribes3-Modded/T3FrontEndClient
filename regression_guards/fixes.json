@@ -2,6 +2,26 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "liquid-player-samples",
+      "issues": [
+        1172
+      ],
+      "summary": "Keep water and lava splashes and sounds running when another player's character is still loading.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "Each liquid tick reads each player once. Only complete positions and positive capsule heights enter the next crossing check.",
+        "After a gap, the first complete sample sets a new starting point. A failed read can report once per world."
+      ],
+      "guards": [
+        "test_liquid_players.LiquidPlayerTests.test_guard_one_loading_player_keeps_the_other_players_effects",
+        "test_liquid_players.LiquidPlayerTests.test_guard_recovery_never_replays_a_missed_exit",
+        "test_liquid_players.LiquidPlayerTests.test_guard_repeated_fault_warns_once_without_extra_polls"
+      ],
+      "in_game": "Pending a two-player check. Cross water and lava while the other player loads or respawns. Both players should get effects on their next crossings."
+    },
+    {
       "id": "liquid-surface-id",
       "issues": [
         1169

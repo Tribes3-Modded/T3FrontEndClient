@@ -26,6 +26,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1061 Measure the once-a-second client checks and cut repeated work
 - [ ] #1146 Water search repeats for 10 s after a map loads
 - [ ] #1158 Pack effects load their assets again after the engine frees them
+- [ ] #1172 Keep water and lava effects running while a player is loading
 - [ ] #1072 Client script creates about 25 MB of unneeded data a second: find the cause
 - [ ] #1073 Performance review: client jobs that run every frame or many times a second
 - [ ] #1074 Performance review: once-a-second checks that set the same thing again
@@ -326,6 +327,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1146 (dev/aoakeley, not pushed): the liquid runtime searches a world once and again only when a level is added (no 1 s retry for 10 s); an empty liquids list skips the search. water-search-once with 5 guards and 4 undo proofs; test_damnation_water 37 OK, the guards fail on test's old code, 6 related modules 81 OK, test_client_preparation 80 OK. UWorld.Levels read not checked in the game.
 - 2027-01-01: #1146 (dev/aoakeley, not pushed): the base lighting scan passes over actors with an empty tag list before its name and tag calls (base-lighting-tag-filter, 2 guards and an undo proof; same lights found as before). test_base_lighting OK; 95 modules reading client.lua 1,985 tests, 1 failure in test_map_sync that passes alone (order-dependent, not this change). No saving claimed until measured in a match.
 - 2027-01-01: #1110 The Outpost test now puts the shared file in the partial ZIP. Its count no longer depends on which worker finishes first during the preceding failed import. Both worker orders passed offline on NTFS and exFAT.
+- 2027-01-01: #1172 for dev/t24085. Water and lava effects continue for other players while one character loads. Offline tests covered two players, missed entry and exit samples, recovery and a single warning for repeated read errors. A two-player match remains pending.
 - 2027-01-01: T3BackEndServer#1424 (dev/t24085) counts UTF-16 units in Windows game folders and replacement paths. Offline tests cover a cached sound pack, a requested map already in place and the unlimited path setting. A Windows join remains pending.
 - 2027-01-01: #1158: the pack effect player holds each effect layer's mesh and material for the match (one hidden holder per layer), so a turret flash or impact no longer loads 6-8 assets again in one frame after a collection (T3BackEndServer#1568 recording). Each object's effects are also queued when it is set up and held one file per tick, so the first shot loads nothing either; a holder that fails is destroyed and not tried again. 12 guards (undo proofs checked), 114 modules reading the changed files pass (2,212 tests); not pushed, not checked in game.
 - 2027-01-01: #1151 on dev/t24085. Load the hidden window test helper before the menu preparation fixtures import the launcher. Keep the whole-suite window check enabled.
