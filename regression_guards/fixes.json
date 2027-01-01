@@ -12649,6 +12649,24 @@
       "in_game": "pending: in the Classic and the in-game window the whole name and number fit in the list next to Join match, and each name joins its team."
     },
     {
+      "id": "roster-team-sections",
+      "issues": [
+        1134
+      ],
+      "summary": "Match roster on the Play page shows each team in its own half: a bar in the team's colour, a divider in the middle, and names that start exactly below their team's heading, in the in-game menu too. The name column of Match results lines up with its heading too.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "Both columns keeping the same width at every window size; the divider sits in the middle.",
+        "The in-game menu's table heading padding matching where a cell's text starts."
+      ],
+      "guards": [
+        "test_play_roster_1134.PlayRosterTest.test_guard_each_team_has_its_own_half"
+      ],
+      "in_game": "pending: DeadManWalking looks at a match with players in both teams, in the Classic and the in-game window."
+    },
+    {
       "id": "lobby-browser-state",
       "issues": [
         1054

@@ -2128,7 +2128,7 @@ class Desktop:
             style.configure('Live.Treeview', bordercolor=color(PANEL), lightcolor=surface,
                             darkcolor=surface, borderwidth=0)
             style.configure('Live.Treeview.Heading', bordercolor=trim, lightcolor=field,
-                            darkcolor=field, padding=(8, 5), relief='flat')
+                            darkcolor=field, padding=(2, 5), relief='flat')  # text starts where the cells' text does
             for name in ('Vertical.TScrollbar', 'Horizontal.TScrollbar'):
                 style.configure(name, background=selected, troughcolor=surface, arrowcolor=accent,
                                 bordercolor=surface, lightcolor=selected, darkcolor=selected, arrowsize=11)
@@ -3276,8 +3276,9 @@ class Desktop:
             board = ttk.Treeview(body, columns=keys, show='headings', style='Live.Treeview',
                                  height=min(12, len(result['players'])))
             for key, heading, width in SCOREBOARD_COLUMNS:
-                board.heading(key, text=heading)
-                board.column(key, width=width, minwidth=48, anchor='w' if key == 'name' else 'center')
+                align = 'w' if key == 'name' else 'center'
+                board.heading(key, text=heading, anchor=align)
+                board.column(key, width=width, minwidth=48, anchor=align)
             board.tag_configure('blue', foreground='#78b8ff')
             board.tag_configure('red', foreground='#ff9393')
             scroll = ttk.Scrollbar(body, orient='vertical', command=board.yview)
@@ -6264,15 +6265,31 @@ class Desktop:
                  font=('Segoe UI', 9), anchor='w').pack(fill='x')
         roster = tk.Frame(panel, bg=PANEL)
         roster.pack(fill='both' if self.embedded else 'x', expand=bool(self.embedded), pady=(3, 0))
-        self.live_roster_table = ttk.Treeview(roster, columns=('blue', 'red'), show='headings',
+        # FIX(roster-team-sections) #1134: each team has its own half: a bar in its colour, a divider, and names that
+        # start below the team's heading.
+        # Depends on: both columns keeping the same width, so the middle of the table is the line between the teams.
+        sections = tk.Frame(roster, bg=PANEL)
+        self.live_roster_bars = {}
+        for column, (team, color) in enumerate((('blue', '#78b8ff'), ('red', '#ff9393'))):
+            sections.columnconfigure(column, weight=1, uniform='teams')
+            bar = self.live_roster_bars[team] = tk.Frame(sections, bg=color, height=3)
+            bar.grid(row=0, column=column, sticky='ew', padx=(0, 1) if team == 'blue' else (1, 0))
+        sections.rowconfigure(1, weight=1)
+        self.live_roster_table = ttk.Treeview(sections, columns=('blue', 'red'), show='headings',
                                              height=1 if self.embedded else 3, style='Live.Treeview')
         for team in ('blue', 'red'):
-            self.live_roster_table.heading(team, text=TEAM_NAMES[team])
-            self.live_roster_table.column(team, width=145, minwidth=70)
+            self.live_roster_table.heading(team, text=TEAM_NAMES[team], anchor='w')
+            self.live_roster_table.column(team, width=145, minwidth=70, anchor='w', stretch=True)
+        self.live_roster_table.grid(row=1, column=0, columnspan=2, sticky='nsew')
+        self.live_roster_table.bind(
+            '<Button-1>', lambda event: 'break'
+            if self.live_roster_table.identify_region(event.x, event.y) == 'separator' else None)
+        self.live_roster_divider = tk.Frame(sections, bg=MUTED, width=2)
+        self.live_roster_divider.place(in_=self.live_roster_table, relx=.5, rely=0, relheight=1, anchor='n')
         scroll = ttk.Scrollbar(roster, orient='vertical', command=self.live_roster_table.yview)
         self.live_roster_table.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
-        self.live_roster_table.pack(side='left', fill='both' if self.embedded else 'x', expand=True)
+        sections.pack(side='left', fill='both' if self.embedded else 'x', expand=True)
 
     def browsing_live_matches(self):
         return self.current_panel == 'lobbies' and self.entry_open
