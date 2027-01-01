@@ -4810,18 +4810,35 @@ local function flag_marker_placement(env)
     -- size once set stays. A new widget, a reused one in a freed slot, or a new size sets it again.
     -- Depends on: keep and valid (kept-object-identity) telling a new widget from the one sized; retail writing only
     -- Container's slot (#416 probe), never its render scale.
-    local sized={} -- widget address -> {widget=the kept widget, scale=the size set on it}
+    -- FIX(flag-stand-kept-lift) #1076: the placement hook gets a fresh wrapper on each Container read.
+    -- Depends on: keep and valid retiring reused widget and panel addresses (kept-object-identity).
+    local sized={} -- widget address -> kept widget and size, plus the hook's stand panel and lift
     local function apply_size(widget,container,slot,markerScale)
         markerScale=markerScale or 1
         local address=widget:GetAddress()
         local done=sized[address]
-        if done and done.scale==markerScale and valid(done.widget) then return end
+        local same=done and valid(done.widget)
+        if same and done.container then
+            local panel=done.container
+            same=valid(panel) and (panel==container or panel:GetAddress()==container:GetAddress())
+        end
+        if same and done.scale==markerScale then return done end
         if done or markerScale~=1 then
             local pivot=slot:GetAlignment()
             container:SetRenderTransformPivot({X=pivot.X,Y=pivot.Y})
             container:SetRenderScale({X=markerScale,Y=markerScale})
         end
-        sized[address]={widget=remember(widget),scale=markerScale}
+        if not same then
+            done={widget=remember(widget)}
+            sized[address]=done
+        end
+        done.scale=markerScale
+        return done
+    end
+    local function retire_sizes()
+        for address,row in pairs(sized) do
+            if not valid(row.widget) or (row.container and not valid(row.container)) then sized[address]=nil end
+        end
     end
 
     local top={X=0,Y=0,Z=0} -- the flag top, rewritten by each flag_top call and only read in that placement
@@ -4882,7 +4899,7 @@ local function flag_marker_placement(env)
     -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
     -- Returns the lift's parts, or nil and a reason. 'away' (flag off its stand) and
     -- 'off_screen' (native edge clamp) mean no lift; any other reason is a failed read.
-    local function stand_lift(widget,container,target,pc)
+    local function stand_lift(widget,container,target,pc,previous)
         local flag,why=home_flag(widget,target)
         if not flag then return nil,why or 'away' end
         local top=flag_top(flag)
@@ -4899,20 +4916,21 @@ local function flag_marker_placement(env)
         local toX,toY=on_screen(pc,top,dpi)
         if not toX then return nil,'flag_top_behind' end
         local bottom,half=icon_bottom(widget,container)
-        if not bottom then return nil,'icon_size' end
+        if not bottom then
+            if not previous then return nil,'icon_size' end
+            -- A fading icon can lose its size while the camera still moves. Keep the new projection.
+            bottom,half,why=previous.bottom,previous.half,'icon_size'
+        end
         -- The lift in parts that do not depend on the size: the gap from the stand target up
         -- to the flag top, and the icon's unscaled bottom edge. lift = gap + bottom * size.
-        return {X=toX-fromX,gap=fromY-toY+margin,bottom=bottom,top=fromY,half=half}
+        return {X=toX-fromX,gap=fromY-toY+margin,bottom=bottom,top=fromY,half=half},why
     end
-    -- The last good lift parts per icon, so a failed read rescales them to the current size
-    -- instead of keeping a pixel lift made for another size (#491).
-    local kept=setmetatable({},{__mode='k'})
-    local function lift_for(parts,markerScale,clamp)
+    local function lift_for(parts,markerScale)
         local scale=markerScale or 1
         local lift=parts.gap+parts.bottom*scale
         if lift<=0 then return 0,0 end
         -- Keep the icon's top edge on screen when the flag reaches above it.
-        if clamp then lift=math.min(lift,math.max(0,parts.top-parts.half*scale)) end
+        lift=math.min(lift,math.max(0,parts.top-parts.half*scale))
         return parts.X,-lift
     end
 
@@ -4926,7 +4944,7 @@ local function flag_marker_placement(env)
         local container=read(widget,'Container')
         local slot=valid(container) and read(container,'Slot')
         if not valid(slot) then unavailable(kind=='flag' and 'UI_Game_Overlay_FlagObjective_C' or 'UI_Game_Overlay_FlagBase_C','Container');return end
-        apply_size(widget,container,slot,markerScale)
+        local row=apply_size(widget,container,slot,markerScale)
         if kind~='stand' or type(target)~='table' or type(target.X)~='number' then return end
         local transform=read(container,'RenderTransform')
         -- Lift with Container's render translation, as the size uses its render scale.
@@ -4935,22 +4953,22 @@ local function flag_marker_placement(env)
         -- translation. It is absolute, so it cannot build up.
         -- A failed read keeps the last lift rather than dropping the icon onto the flag
         -- (#491); each such reason is reported once.
-        local parts,why=stand_lift(widget,container,target,pc)
+        if not row.container then row.container=remember(container) end
+        local parts,why=stand_lift(widget,container,target,pc,row.parts)
         local current=transform and read(transform,'Translation')
         local x,y
-        if parts then
-            kept[container]=parts
-            x,y=lift_for(parts,markerScale,true)
-        elseif why=='away' or why=='off_screen' then
-            kept[container]=nil
+        if why=='away' or why=='off_screen' then
+            row.parts=nil
             x,y=0,0
         else
-            if not missing['lift'..why] then
+            if why and not missing['lift'..why] then
                 missing['lift'..why]=true
                 report('FLAG_STAND_LIFT_KEPT|reason='..why)
             end
-            if not kept[container] then return end
-            x,y=lift_for(kept[container],markerScale)
+            if parts and row.container then row.parts=parts end
+            parts=parts or row.parts
+            if not parts then return end
+            x,y=lift_for(parts,markerScale)
         end
         if current and type(current.X)=='number' and current.X==x and current.Y==y then return end
         container:SetRenderTranslation({X=x,Y=y})
@@ -5138,7 +5156,7 @@ local function flag_marker_placement(env)
     end
 
     return place,{size=size_widget,stand=set_stand,state=stand_state,edge=set_edge,edges=watch_edges,check=check_stand,
-        restore=restore_stands}
+        restore=restore_stands,retire=retire_sizes}
 end
 
 -- Use the retail Blueprint to own objective updates and the flag stand handoff.
@@ -5919,6 +5937,7 @@ local function flag_marker_policy(env)
     -- or size changed, the one verdict on the stand offset, and which flag belongs to which stand for the flag events.
     -- A state change or an edge the frame step should have set first, found here instead, is reported once a match.
     local function lift_pass(pc)
+        if offsetCheck=='unused' then lifts.retire() end
         local overlay=activeOverlay
         if not valid(overlay) then return end
         local flags=overlay.Flags

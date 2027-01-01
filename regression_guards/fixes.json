@@ -2,6 +2,28 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "flag-stand-kept-lift",
+      "issues": [
+        1076
+      ],
+      "summary": "When the game ignores the stand offset, keep the last usable icon measurements across fresh panel wrappers. Resize and clamp the lift during a fade and discard it when the flag leaves or the panel changes.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-stand-lift-on-state switches to the placement hook only when the native stand offset is unused.",
+        "kept-object-identity validates the saved widget and panel before the hook reuses a measurement. The marker pass releases retired entries."
+      ],
+      "guards": [
+        "test_flag_marker_projection.FlagStandLiftTest.test_guard_fresh_wrappers_keep_the_lift_through_a_resize",
+        "test_flag_marker_projection.FlagStandLiftTest.test_guard_a_fading_stand_keeps_the_current_screen_clamp",
+        "test_flag_marker_projection.FlagStandLiftTest.test_guard_a_new_container_never_inherits_the_previous_lift",
+        "test_flag_marker_projection.FlagStandLiftTest.test_guard_a_new_widget_in_the_same_slot_starts_without_a_lift",
+        "test_flag_marker_projection.FlagStandLiftTest.test_guard_the_fallback_releases_a_retired_widget"
+      ],
+      "in_game": "Pending. On a client that ignores the stand offset, resize the marker as it fades, approach the flag and check the top edge, pickup and return."
+    },
+    {
       "id": "objective-loop-visual",
       "issues": [
         1174
