@@ -1029,10 +1029,13 @@ class DesktopTest(unittest.TestCase):
             sync.start.assert_called_once_with(2, session_version=3, content_store=None)
             sync.map_index.assert_not_called()
             sync.prefetch.assert_not_called()
+            opened = time.monotonic()
             app.show_panel('maps')
             wait(lambda: app.map_rows.get('OtherMap', {}).get('state') == 'Downloaded')
             self.assertEqual(app.maps_table.set('OtherMap', 'status'), 'Downloaded')
-            self.assertIn('1/2', app.maps_notice.get())
+            if time.monotonic() - opened < 0.9:  # map-list-no-rehash (#1118): no progress line within a second
+                self.assertNotIn('1/2', app.maps_notice.get())
+            wait(lambda: '1/2' in app.maps_notice.get())  # a check still running after a second shows its count
             self.assertEqual(app.map_rows['CommunityArena']['state'], 'Checking…')
             app.maps_table.selection_set('CommunityArena')
             root.update()

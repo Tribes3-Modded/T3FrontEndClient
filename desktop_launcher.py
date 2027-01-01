@@ -5080,7 +5080,8 @@ class Desktop:
         progress = f'Checking local map files ({checked}/{len(index)})…'
         error_prefix = 'Could not check downloaded maps. '
         # FIX(map-list-no-rehash) #1118: the list check no longer resolves each file, so it should usually finish
-        # within a second; the progress line shows only for a check that takes longer (a first start, changed files).
+        # within a second; the progress line shows only for a check that takes longer (a first start, changed files),
+        # after one second even while a single slow file holds the next row back.
         # Depends on: MapSync.local_maps checking cache files by lstat and the process digest cache.
         started = time.monotonic()
         notice = self.maps_notice.get()
@@ -5106,6 +5107,18 @@ class Desktop:
 
         def report_row(row):
             self.access_messages.put(lambda: show_row(row))
+
+        def reveal():
+            nonlocal progress
+            if not self.map_state_busy or not current():
+                return
+            shown = self.maps_notice.get()
+            if not shown or shown.startswith(error_prefix):
+                progress = f'Checking local map files ({checked}/{len(index)})…'
+                self.maps_notice.set(progress)
+
+        if show_progress:
+            self.root.after(1000, reveal)
 
         def loaded(rows, error):
             self.map_state_busy = False

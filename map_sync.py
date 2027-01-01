@@ -736,9 +736,16 @@ class MapSync:
             # the cache passes its cap or the disk runs low (T3BackEndServer two live versions, Dec 9).
             # Under pressure, files a ZIP import kept for maps nobody joined go first (oldest first), before any
             # map version people have played, so a ZIP bigger than the cap never pushes those out (#1110).
+            # A low disk alone never removes what a ZIP import placed within the last day: the import may still be
+            # running, and those are the files the player just asked for (the import keeps its own disk reserve).
+            # Only a cache over its cap removes them at once.
+            fresh = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
             for sha in sorted((sha for sha in protected if sha in known and not references[sha]), key=protected.get):
-                if size <= MAP_CACHE_LIMIT and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET:
+                over_cap = size > MAP_CACHE_LIMIT
+                if not over_cap and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET:
                     break
+                if not over_cap and protected[sha] >= fresh:
+                    continue
                 self._check_cancelled()
                 remove({sha})
             evictable = [revision for revision, _, _, _ in history if revision != latest]

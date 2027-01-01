@@ -577,7 +577,8 @@
       ],
       "guards": [
         "test_map_sync.MapSyncTest.test_files_a_zip_import_kept_outlive_the_day_old_clean_up_until_the_cache_is_full",
-        "test_map_sync.MapSyncTest.test_under_pressure_kept_zip_files_go_before_a_played_map"
+        "test_map_sync.MapSyncTest.test_under_pressure_kept_zip_files_go_before_a_played_map",
+        "test_map_sync.MapSyncTest.test_a_low_disk_keeps_files_a_zip_import_just_placed"
       ],
       "in_game": "pending: a join days after an import only downloads the files the ZIP didn't have."
     },

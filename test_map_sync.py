@@ -1548,6 +1548,27 @@ class MapSyncTest(unittest.TestCase):
         self.assertFalse(any(path.exists() for path in kept))
         self.assertEqual(played['old'].read_bytes(), b'played before')
 
+    def test_a_low_disk_keeps_files_a_zip_import_just_placed(self):
+        """Guard for zip-kept-files (T3FrontEndClient#1110): a nearly full disk doesn't undo today's ZIP import."""
+        import collections
+        _, played = self.cache_store_revision('Outpost', {'old': b'played before'}, 'a'*64)
+        self.cache_store_revision('Outpost', {'new': b'played now'}, 'b'*64)
+        archive_path, rows = self._zip_rows('Fresh.zip', 3, leave_out=(2,))
+        with ZipFile(archive_path) as archive:
+            self.sync._cache_archive_cooked_map(archive, rows)
+        kept = [self.sync.session_path(entry['sha256'] + '.asset') for entry in rows[:2]]
+        full = collections.namedtuple('usage', 'total used free')(10**12, 10**12, 0)
+        with (patch.object(self.sync, 'map_index', return_value=[]), patch('map_sync.shutil.disk_usage',
+                                                                          return_value=full)):
+            self.sync.cleanup_cached_maps()
+        self.assertTrue(all(path.exists() for path in kept), 'a low disk removed files a ZIP import placed today')
+        later = time.time_ns() + 2 * 24 * 60 * 60 * 10**9
+        with (patch.object(self.sync, 'map_index', return_value=[]), patch('map_sync.shutil.disk_usage',
+                                                                          return_value=full),
+              patch('map_sync.time.time_ns', return_value=later)):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(any(path.exists() for path in kept), 'kept files from an earlier day go first')
+
     def test_the_player_learns_before_unpacking_which_maps_are_another_version(self):
         """Guard for zip-version-notice (T3FrontEndClient#1110): said right after the ZIP is opened, and logged."""
         from desktop_launcher import MapImportProgress
