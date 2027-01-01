@@ -93,7 +93,7 @@ class VehicleEffectsTest(unittest.TestCase):
         assets.SM=object('StaticMesh SM')
         assets.M=object('Material M')
         assets['/Script/Engine.StaticMeshComponent']=object('Class /Script/Engine.StaticMeshComponent')
-        fx={}
+        fx,held={},{}
         function padActor:AddComponentByClass(class,manual,t,defer)
          assert(class==assets['/Script/Engine.StaticMeshComponent'] and manual and not defer)
          assert(t.Scale3D.X==1 and t.Rotation.W==1 and t.Rotation.Z==0)
@@ -105,7 +105,10 @@ class VehicleEffectsTest(unittest.TestCase):
          function c:SetGenerateOverlapEvents(v) assert(not v) end
          function c:SetCollisionEnabled(v) assert(v==0) end
          function c:SetStaticMesh(m) assert(m==assets.SM);return true end
-         function c:K2_SetWorldLocation(v) self.pos=v.X end
+         -- effect-assets-held (#1158): only a played layer is placed in the world, so only it is counted in fx; a
+         -- holder takes a material slot instead.
+         function c:SetMaterial(i,m) assert(i==0);self.holds=m;held[#held+1]=c end
+         function c:K2_SetWorldLocation(v) self.pos=v.X;if not self.counted then self.counted=true;fx[#fx+1]=self end end
          function c:K2_DestroyComponent(a) assert(a==padActor);self.dead=true end
          function c:CreateDynamicMaterialInstance(i,m,n)
           assert(i==0 and m==assets.M and n=='None')
@@ -115,7 +118,6 @@ class VehicleEffectsTest(unittest.TestCase):
           function self.mid:SetVectorParameterValue(name,v) self[name]=v end
           return self.mid
          end
-         fx[#fx+1]=c
          return c
         end
         x=42
@@ -262,7 +264,7 @@ class VehicleEffectsTest(unittest.TestCase):
          end
         end
         pad.sequences[2].effects=cues
-        fx={}
+        fx,held={},{}
         bones={Root=0}
         bone={Translation={X=1000,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=4,Y=4,Z=4}}
         local add=padActor.AddComponentByClass
@@ -280,7 +282,10 @@ class VehicleEffectsTest(unittest.TestCase):
          function c:SetGenerateOverlapEvents() end
          function c:SetCollisionEnabled() end
          function c:SetStaticMesh(m) self.mesh=m;return true end
-         function c:K2_SetWorldLocation(v) self.pos=v end
+         -- effect-assets-held (#1158): only a played layer is placed in the world, so only it is counted in fx; a
+         -- holder takes a material slot instead.
+         function c:SetMaterial(i,m) assert(i==0);self.holds=m;held[#held+1]=c end
+         function c:K2_SetWorldLocation(v) self.pos=v;if not self.counted then self.counted=true;fx[#fx+1]=self end end
          function c:K2_DestroyComponent() self.dead=true end
          function c:CreateDynamicMaterialInstance(i,m)
           self.mid=object('MID');self.mid.material=m
@@ -288,7 +293,6 @@ class VehicleEffectsTest(unittest.TestCase):
           function self.mid:SetVectorParameterValue(name,v) self[name]=v end
           return self.mid
          end
-         fx[#fx+1]=c
          return c
         end
         function padMesh:GetBoneIndex(n) return bones[n] or -1 end

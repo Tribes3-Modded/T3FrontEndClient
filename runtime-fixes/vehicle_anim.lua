@@ -91,11 +91,106 @@ local function effectPlayer(env)
   mid:SetVectorParameterValue(FName('Effect rotation'),{R=q.X,G=q.Y,B=q.Z,A=1})
   mid:SetScalarParameterValue(FName('Effect rotation w'),q.W)
  end
+ -- FIX(effect-assets-held) #1158 (T3BackEndServer#1568): a layer's mesh and material load once. A played effect's
+ -- component and material instance are destroyed when it ends, and nothing else held what they drew, so the engine
+ -- freed both and the next play loaded them again on the game thread: the turret's muzzle flash (4 layers, 8 assets)
+ -- and impact (3 layers, 6 assets) took 43 to 57 ms in that frame during play. Each distinct layer keeps one hidden
+ -- holder component (no collision, never shown, outside the layer budget) on the owner that first played it; its
+ -- StaticMesh and material slot hold both for as long as that owner lives. A holder that is gone is made again on the
+ -- next play, up to HOLD_LIMIT per player (a pack's distinct layers, a few hundred at most). A holder that can't be
+ -- made, or one past the limit, is reported once and never stops the effect.
+ -- warm() queues an object's effects to be held when it is set up, so play never loads (see below).
+ -- Depends on: the engine keeping what a live component's StaticMesh and override materials point to; stop() never
+ -- destroying a holder; close() letting them go.
+ local HOLD_LIMIT=256
+ local holders,holding,holdReported,unheld={},0,false,{}
+ -- A holder that can't be completed is destroyed at once and its layer is not tried again this match (unheld), so a
+ -- failing layer never leaves components behind on its owner; its effect still plays and loads as before.
+ local function drop(key,c,owner)
+  unheld[key]=true
+  pcall(function() if valid(c) then c:K2_DestroyComponent(owner) end end)
+ end
+ local function hold(class,owner,layer,mesh,mat)
+  local key=layer.mesh..'|'..layer.material
+  if unheld[key] then return end
+  local h=holders[key]
+  if not (h and held(h) and same(h.o:GetOwner(),h.owner)) then
+   if h then holders[key],holding=nil,holding-1 end
+   assert(mesh,'effect_hold_mesh')
+   assert(holding<HOLD_LIMIT,'effect_hold_limit')
+   local c=owner:AddComponentByClass(class,true,
+    {Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+   local ok,made=pcall(function()
+    local l=remember(c)
+    l.owner=owner
+    assert(same(c:GetOwner(),owner),'effect_hold_owner')
+    c:SetVisibility(false,false)
+    c:SetCollisionEnabled(0)
+    c:SetGenerateOverlapEvents(false)
+    c:SetCastShadow(false)
+    c:SetMobility(2) -- as build() does: a Static component refuses SetStaticMesh once registered
+    assert(c:SetStaticMesh(mesh)~=false,'effect_hold_mesh')
+    return l
+   end)
+   if not ok then drop(key,c,owner);error(made,0) end
+   h=made
+   holders[key],holding=h,holding+1
+  end
+  if mat and not h.mat then
+   local ok,why=pcall(function() h.o:SetMaterial(0,mat) end)
+   if not ok then
+    holders[key],holding=nil,holding-1
+    drop(key,h.o,h.owner)
+    error(why,0)
+   end
+   h.mat=true
+  end
+  return h
+ end
+ local function holdFailed(why)
+  if holdReported then return end
+  holdReported=true
+  pcall(env.report,'ASSET_PACK_EFFECT_HOLD_UNAVAILABLE|'..tostring(why):sub(1,120))
+ end
+ -- effect-assets-held: warm(row,owner) holds a row's layers before it first plays, when the pack's objects are set
+ -- up, so play never loads. tick() takes one step, at most one file, from the front of the queue: a layer's mesh
+ -- makes its holder, its material goes into that holder on the next step. A layer whose owner is gone or whose file
+ -- fails leaves the queue (play then loads it as before, once) and may be queued again.
+ local warming,queued={},{}
+ local function warm(row,owner)
+  if closed or type(row)~='table' or type(row.layers)~='table' then return end
+  local ok,a=pcall(remember,owner)
+  if not ok then return end
+  for _,layer in ipairs(row.layers) do
+   local key=type(layer)=='table' and type(layer.mesh)=='string' and type(layer.material)=='string'
+    and layer.mesh..'|'..layer.material
+   if key and not queued[key] and #warming<HOLD_LIMIT then
+    queued[key]=true
+    warming[#warming+1]={key=key,layer=layer,owner=a}
+   end
+  end
+ end
+ local function warmStep()
+  local w=warming[1]
+  local o=w.owner.o
+  if unheld[w.key] or not (held(w.owner) and o.bReplicates==false and same(o:GetWorld(),world)) then return true end
+  local h=holders[w.key]
+  if h and held(h) and same(h.o:GetOwner(),h.owner) then
+   if not h.mat then hold(nil,o,w.layer,nil,load(w.layer.material,'Material')) end
+   return true
+  end
+  local class=StaticFindObject('/Script/Engine.StaticMeshComponent')
+  assert(valid(class),'effect_class')
+  hold(class,o,w.layer,load(w.layer.mesh,'StaticMesh'),nil)
+ end
  local function build(r,row,pos,q,scale)
   local class=StaticFindObject('/Script/Engine.StaticMeshComponent')
   assert(valid(class),'effect_class')
   for _,layer in ipairs(row.layers) do
    local mesh,mat=load(layer.mesh,'StaticMesh'),load(layer.material,'Material')
+   assert(live[r] and owned(r),'effect_owner')
+   local kept,why=pcall(hold,class,r.owner.o,layer,mesh,mat)
+   if not kept then holdFailed(why) end
    assert(live[r] and owned(r),'effect_owner')
    local c=r.owner.o:AddComponentByClass(class,true,
     {Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
@@ -161,10 +256,22 @@ local function effectPlayer(env)
     if not ok or not keep then stop(r) end
    end
   end
+  local w=warming[1]
+  if w and not closed then
+   local ok,done=pcall(warmStep)
+   if not ok then holdFailed(done) end
+   if not ok or done then table.remove(warming,1);queued[w.key]=nil end
+  end
  end
- return {play=play,stop=stop,cancelPad=cancelPad,tick=tick,place=place,relative=relative,close=function()
+ return {play=play,stop=stop,cancelPad=cancelPad,tick=tick,warm=warm,place=place,relative=relative,close=function()
   closed=true
   for r in pairs(live) do stop(r) end
+  -- effect-assets-held: a closed player lets go of what it held.
+  warming,queued,holding,unheld={},{},0,{}
+  for key,h in pairs(holders) do
+   holders[key]=nil
+   pcall(function() if held(h) and same(h.o:GetOwner(),h.owner) then h.o:K2_DestroyComponent(h.owner) end end)
+  end
  end}
 end
 
@@ -543,6 +650,9 @@ return function(env)
   for _,row in ipairs(item.spec.sequences) do
    load(row.asset) -- validate every sequence before enabling the station
    item.anims[row.name]={path=row.asset,effects=row.effects,length=row.length,rate=row.rate,thread=row.thread and row.thread.name or 'main'}
+   -- effect-assets-held: a pad's or station's cues are held on its own actor before they first play; that actor is
+   -- local (the anim_owner assert above), as warm needs.
+   for _,note in ipairs(row.effects or {}) do if type(note)=='table' then effects.warm(note.effect,item.owner) end end
    item.threaded=item.threaded or row.thread~=nil
   end
   if item.spec.flipbooks then item.flips=flipbooks(item,c) end

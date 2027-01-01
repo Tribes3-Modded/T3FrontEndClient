@@ -615,6 +615,11 @@ local function component(kind,enabled)
  function self:SetAbsolute() end
  function self:SetMobility(m) self.mobility=m end
  function self:K2_SetWorldTransform(t) self.transform=t end
+ -- As the engine's components (#1158 places the local effect actor at the first effect object).
+ function self:K2_GetComponentLocation()
+  local t=self.transform and self.transform.Translation
+  return t and {X=t.X,Y=t.Y,Z=t.Z} or {X=0,Y=0,Z=0}
+ end
  function self:SetBoxExtent(e) self.extent=e end
  function self:SetStaticMesh(m) self.mesh=m;self.StaticMesh=m end
  function self:SetMaterial(slot,m) self.materials=self.materials or {};self.materials[slot]=m end

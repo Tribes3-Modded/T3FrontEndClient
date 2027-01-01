@@ -28,6 +28,7 @@ def station():
 # Exercise the real socket solver and local one-shot player. Only the engine and frame queue are simulated.
 WORLD = """
  local time,pending,layers=20,{},{}
+ held={}
  function scope()return true end
  function FName(name)return name end
  function ExecuteInGameThreadWithDelay(ms,fn)
@@ -49,11 +50,14 @@ WORLD = """
   rawset(t,n,owner)
   identify(owner,n+50);owner.bReplicates=false
   function owner:AddComponentByClass(class)
-   local c=component(class,0);layers[#layers+1]=c
+   local c=component(class,0)
    function c:GetOwner()return owner end
    function c:SetGenerateOverlapEvents(value)assert(not value) end
    function c:SetCastShadow(value)assert(not value) end
-   function c:K2_SetWorldLocation(pos)self.pos=pos end
+   -- effect-assets-held (#1158): only a played layer is placed in the world, so only it is counted in layers; a
+   -- holder takes a material slot instead.
+   function c:SetMaterial(i,m)assert(i==0);self.holds=m;held[#held+1]=c end
+   function c:K2_SetWorldLocation(pos)self.pos=pos;if not self.counted then self.counted=true;layers[#layers+1]=self end end
    function c:CreateDynamicMaterialInstance()
     local mid=identify({},100+#layers)
     function mid:SetVectorParameterValue(k,v)self[k]=v end

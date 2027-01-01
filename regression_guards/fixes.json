@@ -9704,6 +9704,37 @@
       "in_game": "pending (T3BackEndServer#1248): flipbook stations, vehicle wrecks and the station picker look as before over a long match with many rides."
     },
     {
+      "id": "effect-assets-held",
+      "summary": "A pack effect's layer mesh and material load once per owner. Before, only the played layer's component and material instance held them, both destroyed when the effect ended, so after the engine's collection the next play loaded every layer again on the game thread: the turret muzzle flash (8 assets) and impact (6) took 43 to 57 ms in one frame during play (T3BackEndServer#1568, Crossfire, Jan 1). Each distinct layer now keeps one hidden, collision-free holder component on the owner that first played it; a holder that is gone is made again, at most 256 per player; one that can't be made or is past the limit is destroyed at once, its layer not tried again, and reported once and never stops the effect, and close() lets them go. Each object's effects are also queued to be held when the object is set up (turrets, destroyed effects and inventory stations on the client's one match effect actor, fx.actor; pad and station cues on their own actor), and the player takes one file per tick, so the first shot in a fight loads nothing either.",
+      "issues": [
+        1158
+      ],
+      "code": [
+        "runtime-fixes/vehicle_anim.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the engine keeping what a live component's StaticMesh and material slot point to",
+        "stop() never destroying a holder; close() destroying them",
+        "fx.actor being the one local effect actor of the match, destroyed only by client.lua reset()"
+      ],
+      "guards": [
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_a_collected_effect_plays_again_without_loading",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_holders_stay_hidden_and_apart_from_the_played_layers",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_a_holder_that_is_gone_is_made_again",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_a_holder_that_fails_never_stops_the_effect",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_holders_stop_at_the_limit_and_the_effect_plays_on",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_a_failing_holder_leaves_no_component_and_is_not_tried_again",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_close_lets_the_assets_go",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_warm_holds_one_file_per_tick_and_play_then_loads_nothing",
+        "test_effect_assets_held.EffectAssetsHeld.test_guard_warm_skips_a_gone_owner_and_a_failed_file",
+        "test_turret_cue_effects.TurretCues.test_guard_shots_and_hits_hang_on_the_one_match_effect_actor",
+        "test_turret_cue_effects.TurretCues.test_guard_the_turret_holds_its_shot_and_hit_before_the_first_shot",
+        "test_effect_assets_held.EffectAssetsHeld.test_undo_proof_the_load_guard_fails_without_the_holders"
+      ],
+      "in_game": "pending (#1158): a PresentMon recording of a match with enemy turrets firing shows no frame with 6 to 8 'Asset loaded' lines in UE4SS.log once the objects are set up, only single loads about a second apart before play; turret flashes and impacts look as before."
+    },
+    {
       "id": "force-field-graph-kind",
       "issues": [
         1246

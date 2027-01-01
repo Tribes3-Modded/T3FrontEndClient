@@ -58,6 +58,18 @@ class TurretCues(unittest.TestCase):
         self.assertEqual(kicks, 3)
         self.assertEqual(hits, ['Flash:10', 'Hit:77'])
 
+    def test_guard_shots_and_hits_hang_on_the_one_match_effect_actor(self):
+        # FIX(effect-assets-held) #1158: the impact's holders live on the match's effect actor, not on the shot.
+        hits, _ = self.replay("cue('Fire',1)", "cue('Projectile.Impact',2)", "cue('Projectile.Impact',3)",
+                              "cue('Fire',4)")
+        self.assertEqual(hits, ['Flash:1', 'Hit:2', 'Hit:3', 'Flash:4'])
+        self.assertEqual(len(self.lua.globals().spawned), 1)
+
+    def test_guard_the_turret_holds_its_shot_and_hit_before_the_first_shot(self):
+        # FIX(effect-assets-held) #1158: set up with the turret, on the same actor, before any cue plays.
+        self.replay("cue('Fire',1)")
+        self.assertEqual(list(self.lua.globals().warmed.values()), ['Flash:0', 'Hit:0'])
+
     def test_shutdown_cannot_create_another_effect_actor(self):
         hits, _ = self.replay("cue('Fire',1)", "runtime.reset()", "cue('Projectile.Impact',4)")
         self.assertEqual(hits, ['Flash:1'])
@@ -108,7 +120,7 @@ setmetatable(spawned,{__newindex=function(t,k,v)
  function v:GetWorld() return world end
  rawset(t,k,v)
 end})
-played={};kicks=0
+played={};kicks=0;warmed={}
 local load,find=loadfile,StaticFindObject
 function StaticFindObject(path)
  if path:find('GameplayStatics') then return {GetTimeSeconds=function() return 10 end} end
@@ -127,6 +139,9 @@ function loadfile(path)
   return {play=function(row,a,p,q,scale,now)
    assert(a==spawned[1] and not a.bReplicates and q.Yaw==90 and scale>0 and now==10 and p.Y==2 and p.Z==3)
    played[#played+1]=row.layers[1].mesh:match('%.(%w+)$')..':'..p.X
+  end,warm=function(row,a)
+   assert(a==spawned[1] and not a.bReplicates)
+   warmed[#warmed+1]=row.layers[1].mesh:match('%.(%w+)$')..':'..#played
   end,tick=function()end}
  end end
 end
