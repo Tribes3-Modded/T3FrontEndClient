@@ -125,6 +125,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #1127 Join a match that started while game files were being prepared (host + client)
 - [ ] #1133 Team names: Phoenix and Diamond Sword instead of Blue and Red everywhere
 - [ ] #1134 Play page: show clearly which team a player in the match roster is on
+- [ ] #1184 Add a Switch team button for running private matches
 
 ## Progress log
 
@@ -412,3 +413,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1134. Match roster on the Play page shows each team in its own half with a divider and team colours. Tests and undo proofs passed; DeadManWalking approved the look.
 - 2027-01-01: T3BackEndServer#1391: the game draws the end-of-round vote on the results screen and the home menu, through one shared board module; the Starter's window stays as the fallback. Checked with unit tests only; not seen in the game yet.
 - 2027-01-01: #1179: in the in-game menu the game draws the match results with every player's line, on the board of T3BackEndServer#1391; the Classic Starter keeps its window. Checked with unit tests only; not seen in the game yet.
+- 2027-01-01: #1184 (dev/aoakeley): in a running private match a player can switch teams, from the lobby in the Starter and from the pause menu of the in-game menu, when the server offers it (T3BackEndServer#1646). Tests and undo proofs passed; not seen in a match.

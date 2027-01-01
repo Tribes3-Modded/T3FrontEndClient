@@ -20,6 +20,7 @@ PAGE_BOUNDS = {
     'about': (.235, .055, .920, .925),
     'public': (.235, .055, .975, .945),
     'roster': (.55, .07, .975, .90),
+    'team': (.55, .07, .975, .45),
     'ranked': (.235, .145, .975, .945),
     'stats': (.235, .055, .975, .945),
     'armor': (.235, .570, .975, .955),
@@ -1652,6 +1653,8 @@ class PanelWindow:
             return desktop.armor_panel.panel.winfo_reqheight() + 24
         if page in ('create', 'code') and (desktop.room is None or desktop.entry_open):
             return desktop.play_strip.winfo_reqheight() + desktop.play_sections.winfo_reqheight() + 46
+        if page == 'team':
+            return desktop.switch_window.winfo_reqheight()
         if page in ('about', 'settings'):
             panel = desktop.connection_window if page == 'about' else desktop.settings_window
             credits = getattr(desktop, 'map_credits_window', None)
@@ -1715,7 +1718,11 @@ class PanelWindow:
             if page == 'roster':
                 public = getattr(desktop, 'public_panel', None)
                 if self.retail_session is None or public is None or not public.live_roster():
-                    page = 'match'
+                    # FIX(switch-team-in-match) #1184: the pause menu of a lobby match shows the team switch there.
+                    # Depends on: the game asking for the roster page on every pause menu and for the match page after
+                    # it; Desktop.offers_team_switch.
+                    page = ('team' if self.retail_session is not None and desktop.offers_team_switch() is True
+                            else 'match')
             if page in (None, 'match'):
                 if self.retail_session is not None:
                     # A missing request while Lua replaces the file is not a menu return.
@@ -1763,6 +1770,9 @@ class PanelWindow:
             if page is not None:
                 if page == 'home':
                     desktop.show_fullscreen_scene()
+                elif page == 'team':
+                    if page != self.page:
+                        desktop.show_team_switch()
                 elif page != self.page:
                     if page in ('matches', 'create', 'code'):
                         desktop.set_play_entry_mode(page)

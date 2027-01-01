@@ -99,6 +99,41 @@ class ModeVoteTests(unittest.TestCase):
         self.assertEqual(panels.hide_surface.call_count, 3)
         self.assertEqual(panels.position.call_count, 1)
 
+    # FIX(switch-team-in-match) guard (#1184).
+    def test_guard_the_pause_menu_of_a_lobby_match_shows_the_team_switch(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.retail_session, panels.user, panels.position = object(), Mock(), Mock()
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        panels.request, panels.status_file = folder / 'panel-page.txt', folder / 'status'
+        panels.page, panels.stopped = 'match', Mock()
+        panels.stopped.is_set.return_value = False
+        panels.request.write_bytes(b'roster\n')
+        panels.game_pid, panels.hwnd = 2, 3
+        panels.refresh_owner, panels.in_foreground = Mock(return_value=True), Mock(return_value=True)
+        panels.hide_surface = Mock()
+        desktop, navigate = Mock(public_panel=None), Mock()
+        desktop.offers_team_switch.return_value = True
+        panels.start(desktop, navigate, 1)
+        tick = desktop.schedule_ui.call_args.args[1]
+        tick()
+        desktop.show_team_switch.assert_called_once_with()
+        navigate.assert_not_called()
+        panels.position.assert_called_with(desktop, 1, 'team')
+        panels.hide_surface.assert_not_called()
+        desktop.offers_team_switch.return_value = False
+        tick()
+        panels.hide_surface.assert_called_once_with()
+        desktop.offers_team_switch.return_value = True
+        tick()
+        self.assertEqual(desktop.show_team_switch.call_count, 2)
+        # A public match keeps its own roster page.
+        desktop.public_panel, panels.page = self.panel, 'match'
+        tick()
+        navigate.assert_called_once_with(desktop, 'public')
+        panels.request.write_bytes(b'match\n')
+        tick()
+        self.assertEqual(panels.hide_surface.call_count, 2)
+
     def test_in_match_hint_is_timed_and_belongs_to_one_local_round(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         nonce = 'a' * 32
