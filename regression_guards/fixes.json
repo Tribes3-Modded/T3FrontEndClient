@@ -10932,11 +10932,12 @@
     {
       "id": "kept-object-identity",
       "issues": [
+        1090,
         1252,
         1537,
         1538
       ],
-      "summary": "T3BackEndServer issues. An engine object the Starter keeps from one callback to a later one is used only while it is still that object. keep() records the object's full name; valid() on a kept reference is true only while the object is valid and still has that name (an unreadable name counts as gone, and gone stays gone), so a slot freed by the engine's garbage collector and given to another object is never used as the kept one. Names are read again only after a collection, which a marker object of our own (referenced by nothing, so collected by the same pass) shows: one marker check per clock tick in all and no name read per kept object while nothing is collected; from a collection until 2 s after a new marker is made, each kept object is checked by name at most once per tick. Every kept store in client.lua and the modules it loads (turret animation, objective loops and bars, weather, skin studio, flag release hand-off) and the home's vote hint label use it.",
+      "summary": "Starter #1090 and T3BackEndServer issues. An engine object the Starter keeps from one callback to a later one is used only while it is still that object. keep() records the object's full name; valid() on a kept reference is true only while the object is valid and still has that name (an unreadable name counts as gone, and gone stays gone), so a slot freed by the engine's garbage collector and given to another object is never used as the kept one. Names are read again only after a collection, which a marker object of our own (referenced by nothing, so collected by the same pass) shows: one marker check per clock tick in all and no name read per kept object while nothing is collected; from a collection until 2 s after a new marker is made, each kept object is checked by name at most once per tick. Every kept store in client.lua and the modules it loads (turret animation, objective loops and bars, weather, skin studio, flag release hand-off) and the home's vote hint label use it.",
       "code": [
         "lua/client.lua",
         "runtime-fixes/turret_anim.lua",
@@ -10955,6 +10956,8 @@
       "guards": [
         "test_kept_object_identity.SharedCheckTests.test_guard_a_slot_reused_after_a_collection_is_not_the_kept_object",
         "test_kept_object_identity.SharedCheckTests.test_guard_a_purge_spread_over_frames_is_checked_until_it_settles",
+        "test_kept_object_identity.SharedCheckTests.test_guard_an_observed_gap_retires_the_reference_even_in_one_epoch",
+        "test_kept_object_identity.SharedCheckTests.test_guard_keeping_a_reference_again_cannot_change_its_identity",
         "test_kept_object_identity.SharedCheckTests.test_guard_no_name_is_read_per_kept_object_while_nothing_is_collected",
         "test_kept_object_identity.KeptStoreTests.test_guard_every_kept_engine_object_is_kept_through_keep",
         "test_kept_object_identity.HintLabelTests.test_guard_the_vote_hint_label_is_used_only_while_it_has_its_name"
@@ -11044,6 +11047,29 @@
         "test_client_tick_spread.MusicPauseTests.test_guard_the_music_pause_asks_is_playing_first"
       ],
       "in_game": "pending (#1059): FPS counter in a recording on the test server; no single frame of about 9 ms once a second, and every once-a-second effect (HUD, flags, music, radar, post-match escape) still updates."
+    },
+    {
+      "id": "shared-search-identity",
+      "issues": [
+        1090,
+        1537,
+        1538
+      ],
+      "summary": "Share only named engine objects across stages of a Starter tick. Each new round searches again.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "keep records the identity in keptNames. valid checks it after collection.",
+        "The staged client tick shares one copy of each listed search per round."
+      ],
+      "guards": [
+        "test_kept_object_identity.SharedCheckTests.test_guard_shared_search_keeps_named_neighbors_on_nil",
+        "test_kept_object_identity.SharedCheckTests.test_guard_shared_search_keeps_named_neighbors_on_error",
+        "test_kept_object_identity.SharedCheckTests.test_guard_shared_search_rejects_blank_names"
+      ],
+      "in_game": "Pending a multi-stage match and match-end check.",
+      "must_stay_active": true
     },
     {
       "id": "client-tick-shared-searches",
