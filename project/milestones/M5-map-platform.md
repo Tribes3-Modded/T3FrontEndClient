@@ -98,6 +98,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Progress log
 
+- 2027-01-01: T3BackEndServer#1617 Mirror the host's grant check for game replies on a local Direct match. The wire format stays unchanged. A mock reconnect reproduced the stale reply and verified the new session still receives its reply. In-game check pending.
 - 2026-12-31: #1096 and T3BackEndServer#1541 Mirror the Direct server forwarding timer and its shared pin. Only the host consumes pause records. Starter traffic and wire format stay unchanged.
 
 - 2026-12-29: #648 routes muzzle and impact cues from a checked turret to its local converted effects. Offline multicast tests cover separate positions, recoil and stale ownership. Rebuilt pack and native checks pending.

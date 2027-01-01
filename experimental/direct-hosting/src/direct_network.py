@@ -410,6 +410,9 @@ class UdpServer:
                         if len(payload)>MAX_PAYLOAD or not self.forward(r['match'],r['peer']):continue
                         watch.phase('game-lock')
                         with self.lock:
+                            # FIX(forwarding-lock-free) T3BackEndServer#1617: reconnect can retire a pending reply.
+                            # Depends on: grant() replacing the session record under this same lock.
+                            if self.grants.get(r['id']) is not r:continue
                             if r['remote']:
                                 packet=frame(r['key'],r['id'],r['sent'],payload,b'S')
                                 watch.phase('client-send')
