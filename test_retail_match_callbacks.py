@@ -367,7 +367,8 @@ class RetailMatchCallbackTests(unittest.TestCase):
         lua.execute(f'join("{self.FIRST}"); new_projectile({{}})')
         self.assertEqual(len(lua.globals().seen), 0)
 
-    def test_key_watch_releases_the_old_match_controller_between_joins(self):
+    def test_process_key_binding_releases_the_old_match_between_joins(self):
+        # The key watch (WatchKey) keeps a match's controller only while that match runs.
         lua = self.lua_with_matches(r'''
             local pc = setmetatable({down={}}, {__index=PC})
             watched[MATCH_ID] = pc

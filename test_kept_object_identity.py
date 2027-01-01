@@ -481,6 +481,7 @@ class HintLabelTests(unittest.TestCase):
                     local match = {id='abc', hintLabel=label, hintName='TextBlock A'}
                     local retailMatch, owner, parent, name, count = match, pc, canvas, match.hintName, 0
                     local function valid(o) return o ~= nil end
+                    local function menu_step() end  -- the callback record; not part of this test
                     local function read() return 'abc|open|' .. (os.time()+10) .. '\n' end
                     function StaticFindObject() return canvas end
                     function FindAllOf() return {overlay} end

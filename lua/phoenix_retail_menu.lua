@@ -1652,7 +1652,7 @@ local function mode_hint(pc, match)
         -- FIX(match-callback-trail-outer) #1130: the hint step has its own record, written only when it has a label to
         -- clear or a hint to draw.
         -- Depends on: menu_step.
-        if match.hintLabel and active() then menu_step(TRAIL_HINT); clear_mode_hint(match) end
+        if match.hintName and active() then menu_step(TRAIL_HINT); clear_mode_hint(match) end
         return
     end
     menu_step(TRAIL_HINT)
