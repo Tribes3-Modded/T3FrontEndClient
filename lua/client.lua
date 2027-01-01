@@ -2036,7 +2036,12 @@ local configure_base_lighting=(function()
                 {FName('CwPwr_T2_Normal'),2,'normal'},{FName('CwPwr_T2_Alarm'),2,'alarm'}}
   local any=false
   for _,actor in ipairs(FindAllOf('Actor') or {}) do
-   if same_world(actor,world) and actor:GetFullName():find(prefix..'PersistentLevel.',1,true) then
+   -- FIX(base-lighting-tag-filter) T3FrontEndClient#1146: an actor whose tag list is empty can carry no power tag, so it
+   -- is passed over before the world, name and four tag calls. Most of a map's actors have no tags.
+   -- Depends on: ActorHasTag matching only names in the actor's Tags list; an unreadable list keeps the full check.
+   local names=valid(actor) and actor.Tags
+   if not (names and names:GetArrayNum()==0)
+      and same_world(actor,world) and actor:GetFullName():find(prefix..'PersistentLevel.',1,true) then
     local group
     for _,match in ipairs(tags) do
      if actor:ActorHasTag(match[1]) then

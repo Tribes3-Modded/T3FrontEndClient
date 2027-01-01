@@ -10348,6 +10348,26 @@
       "in_game": "Not played yet. In-game check: WATER_LEVEL_WATCH_UNAVAILABLE must not appear in the client log, because whether UE4SS reads UWorld.Levels is unproven; if it appears, a world keeps its one search and late water is not picked up."
     },
     {
+      "id": "base-lighting-tag-filter",
+      "issues": [
+        1146
+      ],
+      "summary": "T3FrontEndClient#1146: configure_base_lighting's one scan of every actor per world passes over an actor whose Tags list reads as empty before its world, full name and four ActorHasTag calls, since such an actor can carry no CwPwr tag. An actor whose list cannot be read keeps the full check. The lights found and switched are the same as before; the saving is not measured yet.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "ActorHasTag matching only names in the actor's Tags list.",
+        "UE4SS reading AActor.Tags as an array with GetArrayNum."
+      ],
+      "guards": [
+        "test_base_lighting.BaseLightingTests.test_guard_the_tag_filter_finds_the_same_lights_as_before",
+        "test_base_lighting.BaseLightingTests.test_guard_an_untagged_actor_gets_no_world_name_or_tag_call",
+        "test_base_lighting.BaseLightingTests.test_undo_proof_the_untagged_guard_fails_without_the_filter"
+      ],
+      "in_game": "Not played yet. Measure configure_base_lighting with the per-step counters in a match before claiming a saving."
+    },
+    {
       "id": "music-objects-held",
       "issues": [
         922
