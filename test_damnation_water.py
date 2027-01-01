@@ -314,9 +314,13 @@ class DamnationWaterContactTests(unittest.TestCase):
         for level in ('Arena_Damnation_2026_P', 'Arena_Coast_P'):
             with self.subTest(level=level):
                 self.assertEqual(self.run_tagged_layout(level), ('LIQUID_READY|map=Coast|surfaces=77|splash_pool=12', 1, 1))
-                for case in ('short', 'other world', 'empty'):
+                for case in ('short', 'other world'):
                     with self.subTest(case=case):
                         self.assertEqual(self.run_tagged_layout(level, case), ('', 0, 1))
+                # FIX(water-search-once) T3FrontEndClient#1146: an explicit empty list is the map saying it has no
+                # liquids, so nothing is searched (it searched once for stock water before).
+                with self.subTest(case='empty'):
+                    self.assertEqual(self.run_tagged_layout(level, 'empty'), ('', 0, 0))
 
     def test_repeated_tags_cannot_replace_a_missing_water_actor(self):
         for case in ('duplicate splash', 'duplicate surface'):
@@ -339,6 +343,59 @@ class DamnationWaterContactTests(unittest.TestCase):
             with self.subTest(discovery=discovery):
                 self.check_detected_water_splashes(None, None, discovery)
 
+    # FIX(water-search-once) T3FrontEndClient#1146: one search per world; only an added level searches again.
+    def test_guard_a_dry_world_is_searched_once(self):
+        self.check_detected_water_splashes(None, None, 'dry')
+
+    def test_guard_late_water_comes_with_an_added_level(self):
+        self.check_detected_water_splashes(None, None, 'late')
+
+    def test_guard_a_map_change_starts_a_fresh_search(self):
+        self.check_detected_water_splashes(None, None, 'map change')
+
+    def test_guard_without_the_level_list_a_world_keeps_one_search(self):
+        self.check_detected_water_splashes(None, None, 'unwatched')
+
+    def test_guard_a_map_listing_no_liquids_is_not_searched(self):
+        self.assertEqual(self.run_tagged_layout('Arena_Coast_P', 'empty'), ('', 0, 0))
+
+    def undone_water_search(self, old, new, check, message):
+        import tempfile
+        source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
+        undone = source.replace(old, new)
+        self.assertNotEqual(undone, source)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'damnation_water.lua'
+            path.write_text(undone, encoding='utf-8')
+            self.lua.globals().liquid_runtime = path.as_posix()
+            with self.assertRaises(Exception) as caught:
+                check()
+        self.assertIn(message, str(caught.exception))
+
+    def test_undo_proof_searching_without_an_added_level_fails_the_dry_guard(self):
+        self.undone_water_search('if not count or count==levels_seen and last==last_level_seen then return end',
+                                 'if not count then return end',
+                                 self.test_guard_a_dry_world_is_searched_once, 'searched again without an added level')
+
+    def test_undo_proof_late_water_needs_the_level_watch(self):
+        self.undone_water_search('levels_seen,last_level_seen=watch_levels(world)', 'searching=false',
+                                 self.test_guard_late_water_comes_with_an_added_level, 'an added level')
+
+    def test_undo_proof_a_map_change_needs_a_fresh_search(self):
+        self.undone_water_search('searching,levels_seen,last_level_seen=true,nil,nil', 'searching=true',
+                                 self.test_guard_a_map_change_starts_a_fresh_search, 'new world was not searched')
+
+    def test_undo_proof_an_empty_liquid_list_skips_the_search(self):
+        import tempfile
+        source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
+        undone = source.replace("and next(descriptor.liquids)==nil then", "and false then")
+        self.assertNotEqual(undone, source)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'damnation_water.lua'
+            path.write_text(undone, encoding='utf-8')
+            self.lua.globals().liquid_runtime = path.as_posix()
+            self.assertEqual(self.run_tagged_layout('Arena_Coast_P', 'empty'), ('', 0, 1))
+
     def check_detected_water_splashes(self, sound_set, binding, discovery=None):
         self.lua.execute('''
             local sound_set,binding,discovery=...
@@ -348,7 +405,13 @@ class DamnationWaterContactTests(unittest.TestCase):
             local water='/Game/Community/Stonehenge/Wildlands2026/Materials/M_Lake.M_Lake'
             local acid='/Game/Community/HighOctane/Toxic2026/Materials/M_Acid.M_Acid'
             local rain='/Game/Community/RaindanceT2/Edition2026/Water/'
-            local world={GetAddress=function()return 1 end,GetFullName=function()return 'World /Game/Test.Test' end}
+            local world_address=1
+            local world={GetAddress=function()return world_address end,GetFullName=function()return 'World /Game/Test.Test' end}
+            -- UWorld.Levels: the persistent level; a level streamed in later is appended (FIX(water-search-once)).
+            local levels={{GetAddress=function()return 100 end}}
+            if discovery~='unwatched' then
+                world.Levels=setmetatable({GetArrayNum=function()return #levels end},{__index=function(_,i)return levels[i] end})
+            end
             local function fromWorld()return world end
             local function mesh(path,collision,offset,sheet)
                 return {GetCollisionEnabled=function()return collision end,offset=offset,
@@ -434,17 +497,29 @@ class DamnationWaterContactTests(unittest.TestCase):
             tick(gs,pc)
             if discovery then
                 assert(scans==1 and update==nil,'first scan should see no water')
-                now=.25;tick(gs,pc)
-                assert(scans==1,'startup retry should be rate-limited')
-                if discovery=='dry' then
-                    now=11;tick(gs,pc)
-                    now=50;tick(gs,pc)
-                    assert(scans==1 and update==nil,'dry map rescanned after the startup window')
+                for t=1,30 do now=t*.5;tick(gs,pc) end
+                assert(scans==1 and update==nil,'a world was searched again without an added level')
+                if discovery=='unwatched' then
+                    levels[2]={GetAddress=function()return 101 end};visible=true;now=20;tick(gs,pc)
+                    assert(scans==1 and update==nil,'a world without its level list was searched again')
+                    local unavailable=0
+                    for _,e in ipairs(events) do if e:find('WATER_LEVEL_WATCH_UNAVAILABLE',1,true) then unavailable=unavailable+1 end end
+                    assert(unavailable==1,'the missing level list should be reported once')
                     return
                 end
-                visible=true;now=1;tick(gs,pc)
-                assert(scans==2 and update,'late-loaded water should start normal splash processing')
-                now=2;tick(gs,pc)
+                if discovery=='dry' then return end
+                if discovery=='map change' then
+                    world_address=2;now=21;tick(gs,pc)
+                    assert(scans==2,'the new world was not searched')
+                    for t=1,10 do now=21+t;tick(gs,pc) end
+                    assert(scans==2 and update==nil,'the new world was searched again without an added level')
+                    return
+                end
+                visible=true;now=20;tick(gs,pc)
+                assert(scans==1,'water without an added level was searched for again')
+                levels[2]={GetAddress=function()return 101 end};now=21;tick(gs,pc)
+                assert(scans==2 and update,'late water should start splash processing once an added level brings it')
+                levels[3]={GetAddress=function()return 102 end};now=22;tick(gs,pc)
                 assert(scans==2,'an initialized world should only have one splash monitor')
             end
             assert(events[1]=='WATER_SPLASH_READY|surfaces=2|splash_pool=0')
