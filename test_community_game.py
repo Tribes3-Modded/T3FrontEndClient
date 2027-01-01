@@ -746,14 +746,97 @@ class CommunityGameTest(unittest.TestCase):
             self.assertEqual(self.game.snapshot()['status'], 'playing')
             self.assertFalse((self.game.current_artifacts/'stop.json').exists())
             events.write_text(lines+'POST_MATCH_RETURN_READY\n')
-            self.assertEqual(self.game.snapshot()['status'], 'stopping')
-            self.assertTrue((self.game.current_artifacts/'stop.json').is_file())
+            closing = self.game.snapshot()
+            self.assertEqual(closing['status'], 'stopping')
+            self.assertEqual(closing['progress'], 'Match ended. The Starter is closing TRIBES 3 to return you to the lobby.')
+            self.assertEqual(json.loads((self.game.current_artifacts/'stop.json').read_text()),
+                             {'cancel': True, 'reason': 'Returning to the lobby after the results screen.'})
         finally:
             released.set()
         state = self.game.wait(5)
         self.assertEqual(state['status'], 'finished')
-        self.assertEqual(state['progress'], 'Match ended. Back in the lobby.')
+        self.assertEqual(state['progress'], 'Match ended. The Starter closed TRIBES 3 automatically. Back in the lobby.')
         self.assertIsNone(state['error'])
+
+    def test_results_do_not_hide_a_failed_client_or_claim_a_natural_exit(self):
+        game = self.game
+        for outer, inner, active, status in ((3, 0, 0, 'failed'), (0, 3, 0, 'failed'), (None, 3, 0, 'failed'),
+                                             (0, 0, 1, 'quarantined'), (0, 0, 0, 'finished')):
+            with self.subTest(outer=outer, inner=inner, active=active):
+                game.run = game.workspace / f'run-{outer}-{inner}-{active}'
+                (game.run / 'execution').mkdir(parents=True)
+                (game.run / 'execution/execution.json').write_text(json.dumps(dict(status='terminal', exit_code=inner)))
+                (game.run / 'events.txt').write_text('POST_MATCH_SCOREBOARD_VISIBLE\nPOST_MATCH_RETURN_READY\n')
+                game.current_artifacts = game.artifacts
+                game.status, game.error, game.cancellation_written = 'playing', None, False
+                game.stop_requested = game.scoreboard_return = False
+                self.assertEqual(game.snapshot()['status'], 'stopping')
+                outcome = 'cancelled_by_owner_request' if outer is None else 'terminal'
+                game.owner.run_owned_job = lambda *a, **k: dict(status=outcome, exit_code=outer,
+                                                               job_active_processes_after_cleanup=active)
+                game._run([], game.artifacts)
+                state = game.snapshot()
+                self.assertEqual(state['status'], status)
+                self.assertEqual(bool(state['error']), status != 'finished')
+                self.assertNotIn('automatically', state['progress'] or '')
+
+    def test_results_in_the_retail_menu_return_without_closing_the_game(self):
+        from unittest.mock import Mock
+        game = self.game
+        game.retail_session = Mock(stopped=threading.Event())
+        game.run = game.workspace / 'run'
+        game.run.mkdir()
+        (game.run / 'events.txt').write_text('POST_MATCH_SCOREBOARD_VISIBLE\nPOST_MATCH_RETURN_READY\n')
+        game.current_artifacts = game.artifacts
+        game.status = 'playing'
+        self.assertEqual(game.snapshot()['progress'], 'Match ended. Returning to the lobby.')
+        with patch('community_game.staged_session', return_value=game.run), patch.object(game, '_retire_payload'):
+            for stopped in (False, True):
+                game.retail_session.join.return_value = 'stopped'
+                if stopped:
+                    game.retail_session.stopped.set()
+                game._run(['--prepared', 'prepared.json'], game.artifacts)
+                state = game.snapshot()
+                self.assertEqual(state['status'], 'stopped' if stopped else 'finished')
+                self.assertEqual(state['progress'], None if stopped else 'Match ended. Back in the lobby.')
+
+    def test_results_cancel_cannot_mask_a_launcher_error_that_won_the_race(self):
+        game = self.game
+        game.run = game.workspace / 'run'
+        (game.run / 'execution').mkdir(parents=True)
+        (game.run / 'execution/execution.json').write_text(json.dumps({'status': 'running'}))
+        for code, expected in ((130, 'finished'), (3, 'failed')):
+            with self.subTest(code=code):
+                game.status, game.error = 'stopping', None
+                game.scoreboard_return = game.stop_requested = game.cancellation_written = True
+                game.owner.run_owned_job = lambda *a, **k: dict(status='cancelled_by_owner_request', exit_code=code,
+                                                               job_active_processes_after_cleanup=0)
+                game._run([], game.artifacts)
+                state = game.snapshot()
+                self.assertEqual(state['status'], expected)
+                self.assertEqual('automatically' in (state['progress'] or ''), code == 130)
+
+    def test_only_a_player_result_return_announces_an_automatic_close(self):
+        game = self.game
+        game.run = game.workspace / 'run'
+        game.run.mkdir()
+        game.current_artifacts = game.artifacts
+        game.status = 'playing'
+        for role, events in (('player', 'PAWN_DIED\nPOST_MATCH_SCOREBOARD_VISIBLE\n'),
+                             ('spectator', 'POST_MATCH_RETURN_READY\n'), ('public', 'POST_MATCH_RETURN_READY\n'),
+                             ('player', 'POST_MATCH_RETURN_READY\nRUNTIME_ERROR|failed\n')):
+            with self.subTest(role=role, events=events):
+                game.role = role
+                (game.run / 'events.txt').write_text(events)
+                state = game.snapshot()
+                self.assertFalse(game.scoreboard_return)
+                self.assertIsNone(state['progress'])
+                if 'RUNTIME_ERROR' in events:
+                    self.assertEqual(state['status'], 'stopping')
+                    self.assertIn('runtime', state['error'])
+                else:
+                    self.assertEqual(state['status'], 'playing')
+                    self.assertFalse((game.artifacts / 'stop.json').exists())
 
     def test_missing_playing_evidence_does_not_report_connected(self):
         gate=threading.Event()

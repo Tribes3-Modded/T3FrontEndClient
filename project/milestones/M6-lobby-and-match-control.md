@@ -18,6 +18,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #1123 Show when a player can use the inventory station again
 
+- [ ] #1124 Explain when the game is closing to return to the lobby
 - [ ] #1112 Refresh match references during animation and the return to the menu
 - [ ] #1095 Show the last match result when the lobby returns to setup
 - [ ] #1101 Local Play start options are dropped while the Starter finishes its first job
@@ -368,3 +369,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1045 on dev/t24085. Updated the private lobby guide for T3, numeric armor caps and No limit. Offline checks covered legacy Off, both numeric boundaries and the host's jet brake choices. Match verification remains open.
 - 2027-01-01: #1123 (dev/t24085). Show the remaining seconds on a refused inventory station visit. Verified deadline rounding, separate HUD labels and old host compatibility offline. Player check pending.
 - 2027-01-01: #1112 on dev/t24085. Stop interrupted animation setup and cleanup from changing a replacement component or a new loop on the same mesh. Offline checks covered a stop during clip loading, slot reuse between writes, failed setters and normal rebinding. Match and menu transitions still need a player check.
+- 2027-01-01: Refs #1124 for dev/t24085. Explain automatic closure after results and retain the final notice through the Linux handoff. Simulated launcher, retail travel and unexpected exit checks passed. Packaged play remains unverified.

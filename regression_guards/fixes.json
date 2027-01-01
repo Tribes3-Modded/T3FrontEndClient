@@ -2,6 +2,29 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "results-return-notice",
+      "issues": [
+        1124
+      ],
+      "summary": "Explain automatic game closure after results in the classic Starter and preserve the final notice through Proton. Menu travel stays in the game. A return request cannot turn a failed exit into success.",
+      "code": [
+        "community_game.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "The player runtime sends POST_MATCH_RETURN_READY after showing the results. The owned Job and game receipts distinguish cancellation from terminal exits.",
+        "Desktop.poll shows progress when the game status changes. GameHandoff reads the last status the Proton worker published."
+      ],
+      "guards": [
+        "test_community_game.CommunityGameTest.test_final_scoreboard_closes_only_owned_game_and_returns_to_lobby",
+        "test_community_game.CommunityGameTest.test_results_do_not_hide_a_failed_client_or_claim_a_natural_exit",
+        "test_community_game.CommunityGameTest.test_results_cancel_cannot_mask_a_launcher_error_that_won_the_race",
+        "test_community_game.CommunityGameTest.test_results_in_the_retail_menu_return_without_closing_the_game",
+        "test_ubuntu_public_round.UbuntuPublicRoundTests.test_player_return_keeps_the_final_notice_even_if_the_gui_misses_stopping"
+      ],
+      "in_game": "Pending results and lobby return in the classic Windows and Linux Starter and in the in-game menu."
+    },
+    {
       "id": "objective-loop-binding",
       "issues": [
         1112

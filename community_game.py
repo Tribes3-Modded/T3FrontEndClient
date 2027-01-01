@@ -721,8 +721,10 @@ class CommunityGame:
                 try:
                     outcome = self.retail_session.join(argv[4:], artifacts)
                     with self.lock:
-                        self.status = ('failed' if self.failure_reason else
-                                       'finished' if self.scoreboard_return else outcome)
+                        self.status = 'failed' if self.failure_reason else outcome
+                        # Travel reports stopped for both a requested return and a lost menu process.
+                        if self.status == 'stopped' and self.scoreboard_return and not self.retail_session.stopped.is_set():
+                            self.status = 'finished'
                 except (CommunityError, OSError, ValueError, RuntimeError) as error:
                     with self.lock:
                         self.status, self.error = 'failed', str(error)
@@ -745,6 +747,7 @@ class CommunityGame:
                     raise
                 recovered_cancellation = True
             empty = empty_client_job(result)
+            cancelled = result.get('status') == 'cancelled_by_owner_request'
             if empty:
                 if '--prepared' in argv:
                     retire = Path(argv[argv.index('--prepared') + 1]).parent
@@ -757,17 +760,24 @@ class CommunityGame:
                     self.status, self.error = 'quarantined', 'Client process cleanup could not be confirmed.'
                 elif self.failure_reason is not None:
                     self.status, self.error = 'failed', self.failure_reason
-                elif self.scoreboard_return:
-                    self.status = 'finished'
-                elif self.stop_requested and (recovered_cancellation
-                                              or result['status'] == 'cancelled_by_owner_request'):
+                elif self.stop_requested and (recovered_cancellation or (cancelled and not self.scoreboard_return)):
                     self.status = 'stopped'
                 else:
-                    run = self._session(artifacts)
+                    # FIX(results-return-notice) #1124: a return request is not evidence of a clean exit.
+                    # Depends on: owned_native_session cancelling with 130 and the native receipt for this run.
+                    # A launcher that failed between the supervisor poll and cancellation keeps its exit code.
+                    auto_close = (self.scoreboard_return and self.cancellation_written and cancelled
+                                  and result.get('exit_code') in (None, 0, 130))
+                    run = self.run if auto_close else self._session(artifacts)
                     record_path = run / 'execution/execution.json' if run else None
                     record = json.loads(record_path.read_text()) if record_path and record_path.is_file() else {}
-                    if (result['status'] == 'terminal' and result.get('exit_code') == 0
-                            and record.get('status') == 'terminal' and record.get('exit_code') == 0):
+                    # Cancelling the whole Job can leave the native receipt at running. A recorded
+                    # terminal exit won the race and must still be checked, even after the results.
+                    if auto_close and (not record or record.get('status') == 'running'):
+                        self.status = 'finished'
+                    elif ((auto_close or result['status'] == 'terminal' and result.get('exit_code') == 0)
+                          and record.get('status') == 'terminal' and record.get('exit_code') == 0):
+                        self.scoreboard_return = False
                         self.status = 'finished'
                     else:
                         self.status, self.error = 'failed', self.startup_failure or 'The game client did not close normally.'
@@ -827,8 +837,13 @@ class CommunityGame:
             progress=PHASES.get(self.startup_phase) if self.status=='starting' else None
             if self.status == 'starting' and self.startup_phase == 'verifying_game':
                 progress = self.archive_caption or progress
-            if self.status == 'finished' and self.scoreboard_return:
-                progress = 'Match ended. Back in the lobby.'
+            if self.scoreboard_return and not self.error:
+                if self.status == 'stopping':
+                    progress = ('Match ended. Returning to the lobby.' if self.retail_session is not None else
+                                'Match ended. The Starter is closing TRIBES 3 to return you to the lobby.')
+                elif self.status == 'finished':
+                    progress = ('Match ended. Back in the lobby.' if self.retail_session is not None else
+                                'Match ended. The Starter closed TRIBES 3 automatically. Back in the lobby.')
             if self.status=='starting' and self.startup_phase=='preparing_client' and preparation['status']=='preparing':
                 progress=preparation['progress']
             if self.status=='starting' and self.startup_phase=='checking_maps':
@@ -908,7 +923,9 @@ class CommunityGame:
         path = self.current_artifacts / 'stop.json'
         temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
         try:
-            temporary.write_text(json.dumps({'cancel':True,'reason':self.failure_reason or 'Player stopped the owned game session.'}))
+            reason = ('Returning to the lobby after the results screen.' if self.scoreboard_return else
+                      'Player stopped the owned game session.')
+            temporary.write_text(json.dumps({'cancel':True,'reason':self.failure_reason or reason}))
             os.replace(temporary, path)
             self.cancellation_written = True
         except OSError as exc:

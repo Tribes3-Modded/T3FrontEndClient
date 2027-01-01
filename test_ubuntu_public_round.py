@@ -59,6 +59,31 @@ class UbuntuPublicRoundTests(unittest.TestCase):
         self.assertEqual(observed, [(self.server, 1), (self.server, 2), None])
         game.continue_public.assert_not_called()
 
+    def test_player_return_keeps_the_final_notice_even_if_the_gui_misses_stopping(self):
+        self.handoff.role = 'player'
+        request = dict(role='player', map='Katabatic', match='fixture', connection={},
+                       code='test', token='test', player='test')
+        closing = 'Match ended. The Starter is closing TRIBES 3 to return you to the lobby.'
+        finished = 'Match ended. The Starter closed TRIBES 3 automatically. Back in the lobby.'
+        for phase, error in (('finished', None), ('failed', 'Unexpected exit')):
+            with self.subTest(phase=phase):
+                (self.path / 'claimed.json').write_text(json.dumps(request))
+                snapshots = [dict(status='stopping', progress=closing),
+                             dict(status=phase, progress=finished if not error else None, error=error)]
+                stages = iter(snapshots)
+                game = SimpleNamespace(thread=None, start=Mock(), stop=Mock(),
+                                       snapshot=lambda: next(stages, snapshots[-1]))
+                lobby = SimpleNamespace(capabilities=lambda: {}, close=Mock())
+                direct = SimpleNamespace(DirectClient=Mock(return_value=lobby), DirectGame=Mock(return_value=game))
+                with (patch.dict(sys.modules, direct_client=direct, map_sync=SimpleNamespace(MapSync=Mock())),
+                      patch.object(worker, 'status', wraps=worker.status) as publish):
+                    self.assertEqual(worker.serve(self.path, self.path, self.path, self.path, None), int(bool(error)))
+                state = self.handoff.snapshot()
+                self.assertEqual(publish.call_args_list[0].kwargs['progress'], closing)
+                self.assertEqual((state['status'], state['error']), (phase, error))
+                self.assertEqual(state['progress'], None if error else finished)
+                self.assertIsNone(self.handoff.public_round)
+
     def test_old_malformed_or_nonplaying_status_clears_admission(self):
         game = self.handoff
         for role, phase, value in [('public', 'playing', key) for key in

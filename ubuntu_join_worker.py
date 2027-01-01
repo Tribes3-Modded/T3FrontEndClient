@@ -273,7 +273,11 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
                 if game.thread is not None and game.thread.is_alive():
                     time.sleep(.25)
                     continue
-                status(directory,phase,error=snapshot.get('error') or (failure[0] if failure else None),
+                # FIX(results-return-notice) #1124: the GUI can miss the entire stopping interval.
+                # Depends on: CommunityGame publishing a final explanation of an automatic return.
+                error = snapshot.get('error') or (failure[0] if failure else None)
+                status(directory, phase, error=error,
+                       progress=snapshot.get('progress') if phase == 'finished' and not error else None,
                        watch_released=spectator and watch_id not in lobby._watch_tokens)
                 return int(phase in ('failed','quarantined'))
             # FIX(ubuntu-public-round) #981
