@@ -263,6 +263,28 @@ end
 """
 
 
+# How a body can fail its first read: each fails while `ready` is false.
+NOT_READY = {
+    'mesh': "local m3=walker.GetMesh3P;local other=component(walker,true)\n"
+            "function walker:GetMesh3P() if not ready then return other end;return m3(self) end",
+    'unread': "local r=walker.GetBaseRotationOffsetRotator\n"
+              "function walker:GetBaseRotationOffsetRotator(...) if not ready then error('busy') end"
+              ";return r(self,...) end",
+    'bone_moved': "local get=mesh.GetRefPoseTransform\n"
+                  "function mesh:GetRefPoseTransform(i) local t=get(self,i)\n"
+                  " if not ready and i==2 then t.Translation.Z=55 end;return t end",
+    'bone_missing': "local gb=mesh.GetBoneIndex\n"
+                    "function mesh:GetBoneIndex(n) if not ready and n:ToString()=='head' then"
+                    " return -1 end;return gb(self,n) end",
+}
+# Counts riderCapsule() reads; set before the first scan builds the seat rows.
+COUNT_READS = """reads=0;ready=false
+local mk=make_model
+make_model=function(o) local m=mk(o);local rc=m.riderCapsule
+ m.riderCapsule=function(...) reads=reads+1;return rc(...) end;return m end
+"""
+
+
 class StarterRiderTests(unittest.TestCase):
     PLAYS = """
         seated();scan()
@@ -313,6 +335,26 @@ class StarterRiderTests(unittest.TestCase):
             assert(mesh.mode==0 and not mesh.anim and not mesh.modes and #clips==0)
         """)
 
+    def test_guard_a_rider_the_host_moves_to_the_rider_place_is_matched_and_posed(self):
+        """FIX(vehicle-rider-pose) #1452: the host seats a body that isn't ready at today's place and moves it to the
+        rider place once it passes (vehicle_seat.lua riderRecheck()): the next scan matches the rider row and poses it."""
+        self.load()("""
+            aboard('Driver',60);scan();scan()
+            assert(mesh.mode==0,'posed at the old place')
+            walker.RootComponent.RelativeLocation={X=60,Y=0,Z=90}
+            scan()
+            assert(mesh.mode==1,'not matched again after the host moved the body')
+        """)
+
+    def test_undo_proof_the_moved_rider_guard_fails_without_the_rider_row_match(self):
+        source = STATION.read_text('utf-8')
+        undone = source.replace("     at=capsule and capsule.location\n", "     at=nil\n", 1)
+        self.assertNotEqual(source, undone)
+        with self.assertRaisesRegex(Exception, 'not matched again'):
+            self.load(undone)("aboard('Driver',60);scan();scan()\n"
+                              "walker.RootComponent.RelativeLocation={X=60,Y=0,Z=90};scan()\n"
+                              "assert(mesh.mode==1,'not matched again')")
+
     def test_guard_a_starter_whose_check_fails_keeps_todays_pose_with_one_line(self):
         """FIX(vehicle-rider-pose) #1452: a moved bone on this Starter: no clip, one line."""
         self.load()("""
@@ -327,44 +369,71 @@ class StarterRiderTests(unittest.TestCase):
     def test_guard_a_body_not_ready_at_its_first_read_is_posed_once_it_is(self):
         """FIX(vehicle-rider-pose) #1452: a 3P mesh that isn't the body's Mesh yet, a skeleton whose seat bone is
         missing or moved, or a part not ready to read can be how the body is now, not its class: no pose that scan;
-        matched to its rider seat and posed on the next one."""
-        for why, early in {'mesh': "local m3=walker.GetMesh3P;local other=component(walker,true)\n"
-                                    "function walker:GetMesh3P() if not ready then return other end;return m3(self) end",
-                           'unread': "local r=walker.GetBaseRotationOffsetRotator\n"
-                                     "function walker:GetBaseRotationOffsetRotator(...) if not ready then error('busy') end"
-                                     ";return r(self,...) end",
-                           'bone_moved': "local get=mesh.GetRefPoseTransform\n"
-                                         "function mesh:GetRefPoseTransform(i) local t=get(self,i)\n"
-                                         " if not ready and i==2 then t.Translation.Z=55 end;return t end",
-                           'bone_missing': "local gb=mesh.GetBoneIndex\n"
-                                           "function mesh:GetBoneIndex(n) if not ready and n:ToString()=='head' then"
-                                           " return -1 end;return gb(self,n) end"}.items():
+        matched to its rider seat and posed within about a second of the body being ready."""
+        for why, early in NOT_READY.items():
             with self.subTest(why):
                 self.load()("ready=false\n" + early + """
                     seated();scan()
                     assert(mesh.mode==0,'posed on a body that was not ready')
-                    ready=true;scan();scan()
+                    ready=true
+                    for i=1,6 do scan() end
                     assert(mesh.mode==1,'one early read kept the rider unposed')
                 """)
 
-    def test_undo_proof_the_not_ready_guard_fails_when_every_read_is_kept(self):
+    def test_guard_a_body_that_fails_is_read_at_most_once_a_second_and_kept_after_ten(self):
+        """FIX(vehicle-rider-pose) #1452: a failed read walks the skeleton, so a body is read at most once per scan
+        however many callers ask, then at most once a second; a bone still moved after about 10 s is kept for that
+        body; a body that becomes ready is posed and then not read again."""
+        self.load()(COUNT_READS + NOT_READY['bone_moved'] + """
+            seated();scan()
+            assert(reads==1,'read '..reads..' times in one scan')
+            for i=1,4 do scan() end
+            assert(reads==1,'read again within a second: '..reads)
+            for i=1,55 do scan() end
+            assert(reads>=10 and reads<=12,'not read about once a second: '..reads)
+            local kept=reads
+            for i=1,50 do scan() end
+            assert(reads==kept,'a bone moved for 10 s was still read: '..kept..' then '..reads)
+            assert(mesh.mode==0,'posed a body that never passed')
+        """)
+        self.load()(COUNT_READS + NOT_READY['bone_moved'] + """
+            seated()
+            for i=1,10 do scan() end
+            ready=true
+            for i=1,6 do scan() end
+            assert(mesh.mode==1,'not posed once ready')
+            assert(reads<=4,'read too often before it passed: '..reads)
+            local after=reads
+            for i=1,20 do scan() end
+            assert(reads==after,'a body that passed was read again')
+        """)
+
+    def test_undo_proof_the_not_ready_guards_fail_without_the_retry_rules(self):
         source = STATION.read_text('utf-8')
-        kept = "        if capsule or why=='scale' then byClass[class]=capsule or false end\n"
-        # af34acb9's rule: a moved bone kept for the match.
-        narrower = source.replace(kept, "        if capsule or (why~='mesh' and why~='unread') then byClass[class]=capsule or false end\n", 1)
+        kept = "        if capsule or why=='scale' then\n"
+        moved = ("ready=false\n" + NOT_READY['bone_moved'] +
+                 "\nseated();scan();ready=true;for i=1,6 do scan() end;assert(mesh.mode==1,'unposed')")
+        # af34acb9's rule: a moved bone kept for the class.
+        narrower = source.replace(kept, "        if capsule or (why~='mesh' and why~='unread') then\n", 1)
         self.assertNotEqual(source, narrower)
         with self.assertRaisesRegex(Exception, 'unposed'):
-            self.load(narrower)("ready=false\nlocal get=mesh.GetRefPoseTransform\n"
-                                "function mesh:GetRefPoseTransform(i) local t=get(self,i)\n"
-                                " if not ready and i==2 then t.Translation.Z=55 end;return t end\n"
-                                "seated();scan();ready=true;scan();scan();assert(mesh.mode==1,'unposed')")
-        undone = source.replace(kept, "        byClass[class]=capsule or false\n", 1)
+            self.load(narrower)(moved)
+        undone = source.replace(kept, "        if true then\n", 1)
         self.assertNotEqual(source, undone)
         with self.assertRaisesRegex(Exception, 'unposed'):
-            self.load(undone)("ready=false\nlocal r=walker.GetBaseRotationOffsetRotator\n"
-                              "function walker:GetBaseRotationOffsetRotator(...) if not ready then error('busy') end"
-                              ";return r(self,...) end\nseated();scan();ready=true;scan();scan()\n"
-                              "assert(mesh.mode==1,'unposed')")
+            self.load(undone)("ready=false\n" + NOT_READY['unread'] +
+                              "\nseated();scan();ready=true;for i=1,6 do scan() end;assert(mesh.mode==1,'unposed')")
+        every = source.replace("        if f and (f.kept or now-f.at<1) then return nil end\n", "", 1)
+        self.assertNotEqual(source, every)
+        with self.assertRaisesRegex(Exception, 'within a second'):
+            self.load(every)(COUNT_READS + NOT_READY['bone_moved'] +
+                             "\nseated();for i=1,5 do scan() end;assert(reads==1,'read again within a second')")
+        forever = source.replace("and now-f.first>=10\n", "and false\n", 1)
+        self.assertNotEqual(source, forever)
+        with self.assertRaisesRegex(Exception, 'still read'):
+            self.load(forever)(COUNT_READS + NOT_READY['bone_moved'] + """
+                seated();for i=1,60 do scan() end;local kept=reads
+                for i=1,50 do scan() end;assert(reads==kept,'still read')""")
 
     def test_guard_a_seated_rider_never_runs_at_any_hull_speed(self):
         """FIX(vehicle-rider-pose) #1452: the hull's speed only picks between the pack's held clips. The body's own

@@ -1664,6 +1664,25 @@
       "in_game": "pending: a join days after an import only downloads the files the ZIP didn't have."
     },
     {
+      "id": "zip-older-newer",
+      "issues": [
+        1615
+      ],
+      "summary": "When the ZIP's catalog lists map versions (T3BackEndServer#1615) and the server's capabilities list its own, the import notice and each 'Other version in the ZIP' line say older or newer. Unusable or missing versions, or capabilities that can't be read, keep the 'another version' wording; the import never fails over them.",
+      "code": [
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "map_archive writing a separate versions table beside maps; capabilities mapListing read through map_details.listings; YYYY.MM.DD.NNN sorting as text."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_the_notice_says_older_or_newer_when_the_zip_and_the_server_name_versions",
+        "test_map_sync.MapSyncTest.test_without_usable_versions_the_notice_says_another_version",
+        "test_map_sync.MapSyncTest.test_map_zip_preloads_verified_store_revision_then_reuses_it_on_adoption"
+      ],
+      "in_game": "Pending: import a ZIP built on a test host after the backend change."
+    },
+    {
       "id": "zip-version-notice",
       "issues": [
         1110
@@ -9373,7 +9392,10 @@
         "test_vehicle_client.VehicleClientTests.test_guard_the_engine_gets_its_switch_back_on_every_way_out",
         "test_vehicle_client.VehicleClientTests.test_guard_a_boarding_gives_the_switch_back_on_every_way_out",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_every_way_out_needs_its_give_back",
-        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_boarding_needs_its_give_backs"
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_boarding_needs_its_give_backs",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_give_backs_no_other_way_out_reaches",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_each_give_back_no_other_way_out_reaches_is_needed",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hold_line_is_said_once_per_reason"
       ],
       "in_game": "pending (T3BackEndServer#1626): on a test server, get in and out as driver and passenger (Grav Cycle, Beowulf, Shrike) and once in a wreck: no moment inside the chest either way; the exit line still reads restored|cycles=1; no VEHICLE_VIEW_HOLD line."
     },
@@ -10826,7 +10848,10 @@
         "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_speed_guard_fails_when_the_anim_blueprint_stays",
         "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_starter_guard_fails_without_the_clip",
         "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_body_not_ready_at_its_first_read_is_posed_once_it_is",
-        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_not_ready_guard_fails_when_every_read_is_kept"
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_body_that_fails_is_read_at_most_once_a_second_and_kept_after_ten",
+        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_not_ready_guards_fail_without_the_retry_rules",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_rider_the_host_moves_to_the_rider_place_is_matched_and_posed",
+        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_moved_rider_guard_fails_without_the_rider_row_match"
       ],
       "in_game": "pending (#1452): on GS01 with TA-VEH 2026.12.31.001, ride a Grav Cycle as a heavy driver with a light passenger, seen by a third player who joins after boarding: both sit in their clips on the bike; shots and splash hit where the riders are drawn; each leaves beside the hull, a heavy included; on leaving, the body plays its usual animations again."
     },

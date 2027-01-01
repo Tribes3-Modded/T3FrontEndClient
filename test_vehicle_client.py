@@ -1000,6 +1000,71 @@ class VehicleClientTests(unittest.TestCase):
                 if name.startswith('match_ends'):
                     self.assertTrue(end.timers, name)
 
+    # FIX(vehicle-view-switch) #1626: the give-backs no other way out reaches, each with the one case that needs it.
+    SAFETY_WAYS = {
+        # close(): a kept camera no restore will end (Grok on PR 1178, line 975).
+        'another_seat_then_the_match_ends': ("possess(vehicle(14,'grav_cycle'));tick();service.stop();" + SHUTDOWN,
+                                             "  if h and h.why~='board' and not returning and not checking then "
+                                             "give(h.pc,possessed(h.pc)) end\n"),
+        # step()'s error path: an error in a restore still running after close (line 941).
+        'an_error_in_a_restore_after_the_match_ends': (
+            "exitRide(true);tick();service.stop();function pc:IsThirdPerson() error('boom') end;" + SHUTDOWN,
+            "    if s then pcall(leave,s.pc) end -- vehicle-view-switch\n"),
+        # tick(): a ride's hold without its ride (line 874), set directly: no way out leaves one.
+        'a_ride_hold_without_its_ride': (WAYS_OUT['exit'] + ";testView.viewHold.take(pc,'ride',nil,false,0);"
+                                         "for _=1,10 do tick() end",
+                                         "   if h.why=='ride' then return give(pc) end\n"),
+    }
+
+    def with_view(self, script, view_source=None, errors=0):
+        """way_out() with the station view reachable as testView (a handle for this test only) and, optionally,
+        vehicle_view.lua replaced. The errors the script makes on purpose are counted and cleared."""
+        client = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        exposed = client.replace(" local view=env.station(world)\n", " local view=env.station(world)\n testView=view\n", 1)
+        self.assertNotEqual(client, exposed)
+        RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = exposed
+        if view_source is not None:
+            RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view_source
+        try:
+            end = self.way_out(script)
+        finally:
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_client.lua', None)
+            RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+        made = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_VIEW_ERROR|')]
+        self.assertEqual(len(made), errors, made)
+        if errors:
+            self.lua.execute("events={}")
+        return end
+
+    def test_guard_the_give_backs_no_other_way_out_reaches(self):
+        """FIX(vehicle-view-switch) #1626: close() ends a kept camera no restore will end, an error in a restore after
+        close gives the switch back, and tick() ends a ride's hold without its ride."""
+        for name, (script, _) in self.SAFETY_WAYS.items():
+            with self.subTest(way=name):
+                end = self.with_view(script, errors=int(name.startswith('an_error')))
+                self.assertEqual((end.auto, end.camera, end.target), (True, True, True), name)
+
+    def test_undo_proof_each_give_back_no_other_way_out_reaches_is_needed(self):
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf-8')
+        for name, (script, line) in self.SAFETY_WAYS.items():
+            with self.subTest(way=name):
+                self.assertEqual(source.count(line), 1, line)
+                end = self.with_view(script, source.replace(line, ''), errors=int(name.startswith('an_error')))
+                self.assertFalse(end.auto, name + ' gave the switch back without: ' + line)
+
+    def test_guard_the_hold_line_is_said_once_per_reason(self):
+        """FIX(vehicle-view-switch) #1626: VEHICLE_VIEW_HOLD is said once for each reason (unreadable, unwritable,
+        error), not once a session, and never twice for one reason."""
+        self.with_view("""
+            for _=1,2 do
+             testView.viewHold.line('unwritable');testView.viewHold.line('unreadable')
+             testView.viewHold.line('error|first');testView.viewHold.line('error|second')
+            end
+        """)
+        lines = sorted(e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_VIEW_HOLD|'))
+        self.assertEqual(lines, ['VEHICLE_VIEW_HOLD|error|first', 'VEHICLE_VIEW_HOLD|unreadable',
+                                 'VEHICLE_VIEW_HOLD|unwritable'])
+
     def test_guard_an_exit_holds_the_switch_only_until_its_view_is_put_right(self):
         """FIX(vehicle-view-switch) #1626: on the exit fixture too, the chase camera stays on screen while the body
         settles and its cycle runs, and the eyes come with the switch back on."""
