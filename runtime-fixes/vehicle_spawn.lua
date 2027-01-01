@@ -85,53 +85,86 @@ return function(env)
   owned[key]=nil
   return true
  end
- -- FIX(vehicle-box-shot-channel) T3BackEndServer#1645: the channels read once per match world. A class that cannot
- -- be read adds nothing and is named once; without the character mesh's channel nothing is added at all, so no
- -- answer a player's body uses can change.
- -- Depends on: LoadAsset and StaticFindObject (UE4SS); a Blueprint class's defaults being Default__<class>.
- local shots
+ -- FIX(vehicle-box-shot-channel) T3BackEndServer#1645: the channels, read only from classes already in memory (never
+ -- loaded here: that would stall the frame a hull first appears). A class not yet in memory, and the character mesh's
+ -- channel if it could not be read, are read again at each later hull build; a channel found then is added to every
+ -- box already built. Without the mesh's channel nothing is added, so no answer a player's body uses can change.
+ -- Depends on: StaticFindObject (UE4SS) finding a loaded Blueprint class's defaults as Default__<class>.
+ local shots={channels={},parts={},read={},boxes=setmetatable({},{__mode='k'})}
  local function channel(n) return math.type(n)=='integer' and n>=0 and n<32 end
- local function defaults(path)
-  local class=LoadAsset(path)
-  assert(valid(class) and class:GetFullName()=='BlueprintGeneratedClass '..path,'class unavailable')
+ local function present(path)
   local object=StaticFindObject((path:gsub('%.([%w_]+)$','.Default__%1')))
-  assert(valid(object),'class defaults unavailable')
+  assert(valid(object),'not in memory')
   return object
  end
+ -- Reads what is still missing; returns the channels found this time.
  local function shotChannels()
-  if shots then return shots end
-  shots={channels={},parts={},unread={}}
-  local ok,mesh=pcall(function() return defaults(CHARACTER).Mesh:GetCollisionObjectType() end)
-  shots.mesh=ok and channel(mesh) and mesh or nil
+  local fresh={}
+  if not shots.mesh then
+   local ok,mesh=pcall(function() return present(CHARACTER).Mesh:GetCollisionObjectType() end)
+   if ok and channel(mesh) then shots.mesh=mesh;fresh.mesh=true end
+  end
   for _,path in ipairs(SHOT_CLASSES) do
-   local fine,part,ch=pcall(function()
-    local part=defaults(path):GetCollisionComp()
-    assert(valid(part),'collision part unavailable')
-    return part,part:GetCollisionObjectType()
-   end)
-   if fine and channel(ch) then
-    shots.channels[ch]=true
-    shots.parts[#shots.parts+1]=part
-   else
-    shots.unread[#shots.unread+1]=path:match('%.([%w_]+)$')
+   if not shots.read[path] then
+    local fine,part,ch=pcall(function()
+     local part=present(path):GetCollisionComp()
+     assert(valid(part),'collision part unavailable')
+     return part,part:GetCollisionObjectType()
+    end)
+    if fine and channel(ch) then
+     shots.read[path]=true
+     shots.parts[#shots.parts+1]=part
+     if not shots.channels[ch] then shots.channels[ch]=true;fresh[#fresh+1]=ch end
+    end
    end
   end
-  return shots
+  return fresh
  end
- -- One line per match world: which channels the boxes block, which classes could not be read, and how each read
- -- class answers the box's own channel (the engine stops a shot only when both sides block).
- local function shotNote(s,kept,blocked)
-  if s.noted or not env.report then return end
-  s.noted=true
+ -- The channels a box blocks for projectiles: never the capsule's own (kept) or the character mesh's.
+ local function shotBlocks(kept)
+  local list={}
+  if shots.mesh then
+   for ch in pairs(shots.channels) do if ch~=kept and ch~=shots.mesh then list[#list+1]=ch end end
+  end
+  table.sort(list)
+  return list
+ end
+ -- One line at the first build of a match world, and one more each time a later build adds channels: which channels
+ -- the boxes block, which classes are not read yet, and how each read class answers the box's own channel (the engine
+ -- stops a shot only when both sides block).
+ local function shotNote(kept,state)
+  if not env.report then return end
   local meets={[0]=0,[1]=0,[2]=0}
-  for _,part in ipairs(s.parts) do
+  for _,part in ipairs(shots.parts) do
    local ok,answer=pcall(function() return part:GetCollisionResponseToChannel(kept) end)
    if ok and meets[answer] then meets[answer]=meets[answer]+1 end
   end
-  table.sort(blocked)
+  local unread={}
+  for _,path in ipairs(SHOT_CLASSES) do
+   if not shots.read[path] then unread[#unread+1]=path:match('%.([%w_]+)$') end
+  end
+  local blocked=shotBlocks(kept)
   pcall(env.report,('VEHICLE_BOX_SHOT|%s|blocked=%s|read=%d|unread=%s|box_channel=%d|meets=block:%d,overlap:%d,ignore:%d')
-   :format(s.mesh and 'ready' or 'unavailable',#blocked>0 and table.concat(blocked,',') or '-',#s.parts,
-    #s.unread>0 and table.concat(s.unread,',') or '-',kept,meets[2],meets[1],meets[0]))
+   :format(state,#blocked>0 and table.concat(blocked,',') or '-',#shots.parts,
+    #unread>0 and table.concat(unread,',') or '-',kept,meets[2],meets[1],meets[0]))
+ end
+ -- At each build: read what is missing, add anything new to the boxes built before, say so.
+ local function shotUpdate(kept)
+  local before=#shotBlocks(kept)
+  shotChannels()
+  local blocks=shotBlocks(kept)
+  if #blocks>before then
+   for c in pairs(shots.boxes) do
+    if valid(c) then pcall(function() for _,ch in ipairs(blocks) do c:SetCollisionResponseToChannel(ch,2) end end) end
+   end
+  end
+  if not shots.noted then
+   shots.noted=true
+   shotNote(kept,shots.mesh and 'ready' or 'unavailable')
+  elseif #blocks>before then
+   shotNote(kept,'added')
+  end
+  return blocks
  end
  local function attach(pawn,kind,parent,made)
   local c=pawn:AddComponentByClass(env.load_class(kind),true,
@@ -158,22 +191,16 @@ return function(env)
   -- hull as on a wall. Never the capsule's own channel or the character mesh's: players move and are hit as before.
   -- Depends on: shotChannels() above; both spawn() and bind_replica() building their boxes here.
   local kept=capsule:GetCollisionObjectType()
-  local s,blocked=shotChannels(),{}
-  if s.mesh then
-   for ch in pairs(s.channels) do
-    if ch~=kept and ch~=s.mesh then
-     if responses[ch]~=2 then blocked[#blocked+1]=ch end
-     responses[ch]=2
-    end
-   end
+  for _,ch in ipairs(shotUpdate(kept)) do
+   responses[ch]=2
   end
-  shotNote(s,kept,blocked)
   for i,shape in ipairs(shapes) do
    local c=attach(pawn,'BoxComponent',body,made)
    c:K2_SetRelativeTransform(transform(shape.location,shape.rotation),false,{},true)
    c:SetBoxExtent(shape.extent,false)
    c:SetCollisionObjectType(capsule:GetCollisionObjectType())
    for ch=0,31 do c:SetCollisionResponseToChannel(ch,responses[ch]) end
+   shots.boxes[c]=true -- vehicle-box-shot-channel: a channel found later reaches this box too
    c:SetCollisionEnabled(1)
    assert(c:GetCollisionEnabled()==1,'vehicle box unavailable')
    -- FIX(vehicle-board-seat-line) T3BackEndServer#1266: the box's bone (the pack's Driver, Passenger ...), for the

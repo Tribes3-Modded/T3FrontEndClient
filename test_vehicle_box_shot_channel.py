@@ -67,13 +67,9 @@ function replica()
  function a:AddComponentByClass() return component(self) end
  return a
 end
--- The game's classes: each projectile class's channel (nil: that class cannot be read).
+-- The game's classes in memory: each projectile class's channel (nil: not in memory). Nothing may load one.
 channels,meshChannel,loads={},18,0
-function LoadAsset(path)
- loads=loads+1
- if path~=CHARACTER and channels[path]==nil then error('no such class') end
- return object('BlueprintGeneratedClass '..path)
-end
+function LoadAsset(path) loads=loads+1;error('loading stalls the frame') end
 function StaticFindObject(path)
  local base=path:gsub('%.Default__([%w_]+)$','.%1')
  if base==CHARACTER then
@@ -100,13 +96,20 @@ function start()
   report=function(line) reports[#reports+1]=line end,
  }
 end
-function answers()
- local a=replica()
- assert(service.bind_replica(a,'grav_cycle'))
+built={}
+local function row(a)
  local got={}
  for ch=0,31 do got[ch+1]=tostring(a.box:GetCollisionResponseToChannel(ch)) end
  return table.concat(got)
 end
+function answers()
+ local a=replica()
+ assert(service.bind_replica(a,'grav_cycle'))
+ built[#built+1]=a
+ return row(a)
+end
+-- Every box built so far, as it answers now.
+function all() local got={};for i,a in ipairs(built) do got[i]=row(a) end;return table.concat(got,' ') end
 """
 
 
@@ -126,6 +129,8 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         vm.globals().meshChannel = mesh
         vm.execute('start()')
         got = [vm.execute('return answers()') for _ in range(binds)]
+        self.assertEqual(vm.globals().loads, 0, 'a class was loaded')
+        self.vm = vm
         return got, list(vm.globals().reports.values()), vm.globals().capsuleChanges
 
     def every(self, channel=14, **special):
@@ -144,7 +149,7 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
             BP_Projectile_GrenadeLauncher_C=1, BP_Projectile_FusionMortar_C=23, BP_Projectile_Topaz_Thumper_C=27))
         self.assertEqual(got, [self.expected((14, 27))])
         self.assertEqual(capsule, 0, "the capsule's own answers were changed")
-        self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=14,27|read=30|unread=-|box_channel=2'
+        self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=1,14,23,27|read=30|unread=-|box_channel=2'
                                    '|meets=block:0,overlap:30,ignore:0'])
 
     def test_guard_a_player_bodys_channels_are_never_changed(self):
@@ -155,22 +160,37 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         self.assertEqual(got[0][18], '1')
         self.assertEqual(capsule, 0)
 
-    def test_guard_a_class_that_cannot_be_read_adds_nothing_and_is_named_once(self):
+    def test_guard_a_class_not_in_memory_adds_nothing_until_it_is(self):
         channels = self.every(channel=20)
         channels[DISC] = None
         got, reports, _ = self.boxes(channels, binds=2)
-        self.assertEqual(got, [self.expected((20,))] * 2, 'the unread disc class added a channel')
+        self.assertEqual(got, [self.expected((20,))] * 2, 'the disc class not in memory added a channel')
         self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=20|read=29|unread=BP_Projectile_Topaz_Spinfusor_C'
                                    '|box_channel=2|meets=block:0,overlap:29,ignore:0'])
+        # The disc's class arrives: the next build reads it, and the boxes built before block it too.
+        self.vm.globals().channels[DISC] = 14
+        self.vm.execute('answers()')
+        self.assertEqual(self.vm.eval('all()'), ' '.join([self.expected((14, 20))] * 3))
+        self.assertEqual(list(self.vm.globals().reports.values())[1:],
+                         ['VEHICLE_BOX_SHOT|added|blocked=14,20|read=30|unread=-|box_channel=2'
+                          '|meets=block:0,overlap:30,ignore:0'])
+        self.assertEqual(self.vm.globals().capsuleChanges, 0)
 
-    def test_guard_without_the_character_mesh_channel_nothing_is_added(self):
+    def test_guard_without_the_character_mesh_channel_nothing_is_added_until_it_is_read(self):
         got, reports, _ = self.boxes(self.every(), mesh=None)
         self.assertEqual(got, [self.expected(())])
         self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|unavailable|blocked=-|'), reports)
+        # Read again at the next build; then every box blocks, the first one too.
+        self.vm.globals().meshChannel = 18
+        self.vm.execute('answers()')
+        self.assertEqual(self.vm.eval('all()'), ' '.join([self.expected((14,))] * 2))
+        self.assertTrue(list(self.vm.globals().reports.values())[1].startswith('VEHICLE_BOX_SHOT|added|blocked=14|'))
+        self.assertEqual(self.vm.globals().capsuleChanges, 0)
 
     def test_guard_host_and_starter_build_their_boxes_in_the_same_place(self):
         source = SPAWN.read_text(encoding='utf-8')
-        self.assertEqual(source.count('  local s,blocked=shotChannels(),{}\n'), 1)
+        self.assertEqual(source.count('  for _,ch in ipairs(shotUpdate(kept)) do\n'), 1)
+        self.assertNotIn('LoadAsset(', source)
         self.assertEqual(source.count('build(pawn,record,shapes,{})'), 1)       # spawn(), the host
         self.assertEqual(source.count('pcall(build,pawn,record,shapes,made)'), 1)  # bind_replica(), every Starter
         self.assertNotIn('env.replica', source[source.index(' local function shotChannels()'):
@@ -178,11 +198,23 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
 
     def test_undo_proof_the_guards_fail_without_the_block(self):
         source = SPAWN.read_text(encoding='utf-8')
-        line = '     responses[ch]=2\n'
+        line = '   responses[ch]=2\n'
         self.assertEqual(source.count(line), 1)
         got, _, _ = self.boxes(self.every(), source.replace(line, ''))
         self.assertNotEqual(got, [self.expected((14,))])
-        keep = '    if ch~=kept and ch~=s.mesh then\n'
+        keep = 'if ch~=kept and ch~=shots.mesh then'
         self.assertEqual(source.count(keep), 1)
-        got, _, _ = self.boxes(self.every(BP_Projectile_Topaz_NovaColt_C=18), source.replace(keep, '    do\n'))
+        got, _, _ = self.boxes(self.every(BP_Projectile_Topaz_NovaColt_C=18), source.replace(keep, 'if true then'))
         self.assertNotEqual(got[0][18], '1')
+        late = '    if valid(c) then pcall(function() for _,ch in ipairs(blocks) do c:SetCollisionResponseToChannel(ch,2) end end) end\n'
+        self.assertEqual(source.count(late), 1)
+        with self.assertRaises(AssertionError):
+            self.boxes_late(source.replace(late, ''))
+
+    def boxes_late(self, source):
+        channels = self.every(channel=20)
+        channels[DISC] = None
+        self.boxes(channels, source)
+        self.vm.globals().channels[DISC] = 14
+        self.vm.execute('answers()')
+        self.assertEqual(self.vm.eval('all()'), ' '.join([self.expected((14, 20))] * 2))
