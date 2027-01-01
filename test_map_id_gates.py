@@ -44,8 +44,6 @@ AUTHOR_PREFIX = re.compile(
     rf'''(?:{IDENTITY}\s*[.:](?:startswith|find|match)\s*\(\s*'''
     rf'''|string\.(?:find|match)\s*\(\s*{IDENTITY}\s*,\s*)'''
     rf'''{TUPLE_HEAD}['"]\^?(?:[A-Z]{{1,3}}_|DraftT[12VA])''', re.I)
-MEMBERSHIP = re.compile(
-    rf'''(?P<loop>\bfor\s+)?{IDENTITY}\s+(?:not\s+)?in\s*[\[({{](?P<items>[^)\]}}]*)''', re.I)
 LITERAL_ID = re.compile(MAP_ID, re.I)
 AFFIX = re.compile(rf'''(?:startswith|endswith)\s*\(\s*{TUPLE_HEAD}['"](?:Draft|DMW_|_T[12VA]['"])''', re.I)
 PATTERN = re.compile(r'''['"][^'"\n]*(?:\^Draft|\^DMW_|_T[12VA](?:%d[*+]?|\\d[*+]?)?\$)[^'"\n]*['"]''', re.I)
@@ -60,8 +58,26 @@ SLICE = (
     rf'''(?:{IDENTITY}\s*\[\s*(?:0?\s*:\s*[1-9]\d?|-\s*[1-9]\d?\s*:)\s*\]'''
     rf'''|{IDENTITY}\s*:sub\s*\(\s*{LUA_EDGE}\s*\)'''
     rf'''|\bstring\.sub\s*\(\s*{IDENTITY}\s*,\s*{LUA_EDGE}\s*\))''')
+
+
+def grouped(value):
+    """Allow one grouping pair, without treating a function call or tuple as grouping."""
+    return rf'(?:{value}|(?<![\w.])\(\s*{value}\s*\))'
+
+
+GROUPED_ID = rf'(?<![\w.])\(\s*{MAP_ID}\s*\)'
+NORMALIZED_ID = rf'{MAP_ID}\s*[.:](?:casefold|lower|upper|strip)\(\s*\)'
+ID_COMPARE = re.compile(
+    rf'{grouped(IDENTITY)}\s*[=~!]=\s*{GROUPED_ID}|'
+    rf'(?:{GROUPED_ID}|{NORMALIZED_ID})\s*[=~!]=\s*{grouped(IDENTITY)}', re.I)
 EDGE_COMPARE = re.compile(
-    rf'''{SLICE}\s*(?:==|!=|~=)\s*{EDGE}|{EDGE}\s*(?:==|!=|~=)\s*{SLICE}''', re.I)
+    rf'{grouped(SLICE)}\s*[=~!]=\s*{grouped(EDGE)}|{grouped(EDGE)}\s*[=~!]=\s*{grouped(SLICE)}', re.I)
+MEMBERSHIP = re.compile(
+    rf'(?P<loop>\bfor\s+)?(?:(?P<slice>{grouped(SLICE)})|{IDENTITY})'
+    rf'\s+(?:not\s+)?in\s*[\[({{](?P<items>[^)\]}}]*)', re.I)
+# Accept simple leading values. A comma inside a lookup or function argument must not
+# make its next key or argument look like another element of the outer collection.
+EDGE_ITEM = re.compile(rf'''^(?:\s*(?:[\w.]+|'[^'\n]*'|"[^"\n]*")\s*,)*\s*{EDGE}\s*(?=,|$)''', re.I)
 
 
 def gates(text):
@@ -69,11 +85,12 @@ def gates(text):
     lines = text.splitlines()
     # Keep line numbers while allowing a comment between a predicate and its arguments.
     source = '\n'.join(without_notes(line) for line in lines)
-    starts = {match.start() for pattern in (AFFIX, PATTERN, SEARCH, COMPARE, AUTHOR_PREFIX, EDGE_COMPARE)
+    starts = {match.start() for pattern in (AFFIX, PATTERN, SEARCH, COMPARE, AUTHOR_PREFIX, ID_COMPARE, EDGE_COMPARE)
               for match in pattern.finditer(source)}
     for match in MEMBERSHIP.finditer(source):
         # A catalog loop uses the same spelling as a membership check.
-        if not match['loop'] and LITERAL_ID.search(match['items']):
+        literal = EDGE_ITEM if match['slice'] else LITERAL_ID
+        if not match['loop'] and literal.search(match['items']):
             starts.add(match.start())
     numbers = {source.count('\n', 0, offset) + 1 for offset in starts}
     return [(n, lines[n - 1].strip()) for n in sorted(numbers)]
@@ -144,6 +161,43 @@ class MapIdGateTest(unittest.TestCase):
                      "if map_id=='AB_'..'Arx_TA' then"):
             with self.subTest(line=line):
                 self.assertEqual(list(gates('\n' + line)), [(2, line)])
+
+    def test_grouped_ids_and_edge_membership_are_caught(self):
+        for snippet in ("if map_id[:4] in ('DMW_', 'ABC_'):",
+                        "if map_id[-3:] not in {'_T2', '_TA'}:",
+                        "if row.map_id.lower()[0:3] in [other, 'ab_']:",
+                        "if (definition.name[-3:]) in (\n  # conversions\n  '_TV',\n):",
+                        "if row.get('map_id', '')[:7] in ('DraftT1',):",
+                        "if map_id == ('DMW_Katabatic_TA'):",
+                        "if ('DraftTV003') ~= descriptor.name then",
+                        "if (map_id) == ('DMW_Katabatic_TA'):",
+                        "if 'DMW_Katabatic_TA'.lower() == map_id.lower():",
+                        "if (map_id:sub(-3)) == '_T2' then",
+                        "if ('AB_') == (string.sub(id, 1, 3)) then",
+                        "if (definition.id[:4]) != ('ABC_'):"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(gates('\n' + snippet), [(2, snippet.splitlines()[0])])
+
+    def test_ordinary_values_and_catalog_keys_are_allowed(self):
+        for snippet in ("if actor.name[:3] in ('BP_', 'SM_'):",
+                        "if actor.id[-3:] in ['_T1', '_T2']:",
+                        "if (string.sub(actor.id, 1, 3)) == 'BP_' then",
+                        "if map_id[-3:] in ('png', 'dds'):",
+                        "if map_id[-3:] in (formats['_T2'],):",
+                        "if map_id[:3] in (key('AB_'),):",
+                        "if map_id[:3] in (key(kind, 'AB_'),):",
+                        "if map_id[:3] in (catalog['AB_', 'CD_'],):",
+                        "if map_id in ('AB_', '_TA'):",
+                        "if map_id == ('DMW_Katabatic_TA', 'AB_Arx_TA'):",
+                        "if map_id == catalog['DMW_Katabatic_TA']:",
+                        "if lookup('DMW_Katabatic_TA') == map_id:",
+                        "if format(map_id[-3:]) == '_T2':",
+                        "if map_id[:4] in (current,):  # 'DMW_'",
+                        "for map_id in ('DMW_Katabatic_TA',):",
+                        "keys = ('DMW_', 'ABC_')",
+                        "if (map_id[:4]) == expected:"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(gates(snippet), [])
 
     def test_map_edge_comparisons_are_caught(self):
         for snippet in ("if map_id[:7] == 'DraftT2':",
