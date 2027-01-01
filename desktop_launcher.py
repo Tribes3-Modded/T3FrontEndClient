@@ -787,6 +787,16 @@ def match_phase_text(room):
         scores = result['scores']
         return f"Final score   Blue {scores['blue']} – {scores['red']} Red"
     text = 'Match: ' + room['phase']
+    # FIX(lobby-finished-match-error) #1095, T3BackEndServer#1600: after automatic cleanup, the
+    # most recent failure takes precedence over an older score. Keep preparation progress too.
+    # Depends on: lobby_controller._sync keeping player-safe text until the next start.
+    error = room.get('error')
+    if room['phase'] in (*FINISHED_MATCH_PHASES, 'setup') and not lobby_waiting_for_map(room):
+        if isinstance(error, str) and error.strip():
+            text += ' — ' + error.strip()
+        elif room['phase'] == 'setup' and match is None and result:
+            scores = result['scores']
+            text += f" — Last score   Blue {scores['blue']} – {scores['red']} Red"
     if room['phase']=='setup':
         start_wait = match_start_wait_message(room)
         if start_wait:
@@ -802,12 +812,6 @@ def match_phase_text(room):
         progress = match.get('progress') if isinstance(match, dict) else None
         if isinstance(progress, str) and progress.strip():
             text += ' — ' + progress.strip()
-    # FIX(lobby-finished-match-error) T3BackEndServer#1181: a finished match shows the server's reason, such as
-    # "The server couldn't start this match. ..."; a server that sends none shows the phase as before.
-    # Depends on: the lobby room's top-level 'error' being player-safe text (lobby_controller._sync).
-    error = room.get('error')
-    if room['phase'] in FINISHED_MATCH_PHASES and isinstance(error, str) and error.strip():
-        text += ' — ' + error.strip()
     return text
 
 

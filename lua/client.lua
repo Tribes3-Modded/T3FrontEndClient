@@ -6651,57 +6651,111 @@ local force_field_access=function(env)
  local function usable(value,default)
   return type(value)=='number' and value==value and value>0 and value<1000 and value or default
  end
- -- The host's inside(): the capsule overlaps the field's own box (or the older fixed zone without a depth).
- local function inside(gate,p,capsule)
-  local point,half=gate.position_cm,gate.half_size_cm
-  if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
-  local yaw=math.rad(gate.yaw_degrees)
-  local dx,dy=p.X-point[1],p.Y-point[2]
-  local across=dx*math.cos(yaw)+dy*math.sin(yaw)
-  local along=-dx*math.sin(yaw)+dy*math.cos(yaw)
-  local bottom=point[3]-half[2]
-  local top=bottom+2*half[2]
-  if type(gate.half_depth_cm)=='number' then
-   local ok,radius,halfHeight=pcall(function()
-    return capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight()
-   end)
-   radius=usable(ok and radius,CAPSULE_RADIUS_CM)
-   halfHeight=usable(ok and halfHeight,CAPSULE_HALF_HEIGHT_CM)
-   return math.abs(across)<=gate.half_depth_cm+radius and math.abs(along)<=half[1]+radius
-      and p.Z>=bottom-halfHeight and p.Z<=top+halfHeight
+ -- FIX(slow-field-crossing) T3BackEndServer#1496: a fast body can pass the entire zone between polls.
+ -- Depends on: consecutive positions of the same body and movement, in the same active field.
+ -- Use the same 50 ms speed threshold on both sides, even on the 25 ms client. Count the
+ -- fraction inside on entry and exit too, or a client sampling halfway charges a whole tick.
+ local function clip_axis(a,d,lo,hi,first,last)
+  if math.abs(d)<1e-9 then
+   if a<lo or a>hi then return 1,0 end
+   return first,last
   end
-  return math.abs(across)<=SLOW_DEPTH_CM and math.abs(along)<=half[1]
-     and p.Z>=bottom-SLOW_REACH_CM and p.Z<=top+SLOW_REACH_CM
+  local u,v=(lo-a)/d,(hi-a)/d
+  return math.max(first,math.min(u,v)),math.min(last,math.max(u,v))
  end
- local function slow_step(pawn)
-  if not valid(pawn) then return end
+ local function slow_zone(gate,p,radius,height,weak,margin,old,velocity,ms,sample)
+  local o,e=gate.position_cm,gate.half_size_cm
+  local yaw=math.rad(gate.yaw_degrees)
+  local c,s=math.cos(yaw),math.sin(yaw)
+  local x,y,z=p.X-o[1],p.Y-o[2],p.Z-o[3]
+  local across,along=x*c+y*s,-x*s+y*c
+  local depth=(gate.half_depth_cm or SLOW_DEPTH_CM)+radius+margin
+  local width=e[1]+radius+margin
+  local bottom,top=-e[2]-height-margin,(weak and 0 or e[2])+height+margin
+  local inside=math.abs(across)<=depth and math.abs(along)<=width and z>=bottom and z<=top
+  local sampled=inside and 1 or 0
+  if not old then return inside,sampled end
+  local dx,dy,dz=p.X-old.X,p.Y-old.Y,p.Z-old.Z
+  local vx,vy=dx*c+dy*s,-dx*s+dy*c
+  if math.abs(across)>depth+math.abs(vx) then return false,0 end
+  -- An intermediate client poll can already have reduced this body's speed. Count a
+  -- straight pass by distance at entry speed so that subdividing it doesn't charge
+  -- extra time. Stop on reversal, a stationary sample or after half a second.
+  local rate,age=nil,0
+  if old.rate and old.rate*vx>0 and old.age<500 then
+   rate,age=old.rate,old.age+ms
+  elseif not old.inside and vx~=0 then
+   local entry=old.vx*c+old.vy*s
+   local observed=vx*1000/ms
+   if entry*vx>0 and math.abs(entry)>math.abs(observed) then observed=entry end
+   if math.abs(observed)*0.05>2*depth then rate=observed end
+  end
+  if not rate and (inside or old.inside) then return inside,sampled end
+  -- Avoid joining a respawn, correction or teleport across the map. Allow a late poll
+  -- and the pre-slow velocity on departure. This never authorizes a position change.
+  local dot=dx*velocity.X+dy*velocity.Y+dz*velocity.Z
+  if dot>0 then dot=math.max(dot,dx*old.vx+dy*old.vy+dz*old.vz) end
+  if not (dot>0 and dot<math.huge and dx*dx+dy*dy+dz*dz<=2*dot*ms/1000) then return inside,sampled end
+  local first,last=clip_axis(across-vx,vx,-depth,depth,0,1)
+  first,last=clip_axis(along-vy,vy,-width,width,first,last)
+  first,last=clip_axis(z-dz,dz,bottom,top,first,last)
+  if inside and rate then sample.rate,sample.age=rate,age end
+  local elapsed=rate and math.min(1,vx*1000/(rate*ms)) or 1
+  return inside,math.max(0,last-first)*elapsed
+ end
+
+ local samples={}
+ local function slow_step(pc)
+  local previous=samples
+  samples={}
+  local pawn=valid(pc) and pc.Pawn or nil
+  if not valid(pawn) or tostring(pawn:GetAddress())~=pawnRef then return end
+  local team,kind=pawn_team(pawn)
+  if kind~='body' then return end
   local movement,capsule=pawn.CharacterMovement,pawn.CapsuleComponent
   if not valid(movement) then return end
-  local location=pawn:K2_GetActorLocation()
-  for _,gate in ipairs(slowing) do
-   if inside(gate,location,capsule) then
+  local key=movement.GetAddress and movement:GetAddress() or movement
+  local p=pawn:K2_GetActorLocation()
+  local v=movement.Velocity
+  local incoming={X=v.X,Y=v.Y,Z=v.Z}
+  for _,entry in ipairs(slowing) do
+   local gate=entry.gate
+   if valid(entry.actor) and permits(gate,team) and not samples[gate] and type(gate.position_cm)=='table'
+      and type(gate.half_size_cm)=='table' and type(gate.yaw_degrees)=='number' then
+    local radius,height=0,SLOW_REACH_CM
+    if type(gate.half_depth_cm)=='number' then
+     local ok,r,h=pcall(function()
+      return capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight()
+     end)
+     radius,height=usable(ok and r,CAPSULE_RADIUS_CM),usable(ok and h,CAPSULE_HALF_HEIGHT_CM)
+    end
+    local old=previous[gate]
+    if old and (old.key~=key or old.pawn~=pawnRef or old.team~=team) then old=nil end
+    samples[gate]={X=p.X,Y=p.Y,Z=p.Z,pawn=pawnRef,key=key,team=team,
+                   vx=incoming.X,vy=incoming.Y,vz=incoming.Z}
+    local present,portion=slow_zone(gate,p,radius,height,false,0,old,incoming,SLOW_MS,samples[gate])
+    samples[gate].inside=present
     local v=movement.Velocity
     local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
-    if speed>SLOW_FLOOR_CM_S then
-     local k=math.max(gate.slow^(SLOW_MS/T2_TICK_MS),SLOW_FLOOR_CM_S/speed)
+    if portion>0 and speed>SLOW_FLOOR_CM_S and speed<math.huge then
+     local k=math.max(gate.slow^(portion*SLOW_MS/T2_TICK_MS),SLOW_FLOOR_CM_S/speed)
      movement.Velocity={X=v.X*k,Y=v.Y*k,Z=v.Z*k}
      if not reported[gate] then
       reported[gate]=true
       report('FORCE_FIELD_SLOW|gate='..tostring(gate.id)..'|velocity_mod='..tostring(gate.slow))
      end
     end
-    return
    end
   end
  end
  -- The 1 s client tick is too slow to catch a pawn crossing a field, so slowing runs on its own short loop
  -- while this player has a field that slows them.
- local function loop(pawn)
+ local function loop(pc)
   if looping then return end
   looping=true
   local function step()
-   if failed or #slowing==0 or not valid(pawn) or pawnRef~=tostring(pawn:GetAddress()) then looping=false return end
-   local ok,why=pcall(function() env.scope() slow_step(pawn) end)
+   if failed or #slowing==0 or not pawnRef or not valid(pc) then looping,samples=false,{} return end
+   local ok,why=pcall(function() env.scope() slow_step(pc) end)
    if not ok then
     failed,looping=true,false
     report('FORCE_FIELD_SLOW_UNAVAILABLE|'..tostring(why):sub(1,400))
@@ -6848,7 +6902,7 @@ local force_field_access=function(env)
   local ok,why=pcall(function()
    local row=map_row(gs)
    local gates=row and row.shield_access
-   if type(gates)~='table' then slowing={} return end
+   if type(gates)~='table' then slowing,samples={},{} return end
    local pawn=valid(pc) and pc.Pawn or nil
    local capsule=valid(pawn) and pawn.CapsuleComponent or nil
    local team=pawn_team(pawn)
@@ -6877,15 +6931,16 @@ local force_field_access=function(env)
       pass(entry,capsule,team)
       local slow=entry.gate.slow
       if type(slow)=='number' and slow>0 and slow<1 and permits(entry.gate,team) then
-       nextSlowing[#nextSlowing+1]=entry.gate
+       nextSlowing[#nextSlowing+1]=entry
       end
      end
     end
    end
    for key in pairs(fields) do if not present[key] then fields[key]=nil end end
    slowing=nextSlowing
+   if #slowing==0 then samples={} end
    pawnRef=valid(pawn) and tostring(pawn:GetAddress()) or nil
-   if #slowing>0 and valid(pawn) then loop(pawn) end
+   if #slowing>0 and valid(pawn) then loop(pc) end
   end)
   if not ok then failed=true;report('FORCE_FIELD_ACCESS_UNAVAILABLE|'..tostring(why):sub(1,400)) end
  end
@@ -9180,7 +9235,7 @@ return function(env)
  -- or the first surface on the arc, and with no visible jump at a bounce or expiry; picture only.
  -- Depends on: the release ease above, the local round trip, the flag's replicated LinearVelocity and
  -- arc_trace.lua's LineTraceSingleForObjects sweep (no readable sweep: the last cap read on this throw,
- -- else the uncapped lead).
+ -- else the last clear reach on a confirmed block or limited descent when tracing is disabled).
  local function flight_velocity(flag)
   local v=flag.ReplicatedMovement.LinearVelocity
   if v==nil or not bounded_vector(v) then return {X=0,Y=0,Z=0} end
@@ -9191,17 +9246,37 @@ return function(env)
  local function sample_lead(state,flag)
   local now,v=statics:GetTimeSeconds(world),flight_velocity(flag)
   local horizontal=math.sqrt(v.X^2+v.Y^2)
+  local ok,z=pcall(function() return flag.ReplicatedMovement.Location.Z end)
+  if not ok or type(z)~='number' or not (math.abs(z)<1e8) then z=nil end
   if state.sampleTime and now>state.sampleTime then
    local dt=now-state.sampleTime
    local decel=(state.sampleH-horizontal)/dt
    state.decel=decel>0 and decel or nil
    local az=(v.Z-state.sampleVZ)/dt
-   if az<-50 and az>-5000 then state.gravity=az end
+   -- FIX(flag-landing-fallback) #1094: packet arrival time includes jitter.
+   -- Depends on: paired replicated height and velocity on the same arc.
+   -- Avoid dividing by a tiny height change near the apex, crossing a
+   -- reversal, or carrying a bounced packet into the gravity estimate.
+   if az<-50 then
+    if z and state.sampleZ then
+     local dz=z-state.sampleZ
+     if math.abs(dz)>=5 and v.Z*state.sampleVZ>=0 then
+      local g=(v.Z^2-state.sampleVZ^2)/(2*dz)
+      if g<-50 and g>-5000 then state.gravity=g end
+     end
+    elseif az>-5000 then
+     state.gravity=az
+    end
+   end
    local grounded=math.abs(v.Z)<GROUND_VZ and az>-50
    -- A cap read on one arc never outlives it: landing or lifting off clears it.
-   if grounded~=state.grounded then state.cap=nil end
+   if (state.grounded~=nil and grounded~=state.grounded) or (v.Z>0 and state.sampleVZ<0) then
+    state.cap,state.reach,state.blocked,state.readHit=nil,nil,nil,nil
+   end
+   state.touchdown=grounded and (state.touchdown or (not state.grounded and state.sampleVZ<0))
    state.grounded=grounded
   end
+  state.sampleZ=z
   state.sampleH,state.sampleVZ,state.sampleTime=horizontal,v.Z,now
  end
  local ZERO={X=0,Y=0,Z=0}
@@ -9253,15 +9328,17 @@ return function(env)
     ..(detail and '|detail='..tostring(detail):gsub('[\r\n|]',' '):sub(1,160) or ''))
   end
  end
- -- Where the server flag will be one round trip on, along its arc and short of
- -- the first surface. When this frame's sweep cannot be read, the cap read
- -- earlier on this throw holds; with none, the lead is uncapped: overshooting a
- -- landing is a smaller fault than the flag showing metres behind.
+ -- FIX(flag-landing-fallback) T3BackEndServer#1171: never extrapolate past
+ -- the last clear sweep when a blocked trace has no readable hit point.
+ -- Depends on: arc_trace distinguishes a confirmed block from a refused call,
+ -- and sample_lead clears the saved reach at landing, lift-off and bounce.
  local function target_lead(state,flag,at,v,speed)
   if speed<=0 then return ZERO end
   local T=state.time
   -- A slowing flag: lead no further than its stopping distance.
-  if state.decel then T=math.min(T,math.sqrt(v.X^2+v.Y^2)/(2*state.decel)) end
+  local decel=state.slideDecel or state.decel
+  if decel then T=math.min(T,math.sqrt(v.X^2+v.Y^2)/(2*decel)) end
+  if state.slideLimit then T=math.min(T,state.slideLimit/speed) end
   T=math.min(T,LEAD_MAX_CM/speed)
   if T*speed<1 then return ZERO end
   local g=state.grounded and 0 or (state.gravity or world_gravity() or 0)
@@ -9269,29 +9346,55 @@ return function(env)
   -- Trace the margin past the lead too, so the cap takes hold before the
   -- picture comes within the margin of a surface, not after (no step back).
   local reach=T+TRACE_MARGIN_CM/math.max(length({X=v.X,Y=v.Y,Z=v.Z+g*T}),1)
+  local swept=false
   if arc and not traceOff and valid(pc) then
    local clear,point,detail=arc.sweep(pc,at,v,g,reach,{flag,pc.Pawn})
    if clear then
-    state.cap=nil
+    swept=true
+    state.cap,state.reach,state.blocked=nil,nil,nil
+    local hitV={X=v.X,Y=v.Y,Z=v.Z+g*clear}
+    local hitSpeed=math.max(length(hitV),1)
     if clear<reach then
      traceGood=traceGood+1
-     local hitV={X=v.X,Y=v.Y,Z=v.Z+g*clear}
-     local hitSpeed=length(hitV)
-     state.cap={point=point,dir=scaled(hitV,1/math.max(hitSpeed,1))}
-     local stop=math.max(0,clear-TRACE_MARGIN_CM/math.max(hitSpeed,1))
+     state.readHit=true
+     state.cap={point=point,dir=scaled(hitV,1/hitSpeed)}
+     local stop=math.max(0,clear-TRACE_MARGIN_CM/hitSpeed)
      if stop<T then state.capped=state.capped+1;T=stop end
+    else
+     state.reach={point=arc_at(at,v,g,reach),dir=scaled(hitV,1/hitSpeed)}
     end
    else
     trace_failed(state,point,detail)
-    if state.cap then
-     local stop=cap_time(state.cap,at,v,g,T)
-     -- The server flag has reached the surface (it landed or bounced): spent.
-     if not stop then state.cap=nil
-     elseif stop<T then state.capped=state.capped+1;T=stop end
-    end
+    if point=='unreadable' and not state.cap then state.blocked=true end
    end
   end
+  if state.blocked then
+   -- The previous sweep included the margin. Stay there until the server
+   -- catches up, even after the third failure turns off further sweeps.
+   local stop=state.reach and cap_time(state.reach,at,v,g,T) or 0
+   if stop<T then state.capped=state.capped+1;T=stop end
+  elseif state.cap and not swept then
+   local stop=cap_time(state.cap,at,v,g,T)
+   if not stop then state.cap=nil
+   elseif stop<T then state.capped=state.capped+1;T=stop end
+  end
+  -- Before any hit on this arc, a refused sweep gives us no floor.
+  -- Keep the rise, then limit the prediction to one margin of fall time.
+  -- Count time to the apex too, so a rising throw slows smoothly there.
+  local blind=not swept and not state.cap and not state.blocked and not state.grounded
+   and not state.readHit
+  if blind and (g<0 or v.Z<0) then
+   local down=math.max(0,-v.Z)
+   local apex=v.Z>0 and -v.Z/g or 0
+   local fall=math.sqrt(down^2+2*math.abs(g)*TRACE_MARGIN_CM)
+   local stop=apex+2*TRACE_MARGIN_CM/(fall+down)
+   -- Losing the service mid-flight must not yank the art back.
+   local previous=state.reach and cap_time(state.reach,at,v,g,T) or 0
+   stop=math.max(stop,previous)
+   if stop<T then state.capped=state.capped+1;T=stop end
+  end
   local lead=arc_at(ZERO,v,g,T)
+  if blind then lead.Z=math.max(0,lead.Z) end
   local size=length(lead)
   return size>LEAD_MAX_CM and scaled(lead,LEAD_MAX_CM/size) or lead
  end
@@ -9303,7 +9406,26 @@ return function(env)
   -- The position changes only when a server update lands, so judge a step by
   -- the time since the last change, not by the frame time.
   local moved=state.at and length({X=at.X-state.at.X,Y=at.Y-state.at.Y,Z=at.Z-state.at.Z}) or 0
+  -- FIX(flag-landing-fallback) #1094, T3BackEndServer#1171: the first slide
+  -- sample includes time in the air. Do not grow the lead from that estimate,
+  -- even when several frames or duplicate updates show the same position.
+  -- Depends on: sample_lead detecting touchdown and the previous drawn offset.
+  if not state.grounded then
+   state.slideLimit,state.slideDecel=nil,nil
+  elseif state.touchdown then
+   state.touchdown=false
+   local old=state.shown or ZERO
+   state.slideLimit=math.max(0,math.sqrt(old.X^2+old.Y^2)-moved)
+  elseif moved>0 then
+   state.slideLimit,state.slideDecel=nil,nil
+   -- Two positions on the slide give v0^2 - v1^2 = 2*a*distance.
+   -- A packet's arrival time includes jitter and can give the wrong stop.
+   local d=math.sqrt((at.X-state.at.X)^2+(at.Y-state.at.Y)^2)
+   local loss=state.horizontal2-v.X^2-v.Y^2
+   if d>0 and loss>0 then state.slideDecel=loss/(2*d) end
+  end
   if not state.at or moved>0 then
+   state.horizontal2=v.X^2+v.Y^2
    if state.at and moved>math.max(speed,state.moveSpeed)*math.max(now-state.moved,0)+RETURN_JUMP_CM then
     return nil,'returned'
    end

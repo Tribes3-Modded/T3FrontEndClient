@@ -650,6 +650,8 @@ return function(pingMs, carrierSpeed, remote, planes, traceMode)
     local library = {GetWorldSettings = function(_, context)
         assert(context == world)
         if not api.worldGravity then error('settings unreadable') end
+        settings.bGlobalGravitySet = api.globalGravity ~= nil
+        settings.GlobalGravityZ = api.globalGravity
         return settings
     end}
     StaticFindObject = function(path)
@@ -754,7 +756,7 @@ def largest_backward_step(rows, after):
 def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, event=None,
              dt=1 / 60, update_every=None, floor=FLOOR, wall_at=None, bounce_at=None,
              trace_mode=None, duration=None, fail_at=None, world_gravity=True, api=None, retire=True,
-             floor_bounce=None):
+             floor_bounce=None, deliveries=None):
     """Fly one throw. The server path trails the perfect throw by the delay."""
     norm = sum(a * a for a in aim) ** 0.5
     aim = tuple(a / norm for a in aim)
@@ -804,11 +806,21 @@ def simulate(lua, factory, speed_ms, delay, aim, ping_ms=None, remote=False, eve
         duration = min(land + SLIDE + 1.0 + (bounce_at or 0), 12.0)
     path = flight
     rows, t, next_update = [], delay, delay
+    latest = 0
     while t < delay + duration:
         t += dt
         update = update_every is None or t >= next_update - 1e-9
+        sample = t - delay
+        if deliveries is not None:
+            # Arrival frame -> source frame. Ignore a late packet that a
+            # newer one overtook, but allow explicit repeats of the last one.
+            stamp = deliveries.get(len(rows) + 1, -1)
+            update = stamp >= latest
+            if update:
+                latest = stamp
+                sample = stamp * dt
         if update:
-            location, velocity = path(t - delay)
+            location, velocity = path(sample)
             next_update = t + (update_every or 0)
         if fail_at is not None and fail_at <= t - delay:
             api.traceMode = trace_mode
@@ -1035,10 +1047,8 @@ class FlagThrowLeadTests(unittest.TestCase):
                     self.assertLess(max(r['error'] for r in rows if 0.7 < r['t'] < 2.0), 5)
 
     def test_failed_or_unreadable_trace_keeps_the_uncapped_lead(self):
-        # A sweep that fails or whose hit cannot be read leaves the lead uncapped, as
-        # before the trace (#842): overshooting a landing is a smaller fault than the
-        # flag showing metres behind. The slip stays at #842's: on the throw in flight,
-        # past the landing by at most one round trip of travel.
+        # Keep the original guard name for the registry. Open flight still
+        # leads, but a confirmed block or a blind descent limits the prediction.
         for mode, kind in (('error', 'refused'), ('unreadable', 'unreadable')):
             for name in ('forward', 'left', 'down'):
                 for speed, delay in ((15, 0.05), (50, 0.30)):
@@ -1050,16 +1060,127 @@ class FlagThrowLeadTests(unittest.TestCase):
                         self.assertLess(max([r['side'] for r in flight] or [0]), bound)
                         self.assertLess(max([r['back'] for r in flight] or [0]), bound)
                         landed = [r for r in rows if r['landed'] and r['t'] > 0.6]
-                        self.assertLess(max([r['ahead'] for r in landed] or [0]),
-                                        bound + throw_horizontal(speed, aim) * delay)
-                        # The lead is still there: the picture is ahead of the server flag.
+                        self.assertLess(max([r['ahead'] for r in landed] or [0]), bound)
                         if name != 'down':
-                            self.assertGreater(max(r['trail'] for r in rows if r['t'] > 0.61),
-                                               0.5 * throw_horizontal(speed, aim) * delay)
+                            # At 300 ms, by the end of the ease this throw has
+                            # already landed. Verify the open-air lead on a
+                            # rising throw instead of requiring overshoot.
+                            rising = (aim[0], aim[1], 1)
+                            high, _, _ = self.fly(speed, delay, rising, trace_mode=mode, duration=1)
+                            self.assertGreater(min(r['trail'] for r in high if r['t'] > 0.61),
+                                               0.5 * throw_horizontal(speed, rising) * delay)
                         head, fields = log_fields(logs[-1])
                         self.assertEqual((head, fields['reason']), ('FLAG_RELEASE_LEAD', 'rest'))
                         self.assertGreater(int(fields['traceFailed']), 0)
                         self.assertEqual(int(fields['trace' + kind.capitalize()]), int(fields['traceFailed']))
+
+    def test_missing_first_hit_never_projects_through_landing(self):
+        # No readable surface on this throw. A positive hit can still stop the
+        # art on its verified path. A refused sweep cannot supply a floor.
+        for mode in ('unreadable', 'error'):
+            for name in ('forward', 'left', 'right', 'backward'):
+                with self.subTest(mode=mode, direction=name):
+                    rows, logs, _ = self.fly(50, 0.30, DIRECTIONS[name], trace_mode=mode)
+                    settled = [r for r in rows if r['t'] > 0.6]
+                    self.assertGreaterEqual(min(r['shown'][2] for r in settled), FLOOR - 0.01)
+                    self.assertLess(max(r['ahead'] for r in settled if r['landed']), BACKWARD_TOLERANCE)
+                    self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
+                    self.assertFalse(rows[-1]['blending'])
+                    self.assertEqual(log_fields(logs[-1])[1]['reason'], 'rest')
+
+    def test_refused_sweep_eases_through_apex_and_midflight_loss(self):
+        for aim, fail_at in (((1, 0, 1), None), ((1, 0, 0), 0.8)):
+            with self.subTest(aim=aim, fail_at=fail_at):
+                rows, _, _ = self.fly(50, 0.30, aim, floor=-1500, trace_mode='error', fail_at=fail_at)
+                self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
+                self.assertGreaterEqual(min(r['shown'][2] for r in rows), -1500.01)
+                if fail_at is None:
+                    rising = [r for r in rows if 0.7 < r['t'] < 1]
+                    self.assertLess(max(r['error'] for r in rising), 5)
+
+    def test_slide_does_not_run_ahead_between_delayed_packets(self):
+        # 60 fps, 20 updates/s. Each tenth update starting at #3 may be
+        # dropped. Vary arrival by up to two frames independently of loss.
+        for jitter, loss in ((False, False), (True, False), (False, True), (True, True)):
+            offsets = (0, 2, -2, 1, 0, -1) if jitter else (0,)
+            arrivals = {3 * n + offsets[(n - 1) % len(offsets)]: 3 * n
+                        for n in range(1, 45) if not loss or n % 10 != 3}
+            for mode in (None, 'unreadable', 'error'):
+                for name in ('forward', 'left'):
+                    with self.subTest(jitter=jitter, loss=loss, mode=mode, direction=name):
+                        rows, logs, _ = self.fly(50, 0.25, DIRECTIONS[name], deliveries=arrivals, trace_mode=mode)
+                        settled = [r for r in rows if r['t'] > 0.6]
+                        self.assertLess(max(r['ahead'] for r in settled), BACKWARD_TOLERANCE)
+                        self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
+                        self.assertGreaterEqual(min(r['shown'][2] for r in settled), FLOOR - 0.01)
+                        self.assertEqual(log_fields(logs[-1])[1]['reason'], 'rest')
+                        self.assertLess(rows[-1]['trail'], 0.01)
+
+    def test_late_falling_updates_keep_the_same_arc(self):
+        # Same 250 ms throw and 20 Hz packets, but a different arrival phase.
+        # Packet 11 is missing. Frames 32 and 37 span 100 ms of flight in
+        # 83 ms of wall time, which used to pull the lead back by 54 cm.
+        offsets = (0, -1, 0, 2, -2, 1)
+        arrivals = {3 * n + offsets[(n - 1) % 6]: 3 * n for n in range(1, 45) if n % 10 != 1}
+        rows, logs, _ = self.fly(50, 0.25, DIRECTIONS['forward'], deliveries=arrivals)
+        self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
+        self.assertEqual(log_fields(logs[-1])[1]['reason'], 'rest')
+
+    def test_arc_gravity_uses_paired_samples_and_rejects_unstable_estimates(self):
+        # Infer the actual sweep curvature from its endpoint on an open map.
+        def vec(x, z):
+            return self.lua.table_from({'X': x, 'Y': 0, 'Z': z})
+
+        def gravity(z0, vz0, z1, vz1, override):
+            api = self.factory(250, 3000, False, self.lua.table_from([]), None)
+            api.globalGravity = override
+            api.detach(vec(750, 0), vec(0, 0), vec(3000, vz0))
+            api.step(0.1, vec(300, z0), vec(3000, vz0), True)
+            api.step(0.05, vec(600, z1), vec(3000, vz1), True)
+            end = api.segments[len(api.segments)].b
+            t = (end.X - 600) / 3000
+            api.service.retire()
+            self.assertGreater(t, 0)
+            return 2 * (end.Z - z1 - vz1 * t) / (t * t)
+
+        # 100 ms of fall, delivered after only 50 ms. The flag's own
+        # acceleration supersedes the weaker world setting.
+        self.assertAlmostEqual(gravity(0, -100, -14.9, -198, -490), -980)
+        self.assertAlmostEqual(gravity(0, 100, 10, 100, 0), 0)
+        for dz, before, after in ((0.1, 20, 10), (0, -100, -149), (8, 120, -20),
+                                  (-10, -200, 250), (-5, -100, -500), (-20, -100, -104)):
+            with self.subTest(dz=dz, before=before, after=after):
+                self.assertAlmostEqual(gravity(0, before, dz, after, -490), -490)
+
+    def test_repeated_ground_samples_wait_for_real_slide_motion(self):
+        packets = {frame: frame for frame in range(3, 132, 3)}
+        # Touchdown at 39 includes airborne travel. Repeat that same sample,
+        # then repeat the first all-ground update at 42.
+        for duplicate in (False, True):
+            if duplicate:
+                packets.update({40: 39, 41: 39, 43: 42, 44: 42})
+            rows, _, _ = self.fly(50, 0.25, DIRECTIONS['forward'], deliveries=packets)
+            self.assertEqual(rows[38]['server'], rows[40]['server'])
+            self.assertAlmostEqual(rows[38]['shown'][0], rows[40]['shown'][0], delta=0.01)
+            self.assertGreater(rows[43]['trail'], 100)
+            self.assertLess(max(r['ahead'] for r in rows[38:]), BACKWARD_TOLERANCE)
+
+    def test_unreadable_wall_holds_last_clear_reach_after_traces_stop(self):
+        for name in ('forward', 'left'):
+            with self.subTest(direction=name):
+                rows, logs, _, planes, _ = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS[name],
+                                                   floor=None, wall_at=1.2, duration=1.18, trace_mode='unreadable')
+                wall = planes[-1]
+
+                def distance(p):
+                    return wall['X'] * p[0] + wall['Y'] * p[1] - wall['d']
+
+                approaching = [r for r in rows if r['t'] > 0.95]
+                self.assertTrue(approaching)
+                self.assertGreater(min(distance(r['shown']) for r in approaching), -0.01)
+                self.assertLess(distance(approaching[0]['shown']), 200)
+                self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
+                self.assertEqual(log_fields(logs[-1])[1]['traceOff'], '1')
 
     def test_unreadable_trace_gives_up_once_per_match(self):
         for mode, kind in (('error', 'refused'), ('unreadable', 'unreadable')):
@@ -1118,13 +1239,16 @@ class FlagThrowLeadTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 rows = self.fly(30, 0.30, DIRECTIONS['forward'], trace_mode=mode, fail_at=0.45,
                                 floor_bounce=0.6, duration=1.5)[0]
-                up = [r for r in rows if r['t'] > 0.75 and r['server'][2] > FLOOR + 20]
+                # Check the rising half, before the next descent approaches the floor.
+                up = [r for before, r in zip(rows, rows[1:])
+                      if r['t'] > 0.75 and r['server'][2] > before['server'][2]]
+                self.assertGreaterEqual(min(r['shown'][2] for r in rows if r['t'] > 0.75), FLOOR - 0.01)
                 self.assertTrue(up)
                 self.assertGreater(min(r['trail'] for r in up), 0.5 * throw_horizontal(30, (1, 0, 0)) * 0.30)
 
     def test_read_cap_is_not_carried_to_the_next_throw(self):
         # Throw 1 reads its floor; throw 2 (same match, same line, no floor) cannot read
-        # anything. Its picture is the uncapped lead, exactly as in a match of its own.
+        # anything. Its picture uses the same fallback as in a match of its own.
         _, _, _, _, api = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS['forward'], retire=False)
         second = simulate(self.lua, self.factory, 50, 0.30, DIRECTIONS['forward'], floor=None,
                           trace_mode='error', api=api, duration=1.0)[0]
