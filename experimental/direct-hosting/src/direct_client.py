@@ -928,11 +928,6 @@ def check_local_play_request(request, maps, caps):
     ``maps`` is the host's installed map list {id: name}. A wrong map or mode raises CommunityError naming what
     is allowed, before any lobby is made."""
     from community_transport import MATCH_MODE_LABELS
-    size = caps.get('lobbyTeamSize')
-    if type(size) is int and request.get('bots') is not None and request['bots'] > size:
-        # FIX(lobby-team-size) T3BackEndServer#1597: the host's own team size caps the bots before any lobby is made.
-        # Depends on: the host reporting lobbyTeamSize, the number its botCount check uses.
-        raise CommunityError(f'This PC takes up to {size} bots per team. Choose {size} or fewer bots.')
     modes = caps.get('lobbyModes') if isinstance(caps.get('lobbyModes'), dict) else {}
     mode = request['mode']
     # The create page's rule (map_details.create_mode_labels): a mode with maps; CTF on hosts that list none for it.
@@ -969,19 +964,20 @@ def bot_units(caps):
     return 'Fill to (per team)' if caps.get('lobbyBotFill') is True else 'Total bots'
 
 
+LOCAL_PLAY_START_WAIT = 120  # seconds for the host to close a prepared match before the start
 LOCAL_PLAY_STEPS = {'check': 'checking the map and mode', 'create': 'creating the lobby', 'map': 'choosing the map',
                     'bots': 'setting the bots', 'score': 'setting the score limit', 'team': 'taking a team',
                     'start': 'starting the match'}
 
 
-def local_play_steps(client, name, request, *, log=print, learn=None):
+def local_play_steps(client, name, request, *, log=print, learn=None, wait=time.sleep, clock=time.monotonic):
     """The one Local Play path inside the private lobby (#1085): check the request, create the lobby with its map and
     mode, set the bots, take a team when the host did not give one (T3BackEndServer#1592), and start the match.
     Returns the room; the Starter's automatic join then puts the player in.
 
     FIX(local-play-options) #1085: every outcome writes a LOCAL_PLAY line to the launcher log, and a refused step
-    stops the path with the step named (the first kit run lost --bots 12 to a silent refusal: the host's team size
-    was 7). Depends on: the host refusing botCount above its team size; nothing after a refused step being sent."""
+    stops the path with the step named (the kit runs' paths stopped with nothing logged). Depends on: nothing after a
+    refused step being sent."""
     from map_sync_contract import SESSION_VERSION
     step = 'check'
     units = 'bots'
@@ -1007,11 +1003,20 @@ def local_play_steps(client, name, request, *, log=print, learn=None):
         if map_id is not None and room.get('map') != map_id:
             step = 'map'
             room = client.action('map', map=map_id)
-        if request['bots'] is not None:
+        bots = request['bots']
+        size = caps.get('lobbyTeamSize')
+        if type(size) is int and bots is not None and bots > size:
+            # FIX(lobby-team-size) T3BackEndServer#1597: more bots than the host's team size play at the host's team
+            # size, and the log and the status line say so; the match still starts with bots.
+            # Depends on: the host reporting lobbyTeamSize, the number its botCount check uses; local_play_ready_text
+            # naming the lowered number.
+            log(f'LOCAL_PLAY|bots lowered|asked={bots}|host={size}', flush=True)
+            bots = size
+        if bots is not None:
             step = 'bots'
             if caps.get('matchRulesEnabled') is not True:
                 raise CommunityError('This local host has no bot setting.')
-            room = client.action('rules', botCount=request['bots'])
+            room = client.action('rules', botCount=bots)
         if request.get('score') is not None:
             step = 'score'
             if caps.get('matchLimitsEnabled') is not True:
@@ -1024,6 +1029,21 @@ def local_play_steps(client, name, request, *, log=print, learn=None):
             room = client.action('team', team='blue')
         if request['start']:
             step = 'start'
+            # FIX(local-play-start-wait) #1085: match 2 of the Dec 31 kit run. The bots and score were accepted, but a
+            # changed native rule closes the host's prepared match, and a start sent during that is refused ("The
+            # previous preparation is still closing"), so the path stopped before the match. Wait for it as the lobby's
+            # Start button does (desktop_launcher.match_start_wait_message), then start.
+            # Depends on: the host's room showing preparation.status 'stopping' until the old preparation has closed.
+            deadline, told = clock() + LOCAL_PLAY_START_WAIT, False
+            while (room.get('preparation') or {}).get('status') == 'stopping':
+                if clock() >= deadline:
+                    raise CommunityError('the previous server preparation is still closing. The lobby is open: '
+                                         'select Start match in a moment.')
+                if not told:
+                    log('LOCAL_PLAY|waiting|previous preparation closing', flush=True)
+                    told = True
+                wait(0.5)
+                room = client.action('state')
             room = client.action('start')
     except Exception as exc:
         log(f'LOCAL_PLAY|failed|step={step}|{exc}', flush=True)
@@ -1047,6 +1067,8 @@ def local_play_ready_text(room, request):
     text = ('Starting the match\u2026' if isinstance(match, dict)
             else 'Local Play lobby ready. Select Start match when you are.')
     bots = ((room or {}).get('rules') or {}).get('botCount', 0)
+    if type(request.get('bots')) is int and bots and request['bots'] > bots:
+        text += f' Bots: {bots} per team, the most this PC takes (you chose {request["bots"]}).'
     if not bots:
         text += (' No bots: none were set. Add --bots N to the start options, or set the bots box.'
                  if request['bots'] is None else ' No bots (--bots 0).')

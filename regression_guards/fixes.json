@@ -41,22 +41,41 @@
       "in_game": "pending: fresh install, open Local Play, see bots, maps and the limit, Start into a match with those bots."
     },
     {
-      "id": "lobby-team-size",
+      "id": "local-play-start-wait",
       "issues": [
         1085
       ],
-      "summary": "With T3BackEndServer#1597 the host reports lobbyTeamSize. A Local Play request with more bots than that stops before any lobby is made, saying the PC's limit, and the page's bots control stops there.",
+      "summary": "Match 2 of the Dec 31 kit run: the host accepted --bots 12 and the score, but each changed native rule closes the lobby's prepared match, and the start sent straight after was refused while it closed, so Local Play stopped before the match. The path now waits while the room shows preparation.status stopping, as the lobby's Start button does, then starts; after 120 s it stops and says to select Start match.",
       "code": [
         "experimental/direct-hosting/src/direct_client.py"
       ],
       "depends_on": [
-        "The host's lobbyTeamSize being the number its botCount check uses (T3BackEndServer#1597)."
+        "The host's room showing preparation.status 'stopping' until the old preparation has closed (lobby_controller refusing start meanwhile)."
       ],
       "guards": [
-        "test_local_play_page.TeamSizeTest.test_more_bots_than_the_host_takes_stop_before_any_lobby",
+        "test_local_play_page.StartWaitTest.test_the_start_waits_for_the_old_preparation_to_close",
+        "test_local_play_page.StartWaitTest.test_the_stand_in_refuses_an_early_start_like_the_host"
+      ],
+      "in_game": "pending: Local Play with bots, a score limit and --start lands in the match with those bots."
+    },
+    {
+      "id": "lobby-team-size",
+      "issues": [
+        1085
+      ],
+      "summary": "With T3BackEndServer#1597 the host reports lobbyTeamSize. A Local Play request with more bots than that plays at the host's team size, and the launcher log and the status line say so, so the match never starts without bots; the page's bots control stops there too. (Until the Dec 31 review on PR 1093 it stopped before any lobby; replaced because the page may offer more than a host takes when its check fails.)",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The host's lobbyTeamSize being the number its botCount check uses (T3BackEndServer#1597); local_play_ready_text naming the lowered number."
+      ],
+      "guards": [
+        "test_local_play_page.TeamSizeTest.test_more_bots_than_the_host_takes_play_at_the_host_limit",
+        "test_local_play_page.TeamSizeTest.test_a_failed_page_check_still_starts_with_bots",
         "test_local_play_page.PageWiringTest.test_the_bots_stop_at_the_team_size"
       ],
-      "in_game": "pending: on a 14-slot PC the bots stop at 7."
+      "in_game": "pending: on a 14-slot PC, --bots 12 plays with 7 per team and the status line says so."
     },
     {
       "id": "local-play-options",

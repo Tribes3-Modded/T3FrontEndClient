@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'experimental/direct-hosting/src'))
 from community_transport import CommunityError  # noqa: E402
 from direct_client import (LOCAL_PLAY_FACTS_CODE, LOCAL_PLAY_FILE, LocalPlayPage, check_local_play_request, local_play_steps,  # noqa: E402
-                           map_choices, read_local_play, save_local_play)
+                           local_play_ready_text, map_choices, read_local_play, save_local_play)
 from test_local_play_options import CAPS, MAPS, FakeLocalClient, request  # noqa: E402
 
 SOURCE = (HERE / 'experimental/direct-hosting/src/direct_client.py').read_text(encoding='utf-8')
@@ -137,14 +137,66 @@ class ScoreChoiceTest(unittest.TestCase):
 
 
 class TeamSizeTest(unittest.TestCase):
-    def test_more_bots_than_the_host_takes_stop_before_any_lobby(self):
-        """Guard for lobby-team-size: the host's reported team size caps the bots before a lobby is made."""
-        caps = {**CAPS, 'lobbyTeamSize': 7}
+    def test_more_bots_than_the_host_takes_play_at_the_host_limit(self):
+        """Guard for lobby-team-size: more bots than the host's team size start at that size, and the player is told."""
+        lines = []
+        client = FakeLocalClient(team='blue', caps={**CAPS, 'lobbyTeamSize': 7})
+        room = local_play_steps(client, 'Tester', request(bots=12, start=True), log=lambda line, **_: lines.append(line))
+        self.assertIn(('rules', {'botCount': 7}), client.calls)
+        self.assertEqual(room['match']['status'], 'starting')
+        self.assertIn('LOCAL_PLAY|bots lowered|asked=12|host=7', lines)
+        self.assertIn('Bots: 7 per team, the most this PC takes (you chose 12).',
+                      local_play_ready_text(room, request(bots=12, start=True)))
+        client = FakeLocalClient(team='blue', caps={**CAPS, 'lobbyTeamSize': 7})
+        local_play_steps(client, 'Tester', request(bots=7), log=lambda *a, **k: None)
+        self.assertIn(('rules', {'botCount': 7}), client.calls)
+        client = FakeLocalClient(team='blue')  # an older host without lobbyTeamSize: its own refusal names the step
         with self.assertRaises(CommunityError) as caught:
-            check_local_play_request(request(bots=12), MAPS, caps)
-        self.assertIn('This PC takes up to 7 bots per team', str(caught.exception))
-        self.assertEqual(check_local_play_request(request(bots=7), MAPS, caps), (None, 'ctf'))
-        self.assertEqual(check_local_play_request(request(bots=12), MAPS, CAPS), (None, 'ctf'))  # older host
+            local_play_steps(client, 'Tester', request(bots=12), log=lambda *a, **k: None)
+        self.assertIn('the host refused --bots 12', str(caught.exception))
+
+    def test_a_failed_page_check_still_starts_with_bots(self):
+        """Guard for lobby-team-size: the page's fallback of 12 on a 7-per-team PC still starts with 7 bots."""
+        client = FakeLocalClient(team='blue', caps={**CAPS, 'lobbyTeamSize': 7})
+        room = local_play_steps(client, 'Tester', request(bots=12, start=True), log=lambda *a, **k: None)
+        self.assertEqual((room['rules']['botCount'], room['match']['status']), (7, 'starting'))
+
+
+class StartWaitTest(unittest.TestCase):
+    """Match 2 of the Dec 31 kit run: bots and score accepted, then the start refused while the host closed its
+    prepared match, so the path stopped before the match (replayed on that build's own LobbyController)."""
+
+    def test_the_start_waits_for_the_old_preparation_to_close(self):
+        """Guard for local-play-start-wait: bots and score close the prepared match; the path waits, then starts."""
+        lines, waits = [], []
+        client = FakeLocalClient(team='blue')
+        client.close_polls = 3
+        room = local_play_steps(client, 'Tester', request(bots=5, score=3, start=True),
+                                log=lambda line, **_: lines.append(line), wait=waits.append)
+        self.assertEqual(room['match']['status'], 'starting')
+        self.assertEqual(room['rules']['botCount'], 5)
+        self.assertEqual([call[0] for call in client.calls[-4:]], ['state', 'state', 'state', 'start'])
+        self.assertEqual(lines.count('LOCAL_PLAY|waiting|previous preparation closing'), 1)
+        self.assertTrue(lines[-1].startswith('LOCAL_PLAY|ready|') and lines[-1].endswith('|start=True'), lines)
+
+    def test_the_stand_in_refuses_an_early_start_like_the_host(self):
+        """Guard for local-play-start-wait: the stand-in refuses a start during the close, as the host does."""
+        client = FakeLocalClient(team='blue')
+        client.close_polls = 1
+        client.action('rules', botCount=5)
+        with self.assertRaisesRegex(CommunityError, 'still closing'):
+            client.action('start')
+
+    def test_a_close_that_never_ends_says_what_to_do(self):
+        now = [0.0]
+        client = FakeLocalClient(team='blue')
+        client.close_polls = 10 ** 6
+        with self.assertRaises(CommunityError) as caught:
+            local_play_steps(client, 'Tester', request(bots=5, start=True), log=lambda *a, **k: None,
+                             wait=lambda seconds: now.__setitem__(0, now[0] + seconds), clock=lambda: now[0])
+        self.assertIn('Local Play stopped while starting the match: the previous server preparation is still closing',
+                      str(caught.exception))
+        self.assertNotIn('start', [call[0] for call in client.calls])
 
     def test_the_path_saves_what_the_host_offered(self):
         learned = []

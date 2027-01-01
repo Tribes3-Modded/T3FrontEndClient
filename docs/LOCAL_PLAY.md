@@ -10,8 +10,8 @@ Select **Start**: the Starter starts the private host on this PC if it isn't run
 choices, and puts you in the match.
 
 - The maps listed and the bots limit come from the Local Play host installed with this Starter, before it runs,
-  so they are there on the first visit too. The limit is this PC's team size by the host's own rule (half its
-  match slots, 12 on a PC that takes a full 24).
+  so they are there on the first visit too. The limit is this PC's team size by the host's own rule (half its match
+  slots: 24 slots give 12 per team).
 - The bots start at that team size until you choose and Start once; after that the page keeps your choice,
   0 included.
 - Leaving Local Play stops the host it started. The **Start local host** button on the Play page still works as
@@ -32,7 +32,7 @@ The measuring and test kits start a Local Play match with start options:
 | `--local-play` | Opens the classic Starter straight into Local Play, with no server sign-in. |
 | `--map` | A map installed for Local Play, by its id or its name. Without it the host's default map is used. |
 | `--mode` | `ctf` (default), `tdm` or `arena`. The full names ("Team Deathmatch") work too. |
-| `--bots` | The lobby's bot number, the same as its bots box. With bot fill (the box says **Fill to (per team)**) each team is filled to that many players. It must fit the host's team size, half its match slots: 7 on a host that takes 14. A host that refuses it stops Local Play with its reason, and the lobby stays open. Without it the lobby keeps its setting. |
+| `--bots` | The lobby's bot number, the same as its bots box. With bot fill (the box says **Fill to (per team)**) each team is filled to that many players. More than the host's team size (half its match slots: 7 with 14 slots) plays at that team size, and the status line and `LOCAL_PLAY|bots lowered|asked=…|host=…` say so. A host that refuses it stops Local Play with its reason, and the lobby stays open. Without it the lobby keeps its setting. |
 | `--score` | The score limit, 1 to 50, or 0 for none; the time limit stays as it is. Not for Arena, which is won by rounds. Without it the lobby keeps its setting. |
 | `--start` | Starts the match once the lobby is ready, and the Starter joins you. Without it the lobby waits for you. With no `--bots` and no bots kept by the lobby, the Local Play window says the match has no bots. |
 
@@ -43,7 +43,7 @@ stops the launch with a message saying what is wrong. The map and mode are then 
 for Local Play and the modes allowed for that map. A map or mode that isn't there stops before any lobby is made,
 and the Local Play window lists what is allowed.
 
-**Launcher log.** Every Local Play start writes one line to `launcher.log`: `LOCAL_PLAY|ready|map=…|bots=…|score=…|start=…`, or `LOCAL_PLAY|failed|step=…|reason` naming the step the host refused. A lost connection or an ended session is handled as anywhere else in the Starter.
+**Launcher log.** Every Local Play start writes one line to `launcher.log`: `LOCAL_PLAY|ready|map=…|bots=…|score=…|start=…`, or `LOCAL_PLAY|failed|step=…|reason` naming the step the host refused. When a changed setting makes the host close its prepared match first, `LOCAL_PLAY|waiting|previous preparation closing` comes before the start. A lost connection or an ended session is handled as anywhere else in the Starter.
 
 **One path.** The Local Play entry, the start options and (later) the Local Play page's Start button all run the
 same steps: start the host, create the lobby with the map and mode, set the bots, take a team, start the match, and
