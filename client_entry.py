@@ -2130,12 +2130,18 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                         (announcement and any(row['id'] in ('TA-VEH', 'T2-VEH') for row in announcement['packs']))):
                     from vehicle_assets import compatible_models
                     asset_pack_models = compatible_models(announcement, workspace, asset_pack_models)
+                # FIX(menu-fallback-mount-paths) #1151: a retry still links into the running menu's longer folder.
+                # Depends on: --menu-open naming the kept game even when opening its lock failed before staging.
+                mount_game = None
+                if menu_open and slot is None:
+                    from client_preparation import StableGame
+                    mount_game = stable.game if stable is not None else StableGame(ROOT, source, workspace).game
                 return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
                              custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
                              session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
                              sound_packs=installed_sound_packs(workspace, package,
                                                                map_sound_sets(ROOT, map_overlay)),
-                             additive=additive,
+                             additive=additive, mount_game=mount_game,
                              asset_pack_models=asset_pack_models,
                              # FIX(menu-stale-community-files) #663
                              # Depends on: RetailSession.between_matches, true only with no match running.

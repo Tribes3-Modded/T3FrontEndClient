@@ -1475,6 +1475,103 @@ class OneKeptGame(unittest.TestCase):
         self.assertNotIn('stable_game', record)
         self.assertEqual((run / 'game/Topaz/Content/Maps/map.uasset').read_bytes(), b'cooked-map')
 
+    def retry_menu(self, kept, *, units, early=False, long_map=False, limit=259):
+        """Prepare, consume and inspect the links requested by the real menu after either fallback."""
+        from content_paths import placed_length
+        from phoenix_retail_start import RetailSession
+        from sound_packs import SoundPackCache
+
+        def name(folder, temporary=False):
+            prefix = str(kept.game / 'Topaz/Content' / folder) + os.sep
+            suffix = '/.staging-' + 'a' * 32 if temporary else '.uasset'
+            fill = units - len((prefix + suffix).encode('utf-16-le')) // 2
+            self.assertGreater(fill, 0)
+            result = folder + '/' + 'x' * fill + ('/a.uasset' if temporary else suffix)
+            self.assertEqual(placed_length(kept.game / 'Topaz/Content' / result), units)
+            return 'content/' + result
+
+        overlay = self.match_maps()[:1]
+        if long_map:
+            overlay[0][0]['path'] = name('Community/Maps/Example', temporary=True)
+        sound = name('Community/SoundPacks/TA/ENV')
+        rows = ClientPreparationTest.cached_rows(self, (
+            ('sound-packs/TA-ENV/pack.json', b'{"pack":"TA-ENV"}'),
+            ('content/Community/SoundPacks/TA/ENV/short.uasset', b'good'),
+            (sound, b'long')), SoundPackCache(self.workspace, 'test').file)
+        model_rows, versions = self.asset_pack_rows(b'tank')
+        model, _ = model_rows[0]
+        model['path'] = name('Community/AssetPacks/TA/VEH', temporary=True)
+        original = client_preparation.stage
+
+        def stage_match(*args, **options):
+            options.update(map_overlay=overlay, sound_packs=rows, asset_pack_models=(model_rows, versions),
+                           path_limit=limit)
+            return original(*args, **options)
+
+        # A failed lock probe prevents the additive attempt. A digest error happens after its pack checks.
+        with (patch.object(client_preparation, 'stage', stage_match),
+              patch.object(client_preparation, 'open_menu_game', wraps=client_preparation.open_menu_game,
+                           side_effect=ValueError('menu unavailable') if early else None),
+              patch.object(client_preparation, '_patched_digest', wraps=client_preparation._patched_digest,
+                           side_effect=None if early else OSError('menu stage failed'))):
+            descriptor, = self.run_client('--menu-open')
+        self.assertIn('menu unavailable' if early else 'menu stage failed', self.fallback_reason())
+        record = consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                         stable=kept, additive=True)
+        self.assertNotIn('stable_game', record)
+        source = Path(record['run']) / 'game'
+        self.assertLess(len(str(source)), len(str(kept.game)))
+        session = RetailSession.__new__(RetailSession)
+        session.game = kept.game
+        with patch('os.link') as link:
+            session.mount_match(source, record['game_outputs'])
+        targets = [call.args[1] for call in link.call_args_list]
+        self.assertIn(kept.game / 'Topaz/Content' / overlay[0][0]['path'].removeprefix('content/'), targets)
+        fits = limit is None or units <= limit
+        self.assertEqual([s['path'] for s in record.get('sound_packs', [])],
+                         ['sound-packs/TA-ENV/pack.json'] if fits else [])
+        self.assertEqual((source.parent / 'sound-packs/TA-ENV/pack.json').exists(), fits)
+        self.assertEqual(record['asset_pack_models'], versions if fits else {})
+        self.assertEqual(sum('SoundPacks' in p.parts for p in targets), 2 if fits else 0)
+        self.assertEqual(sum('AssetPacks' in p.parts for p in targets), 1 if fits else 0)
+        if not fits:
+            for prefix in ('SOUND_PACK_NOT_STAGED', 'ASSET_PACK_MODEL_NOT_STAGED'):
+                self.assertTrue(any(s.startswith(prefix) and f'|length={units}|' in s for s in self.output))
+
+    def test_menu_retry_checks_pack_paths_at_the_kept_game(self):
+        self.workspace = self.root / 'user-\U0001f680'
+        self.workspace.mkdir()
+        kept = self.menu_session()
+        for units in (259, 260, 277, 278):
+            with self.subTest(units=units):
+                self.retry_menu(kept, units=units)
+
+    def test_menu_retry_before_the_first_stage_keeps_the_real_limit(self):
+        kept = self.menu_session()
+        self.retry_menu(kept, units=260, early=True)
+        self.retry_menu(kept, units=260, early=True, limit=None)
+
+    def test_menu_retry_refuses_the_map_before_copying_to_the_short_folder(self):
+        kept = self.menu_session()
+        for early in (False, True):
+            with self.subTest(early=early), self.assertRaisesRegex(ValueError, 'too long for Windows.*a.uasset'):
+                self.retry_menu(kept, units=260, early=early, long_map=True)
+        self.assertFalse(list(self.workspace.glob('client-*/game/**/a.uasset')))
+        self.retry_menu(kept, units=259, early=True, long_map=True)
+
+    def test_classic_and_unmounted_files_only_need_the_staging_folder_to_fit(self):
+        kept = self.menu_session()
+        # Both paths fit the separate game but would be too long under the kept game.
+        for mounted, folder in ((False, 'Community/Maps'), (True, 'Maps')):
+            with self.subTest(mounted=mounted):
+                overlay = self.match_maps()[:1]
+                name = folder + '/' + 'a' * 70 + '.uasset'
+                overlay[0][0]['path'] = 'content/' + name
+                limit = len(str(kept.game / 'Topaz/Content' / name).encode('utf-16-le')) // 2 - 1
+                descriptor = self.stage(None, map_overlay=overlay, path_limit=limit,
+                                        mount_game=kept.game if mounted else None)
+                self.assertTrue((Path(descriptor['path']).parent / 'game/Topaz/Content' / name).is_file())
+
     def test_a_menu_stage_that_falls_back_after_announcing_its_session_reports_only_the_fallback_session(self):
         # #649: the menu stage announces the open menu's folder, then finds an open map at another revision.
         from client_preparation import logged_stage

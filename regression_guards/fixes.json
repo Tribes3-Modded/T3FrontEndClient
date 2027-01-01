@@ -2,6 +2,29 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "menu-fallback-mount-paths",
+      "issues": [
+        1151,
+        "T3BackEndServer#1424"
+      ],
+      "summary": "A separate preparation for an open menu checks both game folders, omitting whole optional packs and naming an overlong map file before copying it.",
+      "code": [
+        "client_preparation.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "The menu uses its kept game even when the first slot probe fails. RetailSession.mount_match links only STALE_REPLACEABLE files.",
+        "content_paths.placed_length counts UTF-16 units and the temporary replacement name."
+      ],
+      "guards": [
+        "test_client_preparation.OneKeptGame.test_menu_retry_checks_pack_paths_at_the_kept_game",
+        "test_client_preparation.OneKeptGame.test_menu_retry_before_the_first_stage_keeps_the_real_limit",
+        "test_client_preparation.OneKeptGame.test_menu_retry_refuses_the_map_before_copying_to_the_short_folder",
+        "test_client_preparation.OneKeptGame.test_classic_and_unmounted_files_only_need_the_staging_folder_to_fit"
+      ],
+      "in_game": "Pending a packaged Windows menu join after fallback with a long cached sound pack."
+    },
+    {
       "id": "flag-release-restore",
       "issues": [
         1149

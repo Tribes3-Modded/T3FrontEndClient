@@ -16,6 +16,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #1151 Check menu destination paths when match preparation retries in a shorter folder
 - [ ] #1143 Restore team access when an upright field arrives before its team
 - [ ] #1128 Keep team access consistent on tilted fields
 - [ ] #1096 Keep the shared forwarding monitor in sync with the host
@@ -319,3 +320,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1121 PR 1132: local run on Windows: test_client_preparation 80 OK and 36 related modules 1,062 OK; 12 mutations all caught after a new guard (a map over the limit takes every older map with it); PR 1122 guards mutation-checked (ZIP fresh files, maps list). Not checked on Linux.
 - 2027-01-01: #1110 The Outpost test now puts the shared file in the partial ZIP. Its count no longer depends on which worker finishes first during the preceding failed import. Both worker orders passed offline on NTFS and exFAT.
 - 2027-01-01: T3BackEndServer#1424 (dev/t24085) counts UTF-16 units in Windows game folders and replacement paths. Offline tests cover a cached sound pack, a requested map already in place and the unlimited path setting. A Windows join remains pending.
+- 2027-01-01: #1151 and T3BackEndServer#1424 (dev/t24085) check both folders on a menu fallback, including a failed slot probe. Offline checks cover Windows path limits for map files and whole sound and model packs. A packaged Windows menu join remains pending.

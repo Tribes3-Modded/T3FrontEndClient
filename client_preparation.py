@@ -726,8 +726,11 @@ def _kept_map_files(existing,wanted,prior,installed,played=None):
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
           emit=print,cache_factory=BulkStageCache,patches=PATCHES,map_overlay=None,custom_maps=None,
           objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=(),
-          objective_copies=False,additive=False,asset_pack_models=((),{}),replace_stale=False,path_limit=_DEFAULT):
+          objective_copies=False,additive=False,asset_pack_models=((),{}),replace_stale=False,path_limit=_DEFAULT,
+          mount_game=None):
  """Stage the verified inventory while the caller owns any stable slot.
+
+ mount_game is the menu destination for a separate fallback preparation. Only its path is used here.
 
  additive=True is for a match prepared while the in-game menu runs its game from the slot
  (open_menu_game): only the match's map files are added. Nothing is removed, the executable and the
@@ -855,6 +858,13 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
    # A running menu game takes a match's map files and nothing else, as its mount step always did.
    if additive and not name.startswith(ADDITIVE_CONTENT):continue
    jobs.append((src,game/'Topaz/Content'/_relative(name[len('content/'):]),item['sha256'],item['bytes'],None))
+ # FIX(menu-fallback-mount-paths) #1151: check both copies before accepting any part of a pack.
+ # Depends on: RetailSession.mount_match linking only STALE_REPLACEABLE files from the fallback game.
+ def destinations(paths):
+  if mount_game is None or path_limit is None:return paths
+  relative=(path.relative_to(game) for path in paths)
+  return paths+[mount_game/name for name in relative if name.as_posix().startswith(STALE_REPLACEABLE)]
+
  # Downloaded sound packs (T3BackEndServer#117): cooked files beside the game content, each pack.json beside
  # the session for the sound catalog. A pack never displaces a packaged or map file.
  staged_packs=[]
@@ -875,7 +885,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  for pack,items in sorted(by_sound_pack.items()):
   placed=[game/'Topaz/Content'/_relative(item['path'][len('content/'):]) for item,_ in items
           if item['path'].startswith('content/')]
-  if (length:=_too_long(placed,path_limit)):
+  if (length:=_too_long(destinations(placed),path_limit)):
    emit('SOUND_PACK_NOT_STAGED|id='+pack+'|reason=path_too_long|length='+str(length)+'|limit='+str(path_limit))
    continue
   for item,cached in items:
@@ -918,7 +928,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   # FIX(asset-pack-model-path-limit) T3BackEndServer#1424: a model pack with a path over Windows' limit in this game
   # folder draws retail, as a displaced one does; the join goes on.
   # Depends on: content_paths.placed_length; path_limit being Windows' limit on Windows.
-  if (length:=_too_long([job[1] for job in planned],path_limit)):
+  if (length:=_too_long(destinations([job[1] for job in planned]),path_limit)):
    emit('ASSET_PACK_MODEL_NOT_STAGED|id='+pack+'|reason=path_too_long|length='+str(length)+'|limit='+str(path_limit))
    continue
   taken|=keys
@@ -932,9 +942,11 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  # FIX(map-path-limit-plain-error) T3BackEndServer#1424: a map or game file that can't be placed in this game folder
  # stops the join before anything is copied, naming the file, instead of a Windows error halfway through.
  # Depends on: content_paths.placed_length; sound and model packs filtered out above (they are left out, not refused).
- if (length:=_too_long([job[1] for job in jobs],path_limit)):
+ checked=destinations([job[1] for job in jobs])
+ if (length:=_too_long(checked,path_limit)):
   from content_paths import placed_length
-  name=max(jobs,key=lambda job:placed_length(job[1]))[1].relative_to(game).as_posix()
+  longest=max(checked,key=placed_length)
+  name=longest.relative_to(game if longest.is_relative_to(game) else mount_game).as_posix()
   raise ValueError('A map file path is too long for Windows in this game folder ('+str(length)+' characters, limit '
                    +str(path_limit)+'): '+name)
  if stable:
