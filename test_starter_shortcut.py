@@ -1,4 +1,4 @@
-"""The desktop shortcut offer: once per release-built install, Windows .lnk files with the v3 icon (#166).
+"""The desktop shortcut offer: once per player (#1100), Windows .lnk files with the v3 icon (#166).
 
 A base Starter that understands --channel gets two: Stable and Test (#154)."""
 import hidden_windows  # noqa: F401  Keep Starter launch tests off the visible desktop.
@@ -33,6 +33,24 @@ class StarterShortcut(unittest.TestCase):
         self.assertTrue(sc.should_offer(self.root, self.profile, self.desktop))
         sc.remember(self.root, self.profile, False)
         self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))  # "No" is remembered
+
+    @mock.patch.object(sc.os, 'name', 'nt')
+    def test_an_answer_from_any_folder_counts(self):
+        """Guard for shortcut-asked-once: a player who answered in one install is not asked in another (a test kit)."""
+        other = self.root.parent.parent / 'Kit' / 'Client Files'
+        (other / 'python').mkdir(parents=True)
+        (other / 'RELEASE.json').write_bytes(release_file('test', '2026.12.31.901'))
+        sc.remember(other, self.profile, True)
+        self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
+
+    @mock.patch.object(sc.os, 'name', 'nt')
+    def test_answers_saved_before_the_change_are_kept(self):
+        """Guard for shortcut-asked-once: an answer file from an earlier Starter, under any key, stops the question."""
+        self.profile.mkdir()
+        (self.profile / sc.ANSWERS).write_text('{"d:\\\\old\\\\client files": false}', encoding='utf-8')
+        self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
+        (self.profile / sc.ANSWERS).write_text('{not json', encoding='utf-8')  # unreadable: asked once more
+        self.assertTrue(sc.should_offer(self.root, self.profile, self.desktop))
 
     @mock.patch.object(sc.os, 'name', 'nt')
     def test_not_offered_for_older_packages_release_copies_or_an_existing_shortcut(self):
@@ -160,13 +178,15 @@ class StableAndTestShortcuts(StarterShortcut):
         self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
 
     @mock.patch.object(sc.os, 'name', 'nt')
-    def test_an_earlier_no_to_the_single_shortcut_still_gets_the_pair_offered_once(self):
+    def test_an_earlier_no_to_the_single_shortcut_is_not_asked_again(self):
+        # Replaced by shortcut-asked-once (#1100): the pair was offered once more after a base update; now any answer
+        # counts, and Settings' shortcut buttons make the pair later.
         (self.root / sc.ENTRY).write_text('', encoding='utf-8')  # an older base: one shortcut
         sc.remember(self.root, self.profile, False)
         self.assertEqual(sc.channels(self.root), (None,))
         (self.root / sc.ENTRY).write_text('channel_argument', encoding='utf-8')
         self.assertEqual(sc.channels(self.root), ('stable', 'test'))
-        self.assertTrue(sc.should_offer(self.root, self.profile, self.desktop))
+        self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
 
     def test_not_offered_for_older_packages_release_copies_or_an_existing_shortcut(self):
         pass  # replaced above: a base that understands --channel is offered from its releases too
@@ -218,3 +238,19 @@ class RankedShortcutTests(unittest.TestCase):
                 self.assertEqual(os.environ[STARTER_PAGE_ENV], 'ranked')
                 self.assertEqual(os.environ[RECONNECT_SERVER_ENV], server)
                 run.assert_called_once_with(str(root / ENTRY), run_name='__main__')
+
+
+class QuestionAtStartTest(unittest.TestCase):
+    def test_a_start_into_a_match_is_never_asked(self):
+        """Guard for shortcut-asked-once: Local Play start options, a lobby to reopen and a ranked link skip it."""
+        source = (Path(__file__).resolve().parent / 'experimental/direct-hosting/src/direct_client.py').read_text(
+            encoding='utf-8')
+        asked = source.index('gui.schedule_ui(1500, gui.offer_desktop_shortcut)')
+        condition = source.rindex('\n', 0, source.rindex('if ', 0, asked))
+        self.assertIn('if embedded is None and local_request is None and action is None and not ranked_invite:',
+                      source[condition:asked])
+        self.assertLess(source.index("local_request = window_state.pop('local_play', None)"), asked)
+        self.assertLess(source.index("ranked_invite = bool(os.environ.get('PHOENIX_RANKED_INVITE'))"),
+                        source.index('gui=DirectDesktop(window,lobby,factory,'))  # before its panel takes it
+        self.assertEqual(source.count('offer_desktop_shortcut'), 1)
+

@@ -125,6 +125,53 @@
       "in_game": "pending: fresh install, open Local Play, see bots, maps and the limit, Start into a match with those bots."
     },
     {
+      "id": "shortcut-asked-once",
+      "issues": [
+        1100
+      ],
+      "summary": "The desktop shortcut question comes once per player: any answer saved in the player's profile, from any install folder or an earlier Starter, stops it, so a test kit, a new folder or an update never asks again. A start that leads into a match (Local Play start options, a lobby to reopen, a ranked match link) never shows it. Replaces the pair being offered once more after a base update.",
+      "code": [
+        "starter_shortcut.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "remember() writing to the player's profile folder (LOCALAPPDATA); offer_desktop_shortcut calling should_offer; local_request, action and ranked_invite being what the start carries."
+      ],
+      "guards": [
+        "test_starter_shortcut.StarterShortcut.test_an_answer_from_any_folder_counts",
+        "test_starter_shortcut.StarterShortcut.test_answers_saved_before_the_change_are_kept",
+        "test_starter_shortcut.QuestionAtStartTest.test_a_start_into_a_match_is_never_asked"
+      ],
+      "in_game": "pending: a test kit in a new folder, and a Local Play start with --start, open without the question."
+    },
+    {
+      "id": "local-play-start-options",
+      "issues": [
+        1101
+      ],
+      "summary": "Start options that lead into Local Play run once the Starter is free, whatever its first job (the capabilities request) ended with: success, failure or already finished. They used to run at the first idle moment, met a Starter still marked busy, and were dropped with only a status line. A Dec 31 kit patch that waited for set_capabilities never ran: a Local Play start uses OfflineLobby, whose capabilities request always fails. Every end writes a LOCAL_PLAY line (caps=ok or caps=failed, or not started with the reason, including a Starter still busy after 120 s), and the Local Play window finds the player name as the Starter does.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "Desktop.poll rescheduling itself through self.poll and clearing busy when the first job's reply, success or error, is read; Desktop.set_capabilities setting capabilities_loaded; a Local Play start using OfflineLobby; play_local deciding by controls_busy; Desktop reading the same default name files in both windows."
+      ],
+      "guards": [
+        "test_local_play_options.StartOptionsTest.test_held_options_wait_while_busy_then_play_once_after_success",
+        "test_local_play_options.StartOptionsTest.test_a_failed_first_job_still_plays_them",
+        "test_local_play_options.StartOptionsTest.test_options_held_after_the_first_job_play_at_the_next_poll",
+        "test_local_play_options.StartOptionsTest.test_closing_first_is_logged",
+        "test_local_play_options.StartOptionsTest.test_a_starter_that_stays_busy_drops_it_with_a_line",
+        "test_local_play_options.StartOptionsTest.test_the_trigger_is_the_poll_not_the_capabilities_reply",
+        "test_local_play_options.StartOptionsTest.test_a_dropped_request_is_logged",
+        "test_local_play_options.StartOptionsTest.test_the_starter_holds_its_options_and_every_stop_is_logged",
+        "test_local_play_start_order_tk.StartOrderTest.test_after_a_successful_first_job",
+        "test_local_play_start_order_tk.StartOrderTest.test_after_a_failed_first_job",
+        "test_local_play_start_order_tk.StartOrderTest.test_held_after_the_first_job_had_finished"
+      ],
+      "in_game": "pending: a --local-play ... --start run reaches LOCAL_PLAY|ready with start=True by itself."
+    },
+    {
       "id": "local-play-start-wait",
       "issues": [
         1085

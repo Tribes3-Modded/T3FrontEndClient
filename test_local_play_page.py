@@ -230,8 +230,20 @@ class PageWiringTest(unittest.TestCase):
         hide = show.index('self.local_play_page.panel.pack_forget()')
         self.assertLess(hide, show.index("if name in ('pug', 'stats'):"))  # before pages that return early
 
+    def test_the_path_never_brings_back_old_lobby_settings(self):
+        """The page's or start options' bots are never replaced by the owner's saved lobby settings: the path sets them
+        through the host directly, and nothing in it schedules the lobby window's restore (want_lobby_choices)."""
+        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):]
+        runner = runner[:runner.index('                def render(self, room):')]
+        self.assertIn('local_play_steps(', runner)
+        self.assertNotIn('want_lobby_choices', runner)
+        steps = SOURCE[SOURCE.index('def local_play_steps('):SOURCE.index('def local_play_ready_text(')]
+        self.assertNotIn('want_lobby_choices', steps)
+        self.assertNotIn('choices_due', steps)
+
     def test_runs_save_what_the_host_offered(self):
-        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):][:1100]
+        runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):]
+        runner = runner[:runner.index('\n                def ', 1)]  # the whole method
         self.assertIn('save_local_play(local / LOCAL_PLAY_FILE, caps=caps, maps=maps)', runner)
         self.assertIn('learn=learn', runner)
 

@@ -1306,6 +1306,56 @@ class LocalPlayPage:
         self.desktop.play_local(request)
 
 
+# FIX(local-play-start-options) T3FrontEndClient#1101: start options that lead into Local Play run once the Starter is
+# free, whatever its first job (the capabilities request started in Desktop.__init__) ended with: success, failure or
+# already finished. They used to run at the first idle moment, met a Starter still marked busy, and were dropped with
+# only a status line. A kit patch that waited for set_capabilities never ran: a Local Play start uses OfflineLobby, whose
+# capabilities request always fails, so that callback never comes. Every end writes a LOCAL_PLAY line.
+# Depends on: Desktop.poll rescheduling itself through self.poll and clearing busy when the first job's reply, success
+# or error, is read; Desktop.set_capabilities setting capabilities_loaded; play_local deciding by controls_busy.
+# A Starter that stays busy past LOCAL_PLAY_START_WAIT drops the request with a line, so a run never waits silently.
+class LocalPlayStartOptions:
+    """Holds the start options' Local Play request until the Starter is free, then plays it, once."""
+
+    start_options = None
+    start_options_due = None
+    start_options_clock = staticmethod(time.monotonic)
+
+    def hold_start_options(self, request):
+        self.start_options = request
+        self.start_options_due = self.start_options_clock() + LOCAL_PLAY_START_WAIT
+
+    def poll(self):
+        super().poll()
+        self.play_held_start_options()
+
+    def play_held_start_options(self):
+        request = self.start_options
+        if request is None:
+            return
+        if self.closing:
+            self.start_options = None
+            print('LOCAL_PLAY|not started|the Starter closed first', flush=True)
+            return
+        if self.controls_busy:
+            if self.start_options_clock() < self.start_options_due:
+                return  # the first job (or another step) is still running; the next poll looks again
+            self.start_options = None
+            self.local_play_not_started(request, 'The Starter stayed busy, so Local Play did not start. '
+                                                 'Select Local Play to try again.')
+            return
+        self.start_options = None
+        caps = 'ok' if getattr(self, 'capabilities_loaded', False) else 'failed'
+        print(f'LOCAL_PLAY|start options|running after the first job|caps={caps}', flush=True)
+        self.play_local(request)
+
+    def local_play_not_started(self, request, text):
+        """Say why Local Play didn't go ahead; a request from the start options or the page also goes in the log."""
+        self.status.set(text)
+        if request is not None:
+            print('LOCAL_PLAY|not started|' + text, flush=True)
+
+
 # FIX(local-play-entry) #1085: the Local Play entry runs today's steps by itself: start the host if needed, then open
 # its private lobby window. It keeps how Local Play works; the Start local host button stays.
 # Depends on: toggle_local_host's start path (start_local_host) and open_local_host, unchanged; the entry disabled with
@@ -5984,6 +6034,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
     window_state = {} if window_state is None else window_state
     embedded = window_state.get('embedded')
     local_request = window_state.pop('local_play', None)  # the start options' Local Play request (#1085)
+    ranked_invite = bool(os.environ.get('PHOENIX_RANKED_INVITE'))  # a ranked match link; RankedPugPanel takes it
     window = window_state.get('window')
     chooser = window
     if chooser is None:
@@ -6087,7 +6138,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         if window is not None:
             window.destroy()
         return
-    class DirectDesktop(ClusterLobbyBrowser, Desktop):
+    class DirectDesktop(LocalPlayStartOptions, ClusterLobbyBrowser, Desktop):
         public_panel = None
         pug_panel = None
         armor_panel = None
@@ -6183,9 +6234,9 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     self.status.set('Opening Local Play…')
                     self.open_local_host(request)
             elif action == 'wait':
-                self.status.set('The local host is still starting or stopping. Try again in a moment.')
+                self.local_play_not_started(request, 'The local host is still starting or stopping. Try again in a moment.')
             elif action == 'busy':
-                self.status.set('Local Play opens when you are not in a lobby or match.')
+                self.local_play_not_started(request, 'Local Play opens when you are not in a lobby or match.')
             else:
                 self.start_local_host(open_when_ready=True, request=request)
         def start_local_host(self, *, open_when_ready=False, request=None):
@@ -6212,7 +6263,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             if not self.run_async(server.start, started):
                 # The Starter is busy with another step: nothing started, so nothing is left waiting (#1085).
                 self.local_host = None
-                self.status.set('The Starter is busy. Try Local Play again in a moment.')
+                self.local_play_not_started(request, 'The Starter is busy. Try Local Play again in a moment.')
             self.refresh_local_controls()
 
         def stop_local_host(self, server):
@@ -6252,8 +6303,18 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     """The one Local Play path (#1085): lobby, map, mode, bots, team and start, then the automatic
                     join. The page's Start button and the start options both come here."""
                     if self.room is not None:
-                        self.status.set('Leave this lobby first to start another Local Play match.')
+                        owner.local_play_not_started(request, 'Leave this lobby first to start another Local Play match.')
+                        self.status.set(owner.status.get())
                         return
+                    if not (self.steam_name_loader and not self.warrior_name and not self.steam_lookup_running):
+                        # enter_lobby takes the name this way here, and stops with only a status line without one.
+                        from steam_identity import SteamIdentityError
+                        try:
+                            self.player_name_for_action()
+                        except (ValueError, SteamIdentityError) as exc:
+                            owner.local_play_not_started(request, f'No player name for Local Play: {exc}')
+                            self.status.set(owner.status.get())
+                            return
                     self.status.set('Creating the Local Play lobby\u2026')
                     learn = lambda caps, maps: save_local_play(local / LOCAL_PLAY_FILE, caps=caps, maps=maps)
                     self.enter_lobby(lambda name: local_play_steps(self.lobby, name, request, learn=learn),
@@ -6285,7 +6346,13 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
 
             factory = lambda current: DirectGame(current, root, source, local_workspace,
                                                  local_workspace/'direct-desktop-control', map_sync=local_sync, weapon_state=local)
-            self.local_desktop = LocalDesktop(window, client, factory, map_sync=local_sync)
+            # FIX(local-play-start-options) #1101: the Local Play window finds the player name as the Starter does (its
+            # Warrior Name or Steam name, with the same saved files), not from a copy taken when it opened.
+            # Depends on: Desktop reading the same default name files; enter_lobby using the Steam loader.
+            # The Steam name the Starter already has is reused; only a Starter without one looks it up again.
+            loader = self.steam_name_loader
+            self.local_desktop = LocalDesktop(window, client, factory, map_sync=local_sync,
+                                              steam_name_loader=(lambda: self.steam_name or loader()) if loader else None)
             if self.name.get().strip():
                 self.local_desktop.name.set(self.name.get())
             window.title('Tribes Rivals: Clan Wars · Local Play')
@@ -6460,7 +6527,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 button.pack(side='left', padx=(6, 0))
             gui.refresh_local_controls()
             if local_request is not None:
-                gui.root.after_idle(gui.play_local, local_request)
+                gui.hold_start_options(local_request)  # played once the Starter is free (#1101)
         if lobby.public_supported:
             gui.public_panel = PublicCTFPanel(tk, gui, lobby)
             gui.lobbies_nav.configure(command=gui.public_panel.open_default_play)
@@ -6526,8 +6593,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             if os.name == 'nt':
                 gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
             gui.schedule_ui(None, gui.follow_launch_channel)
-            gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         action = window_state.pop('open_lobby_action', None)
+        if embedded is None and local_request is None and action is None and not ranked_invite:
+            # FIX(shortcut-asked-once) #1100: a start that leads into a match (Local Play start options, a lobby to
+            # reopen, a ranked match link) never waits behind the shortcut question.
+            # Depends on: local_request, action and ranked_invite being what this start carries.
+            gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         if action is not None:
             gui.schedule_ui(None, gui.resume_open_lobby_action, action)
         window.mainloop()
