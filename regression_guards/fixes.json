@@ -94,6 +94,8 @@
         "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_outside_watch_errors_report_once_and_keep_the_original_error",
         "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_no_frame_reports_once_without_adding_a_second_chain",
         "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_watch_checks_skip_hitches_quiet_stops_and_transitions",
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_leave_during_a_key_poll_drops_only_the_outgoing_chain",
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_world_read_cannot_stop_the_next_match",
         "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_key_progress_is_only_observed_during_connected_menu_polls",
         "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_proof_the_new_object_and_key_chain_guards_are_independent"
       ],

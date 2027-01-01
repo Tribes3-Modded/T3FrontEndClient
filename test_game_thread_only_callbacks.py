@@ -257,6 +257,52 @@ end
                 lua.execute('advance(40)')
                 self.assertEqual(len(self.notices(lua)), 2)
 
+    def test_guard_world_read_cannot_stop_the_next_match(self):
+        lua = self.runtime()
+        state = lua.execute("""
+            results.watch()
+            local old = current()
+            old.worldAddress = 1
+            function FindFirstOf() leave(); join("b"); results.watch() end
+            run_frames(2)
+            return current().id, current().worldGone, current().watching, old.watching, #old.watches, #queued
+        """)
+        self.assertEqual(state, ('b', None, True, False, 0, 1))
+        self.assertEqual(self.notices(lua), [])
+
+    def test_guard_leave_during_a_key_poll_drops_only_the_outgoing_chain(self):
+        for phase, reads, callbacks in (('active', 0, 0), ('read', 1, 0), ('press', 1, 1)):
+            for end in ('leave()', 'current().returning=true', 'stop("world_left")',
+                        'leave(); join("b"); results.watch()'):
+                with self.subTest(phase=phase, end=end):
+                    lua = self.runtime()
+                    actual = lua.execute("""
+                        local phase = ...
+                        results.watch()
+                        local old = current()
+                        local first = old.watches[1]
+                        local reads, calls = 0, 0
+                        local function finish() END_MATCH end
+                        first.down = false
+                        first.active = function() if phase == "active" then finish() end; return true end
+                        function PC:IsInputKeyDown()
+                            reads = reads + 1
+                            if reads == 1 and phase == "read" then finish() end
+                            return true
+                        end
+                        first.callback = function()
+                            calls = calls + 1
+                            if phase == "press" then finish() end
+                        end
+                        run_frames(1)
+                        return reads, calls, old.watching, #old.watches, #queued
+                    """.replace('END_MATCH', end), phase)
+                    rejoined = 'join(' in end
+                    self.assertEqual(actual, (reads, callbacks, False, 0, int(rejoined)))
+                    if rejoined:
+                        self.assertTrue(lua.execute('run_frames(1); return current().watching and #queued == 1'))
+                    self.assertEqual(self.notices(lua), [])
+
     def test_guard_watch_checks_skip_hitches_quiet_stops_and_transitions(self):
         for finish in ('cancel=true', 'current().returning=true', 'stop("travel")', 'leave(); join("b")',
                        'current().watches[2].active=function() return false end; inactive=true; run_frames(1)',

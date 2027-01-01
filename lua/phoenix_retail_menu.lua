@@ -1516,12 +1516,17 @@ local function install_match_runtime(match)
         match.watchSince, match.watchReported = nil, nil
         ExecuteInGameThreadAfterFrames(1, watch_keys)
     end
+    -- An active check, key read or callback can return to the menu or even start another match.
+    local function watch_stopped()
+        if retailMatch == match and not match.returning and not match.worldGone then return false end
+        if match.watching then match.watching, match.watches = false, {} end
+        return true
+    end
     local function poll_keys()
-        if retailMatch ~= match or match.returning or match.worldGone then
-            match.watching, match.watches = false, {}
-            return
-        end
-        if world_left(match) then
+        if watch_stopped() then return end
+        local left = world_left(match)
+        if watch_stopped() then return end
+        if left then
             match.watching, match.watches = false, {}
             stop_match_world("world_left")
             return
@@ -1534,14 +1539,17 @@ local function install_match_runtime(match)
         for _, watch in ipairs(current) do
             -- A watch that fails is reported and ends; the others go on.
             local ok, keep = pcall(function()
-                if not valid(watch.pc) or (watch.active and watch.active() ~= true) then return false end
+                if not valid(watch.pc) or watch_stopped() then return false end
+                if watch.active and (watch.active() ~= true or watch_stopped()) then return false end
                 local down = watch.pc:IsInputKeyDown(watch.key) == true
+                if watch_stopped() then return false end
                 local pressed = down and watch.down == false
                 watch.down = down
                 return not (pressed and watch.callback() == false)
             end)
             if ok and keep then live[#live+1] = watch
             elseif not ok then report("RETAIL_MATCH_KEY_ERROR|detail=" .. tostring(keep):gsub("[\r\n|]", " "):sub(1, 200)) end
+            if watch_stopped() then return end
         end
         if #live > 0 then next_watch() else match.watching = false end
     end
