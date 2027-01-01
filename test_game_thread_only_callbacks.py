@@ -158,5 +158,140 @@ class GameThreadOnlyCallbackTests(unittest.TestCase):
         self.assertEqual(len(lua.globals().queued), 0)
 
 
+class MatchCallbackDiagnosticsTests(unittest.TestCase):
+    """#1159. Let the menu clock and the queued game frames advance independently."""
+
+    def runtime(self, source=None):
+        lua = LuaRuntime()
+        lua.execute(FAKES)
+        lua.execute(r'''
+            clock, writes, fault = 0, {}, {}
+            os.clock = function() return clock end
+            function valid(obj) return obj ~= nil end
+            function read(name) if cancel and name == "match-cancel.txt" then return "a\n" end end
+            function open_menu() end
+            function NotifyOnNewObject(_, fn) notify = fn; return "registered" end
+            function io.open(path)
+                assert(path:match("last%-callback.txt$"))
+                return {setvbuf=function() end, seek=function() return 0 end, write=function(_, record)
+                    assert(#record == 128)
+                    writes[#writes+1] = record:gsub("%s+$", "")
+                    return true
+                end}
+            end
+            function loadfile(path, mode, env)
+                return load([[
+assert(NotifyOnNewObject("/Script/Engine.Actor", function(value)
+    if value == fault then error(fault) end
+    if value == "timer" then return timers[1](1) end
+    return value, nil, "done"
+end) == "registered")
+ExecuteInGameThreadWithDelay(1, function(value) return notify(value) end)
+results.watch = function()
+    WatchKey(PC, Key.ESCAPE, function() seen[#seen+1] = "esc" end, function() return not inactive end)
+    WatchKey(PC, Key.F7, function() seen[#seen+1] = "f7" end)
+end
+]], "@" .. path, mode, env)
+            end
+            function advance(n, deliver)
+                for i=1,n do
+                    clock = clock + .08
+                    if deliver then run_frames(1) end
+                    poll(false, PC, "k")
+                end
+            end
+        ''')
+        lua.execute((source or bridge("mock")) + '\nfunction current() return retailMatch end\njoin("a")')
+        return lua
+
+    @staticmethod
+    def notices(lua):
+        return [line for line in lua.globals().reports.values() if line.startswith('RETAIL_MATCH_KEY_CHAIN_ERROR|')]
+
+    def test_guard_nested_object_notification_keeps_the_running_timer(self):
+        lua = self.runtime()
+        lua.execute('for n=1,100 do local a,b,c=timers[1](n); assert(a==n and b==nil and c=="done") end')
+        self.assertEqual(list(lua.globals().writes.values()), ['match client.lua:6 timer'])
+        lua.execute('local ok,why=pcall(timers[1],fault); assert(not ok and why==fault)')
+        self.assertEqual(lua.execute('return notify(12)'), (12, None, 'done'))
+        self.assertEqual(list(lua.globals().writes.values()),
+                         ['match client.lua:6 timer', 'match client.lua:1 new_object'])
+        # An object notice never takes ownership of the game thread's record.
+        self.assertEqual(lua.execute('return notify("timer")'), (1, None, 'done'))
+        self.assertEqual(lua.globals().writes[3], 'match client.lua:6 timer')
+        self.assertTrue(lua.execute('leave(); return notify(13)'))
+        self.assertEqual(lua.globals().writes[4], 'home')
+
+    def test_guard_outside_watch_errors_report_once_and_keep_the_original_error(self):
+        for phase, setup in (
+            ('start', 'FName = function() error(fault) end'),
+            ('start', 'ExecuteInGameThreadAfterFrames = function() error(fault) end'),
+            ('frame', 'results.watch(); ExecuteInGameThreadAfterFrames = function() error(fault) end'),
+            ('frame', 'results.watch(); current().worldAddress=1; FindFirstOf=function() error(fault) end'),
+            ('frame', 'results.watch(); current().watches[1].active = function() '
+                      'error(setmetatable({}, {__tostring=function() error(fault) end})) end'),
+        ):
+            with self.subTest(setup=setup):
+                lua = self.runtime()
+                lua.execute(setup)
+                attempt = 'results.watch' if phase == 'start' else 'run_frames,1'
+                self.assertTrue(lua.execute(f'local ok,why=pcall({attempt}); return not ok and why==fault'))
+                lua.execute('advance(80)')
+                self.assertEqual(self.notices(lua), ['RETAIL_MATCH_KEY_CHAIN_ERROR|reason=' + phase])
+                self.assertEqual(len(lua.globals().queued), 0)
+
+    def test_guard_no_frame_reports_once_without_adding_a_second_chain(self):
+        for delivered in (0, 1):
+            with self.subTest(delivered=delivered):
+                lua = self.runtime()
+                lua.execute(f'results.watch(); advance({delivered},true); advance(24)')
+                self.assertFalse(self.notices(lua))
+                lua.execute('advance(80)')
+                self.assertEqual(self.notices(lua), ['RETAIL_MATCH_KEY_CHAIN_ERROR|reason=no_frame'])
+                self.assertEqual(len(lua.globals().queued), 1)
+                self.assertEqual(len(lua.globals().writes), 0)
+                lua.execute('advance(40,true); press("Escape"); advance(1,true); press("F7")')
+                self.assertEqual(list(lua.globals().seen.values()), ['esc', 'f7'])
+                self.assertEqual(len(lua.globals().queued), 1)
+                self.assertEqual(len(self.notices(lua)), 1)
+                lua.execute('advance(40)')
+                self.assertEqual(len(self.notices(lua)), 2)
+
+    def test_guard_watch_checks_skip_hitches_quiet_stops_and_transitions(self):
+        for finish in ('cancel=true', 'current().returning=true', 'stop("travel")', 'leave(); join("b")',
+                       'current().watches[2].active=function() return false end; inactive=true; run_frames(1)',
+                       'current().watches[1].active=function() error("one key") end; advance(40,true); leave()'):
+            with self.subTest(finish=finish):
+                lua = self.runtime()
+                lua.execute('results.watch(); advance(24); clock=clock+15; advance(2); advance(1,true); advance(24)')
+                lua.execute(finish + '; advance(60)')
+                self.assertFalse(self.notices(lua))
+
+    def test_guard_key_progress_is_only_observed_during_connected_menu_polls(self):
+        lua = self.runtime()
+        lua.execute('results.watch(); current().connected=false; current().homeKey="k"; advance(60)')
+        lua.execute('current().connected=true; advance(24); clock=0; advance(24); advance(60,true)')
+        self.assertFalse(self.notices(lua))
+        self.assertEqual(len(lua.globals().writes), 0)
+        self.assertEqual(len(lua.globals().queued), 1)
+
+    def test_proof_the_new_object_and_key_chain_guards_are_independent(self):
+        source = bridge('mock')
+        nested = 'if partDepth == 0 then write_trail(record) end'
+        self.assertEqual(source.count(nested), 1)
+        lua = self.runtime(source.replace(nested, 'write_trail(record)'))
+        lua.execute('timers[1](1)')
+        self.assertEqual(lua.globals().writes[2], 'match client.lua:1 new_object')
+        for line, action in (
+            ('watch_problem(match, phase)', 'FName=function() error(fault) end; assert(not pcall(results.watch))'),
+            ('pcall(check_watch_progress, retailMatch)', 'results.watch(); advance(60)'),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(source.count(line), 1)
+                lua = self.runtime(source.replace(line, ''))
+                lua.execute(action)
+                self.assertFalse(self.notices(lua))
+
+
 if __name__ == '__main__':
     unittest.main()

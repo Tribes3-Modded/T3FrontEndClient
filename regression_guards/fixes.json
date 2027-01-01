@@ -2,6 +2,30 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "match-watch-diagnostics",
+      "issues": [
+        1159
+      ],
+      "summary": "Keep the running callback's record during an object notice. Report a watched key chain error or a missing frame once per interruption.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "match-callback-trail-outer owns the running depth. Object notices only read it.",
+        "game-thread-only-callbacks keeps one frame chain. The first call and later frames preserve the original error.",
+        "The connected menu polls independently after travel and cancellation checks. Each scheduled frame resets the two-second observation window."
+      ],
+      "guards": [
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_nested_object_notification_keeps_the_running_timer",
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_outside_watch_errors_report_once_and_keep_the_original_error",
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_no_frame_reports_once_without_adding_a_second_chain",
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_watch_checks_skip_hitches_quiet_stops_and_transitions",
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_guard_key_progress_is_only_observed_during_connected_menu_polls",
+        "test_game_thread_only_callbacks.MatchCallbackDiagnosticsTests.test_proof_the_new_object_and_key_chain_guards_are_independent"
+      ],
+      "in_game": "Pending a player check of Escape on results, spectator controls and a second match through the same menu."
+    },
+    {
       "id": "short-windows-replacement",
       "issues": [1170],
       "summary": "Use a shorter temporary name when needed on Windows and remove only files this preparation created.",
@@ -12498,7 +12522,7 @@
       "issues": [
         1130
       ],
-      "summary": "T3FrontEndClient issue. The callback record (match-callback-trail) names the outermost recorded part that is running, not the last one that started. A game-thread part (hook, game-thread timer, frame chain) that starts inside another one, such as a trace hook fired by a call the vehicle timer makes, writes nothing, so the record keeps the outer part and driving writes no more than one record per part change (it wrote two per vehicle tick before). A part that raises still ends its turn, and the error goes on unchanged. New-object callbacks write as before and never count as running; watched keys run on the game thread and nest like the others (game-thread-only-callbacks). The menu's own 80 ms timer is a part too ('menu tick'), so a crash in its reads names it; inside it, the pause check writes 'menu pause_roster' only while the cursor shows, and the hint step 'menu mode_hint' only when it has a hint to draw or a label to clear.",
+      "summary": "The callback record (match-callback-trail) names the outermost running part. Nested hooks, timers, frame chains and watched keys keep that record. Driving writes at most once per part change. An error ends the part and passes through unchanged. Object notices write only when no part is running and never claim the game thread. The menu timer records 'menu tick', the pause check records 'menu pause_roster' while the cursor shows, and 'menu mode_hint' marks drawing or clearing a hint.",
       "code": [
         "lua/phoenix_retail_menu.lua"
       ],
