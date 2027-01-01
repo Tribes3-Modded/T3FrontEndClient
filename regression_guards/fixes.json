@@ -2,6 +2,43 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "station-class-off-notice",
+      "issues": [
+        1116
+      ],
+      "summary": "Show the fixed notice for six seconds after a failed swap disables further station class changes, including during respawn.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/mission_boundary_warning.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer#1230 sends T3StationClassOffV1 with the off token. The HUD belongs to this world and player."
+      ],
+      "guards": [
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_notice_survives_respawn_and_preserves_team_news",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_notice_stops_on_travel_and_skips_spectators",
+        "test_mission_boundary_warning.BoundaryWarningPackagingTest.test_signed_client_embeds_the_offline_warning_module"
+      ],
+      "in_game": "Pending. Verify the notice on the player HUD without obscuring safety or team messages."
+    },
+    {
+      "id": "station-class-rounds-grey",
+      "issues": [
+        1116
+      ],
+      "summary": "Disable the station swap and its health choice when the host says rounds forbid class changes. Preserve the selected values.",
+      "code": [
+        "boundary_controls.py"
+      ],
+      "depends_on": [
+        "The settings list carries the stationClassChange condition from T3BackEndServer#1230."
+      ],
+      "guards": [
+        "test_gameplay_controls.UnusedTests.test_guard_arena_locks_the_swap_without_erasing_the_saved_choice"
+      ],
+      "in_game": "Pending. Verify the reason on the lobby page in Arena, then select a class in CTF."
+    },
+    {
       "id": "vehicle-turn-parameters",
       "issues": [
         1114,

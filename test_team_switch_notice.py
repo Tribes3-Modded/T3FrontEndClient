@@ -188,6 +188,47 @@ class TeamSwitchNoticeTest(unittest.TestCase):
          assert(news()==first.text and #seen==2)
         """)
 
+    def test_guard_station_notice_survives_respawn_and_preserves_team_news(self):
+        self.exercise(r"""
+         start(false)
+         local kind='T3StationClassOffV1'
+         receive('off',kind,remote)
+         receive('untrusted text',kind)
+         pc.PlayerState.GetWorld=function()return other end
+         receive('off',kind)
+         pc.PlayerState.GetWorld=function()return world end
+         assert(not timer)
+         pc.PlayerState.r_bDead,pc.Pawn=true,nil
+         receive('off',kind)
+         tick()
+         assert(shown[0.62].text=='Station class change is off for the rest of this match.')
+         now=13
+         pc.PlayerState.r_bDead,pc.Pawn=false,object('Respawn',world)
+         receive(first.payload)
+         receive('off',kind)
+         tick()
+         assert(shown[0.62] and news()==first.text)
+         now=16;tick()
+         assert(not shown[0.62] and news()==first.text)
+         now=17;tick()
+         assert(not timer and not news())
+        """)
+
+    def test_guard_station_notice_stops_on_travel_and_skips_spectators(self):
+        self.exercise(r"""
+         local kind='T3StationClassOffV1'
+         local service=start(true,nil,nil,nil,true)
+         receive('off',kind)
+         assert(not timer)
+         service(pc,pc.PlayerState)
+         receive({ToString=function()return 'off' end},kind)
+         tick()
+         assert(shown[0.62])
+         pc.GetWorld=function()return other end
+         tick()
+         assert(not timer and not shown[0.62])
+        """)
+
     def test_confirmed_moves_without_boundary_markers_or_a_living_pawn(self):
         self.exercise(r"""
          start(true)
