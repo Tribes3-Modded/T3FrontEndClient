@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1144 Explain the handoff between public rounds when the old session closes
 - [ ] #1129 Handle a temporary Windows rename failure when completing a skin catalog
 - [ ] #1123 Show when a player can use the inventory station again
 
@@ -382,3 +383,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1130: second local commit (dev branch, not pushed): no Lua of ours runs on a UE4SS thread other than the game thread. Keys are read on the game thread through the menu's WatchKey (Escape only in the results phase, spectator keys only while spectating), and match code is refused RegisterKeyBind, RegisterKeyBindAsync, LoopAsync, ExecuteAsync and ExecuteWithDelay. Registered must-stay-active (game-thread-only-callbacks). Cause read from UE4SS source 1ba38db4, not confirmed in a match. Tests not run yet; not checked in game.
 - 2027-01-01: Refs #1131. The Play list shows Updating for a match when the server says its details are out of date. Goes with the host half. Tests and undo proofs passed; not checked in the game.
 - 2027-01-01: #1145 Check the same base light and its owner on each power or blink change. Mocked ticks reproduced a change to a replacement light and verified that nearby lights still follow power. No extra scans on unchanged ticks. In-game check pending.
+- 2027-01-01: #1144 for dev/t24085. Explain automatic public round changes in both launchers and restore player notices when a ranked join succeeds after leaving a private lobby. Simulated on Windows with the Ubuntu handoff. Packaged play remains unverified.

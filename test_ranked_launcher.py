@@ -13,6 +13,22 @@ from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_only_an_accepted_ranked_start_resumes_player_notices_after_leaving_a_lobby(self):
+        from queue import Queue
+        from unittest.mock import Mock
+
+        for result, error, muted in (('starting', None, False), ('stopped', None, True), (None, 'Refused', True)):
+            with self.subTest(result=result, error=error):
+                panel = RankedPugPanel.__new__(RankedPugPanel)
+                panel.ui = Mock(closing=False, ignore_departed_game_notices=True, controls_busy=False, game_status='idle')
+                panel.responses, panel.pending, panel.state = Queue(), set(), dict(room=dict(id='room', game={'map': 'A'}))
+                panel.ranked_supported, panel.render, panel.launch, panel.status = False, Mock(), Mock(), Mock()
+                panel.submit = lambda kind, work: panel.pending.add(kind)
+                panel.launch_game()
+                panel.responses.put(('launch', result, error))
+                panel.tick()
+                self.assertEqual(panel.ui.ignore_departed_game_notices, muted)
+
     def test_pub_filter_scope_without_display(self):
         panel = RankedPugPanel.__new__(RankedPugPanel)
         view = SimpleNamespace(season='Fall', mode='ta_arena', map_id='AirArena',

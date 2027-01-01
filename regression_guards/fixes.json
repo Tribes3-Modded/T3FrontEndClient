@@ -2,6 +2,32 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "public-round-notice",
+      "issues": [
+        1144
+      ],
+      "summary": "Explain automatic closure before a public round change on Windows and Ubuntu. Keep menu travel and manual stops distinct. Show ranked player notices again after leaving a private lobby.",
+      "code": [
+        "community_game.py",
+        "experimental/direct-hosting/src/direct_client.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "DirectGame retains the seat across rotation and passes its cancellation event only to the successor. The Ubuntu worker publishes the notice before it waits.",
+        "Ranked starts use the player role and report starting when accepted."
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_successor_waits_for_cleanup_and_keeps_seat",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_leave_while_old_round_closes_cancels_successor",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_public_stop_and_failed_handoff_do_not_claim_a_restart",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_unexpected_exit_in_the_successor_has_no_transition_notice",
+        "experimental/direct-hosting/test_public_round_reconnect.PublicRoundReconnectTest.test_public_menu_travel_does_not_announce_process_closure",
+        "test_ubuntu_public_round.UbuntuPublicRoundTests.test_public_rotation_publishes_before_waiting_and_preserves_failure",
+        "test_ranked_launcher.RankedLauncherTests.test_only_an_accepted_ranked_start_resumes_player_notices_after_leaving_a_lobby"
+      ],
+      "in_game": "Pending public rotation, menu travel and ranked return after leaving a private lobby in the packaged Windows and Linux launchers."
+    },
+    {
       "id": "base-light-identity",
       "issues": [
         1145

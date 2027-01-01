@@ -2480,7 +2480,6 @@ class DirectGame(CommunityGame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.public_name = None
-        self.round_change = None
         self.retiring_public_session = None
 
     def start_public(self, name, *, cancel=None, team='auto'):
@@ -2495,7 +2494,7 @@ class DirectGame(CommunityGame):
             self.release_public()
         return status
 
-    def continue_public(self, next_round):
+    def continue_public(self, next_round, *, on_stopping=None):
         with self.lock:
             current = self.public_round
             if (self.role != 'public' or self.status not in ('starting', 'playing') or self.thread is None
@@ -2506,7 +2505,13 @@ class DirectGame(CommunityGame):
             self.retiring_public_session = self.current_artifacts
             old_thread = self.thread
         try:
-            super().stop()
+            # FIX(public-round-notice) #1144: let the Proton worker explain the wait before it blocks.
+            # Depends on: CommunityGame distinguishing the old session from its successor under this lock.
+            with self.lock:
+                super().stop()
+                notice = self._round_close_notice()
+            if notice and on_stopping:
+                on_stopping(notice)
             old_thread.join(45)
             with self.lock:
                 if old_thread.is_alive() or self.status == 'quarantined':
@@ -4569,6 +4574,10 @@ class RankedPugPanel:
                     else:
                         self.render_shared_ranked(*value)
                 else:
+                    # FIX(public-round-notice) #1144: a departed private lobby muted the player role.
+                    # Depends on: Windows and Ubuntu returning starting for a newly accepted ranked player.
+                    if kind == 'launch' and not error and value == 'starting':
+                        self.ui.ignore_departed_game_notices = False
                     if kind == 'poll':
                         self.finish_invite_poll(error)
                     if kind == 'poll' and self.poll_revision != self.queue_revision:

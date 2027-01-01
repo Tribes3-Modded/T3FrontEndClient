@@ -87,6 +87,8 @@ class CommunityGame:
         self.preparation_vehicle_packs = None
         self.role = 'player'
         self.public_round = None
+        self.public_cancel = self.round_change = None
+        self.joining_next_round = False
         self.public_connect_deadline = None
         self.watch_id = None
         self.match_id = None
@@ -276,6 +278,7 @@ class CommunityGame:
                     return 'stopped'
                 raise CommunityError('A game session is already active.')
             self.public_cancel = public_cancel
+            self.joining_next_round = public_cancel is not None and public_cancel is self.round_change
             self.role = 'spectator' if watch_id is not None else 'public' if public_name is not None else 'player'
             self.public_round = None
             self.public_connect_deadline = None
@@ -848,6 +851,13 @@ class CommunityGame:
                 progress=preparation['progress']
             if self.status=='starting' and self.startup_phase=='checking_maps':
                 progress=self.map_sync.status or 'Checking map files…'
+            if self.status == 'stopping' and not self.error:
+                progress = self._round_close_notice() or progress
+            elif self.status == 'starting' and self.joining_next_round and not self.error:
+                # A fast close can fit between two desktop polls. Keep the actual loading step visible too.
+                transition = ('Joining the next round.' if self.retail_session is not None else
+                              'Restarting TRIBES 3 for the next round.')
+                progress = f'{transition} {progress}' if progress else transition
             return {'status':self.status, 'error':self.error, 'run':str(self.run) if self.run else None,
                     'role':self.role, 'watchId':self.watch_id, 'matchId':self.match_id,
                     'progress':progress,
@@ -919,13 +929,23 @@ class CommunityGame:
             temporary.write_text(json.dumps({'cancel':True,'reason':'Client preparation cancelled.'}))
             os.replace(temporary,path)
 
+    # FIX(public-round-notice) #1144: the old session closes automatically, the successor can be stopped manually.
+    # Depends on: DirectGame passing the round change event as the successor's cancellation handle.
+    def _round_close_notice(self):
+        if (self.role == 'public' and self.status == 'stopping' and self.round_change is not None
+                and self.round_change is not self.public_cancel and not self.round_change.is_set()):
+            return ('Round ended. Returning to the menu for the next round.' if self.retail_session is not None else
+                    'Round ended. The Starter is closing TRIBES 3 to start the next round.')
+        return None
+
     def _request_cancel(self):
         path = self.current_artifacts / 'stop.json'
         temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
         try:
             reason = ('Returning to the lobby after the results screen.' if self.scoreboard_return else
                       'Player stopped the owned game session.')
-            temporary.write_text(json.dumps({'cancel':True,'reason':self.failure_reason or reason}))
+            reason = self.failure_reason or self._round_close_notice() or reason
+            temporary.write_text(json.dumps({'cancel':True,'reason':reason}))
             os.replace(temporary, path)
             self.cancellation_written = True
         except OSError as exc:

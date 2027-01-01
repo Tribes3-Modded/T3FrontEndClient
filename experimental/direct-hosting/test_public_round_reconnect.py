@@ -212,12 +212,12 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.calls.append(('cleaned', self.game.public_round))
         return {'status': 'cancelled_by_owner_request', 'job_active_processes_after_cleanup': 0}
 
-    def begin_rotation(self):
+    def begin_rotation(self, **options):
         self.assertEqual(self.game.start_public('Player'), 'starting')
         self.current = ('public-server', 2)
         self.map = 'Drydock'
         results = []
-        thread = threading.Thread(target=lambda: results.append(self.game.continue_public(self.current)))
+        thread = threading.Thread(target=lambda: results.append(self.game.continue_public(self.current, **options)))
         thread.start()
         self.addCleanup(thread.join, 6)
         self.assertTrue(self.closing.wait(5))
@@ -232,10 +232,18 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(sum(item[0] == 'join' for item in self.calls), 1)
 
     def test_successor_waits_for_cleanup_and_keeps_seat(self):
-        thread, results = self.begin_rotation()
+        published = []
+        thread, results = self.begin_rotation(on_stopping=published.append)
+        notice = self.game.snapshot()
+        reason = json.loads((self.game.current_artifacts / 'stop.json').read_text())['reason']
         self.assertEqual(self.calls, [('join', 'Player'), ('process', ('public-server', 1))])
         self.cleanup_allowed.set()
         thread.join(5)
+        self.assertEqual(notice['status'], 'stopping')
+        self.assertEqual(notice['progress'], 'Round ended. The Starter is closing TRIBES 3 to start the next round.')
+        self.assertEqual(reason, notice['progress'])
+        self.assertEqual(published, [reason])
+        self.assertIn('Restarting TRIBES 3 for the next round.', self.game.snapshot()['progress'])
         self.assertEqual(results, ['starting'])
         self.assertEqual(self.game.public_round, self.current)
         self.assertTrue(self.successor_started.wait(5))
@@ -254,6 +262,47 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(results, ['stopped'])
         self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
         self.assertEqual(self.calls.count(('join', 'Player')), 1)
+        self.assertIsNone(self.game.snapshot()['progress'])
+
+    def test_public_stop_and_failed_handoff_do_not_claim_a_restart(self):
+        self.assertEqual(self.game.start_public('Player'), 'starting')
+        self.game.stop()
+        self.assertTrue(self.closing.wait(5))
+        self.assertIsNone(self.game.snapshot()['progress'])
+        reason = json.loads((self.game.current_artifacts / 'stop.json').read_text())['reason']
+        self.assertEqual(reason, 'Player stopped the owned game session.')
+        self.cleanup_allowed.set()
+        self.assertEqual(self.game.wait(5)['status'], 'stopped')
+
+        self.assertEqual(self.game.start_public('Player'), 'starting')
+        self.game.lobby.public_map = Mock(side_effect=CommunityError('Next map unavailable'))
+        with self.assertRaisesRegex(CommunityError, 'Next map unavailable'):
+            self.game.continue_public(('public-server', 2))
+        state = self.game.snapshot()
+        self.assertEqual((state['status'], state['error'], state['progress']), ('failed', 'Next map unavailable', None))
+
+    def test_unexpected_exit_in_the_successor_has_no_transition_notice(self):
+        thread, _ = self.begin_rotation()
+        self.game.owner.run_owned_job = Mock(return_value=dict(status='terminal', exit_code=3,
+                                                              job_active_processes_after_cleanup=0))
+        self.cleanup_allowed.set()
+        thread.join(5)
+        state = self.game.wait(5)
+        self.assertEqual(state['status'], 'failed')
+        self.assertIn('did not close normally', state['error'])
+        self.assertIsNone(state['progress'])
+
+    def test_public_menu_travel_does_not_announce_process_closure(self):
+        game = self.game
+        game.role, game.status, game.public_round = 'public', 'playing', self.current
+        game.current_artifacts, game.retail_session = game.artifacts, Mock()
+        game.thread = Mock()
+        game.thread.is_alive.return_value = False
+        travel = []
+        game.thread.join.side_effect = lambda _: travel.append(game.snapshot()['progress'])
+        with patch.object(game, 'start_public'):
+            game.continue_public(('public-server', 2))
+        self.assertEqual(travel, ['Round ended. Returning to the menu for the next round.'])
 
 
 class PublicVoteFromLobbyTest(unittest.TestCase):
