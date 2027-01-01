@@ -1835,6 +1835,7 @@ class DesktopTest(unittest.TestCase):
                   patch.object(app, 'update_map_local_status') as marked,
                   patch.object(app, 'render_map_rows') as rendered):
                 button.invoke()
+                _, complete = fetch.call_args.args  # the import's; poll() below also asks for the Maps catalog
                 progress = app.map_import
                 progress.plan(['Outpost', 'Other'], {'Outpost': 100, 'Other': 100})
                 progress.begin_map('Outpost', 'Outpost')
@@ -1860,7 +1861,6 @@ class DesktopTest(unittest.TestCase):
                 cancel.invoke()
                 self.assertTrue(progress.cancel.is_set())
                 self.assertEqual(cancel.cget('state'), 'disabled')
-                _, complete = fetch.call_args.args
                 complete({'installed': ['Outpost'], 'skipped': [], 'rejected': ['Other: cancelled'],
                           'cancelled': ['1 of 2 maps']}, None)
                 self.assertFalse(box.winfo_manager())

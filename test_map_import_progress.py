@@ -1,4 +1,5 @@
 """The map ZIP import's line, bar, time left and result list (T3FrontEndClient#1106). Windowless."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import unittest
 
 from desktop_launcher import MapImportProgress, time_left
