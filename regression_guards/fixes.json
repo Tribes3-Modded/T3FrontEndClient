@@ -10505,6 +10505,53 @@
       "in_game": "Not played yet; no crash has been traced to the old pattern."
     },
     {
+      "id": "water-search-once",
+      "issues": [
+        1146
+      ],
+      "summary": "T3FrontEndClient#1146 (T3BackEndServer#1568, #1571): the liquid runtime searches a world's static meshes for water once. When it finds none it records the world's level list and searches again only when a level has been added to the world; the old 1 s retry for 10 s cost about nine 16 ms frames after every join or map change on a map without found water. A map whose data lists no liquids (an empty liquids list) is not searched at all. Without a readable level list a world keeps its one search and WATER_LEVEL_WATCH_UNAVAILABLE is reported once.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "UWorld.Levels being readable and gaining an entry, or changing its last entry, when a level is added to the world.",
+        "Every placed water actor belonging to a level that is added to the world.",
+        "configure_water treating a new world address as a new world."
+      ],
+      "guards": [
+        "test_damnation_water.DamnationWaterContactTests.test_guard_a_dry_world_is_searched_once",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_late_water_comes_with_an_added_level",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_a_map_change_starts_a_fresh_search",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_without_the_level_list_a_world_keeps_one_search",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_a_map_listing_no_liquids_is_not_searched",
+        "test_damnation_water.DamnationWaterContactTests.test_undo_proof_searching_without_an_added_level_fails_the_dry_guard",
+        "test_damnation_water.DamnationWaterContactTests.test_undo_proof_late_water_needs_the_level_watch",
+        "test_damnation_water.DamnationWaterContactTests.test_undo_proof_a_map_change_needs_a_fresh_search",
+        "test_damnation_water.DamnationWaterContactTests.test_undo_proof_an_empty_liquid_list_skips_the_search"
+      ],
+      "in_game": "Not played yet. In-game check: WATER_LEVEL_WATCH_UNAVAILABLE must not appear in the client log, because whether UE4SS reads UWorld.Levels is unproven; if it appears, a world keeps its one search and late water is not picked up."
+    },
+    {
+      "id": "base-lighting-tag-filter",
+      "issues": [
+        1146
+      ],
+      "summary": "T3FrontEndClient#1146: configure_base_lighting's one scan of every actor per world passes over an actor whose Tags list reads as empty before its world, full name and four ActorHasTag calls, since such an actor can carry no CwPwr tag. An actor whose list cannot be read keeps the full check. The lights found and switched are the same as before; the saving is not measured yet.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "ActorHasTag matching only names in the actor's Tags list.",
+        "UE4SS reading AActor.Tags as an array with GetArrayNum."
+      ],
+      "guards": [
+        "test_base_lighting.BaseLightingTests.test_guard_the_tag_filter_finds_the_same_lights_as_before",
+        "test_base_lighting.BaseLightingTests.test_guard_an_untagged_actor_gets_no_world_name_or_tag_call",
+        "test_base_lighting.BaseLightingTests.test_undo_proof_the_untagged_guard_fails_without_the_filter"
+      ],
+      "in_game": "Not played yet. Measure configure_base_lighting with the per-step counters in a match before claiming a saving."
+    },
+    {
       "id": "music-objects-held",
       "issues": [
         922

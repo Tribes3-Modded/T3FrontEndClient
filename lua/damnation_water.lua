@@ -3,7 +3,6 @@ local INTERVAL_MS = 50
 local SPLASH_SECONDS = 0.85
 local MIN_SPEED = 350 -- cm/s
 local WATER_LANDING_SPEED = 120
-local DISCOVERY_INTERVAL_SECONDS, DISCOVERY_WINDOW_SECONDS = 1, 10
 
 local function contact(previous, current, surface, dt, exit_audio)
     local before = previous.Z - surface.z
@@ -1720,10 +1719,36 @@ local function underwater_room(env,gs,surfaces,numbers)
     end
 end
 
+-- FIX(water-search-once) T3FrontEndClient#1146: a world's water is searched for once. Placed water belongs to a level,
+-- so water that arrives later comes with a level added to the world: only a new level starts another search, and
+-- nothing searches again on a timer. A map whose own data lists no liquids (an empty list) is not searched at all.
+-- Depends on: UWorld.Levels gaining an entry, or its last entry changing, when a level is added to the world;
+-- configure_water running on a new world address as a new world.
+-- One property read and one element a call, so a world waiting for water costs almost nothing a tick.
+-- UE4SS indexes a TArray from 1, so levels[count] is the last level added.
+local function level_mark(world,valid)
+    local levels=world.Levels
+    local count=levels and levels:GetArrayNum()
+    assert(type(count)=='number','world_levels_unreadable')
+    local last=count>0 and levels[count] or nil
+    return count,valid(last) and last:GetAddress() or 0
+end
+
 local function factory(env)
     local valid, report = env.valid, env.report
     local current_world,current_pc,current_state
-    local next_discovery,discovery_deadline
+    -- searching: this world may still need a search. levels_seen, last_level_seen: its level list when a search last
+    -- found no water (nil before the first search).
+    local searching,levels_seen,last_level_seen,level_watch_reported
+    local function watch_levels(world)
+        local read,count,last=pcall(level_mark,world,valid)
+        if read then return count,last end
+        searching=false -- without the level list, this world keeps its one search
+        if not level_watch_reported then
+            level_watch_reported=true
+            report('WATER_LEVEL_WATCH_UNAVAILABLE|'..tostring(count):sub(1,200))
+        end
+    end
     local clear_loops,room
     local function clear_underwater()
         if room then room(nil) end
@@ -1784,18 +1809,22 @@ local function factory(env)
             clear_underwater()
             room,clear_loops=nil,nil
             current_world=world_address
-            next_discovery,discovery_deadline=0,nil
+            searching,levels_seen,last_level_seen=true,nil,nil
         end
-        if not next_discovery then return end
+        if not searching then return end
+        if descriptor and type(descriptor.liquids)=='table' and next(descriptor.liquids)==nil then
+            searching=false -- the map's own data says it has no liquids
+            return
+        end
+        if levels_seen then
+            local count,last=watch_levels(world)
+            if not count or count==levels_seen and last==last_level_seen then return end
+        end
         local error_prefix=descriptor and 'LIQUID_ERROR|' or 'WATER_SPLASH_ERROR|'
 
         local ok, problem = pcall(function()
             local gameplay = StaticFindObject('/Script/Engine.Default__GameplayStatics')
             assert(valid(gameplay),'liquid_gameplay_statics_unavailable')
-            local now=gameplay:GetTimeSeconds(game_state)
-            if now<next_discovery then return end
-            next_discovery=nil
-            if discovery_deadline and now>discovery_deadline then return end
 
             local surfaces,slots,actors
             if descriptor and descriptor.liquids~=nil then
@@ -1807,11 +1836,11 @@ local function factory(env)
             local stock=not surfaces
             if stock then surfaces,slots=discover_water(world,valid,actors or FindAllOf('StaticMeshActor') or {}) end
             if not surfaces then
-                -- Water actors can stream in after the player state becomes available.
-                discovery_deadline=discovery_deadline or now+DISCOVERY_WINDOW_SECONDS
-                if now<discovery_deadline then next_discovery=now+DISCOVERY_INTERVAL_SECONDS end
+                -- No water yet: wait for a level to be added to this world (FIX(water-search-once)).
+                levels_seen,last_level_seen=watch_levels(world)
                 return
             end
+            searching=false
             local materials = StaticFindObject('/Script/Engine.Default__KismetMaterialLibrary')
             local character_class = StaticFindObject('/Script/Valhalla.ValCharacter')
             local age_parameter = FName('SplashAge')
@@ -2071,7 +2100,7 @@ local function factory(env)
             tick()
         end)
         if not ok then
-            next_discovery=nil
+            searching=false
             report(error_prefix..tostring(problem))
         end
     end
