@@ -54,6 +54,7 @@ CACHE_CLEANUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
 # map's file placement; a file missing from the ledger after a crash is only left untracked, never deleted.
 LEDGER_BATCH = 500
 PART_SUFFIX = '.part'  # <sha>.asset.part: a Store download in progress, continued after a restart (#1052)
+COMPRESSED_PART_SUFFIX = '.gz.part'
 PROGRESS_LOG_SECONDS = 10  # a MAP_PROGRESS line this often while a map's files arrive (#1052)
 STALL_NOTICE_SECONDS = 15  # with no map data for this long, the Starter says so
 FILE_PROGRESS = ('Syncing map files', 'Downloading map updates', 'No map data')
@@ -300,12 +301,15 @@ class StepTimes:
         self.map_id, self.kind, self.clock = map_id, kind, clock
         self.began = clock()
         self.steps, self.files, self.bytes = {}, 0, 0
-        self.arrived = 0  # bytes read so far, from the network or the ZIP, for the progress shown (#1052)
+        self.arrived = 0  # progress toward the final file sizes, including saved prefixes
+        self.transferred = 0  # bytes read this time, for the speed and stall notice (#1052)
         self.lock = threading.Lock()
 
-    def arriving(self, count):
+    def arriving(self, count, *, transfer=True):
         with self.lock:
             self.arrived += count
+            if transfer:
+                self.transferred += count
 
     def add(self, step, seconds):
         with self.lock:
@@ -488,8 +492,8 @@ class MapSync:
     def _resume_part(self, partial, length, checksum):
         """Open a Store download's part file, continuing what an earlier try left (#1052).
 
-        Yields the stream, positioned at its end, and the bytes already there, which are added to checksum. A part
-        file that is not a plain file, or is not shorter than the whole file, is started again."""
+        Yields the stream at its end and the number of saved bytes. Hash a plain prefix now. Compressed copies
+        have no separate checksum and are verified in full when unpacked."""
         received = 0
         try:
             info = os.lstat(partial)
@@ -501,6 +505,10 @@ class MapSync:
         if info is None:
             with partial.open('xb') as stream:
                 yield stream, 0
+            return
+        if checksum is None:
+            with partial.open('r+b') as stream:
+                yield stream, stream.seek(0, os.SEEK_END)
             return
         with partial.open('r+b') as stream, self._timed('resume check'):
             while block := stream.read(CHUNK):
@@ -572,7 +580,8 @@ class MapSync:
         """Remove Store part files nobody continued for a day (#1052): a map that was left, not one still loading."""
         cutoff = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
         folders = (self.session_path('store-downloads.sqlite3').parent, cache_path(self.workspace, 'x').parent)
-        for path in (path for folder in folders for path in folder.glob('*.asset' + PART_SUFFIX)):
+        for path in (path for folder in folders for suffix in (PART_SUFFIX, COMPRESSED_PART_SUFFIX)
+                     for path in folder.glob('*.asset' + suffix)):
             try:
                 info = os.lstat(path)
                 if stat.S_ISREG(info.st_mode) and info.st_mtime_ns < cutoff:
@@ -663,7 +672,9 @@ class MapSync:
             store = self.store
         if store is None:
             return False
-        if self._wants_compressed(row) and self._store_download_compressed(store, row, output, check):
+        partial = output.with_name(output.name + PART_SUFFIX)
+        if (self._wants_compressed(row, output) and not self._part_worth_keeping(partial, row['bytes'])
+                and self._store_download_compressed(store, row, output, check)):
             with self.store_lock:
                 self.store_misses, self.store_hit = 0, True
             return True
@@ -673,13 +684,12 @@ class MapSync:
         # FIX(map-download-resume) #1052: the part file has a fixed name, so a restart continues it.
         # Depends on: the workspace cache lock (one Starter per workspace) and distinct outputs per worker; the
         # SHA-256 check of the whole file before it is installed; _prune_store_cache removing old part files.
-        partial = output.with_name(output.name + PART_SUFFIX)
         keep = False  # an interrupted or cancelled download keeps its bytes for the next try
         try:
             checksum, received, busy, stalls = hashlib.sha256(), 0, 0, 0
             with self._resume_part(partial, length, checksum) as (stream, received):
                 if received and (times := self._times()) is not None:
-                    times.arriving(received)  # bytes already here count toward the map's shown total
+                    times.arriving(received, transfer=False)  # bytes already here count toward the map's shown total
                 while True:
                     check()
                     headers = {'User-Agent': STORE_AGENT}
@@ -699,13 +709,14 @@ class MapSync:
                                     raise ValueError('The content store returned an unexpected file.')
                                 if received:  # the store sent the whole file again: start over
                                     if (times := self._times()) is not None:
-                                        times.arriving(-received)
+                                        times.arriving(-received, transfer=False)
                                     stream.seek(0)
                                     stream.truncate()
                                     checksum, received, before = hashlib.sha256(), 0, 0
                             else:
                                 raise ValueError('The content store returned an unexpected file.')
-                            while chunk := response.read(min(CHUNK, length - received + 1)):
+                            read = response.read1 if isinstance(response, http.client.HTTPResponse) else response.read
+                            while chunk := read(min(CHUNK, length - received + 1)):
                                 check()
                                 received += len(chunk)
                                 if (times := self._times()) is not None:
@@ -747,6 +758,8 @@ class MapSync:
             # Kept for a resume: a cut or stalled connection. Discarded: wrong bytes, a store miss, a bad part file.
             keep = (store_interrupted(error) and not isinstance(error, urllib.error.HTTPError)
                     and self._part_worth_keeping(partial, length))
+            if received and (times := self._times()) is not None:
+                times.arriving(-received, transfer=False)
             absent = isinstance(error, urllib.error.HTTPError) and error.code == STORE_ABSENT
             with self.store_lock:
                 # A file the store lacks comes from the host; the store stays on for the rest.
@@ -758,6 +771,8 @@ class MapSync:
         finally:
             if not keep:
                 partial.unlink(missing_ok=True)
+        if store_transfer is not None and store_transfer.wanted(length):
+            output.with_name(output.name + COMPRESSED_PART_SUFFIX).unlink(missing_ok=True)
         # On POSIX, removing the temporary hard link changes the installed inode's ctime.
         if installed and output.parent == self.workspace / 'session-map-downloads':
             self._record_store_asset(output, sha)
@@ -810,12 +825,15 @@ class MapSync:
                     raise CommunityError('The map catalog download was interrupted. Try again shortly.') from exc
                 self.cancelled.wait(attempt + 1)
 
-    def _wants_compressed(self, row):
+    def _wants_compressed(self, row, output=None):
         if store_transfer is None or not store_transfer.wanted(row['bytes']):
             return False
         with self.store_lock:
             hits, misses = self.compressed
-        return hits > 0 or misses < COMPRESSED_GIVE_UP
+        # A saved prefix is evidence for this file even if earlier files had no compressed copy.
+        return (hits > 0 or misses < COMPRESSED_GIVE_UP
+                or (output is not None and self._part_worth_keeping(
+                    output.with_name(output.name + COMPRESSED_PART_SUFFIX), store_transfer.max_compressed(row['bytes']))))
 
     def _store_download_compressed(self, store, row, output, check):
         """Fetch files/<sha256>.gz and unpack it; False on any miss, and the plain file is tried next.
@@ -827,23 +845,59 @@ class MapSync:
         url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}{store_transfer.SUFFIX}'
         sha, length = row['sha256'], row['bytes']
         limit = store_transfer.max_compressed(length)
-        partial = output.with_name(output.name + '.' + uuid.uuid4().hex + '.gz.part')
+        partial = output.with_name(output.name + COMPRESSED_PART_SUFFIX)
+        keep = False
+        times = self._times()
+        credited = 0
         try:
-            with partial.open('xb') as stream:
+            # FIX(map-download-compressed) #1052: retain compressed bytes across restarts and report them as they arrive.
+            # Depends on: one writer per cache file and _write_asset checking the full unpacked size and SHA-256.
+            with self._resume_part(partial, limit, None) as (stream, received):
+                if received:
+                    print(f'MAP_DOWNLOAD|resume|bytes={received}|encoding=gzip', flush=True)
                 for busy in range(STORE_BUSY_RETRIES + 1):
                     check()
                     try:
-                        request = urllib.request.Request(url, headers={'User-Agent': STORE_AGENT})
+                        headers = {'User-Agent': STORE_AGENT}
+                        if received:
+                            headers['Range'] = f'bytes={received}-'
+                        request = urllib.request.Request(url, headers=headers)
                         with self.store_open(request, timeout=STORE_TIMEOUT) as response:
-                            if response.status != 200 or (response.length is not None and response.length > limit):
+                            if response.status == 200:
+                                expected = response.length
+                                if expected is not None and expected > limit:
+                                    raise ValueError('The content store returned an unexpected compressed copy.')
+                                if received:  # Range ignored: replace the old prefix instead of appending.
+                                    stream.seek(0)
+                                    stream.truncate()
+                                    received = 0
+                            elif response.status == 206 and received:
+                                value = (getattr(response, 'headers', None) or {}).get('Content-Range') or ''
+                                expected = int(value.rsplit('/', 1)[-1])
+                                if (not received < expected <= limit
+                                        or value != f'bytes {received}-{expected - 1}/{expected}'
+                                        or response.length is not None and response.length != expected - received):
+                                    raise ValueError('The content store resumed the wrong part of a compressed file.')
+                            else:
                                 raise ValueError('The content store returned an unexpected compressed copy.')
-                            received = 0
-                            while chunk := response.read(min(CHUNK, limit - received + 1)):
+                            if times is not None:
+                                credited = min(received, length)
+                                times.arriving(credited, transfer=False)
+                            # HTTPResponse.read(n) can wait for all n bytes on a slow link.
+                            read = response.read1 if isinstance(response, http.client.HTTPResponse) else response.read
+                            while chunk := read(min(CHUNK, limit - received + 1)):
                                 check()
                                 received += len(chunk)
                                 if received > limit:
                                     raise ValueError('A compressed copy exceeded its size limit.')
                                 stream.write(chunk)
+                                if times is not None:
+                                    times.arriving(len(chunk))
+                                    credited += len(chunk)
+                            if expected is not None and received != expected:
+                                if received < expected:
+                                    raise http.client.IncompleteRead(b'', expected - received)
+                                raise ValueError('A compressed copy exceeded its declared size.')
                         break
                     except urllib.error.HTTPError as error:
                         if error.code not in BUSY_STATUSES or busy == STORE_BUSY_RETRIES:
@@ -851,18 +905,28 @@ class MapSync:
                         delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
                         self.cancelled.wait(delay if delay is not None else busy + 1)
             with partial.open('rb') as packed, store_transfer.unpacked(packed) as plain:
-                installed = self._write_asset(plain, output, sha, length, check=check)
+                installed = self._write_asset(plain, output, sha, length, check=check, count_progress=False)
             if installed and output.parent == self.workspace / 'session-map-downloads':
                 self._record_store_asset(output, sha)
         except CommunityError:
+            keep = self._part_worth_keeping(partial, limit)
             raise  # cancelled: stop, don't fall back
-        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, EOFError, zlib.error):
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, EOFError, zlib.error) as error:
+            keep = store_interrupted(error) and self._part_worth_keeping(partial, limit)
             with self.store_lock:
                 if self.store == store:
                     self.compressed[1] += 1
             return False
+        else:
+            # The map total is the installed size. Unpacking adds no network traffic.
+            if times is not None:
+                times.arriving(length - credited, transfer=False)
+                credited = 0
         finally:
-            partial.unlink(missing_ok=True)
+            if times is not None and credited:
+                times.arriving(-credited, transfer=False)  # a plain fallback must not count the same file twice
+            if not keep:
+                partial.unlink(missing_ok=True)
         with self.store_lock:
             self.compressed[0] += 1
         return True
@@ -872,8 +936,9 @@ class MapSync:
         if self._store_download(row, output, check):
             return
         self._download_from_host(row, output, check)
-        # The host's copy is installed: a Store part file of the same file is no longer needed (#1052).
-        output.with_name(output.name + PART_SUFFIX).unlink(missing_ok=True)
+        # Also clear a saved prefix of either encoding after a successful host fallback (#1052).
+        for suffix in (PART_SUFFIX, COMPRESSED_PART_SUFFIX):
+            output.with_name(output.name + suffix).unlink(missing_ok=True)
 
     def _download_from_host(self, row, output, check):
         sha, length = row['sha256'], row['bytes']
@@ -942,7 +1007,7 @@ class MapSync:
         with gzip.GzipFile(fileobj=response) as incoming:
             self._write_asset(incoming, output, sha, length, check=check)
 
-    def _write_asset(self, incoming, output, sha, length, *, check=None):
+    def _write_asset(self, incoming, output, sha, length, *, check=None, count_progress=True):
         check = check or self._check_cancelled
         temporary = output.with_name(output.name + '.' + uuid.uuid4().hex + '.tmp')
         checksum = hashlib.sha256()
@@ -957,7 +1022,7 @@ class MapSync:
                     read += clock() - began
                     if not chunk:
                         break
-                    if times is not None:
+                    if count_progress and times is not None:
                         times.arriving(len(chunk))
                     check()
                     remaining -= len(chunk)
@@ -1899,18 +1964,22 @@ class MapSync:
         with state_lock:
             expected = state['remaining']
         began = last_change = clock()
-        last_arrived, next_log = 0, began + PROGRESS_LOG_SECONDS
+        last_transfer, next_log = 0, began + PROGRESS_LOG_SECONDS
         while not finished.wait(1):
             now = clock()
             with times.lock:
-                arrived = times.arrived
-            if arrived != last_arrived:
-                last_arrived, last_change = arrived, now
-            idle, rate = now - last_change, arrived / max(now - began, 1)
+                arrived, transferred = times.arrived, times.transferred
+            if transferred != last_transfer:
+                last_transfer, last_change = transferred, now
+            idle, rate = now - last_change, transferred / max(now - began, 1)
             with state_lock:
                 done = state['done']
-            detail = (f'{done:,}/{total:,} files, {arrived / megabyte:,.0f} of {expected / megabyte:,.0f} MB, '
-                      f'{rate / megabyte:.1f} MB/s')
+            unit, divisor = ('KB', 1024) if 0 < arrived < megabyte else ('MB', megabyte)
+            speed = f'{rate / megabyte:.1f} MB/s'
+            if 0 < rate < megabyte / 10:
+                speed = f'{rate / 1024:.1f} KB/s' if rate >= 1024 else f'{rate:.0f} B/s'
+            detail = (f'{done:,}/{total:,} files, {arrived / divisor:,.0f} of {expected / divisor:,.0f} '
+                      f'{unit}, {speed}')
             if self.status.startswith(FILE_PROGRESS):  # never over a host wait or another step's message
                 if idle >= STALL_NOTICE_SECONDS:
                     self.status = f'No map data for {idle:.0f} s, still trying ({detail})…'
