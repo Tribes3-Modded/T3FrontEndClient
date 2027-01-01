@@ -6734,18 +6734,31 @@ local force_field_access=function(env)
    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
   end
  end
- -- An upright field's actor and box share the gate's X and Y.
- local function upright_gate(gates,actor)
-  local location,team=actor:K2_GetActorLocation(),actor:GetTeamId()
-  local best,nearest
+ -- FIX(upright-field-team) #1143: a field can appear before its team. Wait only near a team gate,
+ -- checking just the team until it changes. A real neutral match still takes effect immediately.
+ -- Depends on: upright actors sharing the gate's X and Y and the field poll dropping absent actors.
+ local waiting={}
+ local function upright_gate(gates,actor,key)
+  local team=actor:GetTeamId()
+  if waiting[key] and waiting[key].team==team then return end
+  local location=actor:K2_GetActorLocation()
+  local unknown=team~=1 and team~=2
+  local best,nearest,nearTeam
   for _,gate in ipairs(gates) do
    local p=type(gate)=='table' and gate.position_cm
-   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and gate.team==team then
+   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and (gate.team==team or unknown) then
     local d=math.sqrt((p[1]-location.X)^2+(p[2]-location.Y)^2)
-    if d<=MATCH_CM and (not nearest or d<nearest) then best,nearest=gate,d end
+    if d<=MATCH_CM then
+     if gate.team==team and (not nearest or d<nearest) then best,nearest=gate,d end
+     if gate.team==1 or gate.team==2 then nearTeam=true end
+    end
    end
   end
-  return best
+  waiting[key]=nil
+  if not best and unknown and nearTeam then waiting[key]={team=team};return end
+  if best and (not valid(actor) or actor:GetTeamId()~=team or actor:HasAuthority()
+     or valid(actor:GetOwner()) or valid(actor:GetInstigator())) then return end
+  return best or false
  end
  local function usable(value,default)
   return type(value)=='number' and value==value and value>0 and value<1000 and value or default
@@ -7013,16 +7026,15 @@ local force_field_access=function(env)
   if matched and valid(actor) and actor:GetTeamId()==team and not actor:HasAuthority()
      and not valid(actor:GetOwner()) and not valid(actor:GetInstigator()) then return matched end
  end
- local function gate_for(gates,actor)
+ local function gate_for(gates,actor,key)
+  if waiting[key] then return upright_gate(gates,actor,key) end
   for _,gate in ipairs(gates) do
    if (gate.pitch_degrees or 0)~=0 or (gate.roll_degrees or 0)~=0 then
     -- Consider upright neighbours too. Only remember a positive match while the pose is arriving.
-    local ok,match=pcall(posed_gate,gates,actor)
-    if ok then return match end
-    return
+    return posed_gate(gates,actor)
    end
   end
-  return upright_gate(gates,actor) or false
+  return upright_gate(gates,actor,key)
  end
  local function pass(entry,capsule,team)
   if entry.gate.passable=='all' or not valid(capsule) then return end
@@ -7057,8 +7069,8 @@ local force_field_access=function(env)
      present[key]=true
      local entry=fields[key]
      if entry==nil then
-      local gate=gate_for(gates,actor)
-      entry=gate and {actor=actor,base=gate,gate=effective(gate)}
+      local ok,gate=pcall(gate_for,gates,actor,key)
+      if ok then entry=gate and {actor=actor,base=gate,gate=effective(gate)} end
       fields[key]=entry
       if entry then configure(entry) end
      end
@@ -7073,6 +7085,7 @@ local force_field_access=function(env)
     end
    end
    for key in pairs(fields) do if not present[key] then fields[key]=nil end end
+   for key in pairs(waiting) do if not present[key] then waiting[key]=nil end end
    slowing=nextSlowing
    if #slowing==0 then samples={} end
    pawnRef=valid(pawn) and tostring(pawn:GetAddress()) or nil
