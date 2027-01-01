@@ -10,6 +10,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -70,13 +71,17 @@ def _write(path,record):
  with path.open('xb')as output:output.write(raw);output.flush();os.fsync(output.fileno())
  return hashlib.sha256(raw).hexdigest()
 
-def _prior_bulk(path, emit):
-    """Only the reuse hint is disposable. Never repair a job or ownership receipt here."""
+def _prior_bulk(path, emit, played=None):
+    """Only the reuse hint is disposable. Never repair a job or ownership receipt here.
+
+    played, when given, takes the record's {map id: time last prepared} (menu-keeps-played-maps)."""
     try:
         record = _read_json(path)
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
         record = None
     if isinstance(record, dict) and isinstance(record.get('bulk'), dict):
+        if played is not None and isinstance(record.get('played'), dict):
+            played.update(record['played'])
         return record['bulk']
     emit(f'Invalid {path.name}. Rechecking the kept game files and rebuilding the cache.')
     return {}
@@ -636,35 +641,47 @@ def _too_long(paths,path_limit):
 
 # FIX(menu-keeps-played-maps) T3FrontEndClient#1121: a menu start keeps the prepared files of maps played before, so
 # the first join after a Starter start doesn't link every file of its map again (minutes on Linux). A file is kept
-# only when its last preparation record (hash and identity) still matches, it belongs to the newest installed version of
-# its map that the record confirms (every file of that version recorded with its hash), so a file an older version had
-# and a newer one dropped never stays beside it, and the kept files stay under MAP_KEEP_LIMIT bytes. Everything else outside this start's inventory is removed: unknown,
-# changed and outdated files, sound and model packs, and every per-run file.
-# Depends on: map_sync.installed_map_files; the ready record's bulk listing [sha256, identity] for every staged file;
-# a join adding a map between matches replacing an older kept file (replace_stale, menu-stale-community-files).
+# only when its last preparation record (hash and identity) still matches and it belongs to the newest installed version
+# of its map that the record confirms (so a file an older version dropped never stays beside a newer one), and no other
+# installed version has other bytes at its path. Maps are kept whole, the most recently played first, within the
+# prepared inventory's file and record bounds and MAP_KEEP_LIMIT (_kept_map_files). Everything else outside this start's
+# inventory is removed: unknown, changed and outdated files, sound and model packs, and every per-run file.
+# Depends on: map_sync.installed_map_files; the ready record's bulk listing [sha256, identity] for every staged file and
+# its played times; a join adding a map between matches replacing an older kept file (menu-stale-community-files).
 MAP_KEEP_LIMIT=16*1024**3  # the map download cache's own cap: with hard links a kept file takes no extra space
 
 
-def _confirmed_map_files(prior,installed):
- """{name: sha256} of the newest installed version of each map whose every file the record lists with that hash."""
+def _confirmed_maps(prior,installed):
+ """{map id: {name: sha256}}: the newest installed version of each map whose every file the record lists with that
+ hash."""
  newest={}
  for map_id,written,files in installed:
   if files and all(isinstance(prior.get(name),list) and prior[name][:1]==[sha] for name,sha in files.items()):
    if map_id not in newest or written>newest[map_id][0]:newest[map_id]=(written,files)
- return {name:sha for _,files in newest.values() for name,sha in files.items()}
+ return {map_id:files for map_id,(_,files) in newest.items()}
 
 
-def _kept_map_files(existing,wanted,prior,installed):
- """({name: [sha256, identity]}, {reason: count}): the prepared map files a non-additive start may leave in the kept
- game, and why each other map file goes (unknown: no record; outdated: not in the newest installed version of its
- map that the record confirms; versions: another installed version has other bytes at that path, so a match prepared
- while one runs could not replace it; changed: not the file the record names; limit: over MAP_KEEP_LIMIT)."""
- kept,size={},0
- confirmed=_confirmed_map_files(prior,installed)
+def _kept_map_files(existing,wanted,prior,installed,played=None):
+ """({name: [sha256, identity]}, {reason: count}, [map ids dropped for the limits], {map ids kept}): the prepared map files a
+ non-additive start may leave in the kept game, and why each other map file goes (unknown: no record; outdated: not in
+ the newest installed version of its map that the record confirms; versions: another installed version has other
+ bytes at that path, so a match prepared while one runs could not replace it; changed: not the file the record names;
+ limit: its map went for the limits below).
+
+ Maps are kept whole, the most recently played first (played: {map id: time} from the ready record; a map with no
+ time is the oldest). The first map that would go over a limit goes, with every map played longer ago:
+ - files: this start's own files plus the kept ones leave room for one more join of MAX_PACKAGE_FILES files within
+   MAX_PREPARED_IDENTITIES, the bound of the prepared inventory;
+ - record: the kept files' rows take at most a quarter of MAX_DESCRIPTOR_BYTES, leaving the rest of ready.json to this
+   start's files and the joins after it, whose rows add to it (about 3.8 MB for a large map);
+ - bytes: MAP_KEEP_LIMIT."""
+ maps=_confirmed_maps(prior,installed)
+ confirmed={name:sha for files in maps.values() for name,sha in files.items()}
  at_path={}
  for _,_,files in installed:
   for name,sha in files.items():at_path.setdefault(name,set()).add(sha)
  dropped=dict.fromkeys(('unknown','outdated','versions','changed','limit'),0)
+ candidates={}
  for name in sorted(existing):
   path=existing[name]
   if os.path.normcase(str(path)) in wanted or not name.startswith(STALE_REPLACEABLE):continue
@@ -681,12 +698,29 @@ def _kept_map_files(existing,wanted,prior,installed):
    current=None
   if current!=record[1]:
    dropped['changed']+=1;continue
-  if size+current[2]>MAP_KEEP_LIMIT:
-   dropped['limit']+=1;continue
-  size+=current[2]
-  kept[name]=record
+  candidates[name]=record
+ played=played if isinstance(played,dict) else {}
+ def when(map_id):
+  value=played.get(map_id)
+  return value if type(value) in (int,float) and math.isfinite(value) else 0
+ room_files=MAX_PREPARED_IDENTITIES-MAX_PACKAGE_FILES-len(wanted)
+ room_record=MAX_DESCRIPTOR_BYTES//4
+ kept,size,rows,record_bytes,over,held={},0,0,0,[],set()
+ for map_id in sorted(maps,key=lambda map_id:(-when(map_id),map_id)):
+  new=[name for name in sorted(maps[map_id]) if name in candidates and name not in kept]
+  if not new:continue
+  cost_bytes=sum(candidates[name][1][2] for name in new)
+  # ready.json is written with indent=2, nested one level deeper: about 314 bytes a row for a real map
+  cost_record=sum(len(json.dumps({name:candidates[name]},indent=2))+24 for name in new)
+  if (over or rows+len(new)>room_files or size+cost_bytes>MAP_KEEP_LIMIT
+      or record_bytes+cost_record>room_record):
+   over.append(map_id);continue
+  rows+=len(new);size+=cost_bytes;record_bytes+=cost_record
+  held.add(map_id)
+  for name in new:kept[name]=candidates[name]
+ dropped['limit']=len(candidates)-len(kept)
  dropped['bytes']=size
- return kept,dropped
+ return kept,dropped,over,held
 
 
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
@@ -718,20 +752,21 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  source_ids={entry['path']:list(original_identities[entry['path']])for entry in original['files']}
  _check_stamps(source,source_ids)
  prior={}
+ played={}  # {map id: time last prepared}, so a start keeps the most recently played maps first
  objective_cache=not objective_copies
  if stable:
   run,game=stable.lobby,stable.game
   if additive:
    existing={}
    if os.path.lexists(stable.ready):
-    prior=_prior_bulk(stable.ready,emit)
+    prior=_prior_bulk(stable.ready,emit,played)
     # No earlier descriptor stays valid. The record of unchanged game files does: nothing here rewrites one.
-    _replace_file(stable.ready,lambda temp:_write(temp,{'bulk':prior}))
+    _replace_file(stable.ready,lambda temp:_write(temp,{'bulk':prior,'played':played}))
   else:
    stable.check_idle()
    existing=_game_files(game)
    if os.path.lexists(stable.ready):
-    prior=_prior_bulk(stable.ready,emit)
+    prior=_prior_bulk(stable.ready,emit,played)
     stable.ready.unlink()  # Any partial update invalidates every previous descriptor.
   previous=None
   if os.path.lexists(run):
@@ -903,14 +938,15 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   raise ValueError('A map file path is too long for Windows in this game folder ('+str(length)+' characters, limit '
                    +str(path_limit)+'): '+name)
  if stable:
-  kept_maps={}
+  kept_maps,kept_ids={},set()
   if not additive:
    try:
     from map_sync import installed_map_files
     installed=installed_map_files(workspace)
    except (OSError,ValueError):
     installed=[]  # nothing known to be installed: nothing is kept
-   kept_maps,dropped=_kept_map_files(existing,wanted,prior,installed)
+   kept_maps,dropped,over,kept_ids=_kept_map_files(existing,wanted,prior,installed,played)
+   if over:emit('CLIENT_PREPARATION_MAPS_NOT_KEPT|limit|'+','.join(over)[:2000])
    emit('CLIENT_PREPARATION_KEPT_MAPS|'+str(len(kept_maps))+''.join('|'+reason+'='+str(count)
                                                                     for reason,count in dropped.items()))
   # Remove only unexpected files in the owned game tree, including prior per-run Lua.
@@ -991,7 +1027,10 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   bulk={dst.relative_to(game).as_posix():[expected,outputs[dst.relative_to(game).as_posix()]]for _,dst,expected,_,_ in jobs}
   if additive:bulk={**prior,**bulk}
   else:bulk={**{name:[record[0],outputs[name]] for name,record in kept_maps.items()},**bulk}
-  _replace_file(stable.ready,lambda temp:_write(temp,{'run':str(run),'bulk':bulk,'descriptor_sha256':sha}))
+  now=time.time()
+  played={**{map_id:when for map_id,when in played.items() if additive or map_id in kept_ids},**dict.fromkeys(catalog,now)}
+  _replace_file(stable.ready,lambda temp:_write(temp,{'run':str(run),'bulk':bulk,'descriptor_sha256':sha,
+                                                      'played':played}))
  emit('BULK_STAGE_SUMMARY|'+json.dumps(cache.snapshot(),separators=(',',':')))
  result={'path':str(path),'sha256':sha}
  emit('CLIENT_PREPARED|'+json.dumps(result,separators=(',',':')))

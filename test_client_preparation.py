@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import nullcontext, redirect_stdout
 import io
@@ -938,7 +939,7 @@ class OneKeptGame(unittest.TestCase):
 
     def stage(self, kept, lines=None, **options):
         return stage(self.package, self.source, self.workspace, self.package_manifest, self.original, self.source_ids,
-                     'fixture verified bytes', catalog=self.catalog,
+                     'fixture verified bytes', catalog=options.pop('catalog', self.catalog),
                      emit=(lambda _: None) if lines is None else lines.append, stable=kept,
                      cache_factory=lambda p: BulkStageCache(p, filesystem_loader=lambda _: None, emit=lambda _: None),
                      patches=((4, 'e8621439ff'),), **options)
@@ -1164,6 +1165,50 @@ class OneKeptGame(unittest.TestCase):
         self.assertEqual(self.kept_maps(lines), '0')
         self.assertEqual(self.kept_maps(lines, 'limit'), '1')
         self.assertFalse((game / self.ARENA).exists())
+
+    ARENA_FILES = {'content/Community/Maps/Arena.umap': b'arena', 'content/Community/Maps/Arena_B.uasset': b'arena2'}
+    BRAVO_FILES = {'content/Community/Bravo/Bravo.umap': b'bravo1', 'content/Community/Bravo/Bravo_B.uasset': b'bravo2'}
+
+    def played_two(self):
+        """Arena played first, then Bravo, in one session; both versions stay installed."""
+        from client_preparation import open_menu_game
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            self.start_files = sum(1 for path in kept.game.rglob('*') if path.is_file())
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            for map_id, files in (('Arena', self.ARENA_FILES), ('Bravo', self.BRAVO_FILES)):
+                self.stage(shared, additive=True, map_overlay=self.overlay(files), catalog={map_id: 'x'})
+                self.install(files, map_id)
+                time.sleep(0.05)  # Bravo is played later
+            game = kept.game
+        return game
+
+    def assert_only_bravo_kept(self, game, lines):
+        names = lambda files: ['Topaz/Content/' + name[len('content/'):] for name in files]
+        self.assertTrue(all((game / name).exists() for name in names(self.BRAVO_FILES)),
+                        'the most recently played map was not kept whole')
+        self.assertFalse(any((game / name).exists() for name in names(self.ARENA_FILES)),
+                         'a map was kept in part')
+        self.assertEqual(self.kept_maps(lines), '2')
+        self.assertEqual(self.kept_maps(lines, 'limit'), '2')
+        self.assertIn('CLIENT_PREPARATION_MAPS_NOT_KEPT|limit|Arena', lines)
+
+    def test_over_the_file_count_the_start_keeps_the_last_played_map_whole(self):
+        import client_preparation
+        game = self.played_two()
+        room = client_preparation.MAX_PACKAGE_FILES + self.start_files + 3  # room for one two-file map, not two
+        with patch.object(client_preparation, 'MAX_PREPARED_IDENTITIES', room):
+            lines = []
+            self.restart(lines)  # the start still succeeds
+        self.assert_only_bravo_kept(game, lines)
+
+    def test_over_the_byte_limit_the_start_keeps_the_last_played_map_whole(self):
+        import client_preparation
+        game = self.played_two()
+        with patch.object(client_preparation, 'MAP_KEEP_LIMIT', len(b'bravo1bravo2')):
+            lines = []
+            self.restart(lines)
+        self.assert_only_bravo_kept(game, lines)
 
     def test_a_join_cut_off_midway_keeps_only_what_the_record_confirms(self):
         from client_preparation import open_menu_game

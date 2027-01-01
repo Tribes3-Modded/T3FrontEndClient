@@ -108,7 +108,7 @@
       "issues": [
         1121
       ],
-      "summary": "A menu start keeps the prepared files of maps played before in the kept game when their last preparation record (hash and identity) still matches, they belong to the newest installed version of their map that the record confirms, and the kept files stay under the limit. Unknown, changed and outdated files, packs and per-run files are removed; the inventory check accepts exactly the kept set.",
+      "summary": "A menu start keeps the prepared files of maps played before in the kept game when their last preparation record (hash and identity) still matches, they belong to the newest installed version of their map that the record confirms, and maps are kept whole, the most recently played first, within the prepared inventory's file and record bounds and 16 GiB. Unknown, changed and outdated files, packs and per-run files are removed; the inventory check accepts exactly the kept set.",
       "code": [
         "client_preparation.py",
         "map_sync.py"
@@ -126,7 +126,9 @@
         "test_client_preparation.OneKeptGame.test_kept_maps_stay_under_the_limit",
         "test_client_preparation.OneKeptGame.test_a_join_cut_off_midway_keeps_only_what_the_record_confirms",
         "test_client_preparation.OneKeptGame.test_a_file_an_older_version_had_is_removed_beside_the_newer_one",
-        "test_client_preparation.OneKeptGame.test_a_path_another_installed_version_changes_is_prepared_fresh"
+        "test_client_preparation.OneKeptGame.test_a_path_another_installed_version_changes_is_prepared_fresh",
+        "test_client_preparation.OneKeptGame.test_over_the_file_count_the_start_keeps_the_last_played_map_whole",
+        "test_client_preparation.OneKeptGame.test_over_the_byte_limit_the_start_keeps_the_last_played_map_whole"
       ],
       "in_game": "pending: on Linux, the first join after a Starter restart on a map played before prepares only changed files."
     },

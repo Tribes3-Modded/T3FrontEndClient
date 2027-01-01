@@ -29,6 +29,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1106 Map ZIP import: show which map, how far along and how many are left
 - [ ] #1108 Classic Linux Starter: log lines go only to the terminal
 - [ ] #1109 Map cache: sub-folders by hash prefix if new-name steps still dominate on Linux
+- [ ] #1135 Many maps joined in one menu session can fill the kept game's join record
 - [ ] #1121 Joining on Linux takes minutes: measure and shorten preparing the game files
 - [ ] #1110 Map ZIP import: outdated maps waste hours, and a running import blocks joining a match
 - [ ] #1118 Maps page reads every installed map again after each download
@@ -309,3 +310,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1121 follow-up (dev/aoakeley, local): the kept-maps log line counts files not kept by reason (unknown, outdated, changed, limit); guard for a join cut off midway. Not yet run.
 - 2027-01-01: #1121 PR 1132 review fix: per map, only files of the newest installed version the record confirms are kept, so a file an older version had and a newer one dropped is removed. Not yet run locally.
 - 2027-01-01: #1121 PR 1132: a file is not kept when another installed version has other bytes at its path (a match prepared during another would refuse it); the log line adds kept bytes. Not yet run locally.
+- 2027-01-01: #1121 PR 1132 must-fix: kept maps stay whole, most recently played first, within the prepared inventory's file bound (room for one more join), a quarter of the record bound and 16 GiB; maps dropped for the limits are logged. #1135 filed: many maps joined in one session can fill ready.json (estimated, pre-existing). Not yet run locally.
