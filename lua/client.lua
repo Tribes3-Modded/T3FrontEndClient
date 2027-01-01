@@ -221,7 +221,44 @@ local function signature(path,fields)
         assert(p:GetFullName()==field[2].." "..path..":"..field[1] and p:GetOffset_Internal()==field[3],"function_parameter_changed="..path)
     end);assert(n==#fields,"parameter_count_changed="..path)
 end
-local function load_community_asset(path)
+-- FIX(pack-asset-in-memory) T3FrontEndClient#1188: every pack, vehicle and music asset of ours comes through here.
+-- An asset already in memory is used as it is; LoadAsset (a synchronous load on the game thread when the asset is not
+-- in memory) runs only for one that is not. On the test channel, a load that really runs after play has begun in
+-- this match names itself once: LOADED_DURING_PLAY|<asset path>|<our part that asked>, at most 60 a match. It reports
+-- a fault (that part should have loaded the asset before play); it is not a measuring probe, and nothing reads it.
+-- Depends on: StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712);
+-- the client round setting lateLoadMatch to its game state once this player's session is ready in that match, and
+-- only when testLogging is on (test-logging-channel). The launcher script's main function has no local to spare (it
+-- holds at most 200: test_client_script_local_budget), so lateLoadMatch is a global on purpose, as mirrorFieldEnv is,
+-- and the rest lives in the do block, which ends after the loader.
+local load_community_asset
+do
+local countedMatch,lateLoads=nil,0
+local getinfo=debug and debug.getinfo
+local function asking_part()
+    if type(getinfo)~="function" then return "unknown" end
+    for level=4,9 do -- 1 pcall, 2 asking_part, 3 load_community_asset, 4 its caller
+        local ok,info=pcall(getinfo,level,'Sl')
+        if not ok or type(info)~='table' then break end
+        if info.what~='C' then
+            local source=tostring(info.source or '')
+            local name=source:match('^[@=].-([^/\\@=]+)$') or 'chunk'
+            return (name:gsub('%.lua$',''):gsub('[^%w_%-%.]','')..':'..tostring(info.currentline or '?')):sub(1,80)
+        end
+    end
+    return 'unknown'
+end
+function load_community_asset(path)
+    local found=StaticFindObject(path)
+    if valid(found) then return found end
+    if lateLoadMatch and valid(lateLoadMatch) then
+        local match=tostring(lateLoadMatch:GetAddress())..' '..tostring(lateLoadMatch:GetFullName())
+        if match~=countedMatch then countedMatch,lateLoads=match,0 end
+        if lateLoads<60 then
+            lateLoads=lateLoads+1
+            report('LOADED_DURING_PLAY|'..tostring(path):sub(1,300)..'|'..asking_part())
+        end
+    end
     local asset,registered=LoadAsset(path)
     if valid(asset) or registered~=false then return asset end
     local package=path:match('^(/Game/Community/[A-Za-z0-9_/-]+)%.[A-Za-z0-9_]+$')
@@ -237,6 +274,7 @@ local function load_community_asset(path)
     registry:ScanFilesSynchronous({package..'.uasset'},false)
     return LoadAsset(path)
 end
+end -- pack-asset-in-memory
 -- FIX(client-scope-once) T3FrontEndClient#1059: the owned command line is checked once per runtime. A process's command
 -- line never changes, and scope() runs in every frequent job (about 1,000 times a second): rebuilding the 500-character
 -- line, its trimmed copy and the library's name on each call was a large share of the client's garbage.
@@ -12232,6 +12270,8 @@ local function client_tick(sys)
     local driving=vehicleMap and valid(pc.Pawn) and pc.Pawn:GetClass():GetFullName()=='Class /Script/Engine.Character'
     local pawnReady=SPECTATOR_ROLE=="player" and not driving and valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
+    -- pack-asset-in-memory: from here on, a load of ours in this match is a late one.
+    if sessionReady and testLogging then lateLoadMatch=gs end
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
     -- A short PlayerState gap disarms both seats in vehicle_client. Keep
     -- the verified peer meshes while the same local controller is present.

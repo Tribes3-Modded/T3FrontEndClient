@@ -14,6 +14,15 @@ from map_soundtracks import REMOTE_TRACKS, _play_soundtracks, fetch_track
 from tools.build_starter_update import soundtrack_entry
 
 
+# pack-asset-in-memory (T3FrontEndClient#1188): the community loader looks in memory first. These tests follow the
+# first load of each music asset, so nothing of ours is in memory yet; other paths keep the test's own answer.
+NOT_IN_MEMORY = (
+    "local StaticFindObject=(function(base) return function(path)\n"
+    " if type(path)=='string' and path:find('^/Game/Community/') then return nil end\n"
+    " if base then return base(path) end\n"
+    "end end)(StaticFindObject)\n"
+)
+
 class NativeSoundtrackLifecycleTests(unittest.TestCase):
     def test_match_requests_control_playback_and_clear_readiness(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -572,7 +581,7 @@ class MapMusicTests(unittest.TestCase):
         config = self.root/'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT/'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
+        loader = NOT_IN_MEMORY + source[source.index('-- FIX(pack-asset-in-memory)'):source.index('-- FIX(client-scope-once)')]
         start = source.index('local update_match_music=(function()')
         end = source.index('local shieldWallPreviewChecked', start)
         body = source[start:end].replace('@@MAP_SOUNDTRACK@@', '{routes={}}')
@@ -601,7 +610,7 @@ class MapMusicTests(unittest.TestCase):
         config = self.root/'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT/'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
+        loader = NOT_IN_MEMORY + source[source.index('-- FIX(pack-asset-in-memory)'):source.index('-- FIX(client-scope-once)')]
         start = source.index('local update_match_music=(function()')
         end = source.index('local shieldWallPreviewChecked', start)
         playback = '{directory='+json.dumps(self.run.as_posix())+',routes={t2_desert=true}}'

@@ -13524,6 +13524,35 @@
         "test_game_board_1391.ResultTests.test_guard_the_classic_starter_keeps_its_window"
       ],
       "in_game": "Pending on Windows with an OBS game capture and on Linux: open the results after a match, turn pages with more than 12 players, close with the button and with Escape, and have a vote come up while they are open."
+    },
+    {
+      "id": "pack-asset-in-memory",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "Every pack, vehicle and music asset of ours goes through client.lua's community loader. An asset already in memory (StaticFindObject) is used as it is; LoadAsset, a synchronous load on the game thread when the asset is not in memory, runs only for one that is not. Music asked for its cue through LoadAsset on every round before. On a Starter on the test channel only (#1512), a load that really runs after play has begun in this match (the client round saw this player's session ready in it; the count follows that game state's address and name) writes LOADED_DURING_PLAY|<asset path>|<our file:line that asked>, at most 60 a match; the count starts again in the next match, a match that has ended names nothing, and no folder is written. It reports a fault, not a measurement, and nothing reads it.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712).",
+        "The client round setting lateLoadMatch to its game state once this player's session is ready in that match, and only when testLogging is on (test-logging-channel): a plain assignment to a global the loader reads.",
+        "The fix adding no main-function local (lateLoadMatch is a global on purpose, as mirrorFieldEnv is; its other state stays in the do block around the loader) (the launcher script's main function holds at most 200 locals, test_client_script_local_budget)."
+      ],
+      "guards": [
+        "test_client_script_local_budget.ClientScriptBudget.test_launcher_scripts",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_an_asset_in_memory_is_used_without_a_load",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_an_asset_not_in_memory_loads_once_then_comes_from_memory",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_a_load_after_play_has_begun_names_the_path_and_our_part",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_lines_are_capped_per_match_and_start_again_in_the_next",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_a_match_that_has_ended_names_nothing",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_a_stable_starter_writes_no_line",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_round_marks_play_begun_once_the_session_is_ready",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_only_a_test_channel_starter_can_write_the_line",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): one test-channel match with rides and flag plays; the Starter's events name every late load of ours, or none."
     }
   ],
   "replaced": [

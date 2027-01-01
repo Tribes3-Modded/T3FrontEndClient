@@ -1200,7 +1200,7 @@ class DamnationWaterContactTests(unittest.TestCase):
     def test_cooked_splash_registers_only_its_loose_community_asset(self):
         root = Path(__file__).parent / 'lua'
         client = (root / 'client.lua').read_text(encoding='utf-8')
-        register = client[client.index('local function load_community_asset'):
+        register = client[client.index('-- FIX(pack-asset-in-memory)'):
                           client.index('-- FIX(client-scope-once)')]
         liquid = (root / 'damnation_water.lua').read_text(encoding='utf-8')
         loader = liquid[liquid.index('local function asset_loader'):liquid.index('local function spatial_audio')]
