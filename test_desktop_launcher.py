@@ -10,6 +10,7 @@ from threading import Event
 from types import SimpleNamespace
 import tkinter as tk
 import tkinter.font as tkfont
+from tkinter import ttk
 import unittest
 from test_tk_cleanup import cleanup_tk_root
 from unittest.mock import Mock, patch
@@ -1799,7 +1800,7 @@ class DesktopTest(unittest.TestCase):
                                                         'preloaded': ['Air Arena 2026.12.11.002'],
                                                         'restored': ['Confusco']}
                 complete(work(), None)
-                sync.import_map_archive.assert_called_once_with('Download.zip')
+                sync.import_map_archive.assert_called_once_with('Download.zip', app.map_import)
                 refresh.assert_called_once_with()
                 self.assertIsNone(app.map_state_version)
                 self.assertEqual(button.cget('state'), 'normal')
@@ -1809,6 +1810,63 @@ class DesktopTest(unittest.TestCase):
                     and 'Cached until the server updates (1) — Air Arena' in root.getvar(widget.cget('textvariable'))
                     for widget in panel.winfo_children()
                     if isinstance(widget, tk.Label) and widget.cget('textvariable')))
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    def test_map_zip_import_shows_map_step_bar_and_cancel_and_marks_maps(self):
+        """Guard for map-import-progress (T3FrontEndClient#1106): the import's line, bar, Cancel and Maps page."""
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        sync = Mock(session_enabled=True, cancelled=Event(), cleanup_requested=Event(), status='', progress=None)
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame(), map_sync=sync)
+        try:
+            outpost = {'id': 'Outpost', 'label': 'Outpost', 'state': 'Not downloaded', 'removable': False}
+            app.map_rows = {'Outpost': outpost}
+            app.show_settings()
+            panel = app.settings_window._phoenix_game_settings
+            button = next(widget for widget in panel.winfo_children()
+                          if isinstance(widget, tk.Button) and
+                          widget.cget('text') == 'Install maps and sound packs from ZIP')
+            with (patch('desktop_launcher.filedialog.askopenfilename', return_value='Download.zip'),
+                  patch.object(app, 'fetch_map_rows') as fetch,
+                  patch.object(app, 'refresh_map_states'),
+                  patch.object(app, 'update_map_local_status') as marked,
+                  patch.object(app, 'render_map_rows') as rendered):
+                button.invoke()
+                _, complete = fetch.call_args.args  # the import's; poll() below also asks for the Maps catalog
+                progress = app.map_import
+                progress.plan(['Outpost', 'Other'], {'Outpost': 100, 'Other': 100})
+                progress.begin_map('Outpost', 'Outpost')
+                sync.progress = (1, 4)
+                root.update()
+                app.poll()
+                marked.assert_called_with('Outpost')
+                self.assertEqual(app.map_local_status(outpost), 'Importing…')
+                self.assertEqual(app.map_status.get(), 'Outpost, map 1 of 2: checking files (1 of 4)')
+                self.assertEqual(app.visible_map_progress, (125, 1000))
+                box = next(widget for widget in panel.winfo_children()
+                           if isinstance(widget, tk.Frame) and any(isinstance(child, ttk.Progressbar)
+                                                                   for child in widget.winfo_children()))
+                self.assertTrue(box.winfo_manager())
+                cancel = next(child for child in box.winfo_children()
+                              if isinstance(child, tk.Button) and child.cget('text') == 'Cancel import')
+                progress.end_map(installed=True)
+                sync.progress = None
+                app.poll()
+                self.assertEqual(rendered.call_args.args[0],
+                                 [dict(outpost, state='Downloaded', removable=True)])
+                self.assertEqual(app.map_local_status(outpost), 'Not downloaded')
+                cancel.invoke()
+                self.assertTrue(progress.cancel.is_set())
+                self.assertEqual(cancel.cget('state'), 'disabled')
+                complete({'installed': ['Outpost'], 'skipped': [], 'rejected': ['Other: cancelled'],
+                          'cancelled': ['1 of 2 maps']}, None)
+                self.assertFalse(box.winfo_manager())
+                self.assertEqual(button.cget('state'), 'normal')
+                self.assertIn('Import cancelled: 1 of 2 maps not imported.', app.map_import_summary)
+                self.assertIn('  Other: cancelled', app.map_import_summary)
         finally:
             app.close()
             app.close_worker.join(2)

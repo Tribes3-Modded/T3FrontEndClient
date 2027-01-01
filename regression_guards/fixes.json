@@ -435,7 +435,7 @@
       "issues": [
         1053
       ],
-      "summary": "Every map check, join download and ZIP import writes one MAP_TIME line per map to launcher.log: total seconds, files, bytes, and the seconds spent in each step (lock wait, package manifest, server and Store requests, checking files already present, reading, writing, hashing, installing, the download ledger, the disk space check). A MAP_IMPORT line sums up a whole ZIP import. Before, the log had no line at all between game-starting and the map being ready, so a 10-minute Linux import could not be placed.",
+      "summary": "Every map check, join download and ZIP import writes one MAP_TIME line per map to launcher.log: total seconds, files, bytes, and the seconds spent in each step (lock wait, package manifest, server and Store requests, finding each file (lookup), checking files already present, reading, writing, hashing, installing, the download ledger, the disk space check). A MAP_IMPORT line sums up a whole ZIP import. Before, the log had no line at all between game-starting and the map being ready, so a 10-minute Linux import could not be placed.",
       "code": [
         "map_sync.py"
       ],
@@ -448,6 +448,30 @@
         "test_map_sync.MapSyncTest.test_step_times_count_worker_threads_and_say_cancelled"
       ],
       "in_game": "pending: a Linux player's launcher.log after a ZIP import on the next test release shows which step takes the time."
+    },
+    {
+      "id": "map-import-progress",
+      "issues": [
+        1106
+      ],
+      "summary": "A map ZIP import shows, in Settings and the bottom bar, the map's name, map n of m, the step in plain words and the files done, one bar for the whole import weighted by map size, and time left once two maps had work. The Maps page marks the map being imported and turns each installed map to Downloaded at once. Cancel stops after the current file, keeps the finished maps and reports how many were left. The result lists installed, already there and not installed with the reason. Before, the screen said 'Checking the ZIP...' or 'Checking selected map...' for hours with a bar that started again for each map.",
+      "code": [
+        "map_sync.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "MapSync._import_work telling the import's own thread and its download workers (StepTimes kind zip) from a join's sync; _check_cancelled in every import loop; begin_map/end_map around each map in _import_archive_maps and _preload_archive_maps; Desktop.poll reading the import's snapshot while map_archive_busy."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_zip_import_names_map_step_and_files_and_marks_finished_maps",
+        "test_map_sync.MapSyncTest.test_zip_import_cancel_stops_after_the_current_map_and_keeps_it",
+        "test_map_sync.MapSyncTest.test_import_cancel_never_stops_a_join_sync",
+        "test_map_import_progress.MapImportProgressTest.test_the_line_names_the_map_which_of_how_many_the_step_and_files",
+        "test_map_import_progress.MapImportProgressTest.test_one_bar_for_the_whole_import_weighted_by_map_size",
+        "test_map_import_progress.ResultListTest.test_installed_already_there_and_not_installed_with_the_reason",
+        "test_desktop_launcher.DesktopTest.test_map_zip_import_shows_map_step_bar_and_cancel_and_marks_maps"
+      ],
+      "in_game": "pending: a player imports the map ZIP on Windows and on Linux and can tell at any moment which map, how far and how many are left."
     },
     {
       "id": "test-logging-channel",

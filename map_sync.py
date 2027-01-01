@@ -44,6 +44,7 @@ except ImportError:  # A Starter self-update can't deliver new files to older St
 
 NOT_MODIFIED = object()
 HOST_DOWNLOAD_WAIT = 'Waiting for a map download slot…'
+MAP_IMPORT_CANCELLED = 'Map import cancelled.'
 MAP_CACHE_LIMIT = 16 * 1024**3
 MAP_CACHE_FREE_TARGET = 2 * DISK_RESERVE_BYTES
 DOWNLOAD_WORKERS = 6  # map files fetched at once from the store or the host (T3BackEndServer#277)
@@ -336,6 +337,8 @@ class MapSync:
         self._step_times = threading.local()  # the StepTimes of the map this thread works on (#1053)
         self._ledger_pending, self._ledger_lock = [], threading.Lock()
         self.cancelled = threading.Event()
+        self.importing = None  # the MapImportProgress of a running ZIP import (#1106)
+        self._import_thread = None
         self.status = ''
         self.notice_target = None
         self.notice_active = False
@@ -400,7 +403,9 @@ class MapSync:
             yield
             outcome = 'ok'
         except CommunityError:
-            outcome = 'cancelled' if self.cancelled.is_set() else 'failed'
+            importing = self.importing  # the import's own Cancel counts too, never for a join's map (#1106)
+            stopped = importing is not None and importing.cancel.is_set() and self._import_work()
+            outcome = 'cancelled' if self.cancelled.is_set() or stopped else 'failed'
             raise
         finally:
             self._step_times.value = None
@@ -1076,6 +1081,19 @@ class MapSync:
     def _check_cancelled(self):
         if self.cancelled.is_set():
             raise CommunityError('Map download cancelled.')
+        importing = self.importing
+        if importing is not None and importing.cancel.is_set() and self._import_work():
+            raise CommunityError(MAP_IMPORT_CANCELLED)
+
+    def _import_work(self):
+        """True in the ZIP import's thread and in the workers placing its files, never in a join's sync."""
+        times = self._times()
+        return threading.get_ident() == self._import_thread or (times is not None and times.kind == 'zip')
+
+    def _import_step(self, step):
+        importing = self.importing
+        if importing is not None and self._import_work():
+            importing.set_step(step)
 
     def bundled_catalog(self):
         if self.bundled is None:
@@ -1191,8 +1209,11 @@ class MapSync:
                 **({'minimap': minimap_payload(map_id, doc['minimap'])} if 'minimap' in doc else {}),
                 **({'sounds': sounds_row(map_id, doc['sounds'])} if 'sounds' in doc else {})}
 
-    def import_map_archive(self, path):
-        """Seed the normal map and sound caches using host and Store manifests."""
+    def import_map_archive(self, path, progress=None):
+        """Seed the normal map and sound caches using host and Store manifests.
+
+        progress, a MapImportProgress, is kept current for the screen and its cancel stops the import after the
+        current file; the maps already finished stay, and the result then has a 'cancelled' entry (#1106)."""
         from sound_packs import ARCHIVE_CATALOG, archive_pack_versions
 
         if not self.session_enabled:
@@ -1217,28 +1238,64 @@ class MapSync:
                     with archive.open(ARCHIVE_CATALOG) as stream:
                         packs = archive_pack_versions(json.loads(bounded_read(stream)))
                 began = time.perf_counter()
-                result = self._import_archive_maps(archive, maps)
-                if packs:
-                    self._import_archive_packs(archive, packs, result)
+                result = {'installed': [], 'skipped': [], 'rejected': []}
+                # FIX(map-import-progress) #1106: the import names its map, map n of m, the step and the files
+                # done, and Cancel stops it after the current file with the finished maps kept.
+                # Depends on: _import_work telling the import's threads from a join's; _check_cancelled in every
+                # import loop; begin_map/end_map around each map in _import_archive_maps and _preload_archive_maps.
+                self.importing, self._import_thread = progress, threading.get_ident()
+                try:
+                    self._import_archive_maps(archive, maps, result)
+                    if packs:
+                        self._check_cancelled()
+                        self._import_step('installing sound packs')
+                        self._import_archive_packs(archive, packs, result)
+                except CommunityError:
+                    if progress is None or not progress.cancel.is_set() or self.cancelled.is_set():
+                        raise
+                    result['cancelled'] = [f'{len(maps) - progress.ended} of {len(maps)} maps']
+                finally:
+                    self.importing = self._import_thread = None
                 # The whole ZIP import in one line, next to each map's MAP_TIME line (#1053).
                 print(f'MAP_IMPORT|maps={len(maps)}|seconds={time.perf_counter() - began:.2f}'
                       + ''.join(f'|{key}={len(value)}' for key, value in sorted(result.items())), flush=True)
+                for entry in result['rejected']:
+                    print(f'MAP_IMPORT|not installed|{entry}', flush=True)
                 return result
         except CommunityError:
             raise
         except (BadZipFile, KeyError, EOFError, RuntimeError, NotImplementedError, zlib.error) as exc:
             raise ValueError('Choose a readable Phoenix Rising map and sound pack ZIP.') from exc
 
-    def _import_archive_maps(self, archive, maps):
+    def _import_archive_maps(self, archive, maps, result):
+        progress = self.importing
+        self._import_step('reading the map list')
         current = {row['id']: row for row in self.map_index() if row['id'] in maps}
-        downloaded = {row['id'] for row in self.local_maps(current.values()) if row['state'] == 'Downloaded'}
-        result = {'installed': [], 'skipped': [], 'rejected': []}
+        if progress is not None:
+            progress.plan(list(maps), {name: row.get('bytes') or 0 for name, row in current.items()})
+        self._import_step('checking maps already installed')
+        checked = 0
+
+        def counted(_row):
+            nonlocal checked
+            checked += 1
+            self.progress = (checked, len(current))
+            self._check_cancelled()
+
+        try:
+            downloaded = {row['id'] for row in self.local_maps(current.values(), on_row=counted)
+                          if row['state'] == 'Downloaded'}
+        finally:
+            self.progress = None
         deferred = []
         for name, fingerprint in maps.items():
             self._check_cancelled()
             item = current.get(name)
+            label = item['label'] if item else name
+            if progress is not None:
+                progress.begin_map(name, label)
+            installed, worked = False, True
             if item is None or item['contentHash'] != fingerprint:
-                label = item['label'] if item else name
                 try:
                     with self._map_times(name, 'zip'):
                         restored = self._restore_archive_map(archive, name, fingerprint)
@@ -1248,12 +1305,17 @@ class MapSync:
                 else:
                     if restored is None:
                         deferred.append((name, item))
+                        if progress is not None:
+                            progress.defer()  # counted again when the Store pass below takes it
+                        continue
                     elif restored:
                         result.setdefault('restored', []).append(label)
                     else:
                         result['skipped'].append(label)
+                        worked = False
             elif name in downloaded:
                 result['skipped'].append(item['label'])
+                worked = False
             else:
                 try:
                     self.sync_map(name, fingerprint, item['manifestHash'], archive=archive)
@@ -1262,6 +1324,9 @@ class MapSync:
                     result['rejected'].append(f"{item['label']}: {exc}")
                 else:
                     result['installed'].append(item['label'])
+                    installed = True
+            if progress is not None:
+                progress.end_map(installed=installed, worked=worked)
         if deferred:
             self._preload_archive_maps(archive, deferred, result)
         return result
@@ -1332,6 +1397,7 @@ class MapSync:
             channel = 'test' if release_channel == 'test' else 'production'
             client_version = version_key(version) if version is not None else None
             try:
+                self._import_step('reading the Store catalog')
                 index = self._store_map_document(base, index_key)
                 if (not isinstance(index, dict) or type(index.get('format')) is not int
                         or index['format'] != 1 or index.get('channel') != channel
@@ -1348,8 +1414,12 @@ class MapSync:
             except (OSError, ValueError, RecursionError, http.client.HTTPException):
                 self._check_cancelled()
                 released.clear()
+        progress = self.importing
         for name, host in deferred:
+            self._check_cancelled()
             label = host['label'] if host is not None else name
+            if progress is not None:
+                progress.begin_map(name, label)
             row = released.get(name.casefold())
             version = row.get('version') if row else None
             key = f'maps/{name}/{version}.json'
@@ -1358,7 +1428,10 @@ class MapSync:
                     or not valid_sha(row.get('manifestSha256'))
                     or row.get('manifest') not in (key, (prefix + '/' if prefix else '') + key)):
                 result['rejected'].append(f'{label}: No matching released Store version was available.')
+                if progress is not None:
+                    progress.end_map(worked=False)
                 continue
+            cached = True
             try:
                 with self._map_times(name, 'zip'):
                     cached = self._preload_archive_map(archive, row, name, version, base, key, client_version)
@@ -1370,6 +1443,8 @@ class MapSync:
                     result.setdefault('preloaded', []).append(f'{label} {version}')
                 else:
                     result['skipped'].append(f'{label} {version}')
+            if progress is not None:
+                progress.end_map(worked=bool(cached))
 
     def _preload_archive_map(self, archive, row, name, version, base, key, client_version):
         """Seed one released Store map's cooked files from the ZIP; True when files were added."""
@@ -1378,6 +1453,7 @@ class MapSync:
         minimum = row['minClientVersion']
         if minimum is not None and (client_version is None or client_version < version_key(minimum)):
             raise ValueError('This Store map needs a newer Starter.')
+        self._import_step('getting the file list from the Store')
         manifest = self._store_map_document(base, key, expected_hash=row['manifestSha256'])
         if (not isinstance(manifest, dict) or type(manifest.get('format')) is not int
                 or manifest['format'] != 1 or manifest.get('kind') != 'map'
@@ -1393,14 +1469,19 @@ class MapSync:
     def _cache_archive_cooked_map(self, archive, rows, *, restore=None):
         with self._timed_locks():
             pending = {}
-            for row in rows:
+            rows = list(rows)
+            self._import_step('checking files')
+            for checked, row in enumerate(rows, 1):
                 self._check_cancelled()
                 sha = row['sha256']
-                path = self.session_path(sha + '.asset')
+                with self._timed('lookup'):
+                    path = self.session_path(sha + '.asset')
+                    exists = path.is_file()
                 with self._timed('verify'):
-                    present = path.is_file() and path.stat().st_size == row['bytes'] and digest(path) == sha
+                    present = exists and path.stat().st_size == row['bytes'] and digest(path) == sha
                 if not present:
                     pending[sha] = (row, path)
+                self.progress = (checked, len(rows))
             if not pending:
                 return False
             folder = self.session_path('store-downloads.sqlite3').parent
@@ -1509,6 +1590,7 @@ class MapSync:
                     if raw is not None and catalog != {map_id: fingerprint}:
                         raw = None
                 if raw is None:
+                    self._import_step('getting the file list from the server')
                     remote = self._session_document(map_id, fingerprint, manifest_hash, package)
                     rows, sources, _, _ = overlay(package, remote)
                     raw = encode(remote)
@@ -1830,11 +1912,16 @@ class MapSync:
         manifest_path = cache_path(self.workspace, revision + '.json', session=session)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         pending = []
+        self._import_step('checking files')
         for checked, (sha, row) in enumerate(needed.items(), 1):
             check()
-            path = cache_path(self.workspace, sha + '.asset', session=session)
+            # 'lookup' is finding the file, 'verify' its size and SHA-256, so MAP_TIME tells a slow folder lookup
+            # from hashing files that are already there (#1053).
+            with self._timed('lookup'):
+                path = cache_path(self.workspace, sha + '.asset', session=session)
+                exists = path.is_file()
             with self._timed('verify'):
-                present = path.is_file() and path.stat().st_size == row['bytes'] and digest(path) == sha
+                present = exists and path.stat().st_size == row['bytes'] and digest(path) == sha
             if not present:
                 pending.append((row, path))
             if session:
@@ -1857,6 +1944,7 @@ class MapSync:
         files (a minimap, map sounds) may each fail on their own without stopping the rest."""
         total = len(pending)
         times = self._times()
+        self._import_step('unpacking files' if archive_only else 'downloading files')
         state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] not in optional_paths)}
         state_lock, stop = threading.Lock(), threading.Event()
         created = []

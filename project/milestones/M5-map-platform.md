@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-31
+- Updated: 2027-01-01
 - Target: not set
 - Repos: client, backend
 
@@ -26,6 +26,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1060 Placed map sounds update once a second, not every frame
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
+- [ ] #1106 Map ZIP import: show which map, how far along and how many are left
 - [x] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
 - [ ] #1057 Record verified map files that have no download record
 - [ ] #1081 Ubuntu Starter with Snap Steam: two game-files folders (unverified)
@@ -292,3 +293,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-31: 2026-12-31: #1072 piece 2 (local commit on top of piece 1, no PR yet): the HUD minimap follow steps 15 times a second instead of every frame and works only when the view moved (minimap-follow-on-change); native resets and newly bound icon sets are picked up by the once-a-second tick. Stub: about 250 bytes a step standing still (was about 490 every frame), 1.8 KB a step moving. Not verified natively: smoothness at 15 steps a second, icons and terrain in game.
 - 2026-12-31: 2026-12-31: #1072 piece 2, fixed-centre mode (same local commit): a minimap fixed on the playfield runs no follow loop (about 330 bytes every frame before, nothing now); the setting is read once a second; the game's own UpdateTexture reset is answered in a post hook instead of binding the picture every frame (minimap-fixed-no-loop, minimap-fixed-on-reset). Not verified natively: that UpdateTexture is the reset moment, and the look of both modes.
 - 2026-12-31: 2026-12-31: #1072 piece 2 review (Game modes): the UpdateTexture hook is gone (a Blueprint function; the shipped runtime never calls such a hook). A fixed view with our picture keeps a 66 ms step that only checks what the map shows and binds the picture again when it changed (minimap-fixed-picture-check); without a picture, no steps. Stub: about 90 bytes a step (was about 390 every frame). Open for the local match: how often the game restores its texture.
+- 2027-01-01: #1106 (dev/aoakeley, PR into test): the map ZIP import shows the map, map n of m, the step and files done in Settings and the bottom bar, one bar for the whole import weighted by map size, time left after two maps, Importing/Downloaded on the Maps page, a Cancel button that keeps finished maps, and a result list with reasons. #1053: MAP_TIME now splits finding each file (lookup) from checking it (verify). Offline tests on Windows; Tk test runs in CI; not checked on Linux.
