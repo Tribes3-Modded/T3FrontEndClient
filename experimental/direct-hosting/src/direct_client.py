@@ -32,7 +32,7 @@ from armor_viewport import ArmorViewport, decode_model, read_model
 # FIX(vehicle-pad-fleet) #258, #785
 # Depends on: the verified Direct announcement naming the full station and vehicle pair.
 from asset_pack_contract import vehicle_session
-from community_game import CommunityGame
+from community_game import CommunityGame, PublicJoinCancelled
 from player_names import display_name
 from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
                             available_thumper_weapon_skins,
@@ -599,10 +599,10 @@ class DirectClient(CommunityClient):
         deadline = time.monotonic() + 180
         while True:
             if cancelled is not None and cancelled():
-                raise CommunityError('Public lobby join cancelled.')
+                raise PublicJoinCancelled('Public lobby join cancelled.')
             state = self.public_state()
             if cancelled is not None and cancelled():
-                raise CommunityError('Public lobby join cancelled.')
+                raise PublicJoinCancelled('Public lobby join cancelled.')
             if state.get('target'):
                 with self.lock:
                     target = self._validated_target(state['target'], state.get('map'), public=True)

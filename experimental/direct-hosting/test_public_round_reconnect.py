@@ -321,6 +321,61 @@ class PublicRoundReconnectTest(unittest.TestCase):
         start.assert_called_once_with('Player')
         self.assertEqual(json.loads((directory / 'status.json').read_text())['status'], 'stopped')
 
+    def check_leave_during_new_round(self, step, expected):
+        cancel = threading.Event()
+        thread, results = self.begin_rotation(cancel=cancel)
+        calls = []
+
+        def visit(name):
+            calls.append(name)
+            if name == step:
+                cancel.set()
+
+        def lookup():
+            visit('map' if calls else 'preview')
+            return dict(self.target(), phase='idle' if step == 'preview' else 'playing')
+
+        def target(*, cancelled):
+            visit('target')
+            if step == 'waiting':
+                def state():
+                    cancel.set()
+                    return dict(team='blue', target={'grant': True}, id=self.current[0], round=self.current[1])
+
+                def grant(*args, **kwargs):
+                    visit('grant')
+                    return self.target()
+
+                lobby = SimpleNamespace(lock=threading.Lock(), public_state=state, _validated_target=grant)
+                return DirectClient.public_target(lobby, cancelled=cancelled)
+            return self.target()
+
+        self.game.lobby.public_map = lookup
+        self.game.lobby.public_join = lambda _: visit('join')
+        self.game.lobby.public_target = target
+        self.cleanup_allowed.set()
+        thread.join(5)
+        self.assertEqual(calls, expected)
+        self.assertEqual(results, ['stopped'])
+        self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
+        self.assertFalse(self.successor_started.is_set())
+        self.assertIsNone(self.game.snapshot()['error'])
+
+    def test_leave_during_idle_preview_skips_starting_another_round(self):
+        self.check_leave_during_new_round('preview', ['preview'])
+
+    def test_leave_during_next_round_lookup_skips_another_reservation(self):
+        self.check_leave_during_new_round('map', ['preview', 'map'])
+
+    def test_leave_while_reserving_next_round_skips_the_target(self):
+        self.check_leave_during_new_round('join', ['preview', 'map', 'join'])
+
+    def test_leave_while_waiting_for_next_target_is_a_normal_stop(self):
+        self.check_leave_during_new_round('waiting', ['preview', 'map', 'join', 'target'])
+
+    def test_leave_during_next_target_prevents_launch(self):
+        self.check_leave_during_new_round('target', ['preview', 'map', 'join', 'target'])
+
     def test_public_stop_and_failed_handoff_do_not_claim_a_restart(self):
         self.assertEqual(self.game.start_public('Player'), 'starting')
         self.game.stop()

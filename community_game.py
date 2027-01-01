@@ -45,6 +45,10 @@ PLACE_LOST = ('The match started while your files were being prepared, and this 
               'Join the match again from Play.')
 
 
+class PublicJoinCancelled(CommunityError):
+    """The player chose Leave while waiting for a public match target."""
+
+
 class MatchOver(CommunityError):
     """The match ended or was replaced while this Starter prepared it. The player is still in the lobby."""
 
@@ -396,6 +400,11 @@ class CommunityGame:
         prepared = watch = None
         try:
             public_reserved = False
+            # The Ubuntu worker waits for the whole rotation here. Leave can arrive in the GUI
+            # during the successor's map lookup or admission, after the old session has closed.
+            def cancellation_requested():
+                return self.stop_requested or (public_cancel is not None and public_cancel.is_set())
+
             def reserve_public():
                 if public_team == 'auto':
                     self.lobby.public_join(public_name)
@@ -406,7 +415,7 @@ class CommunityGame:
             if begin_attempt is not None:
                 begin_attempt()
             if public_name is not None:
-                target_loader = lambda: self.lobby.public_target(cancelled=lambda: self.stop_requested)
+                target_loader = lambda: self.lobby.public_target(cancelled=cancellation_requested)
                 target = self.lobby.public_map()
             elif pug_target is not None:
                 target_loader, target = pug_target, pug_map
@@ -435,7 +444,7 @@ class CommunityGame:
                     raise CommunityError('Client map files could not be verified.') from exc
                 if catalog.get(target['map']) != target['contentHash']:
                     raise CommunityError('Your map files do not match this match. Update the community client.')
-            if public_name is not None and target.get('phase') == 'idle' and not self.stop_requested:
+            if public_name is not None and target.get('phase') == 'idle' and not cancellation_requested():
                 reserve_public()
                 public_reserved = True
             vehicle_packs = None
@@ -468,18 +477,18 @@ class CommunityGame:
                 # Preparing a cold install can outlast a seat reservation or
                 # a round. Stage the catalog before removing a live bot.
                 with self.lock:
-                    if self.stop_requested:
+                    if cancellation_requested():
                         self.status = 'stopped'
                         return self.status
                     self.startup_phase = 'waiting_public_seat'
                 if not public_reserved:
                     self.lobby.public_map()
-                    if self.stop_requested:
+                    if cancellation_requested():
                         with self.lock:
                             self.status = 'stopped'
                         return 'stopped'
                     reserve_public()
-                    if self.stop_requested:
+                    if cancellation_requested():
                         with self.lock:
                             self.status = 'stopped'
                         return 'stopped'
@@ -610,7 +619,7 @@ class CommunityGame:
                 # Depends on: the exact RetailSession used by _run to join this match.
                 relay = VehicleActions(run, sender, retail_session=self.retail_session)
             with self.lock:
-                if self.stop_requested:
+                if cancellation_requested():
                     self.status = 'stopped'
                     cancelled = True
                 else:
@@ -627,6 +636,10 @@ class CommunityGame:
                     return self.status
             self._release_watch()
             return self.status
+        except PublicJoinCancelled:
+            with self.lock:
+                self.status, self.error = 'stopped', None
+                return self.status
         except Exception as exc:
             with self.lock:
                 self.status, self.error = (('stopped', None) if self.stop_requested or isinstance(exc, MatchOver)
