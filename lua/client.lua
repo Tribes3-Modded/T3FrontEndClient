@@ -78,22 +78,34 @@ local function kept_epoch()
     end
     return keptEpoch
 end
+-- A wrapper observed gone stays retired even inside a cached epoch. Only a fresh
+-- reference can identify a replacement in the same slot, including one with the old name.
+local function standing(o,k)
+    if k and not k.ok then return false end
+    if o and o:IsValid() then return true end
+    if k then k.ok=false end
+    return false
+end
 local function valid(o)
-    if not o or not o:IsValid() then return false end
-    local k=keptNames[o]
+    local k=o and keptNames[o]
+    if not standing(o,k) then return false end
     if k==nil then return true end
-    if not k.ok then return false end
     local epoch=kept_epoch()
     if k.epoch==epoch then return true end
     local ok,name=pcall(full_name,o)
     k.ok,k.epoch=ok and name==k.name,epoch
     return k.ok
 end
--- Keep an engine object for a later callback: returns it (nil if it is not valid now). An object whose name cannot
+-- Keep an engine object for a later callback: returns it (nil if it is not valid now). A new reference whose name cannot
 -- be read is returned unrecorded, as before.
 local function keep(o)
-    if not o or not o:IsValid() then return nil end
+    local k=o and keptNames[o]
+    if not standing(o,k) then return nil end
     local ok,name=pcall(full_name,o)
+    if k and (not ok or name~=k.name) then
+        k.ok=false
+        return nil
+    end
     if ok and type(name)=='string' then keptNames[o]={name=name,ok=true,epoch=kept_epoch()} end
     return o
 end
@@ -120,7 +132,13 @@ FindAllOf=function(name,...)
     local found=sharedSearches[name]
     if found==nil then
         found={}
-        for _,o in ipairs(engineFindAllOf(name) or {}) do found[#found+1]=keep(o) end
+        -- FIX(shared-search-identity) T3BackEndServer#1537, #1538 [MUST STAY ACTIVE]: share only named objects.
+        -- Depends on: keep recording names in keptNames and valid checking them after collection.
+        for _,o in ipairs(engineFindAllOf(name) or {}) do
+            local held=keep(o)
+            local identity=held and keptNames[held]
+            if identity and identity.name:find('%S') then found[#found+1]=held end
+        end
         sharedSearches[name]=found
     end
     local copy={}

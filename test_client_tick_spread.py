@@ -234,8 +234,8 @@ class SharedSearchTests(unittest.TestCase):
         lua.execute(r'''
 calls={}
 function valid(o) return type(o)=='table' and not o.gone end
-kept=0
-function keep(o) if valid(o) then kept=kept+1;return o end end
+kept,keptNames=0,{}
+function keep(o) if valid(o) then kept=kept+1;keptNames[o]={name=o.n};return o end end
 made={}
 function FindAllOf(name) calls[#calls+1]=name
     if name=='Nothing' or name=='TeamState' then return nil end

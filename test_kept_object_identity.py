@@ -109,6 +109,45 @@ class SharedCheckTests(unittest.TestCase):
             now = 9; return first, second, kept_valid(held)
         ''')), [True, False, False])
 
+    def test_guard_an_observed_gap_retires_the_reference_even_in_one_epoch(self):
+        for observe in ('kept_valid', 'kept_keep'):
+            for name in ('Pawn A', 'Effect B'):
+                with self.subTest(observe=observe, name=name):
+                    result = runtime().execute('''
+                        local observe, name = ...
+                        local held = kept_keep(make('slot1', 'Pawn A'))
+                        now = 3
+                        assert(kept_valid(held))
+                        mark()
+                        purge({'slot1'})
+                        assert(not _G[observe](held))
+                        local fresh = make('slot1', name)
+                        local same_tick = kept_valid(held)
+                        now = 4
+                        return same_tick, kept_valid(held), kept_keep(held) == nil, kept_valid(kept_keep(fresh))
+                    ''', observe, name)
+                    self.assertEqual(result, (False, False, True, True))
+
+    def test_guard_keeping_a_reference_again_cannot_change_its_identity(self):
+        for fault in ('changed', 'already_rejected', 'nil', 'error'):
+            with self.subTest(fault=fault):
+                result = runtime().execute('''
+                    local fault = ...
+                    local held = kept_keep(make('slot1', 'Pawn A'))
+                    assert(kept_keep(held) == held)
+                    mark()
+                    purge({'slot1'})
+                    local fresh = make('slot1', 'Effect B')
+                    now = 3
+                    if fault == 'already_rejected' then assert(not kept_valid(held)) end
+                    if fault == 'nil' then function held:GetFullName() return nil end end
+                    if fault == 'error' then function held:GetFullName() error('missing') end end
+                    local rejected = kept_keep(held) == nil
+                    held.GetFullName = nil
+                    return rejected, kept_valid(held), kept_keep(held) == nil, kept_valid(kept_keep(fresh))
+                ''', fault)
+                self.assertEqual(result, (True, False, True, True))
+
     def test_guard_no_name_is_read_per_kept_object_while_nothing_is_collected(self):
         lua = runtime()
         g = lua.globals()
@@ -153,6 +192,62 @@ class SharedCheckTests(unittest.TestCase):
             local gone = wrap('nowhere')
             return kept_keep(o) == o, kept_keep(gone) == nil, kept_keep(nil) == nil
         ''')), [True, True, True])
+
+    def shared_round(self, mode, source=CLIENT):
+        lua = LuaRuntime()
+        lua.execute(ENGINE + """
+            calls = 0
+            function FindAllOf(name)
+                assert(name == 'TeamState')
+                calls = calls + 1
+                return {good, candidate, other}
+            end
+        """ + shared_check(source) + "\nrun_stage = shared_searches")
+        return lua.execute("""
+            good = make('a', 'TeamState A')
+            candidate = make('b', 'TeamState B')
+            other = make('c', 'TeamState C')
+            local mode = ...
+            function candidate:GetFullName()
+                if mode == 'throw' then error('read') end
+                if mode == 'blank' then return '' end
+                if mode == 'spaces' then return ' ' end
+                return nil
+            end
+            local function search(fresh)
+                local result
+                run_stage(function() result = FindAllOf('TeamState') end, fresh)
+                return result
+            end
+            local first = search(true)
+            if mode ~= 'blank' and mode ~= 'spaces' then candidate.GetFullName = nil end
+            mark()
+            purge({'b'})
+            make('b', 'ParticleSystemComponent P')
+            now = 0.016
+            local later = search(false)
+            candidate = make('d', 'TeamState D')
+            local fresh = search(true)
+            return #first, #later, later[1] == good and later[2] == other,
+                   #fresh, fresh[2] == candidate, calls
+        """, mode)
+
+    def test_guard_shared_search_keeps_named_neighbors_on_nil(self):
+        self.assertEqual(self.shared_round('nil'), (2, 2, True, 3, True, 2))
+
+    def test_guard_shared_search_keeps_named_neighbors_on_error(self):
+        self.assertEqual(self.shared_round('throw'), (2, 2, True, 3, True, 2))
+
+    def test_guard_shared_search_rejects_blank_names(self):
+        for mode in ('blank', 'spaces'):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.shared_round(mode), (2, 2, True, 3, True, 2))
+
+    def test_proof_shared_search_guards_require_recorded_names(self):
+        undone = CLIENT.replace("if identity and identity.name:find('%S') then", 'if held then')
+        self.assertNotEqual(undone, CLIENT)
+        for mode in ('nil', 'throw', 'blank', 'spaces'):
+            self.assertEqual(self.shared_round(mode, undone), (3, 3, False, 3, True, 2))
 
     def test_proof_the_guards_fail_without_the_name_check(self):
         start = CLIENT.index('local function valid(o)\n')

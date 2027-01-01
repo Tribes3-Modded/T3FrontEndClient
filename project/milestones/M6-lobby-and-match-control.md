@@ -18,6 +18,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #1084 Starter's classic window has no Exit button
 - [ ] #1085 Local Play: one page and one Start button for a match with bots on your own PC (host + client)
+- [ ] #1090 Refresh the identity of retained match objects during client updates
 - [ ] #1054 Lobby: make another player the leader, and show when a match is starting or ending (host + client)
 - [ ] #1032 Ranked queue roles, assignments and loading progress
 - [ ] #351 Keep lobby and match visible through one game capture
@@ -349,5 +350,6 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-31: #1085 (dev/aoakeley, local, after PR 1091): Local Play page with mode, map, bots and score, opening with the last choices and the maps the host offered; Start runs the one path; bots capped at the host's team size (T3BackEndServer#1597). Written while the PC was measuring: tests not run yet.
 - 2026-12-31: #1085 (PR 1092): review applied: maps sharing a name keep their ids on the Local Play page, saving what the host offered never stops a start, Arena keeps the last score for the other modes. 48 tests pass locally.
 - 2026-12-31: #1085 (PR 1092): review should: the Local Play page keeps the player's score pick through mode changes and saves it on Start; behaviour guard on stand-in widgets.
+- 2026-12-31: Refs #1090 on dev/t24085. The Starter retires a retained reference after observing its loss and skips unresolved names in shared searches until the next round. Offline checks passed for reuse, fresh references and generated scripts. Match and exit checks remain open.
 - 2026-12-31: Dec 31, dev/aoakeley (after PR 1092): the Local Play page knows this PC's team size and maps on the first visit, from the installed host's own host_capacity and portable_maps run in its own Python; bots start at the team size until a choice is saved. Unit guards pass and fail without the fix; checked read-only against the recordings install (12 per team, 8 CTF and 4 TDM maps, 0.13 s). Not played in game.
 - 2026-12-31: Dec 31, PR 1093 review fixes: cause of match 2's missing bots found by replaying the .901 path on that build's own LobbyController: bots 12 and the score were accepted, then the start was refused while the host closed its prepared match, so the path stopped. The path now waits for the close before starting (local-play-start-wait), and more bots than the host's team size play at that size with a message instead of stopping (lobby-team-size). Unit guards pass and fail without the fixes; not played in game.

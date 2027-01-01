@@ -660,6 +660,173 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(self.sync.compressed, [1, 0])
         self.assertEqual(list(self.root.glob('*.part')), [])
 
+    def test_compressed_restart_continues_the_download_and_verifies_the_whole_file(self):
+        data = self.BIG
+        packed = gzip.compress(data)
+        keep = len(packed) // 2
+        output = self.root / 'restart.asset'
+        part = self.root / 'restart.asset.gz.part'
+        requests = []
+
+        def interrupt(request, timeout):
+            requests.append((request.full_url.endswith('.gz'), request.get_header('Range')))
+            if len(requests) == 1:
+                return self.CutOffResponse(packed, keep)
+            raise TimeoutError('connection lost')
+
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.sync.store_open = interrupt
+        with (patch.object(self.sync.cancelled, 'wait'), patch.object(map_sync, 'STORE_STALL_RETRIES', 0),
+              patch.object(self.sync, '_connection', side_effect=TimeoutError('host unavailable')),
+              patch.object(map_sync, 'HOST_STALL_RETRIES', 0), self.assertRaisesRegex(map_sync.CommunityError, 'join again')):
+            self.sync._download(row(ASSET, data), output)
+        self.assertEqual(part.read_bytes(), packed[:keep])
+        self.assertFalse(output.exists())
+
+        def resume(request, timeout):
+            requests.append((request.full_url.endswith('.gz'), request.get_header('Range')))
+            return self.PartResponse(packed, keep, len(packed))
+
+        fresh = MapSync(None, self.root, self.root)
+        fresh.start(2, session_version=3, content_store=self.STORE)
+        fresh.store_open = resume
+        fresh.compressed[1] = map_sync.COMPRESSED_GIVE_UP  # earlier files lacked a copy
+        with (patch.object(fresh, '_connection', side_effect=AssertionError('host contacted')),
+              fresh._map_times('Outpost', 'join')):
+            fresh._fetch_pending([(row(ASSET, data), output)], None, fresh._check_cancelled,
+                                 session=False, optional_paths=(), folder=self.root)
+            self.assertEqual(fresh._times().arrived, len(data))
+            self.assertEqual(fresh._times().transferred, len(packed) - keep)
+        self.assertEqual(requests[0], (True, None))
+        self.assertEqual(requests[-1], (True, f'bytes={keep}-'))
+        self.assertEqual(output.read_bytes(), data)
+        self.assertFalse(part.exists())
+
+    def test_cancelled_compressed_prefix_survives_until_cache_cleanup(self):
+        data = self.BIG
+        packed = gzip.compress(data)
+        keep = len(packed) // 2
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        for session in (False, True):
+            output = map_sync.cache_path(self.root, sha256_bytes(data) + '.asset', session=session)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            part = output.with_name(output.name + '.gz.part')
+
+            class Cancelled(self.StoreResponse):
+                def read(self, size=-1):
+                    if self.tell():
+                        raise map_sync.CommunityError('cancelled')
+                    return super().read(keep)
+
+            self.sync.store_open = lambda request, timeout: Cancelled(packed)
+            with self.assertRaisesRegex(map_sync.CommunityError, 'cancelled'):
+                self.sync._download(row(ASSET, data), output)
+            self.sync._remove_stale_parts()
+            self.assertEqual(part.read_bytes(), packed[:keep])
+            past = time.time() - 2 * 24 * 3600
+            os.utime(part, (past, past))
+            self.sync._remove_stale_parts()
+            self.assertFalse(part.exists())
+
+    def test_partial_http_reads_update_progress_before_the_next_chunk(self):
+        for compressed in (True, False):
+            with self.subTest(compressed=compressed):
+                data = self.BIG if compressed else b'x' * 2048
+                payload = gzip.compress(data) if compressed else data
+                sync = self.sync
+                sync.start(2, session_version=3, content_store=self.STORE)
+                observed = []
+
+                class SlowStream(BytesIO):
+                    def read1(self, size=-1):
+                        observed.append(sync._times().transferred)
+                        return self.read(min(64, size))
+
+                wire = f'HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n'.encode() + payload
+                response = HTTPResponse(Mock(makefile=Mock(return_value=SlowStream(wire))))
+                response.begin()
+                sync.store_open = lambda request, timeout: response
+                output = self.root / f'slow-{compressed}.asset'
+                with sync._map_times('Outpost', 'join'):
+                    sync._download(row(ASSET, data), output)
+                    self.assertEqual(observed[:2], [0, 64])
+                    self.assertEqual(sync._times().transferred, len(payload))
+                self.assertEqual(output.read_bytes(), data)
+
+    def test_compressed_progress_counts_wire_bytes_before_unpacking(self):
+        import random
+        data = random.Random(1052).randbytes(2**20) + bytes(2**20)
+        packed = gzip.compress(data)
+        sync = self.sync
+        sync.start(2, session_version=3, content_store=self.STORE)
+        snapshots = []
+
+        class Active(self.StoreResponse):
+            def read(self, size=-1):
+                if self.tell() == 4 * map_sync.CHUNK:
+                    # The watcher sees real transfer progress even though unpacking hasn't begun.
+                    sync.status = 'Syncing map files'
+                    done = Mock()
+                    done.wait.side_effect = [False, True]
+                    sync._watch_progress(sync._times(), {'remaining': len(data), 'done': 0},
+                                         threading.Lock(), 1, True, done, clock=iter([0, 18]).__next__)
+                    snapshots.append((sync._times().arrived, sync.status))
+                return super().read(size)
+
+        sync.store_open = lambda request, timeout: Active(packed)
+        output = self.root / 'progress.asset'
+        with sync._map_times('Outpost', 'join'):
+            sync._download(row(ASSET, data), output)
+            self.assertEqual(sync._times().arrived, len(data))
+            self.assertEqual(sync._times().transferred, len(packed))
+        self.assertEqual(snapshots[0][0], 4 * map_sync.CHUNK)
+        self.assertEqual(snapshots[0][1], 'Syncing map files: 0/1 files, 512 of 2,048 KB, 28.4 KB/s')
+        self.assertEqual(output.read_bytes(), data)
+
+    def test_compressed_ranges_restart_or_fall_back_without_double_counting(self):
+        data = self.BIG
+        packed = gzip.compress(data)
+        keep = len(packed) // 2
+        for case in ('ignored', 'wrong range', 'oversize', 'bad prefix', 'wrong file', 'plain part'):
+            with self.subTest(case=case):
+                self.sync.start(2, session_version=3, content_store=self.STORE)
+                output = self.root / (case + '.asset')
+                part = self.root / (output.name + '.gz.part')
+                part.write_bytes(b'x' * keep if case == 'bad prefix' else packed[:keep])
+                if case == 'plain part':
+                    (self.root / (output.name + '.part')).write_bytes(data[:keep])
+                requests = []
+
+                def answer(request, timeout):
+                    compressed = request.full_url.endswith('.gz')
+                    requests.append((compressed, request.get_header('Range')))
+                    if not compressed:
+                        return self.PartResponse(data, keep, len(data)) if case == 'plain part' else self.StoreResponse(data)
+                    if case == 'ignored':
+                        return self.StoreResponse(packed)
+                    if case == 'wrong file':
+                        return self.StoreResponse(gzip.compress(b'x' * len(data)))
+                    result = self.PartResponse(packed, keep, len(packed))
+                    if case == 'wrong range':
+                        result.headers['Content-Range'] = f'bytes 0-{len(packed)-1}/{len(packed)}'
+                    elif case == 'oversize':
+                        limit = map_sync.store_transfer.max_compressed(len(data))
+                        result.headers['Content-Range'] = f'bytes {keep}-{limit}/{limit+1}'
+                    return result
+
+                self.sync.store_open = answer
+                with self.sync._map_times('Outpost', 'join'):
+                    self.sync._download(row(ASSET, data), output)
+                    self.assertEqual(self.sync._times().arrived, len(data))
+                expected = [(True, f'bytes={keep}-')]
+                if case == 'plain part':
+                    expected = [(False, f'bytes={keep}-')]
+                elif case != 'ignored':
+                    expected.append((False, None))
+                self.assertEqual(requests, expected)
+                self.assertEqual(output.read_bytes(), data)
+                self.assertFalse(part.exists())
+
     def test_a_missing_or_bad_copy_falls_back_to_the_plain_store_file(self):
         import urllib.error
         entry = row(ASSET, self.BIG)
