@@ -1000,6 +1000,9 @@ class PhoenixButton(tk.Button):
     config = configure
 
 
+LOADING_MATCHES = 'Loading matches…'
+LIST_REFRESH_MS = 3000  # the open Play list
+
 # FIX(starter-window-look) #811
 # Depends on: skin_widget_mapped recolouring these base colours for the chosen skin, and _phoenix_embedded on the root.
 NOTE_COLOR, ERROR_COLOR = '#f6c78c', '#ff9393'
@@ -1461,6 +1464,11 @@ class Desktop:
         self.join_failure = None
         self.current_panel = 'lobbies'
         self.live_targets = {}
+        # FIX(play-list-refresh) #1131: one request for the Play list at a time, apart from run_async's single job.
+        # Depends on: only request_live_matches and finish_live_request changing live_request_busy.
+        self.live_request_busy = False
+        self.live_request_again = False
+        self.live_answered = False  # the server has answered since the list opened
         self.live_ping_ms = None
         self.server_online = None
         self.server_selection_status = ''
@@ -1519,7 +1527,7 @@ class Desktop:
         self.allow_bots = tk.BooleanVar(value=False)
         self.bot_count = tk.StringVar(value='2')
         self.retail_capture_point = tk.BooleanVar(value=True)
-        self.live_status = tk.StringVar(value='Checking live matches…')
+        self.live_status = tk.StringVar(value=LOADING_MATCHES)
         side = tk.Frame(root, bg='#0d1927', width=198)
         self.sidebar = side
         if not self.embedded:
@@ -1865,7 +1873,7 @@ class Desktop:
         self.refresh_steam_name()
         self.poll_handle=root.after(150,self.poll)
         self.refresh_handle=root.after(2000,self.refresh)
-        self.live_refresh_handle=root.after(3000,self.live_tick)
+        self.live_refresh_handle=root.after(LIST_REFRESH_MS,self.live_tick)
 
     def build_mutators_window(self):
         window = self.mutators_window = tk.Toplevel(self.root, bg=BG, padx=22, pady=18)
@@ -2170,11 +2178,13 @@ class Desktop:
         if not in_room:
             self.close_mutators()
         self.set_entry_open(not in_room)
+        if not in_room:
+            self.open_live_list()
 
     def toggle_live_browser(self):
         self.set_entry_open(not self.entry_open)
         if self.entry_open:
-            self.refresh_live_matches(background=True)
+            self.open_live_list()
         else:
             self.close_mutators()
 
@@ -2871,6 +2881,8 @@ class Desktop:
         if self.room is None and caps.get('lobbyResumeEnabled') is True:
             def resumed(room):
                 self.render(room)
+                if room is None:
+                    self.open_live_list()
                 if self.current_panel == 'maps':
                     self.refresh_maps()
             self.run_async(self.lobby.resume, resumed)
@@ -4541,7 +4553,7 @@ class Desktop:
             self.pack_page(self.lobby_panel, padx=20, pady=14)
             if browse or self.room is not None:
                 self.set_entry_open(browse or self.room is None)
-            self.refresh_live_matches(background=True)
+            self.open_live_list()
         self.render_live_controls()
 
     def build_maps_panel(self):
@@ -6403,39 +6415,106 @@ class Desktop:
         self.live_list.yview_moveto(scroll)
         if self.watch_id is None:
             self.live_status.set('' if previous in self.live_targets else
-                                 'Select a match.' if matches else 'No matches are live right now.')
+                                 'Select a match.' if matches else
+                                 'No matches are live right now.' if self.live_answered else LOADING_MATCHES)
         self.render_live_controls()
         self.render_live_roster()
 
+    # FIX(play-list-refresh) #1131: the list keeps itself up to date while the Starter does other work.
+    # Depends on: request_live_matches using its own thread and answer, never run_async, whose one job can be a long
+    # map cleanup; the lobby client's lock, so the list and another request to this server never run together;
+    # every way to the open list going through open_live_list, which also starts the 3-second timer again.
+    def open_live_list(self):
+        """The list has just opened, or the player is back at it: ask for it now."""
+        if self.closing or not self.browsing_live_matches():
+            return
+        if not self.live_targets and self.watch_id is None:
+            self.live_answered = False
+            self.live_status.set(LOADING_MATCHES)
+        if self.live_request_busy:
+            self.live_request_again = True  # the running request can be from before this moment
+        self.refresh_live_matches(background=True)
+        handle = getattr(self, 'live_refresh_handle', None)
+        if handle is not None:
+            self.root.after_cancel(handle)
+            self.live_refresh_handle = self.root.after(LIST_REFRESH_MS, self.live_tick)
+
+    def request_live_matches(self, *, again=False):
+        if self.live_request_busy:
+            self.live_request_again = self.live_request_again or again
+            return
+        self.live_request_busy = True
+        lobby = self.lobby
+
+        def work():
+            matches = ping = error = None
+            try:
+                matches = lobby.live_matches()
+                measure = getattr(lobby, 'lobby_ping_ms', None)
+                ping = measure() if measure is not None else None
+            except Exception as exc:
+                error = exc
+            self.access_messages.put(lambda: self.finish_live_request(matches, ping, error))
+
+        try:
+            threading.Thread(target=work, name='play-list', daemon=True).start()
+        except RuntimeError:
+            self.live_request_busy = False  # no thread now; the timer tries again
+
+    def finish_live_request(self, matches, ping, error):
+        self.live_request_busy = False
+        if self.closing:
+            return
+        if error is None:
+            self.live_answered = True
+            self.update_server_indicator(connected=True)
+            self.render_live_matches(matches, ping=ping)
+        else:
+            if isinstance(error, CommunityConnectionError):
+                self.set_live_ping(None)
+                self.update_server_indicator(connected=False)
+            if self.browsing_live_matches() and self.watch_id is None:
+                self.live_status.set(str(error))
+        if self.live_request_again:
+            self.live_request_again = False
+            self.refresh_live_matches(background=True)
+
     def refresh_live_matches(self, *, background=False):
-        if self.controls_busy or self.closing or not self.live_browser_supported():return
-        if background and self.busy:return
-        if not self.browsing_live_matches() and self.watch_id is None and not (self.embedded and background):return
+        if self.closing or not self.live_browser_supported():return
+        if not background and self.controls_busy:return
         watch_id=self.watch_id
+        if watch_id is None:
+            if self.browsing_live_matches() or self.embedded and background:
+                self.request_live_matches(again=not background)
+            return
+        if self.controls_busy or background and self.busy:return
         def work():
             stopped=False
-            if watch_id is not None:
-                status=self.game.snapshot()['status']if self.game else'idle'
-                if status in ('idle','stopped','finished','failed'):
-                    if self.game:self.game.stop_spectating()
-                    else:self.lobby.release_spectator(watch_id)
-                    stopped=True
-                else:self.lobby.spectator_target(watch_id)
+            status=self.game.snapshot()['status']if self.game else'idle'
+            if status in ('idle','stopped','finished','failed'):
+                if self.game:self.game.stop_spectating()
+                else:self.lobby.release_spectator(watch_id)
+                stopped=True
+            else:self.lobby.spectator_target(watch_id)
             matches = self.lobby.live_matches()
             ping = getattr(self.lobby, 'lobby_ping_ms', None)
             return matches, stopped, ping() if ping is not None else None
         def refreshed(value):
             matches, stopped, ping = value
             if stopped and self.watch_id==watch_id:self.watch_id=None
+            self.live_answered = True
             self.render_live_matches(matches, ping=ping)
         self.run_async(work,refreshed,background=background)
 
     def live_tick(self):
         self.live_refresh_handle=None
         if self.closing:return
-        self.refresh_live_matches(background=True)
-        interval = 15000 if self.embedded and self.watch_id is None and not self.browsing_live_matches() else 3000
-        self.live_refresh_handle=self.root.after(interval,self.live_tick)
+        try:
+            self.refresh_live_matches(background=True)
+        finally:  # one failed turn never ends the timer
+            interval = (15000 if self.embedded and self.watch_id is None and not self.browsing_live_matches()
+                        else LIST_REFRESH_MS)
+            self.live_refresh_handle=self.root.after(interval,self.live_tick)
 
     def show_live_join_tip(self, _event):
         if self.live_join_tip is not None or not self.live_join_reason.get():

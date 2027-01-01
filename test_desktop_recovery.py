@@ -391,7 +391,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.root.after_cancel(self.app.live_refresh_handle);self.app.live_tick()
   self.assertTrue(entered.wait(2));self.app.render_live_controls()
   self.assertEqual(str(self.app.live_refresh_button['state']),'normal')
-  release.set();self.wait(lambda:not self.app.busy)
+  release.set();self.wait(lambda:not self.app.live_request_busy)
   self.assertEqual(str(self.app.live_refresh_button['state']),'normal')
 
  def test_selected_match_refresh_keeps_counts_and_shows_only_current_lobby_players(self):
@@ -414,7 +414,7 @@ class DesktopRecoveryTests(unittest.TestCase):
    previous_calls = transport._request.call_count
    self.app.live_list.selection_set(match_id)
    self.app.select_live_match(None)
-   self.wait(lambda:not self.app.busy)
+   self.wait(lambda:not self.app.live_request_busy)
    self.assertGreater(transport._request.call_count,previous_calls)
    transport._request.assert_called_with('matches',use_lobby_token=False)
 
@@ -458,7 +458,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.app.set_entry_open(True)
   self.app.caps['spectateEnabled'] = True
   self.app.refresh_live_matches()
-  self.wait(lambda: not self.app.busy)
+  self.wait(lambda: not self.app.live_request_busy)
   self.assertEqual(set(self.app.live_targets), {old, new})
   self.assertEqual([call.args[0] for call in transport._request.call_args_list], ['matches', 'capabilities'])
   for identity, expected in ((old, ('Blue Pilot', '')), (new, ('', 'Red Pilot'))):
