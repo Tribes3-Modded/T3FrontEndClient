@@ -335,6 +335,26 @@ class StarterRiderTests(unittest.TestCase):
             assert(mesh.mode==0 and not mesh.anim and not mesh.modes and #clips==0)
         """)
 
+    def test_guard_a_rider_the_host_moves_to_the_rider_place_is_matched_and_posed(self):
+        """FIX(vehicle-rider-pose) #1452: the host seats a body that isn't ready at today's place and moves it to the
+        rider place once it passes (vehicle_seat.lua riderRecheck()): the next scan matches the rider row and poses it."""
+        self.load()("""
+            aboard('Driver',60);scan();scan()
+            assert(mesh.mode==0,'posed at the old place')
+            walker.RootComponent.RelativeLocation={X=60,Y=0,Z=90}
+            scan()
+            assert(mesh.mode==1,'not matched again after the host moved the body')
+        """)
+
+    def test_undo_proof_the_moved_rider_guard_fails_without_the_rider_row_match(self):
+        source = STATION.read_text('utf-8')
+        undone = source.replace("     at=capsule and capsule.location\n", "     at=nil\n", 1)
+        self.assertNotEqual(source, undone)
+        with self.assertRaisesRegex(Exception, 'not matched again'):
+            self.load(undone)("aboard('Driver',60);scan();scan()\n"
+                              "walker.RootComponent.RelativeLocation={X=60,Y=0,Z=90};scan()\n"
+                              "assert(mesh.mode==1,'not matched again')")
+
     def test_guard_a_starter_whose_check_fails_keeps_todays_pose_with_one_line(self):
         """FIX(vehicle-rider-pose) #1452: a moved bone on this Starter: no clip, one line."""
         self.load()("""

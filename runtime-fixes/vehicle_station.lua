@@ -36,7 +36,7 @@ return function(env)
   if env.host then
    -- FIX(vehicle-seat-switch) T3BackEndServer#1450: the seat's two moves between its seats and whether a hull has a
    -- passenger seat, for vehicle_host.lua. Depends on: vehicle_seat.lua returning them after unboard.
-   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard,toPassenger,toDriver,hasPassengerSeat=
+   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard,toPassenger,toDriver,hasPassengerSeat,riderRecheck=
     env.seatFactory(env,world,paired,active)
    local pose=env.poseFactory(env,world,paired,active,ctx)
    -- FIX(vehicle-takeover) T3BackEndServer#1033 [MUST STAY ACTIVE]: carry the host's claim through clearance.
@@ -94,7 +94,12 @@ return function(env)
     local row=valid(pawn) and active[pawn:GetAddress()]
     if row and same(row.pawn,pawn) then row.drift=on and {} or nil end
    end
-   return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=pose.tick,
+   -- vehicle-rider-pose: a rider at today's place after a passing failure is read again (vehicle_seat.lua).
+   local function tick(now,...)
+    if riderRecheck then pcall(riderRecheck,now) end
+    return pose.tick(now,...)
+   end
+   return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=tick,
        boardPassenger=boardPassenger,passenger=passenger,unboard=unboard,
        toPassenger=toPassenger,toDriver=toDriver,hasPassengerSeat=hasPassengerSeat,
        occupied=occupied,abandon=abandon,lost=lost,close=function()
