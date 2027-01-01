@@ -10911,6 +10911,30 @@
       "in_game": "pending (#1452): on a test server, a rider on the Grav Cycle (driver and rear seat together) and the Shrike faces forward, hands on the bars, the rear rider's hips behind the driver."
     },
     {
+      "id": "vehicle-shot-log",
+      "issues": [
+        "T3BackEndServer#1535",
+        "T3BackEndServer#1645"
+      ],
+      "summary": "On a Starter on the test channel only (#1512), one VEHICLE_SHOT_SEEN line for each of this player's own shots (their body's or their vehicle's) that stops on a vehicle's hull, past one (its line from the shooter crossed a hull box) or within 400 cm of one, as this game saw it: direct, through or near, the hull id and role, the distance, whether it was the predicted or the replicated copy, and the weapon (projectile class), its collision channel and the hull box's answer to that channel (0 ignore, 1 overlap, 2 block), the same three the host's VEHICLE_SHOT line carries. Read only; no player names; at most 400 lines a match; nothing on stable.",
+      "code": [
+        "runtime-fixes/vehicle_shot_log.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "client.lua passing testLogging on as env.test_logging (test-logging-channel, #1512).",
+        "ValProjectile:OnProjectileStopped running in the player's own game for their shots.",
+        "The station's rows carrying the hull boxes (r.hull.boxes) from vehicle_spawn.lua's bind_replica."
+      ],
+      "guards": [
+        "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts",
+        "test_vehicle_shot_log.VehicleShotSeenTests.test_guard_the_lines_are_capped",
+        "test_vehicle_shot_log.VehicleShotSeenTests.test_guard_only_the_test_channel_loads_it",
+        "test_vehicle_shot_log.VehicleShotSeenTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1535): one test match; the Starter's lines and the host's lines for the same shots agree or show where they part."
+    },
+    {
       "id": "vehicle-rider-pose",
       "issues": [
         1452,
