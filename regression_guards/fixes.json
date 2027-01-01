@@ -9391,6 +9391,58 @@
       "in_game": "pending (T3BackEndServer#1642): nothing to see while the chase camera opens; the fallback shows only if the engine refuses the camera."
     },
     {
+      "id": "vehicle-camera-framing",
+      "issues": [
+        "T3BackEndServer#1624"
+      ],
+      "summary": "The Grav Cycle's chase camera frames the bike as DeadManWalking's TA stills do (the bike 29 to 34% of the picture's height, the rider's top 13 to 17% below the reticle). TA's arm of 250 at 84 degrees gave about 42% on a 16:9 picture and 56% at 3440x1440 with the width kept. The framing (250 x 42 / 31.5 TA units on a 16:9 picture) is turned into this player's arm at each opening of the camera: from the axis the game keeps the field of view on (LocalPlayer.AspectRatioAxisConstraint) and the viewport size, straight back (or in) along the view line, so the centre of the screen stays on the host's aim line. Unreadable values give the 16:9 arm; a window resized during a ride is taken at the next opening; one VEHICLE_VIEW_FRAME line says the axis, the viewport and the arm. With no wall check (the player is the host) the camera stays at TA's 250. The Shrike and the Beowulf keep TA's place.",
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "env.boomArm keeping the arm along the view line, and the host's sight() (vehicle_mounts.lua) aiming along the camera's centre line from TA's arm.",
+        "clearance() (the ground's box sweep against walls and terrain) pulling the camera in before a wall on any arm.",
+        "SetFieldOfView(84) (vehicle-camera-fov-84); our camera not held to 16:9 (vehicle-camera-screen-shape).",
+        "UMG WidgetLayoutLibrary.GetViewportSize(pc) and LocalPlayer.AspectRatioAxisConstraint readable from Lua."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_grav_cycle_frames_the_bike_for_the_screen",
+        "test_vehicle_client.VehicleClientTests.test_guard_only_a_boom_with_a_framing_is_framed",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_resized_window_is_taken_at_the_next_opening",
+        "test_vehicle_client.VehicleClientTests.test_guard_no_framing_without_a_wall_check",
+        "test_vehicle_client.VehicleClientTests.test_guard_each_seats_view_starts_where_tas_camera_is",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hosts_aim_is_the_cameras_centre",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_framing_guards_fail_without_their_parts"
+      ],
+      "in_game": "pending (T3BackEndServer#1624): DeadManWalking's first Grav Cycle ride on 3440x1440; the VEHICLE_VIEW_FRAME line says which axis the game keeps; the bike about a third of the picture's height, the crosshair above it, shots landing on the crosshair."
+    },
+    {
+      "id": "vehicle-view-default-shape",
+      "issues": [
+        "T3BackEndServer#1642",
+        "T3BackEndServer#1624"
+      ],
+      "summary": "No 16:9 bars at any moment of a ride. A view target with no camera of its own (the body a hold keeps on screen at the boarding, a seat pawn whose chase camera can't open) is drawn with the camera manager's default shape, 16:9 with bars on a wider screen (3440x1440 in .004). While a vehicle view or hold is ours (our camera, a hold, a restore or check of ours, a seat of ours) the camera manager's bDefaultConstrainAspectRatio is off; it is put back as soon as none is: after the exit, a death or another view, at the stop or error once the last restore ends. Only a default that was on is touched; one VEHICLE_VIEW_SHAPE|default_16_9 line a match.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "tick() calling keep() after its error handling; finish()'s step() putting the default back when nothing is pending, the one way out of the restore's timer.",
+        "view.viewHold.take() calling view.defaultShape() (vehicle_client.lua).",
+        "attempted and waitTried naming the seat pawn whose view was tried (one attempt per pawn)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_no_16_9_default_while_a_ride_is_on_screen",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_16_9_default_comes_back_when_the_ride_ends",
+        "test_vehicle_client.VehicleClientTests.test_guard_no_16_9_default_on_a_seat_whose_chase_camera_cannot_open",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_default_that_was_off_is_not_touched",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_16_9_default_guards_fail_without_their_parts"
+      ],
+      "in_game": "pending (T3BackEndServer#1642): on 3440x1440, no bars at the boarding, while waiting for the hull, during the ride or at the exit; the menus and the game on foot as before."
+    },
+    {
       "id": "vehicle-view-switch",
       "issues": [
         "T3BackEndServer#1626",
@@ -10839,6 +10891,26 @@
       "in_game": "pending: on GS01, while the TA-VEH pack has no seat rows, no rider is drawn on any seat, and riders still see enemy markers as on foot (#1138); after Map Tool #708, the Beowulf's seats stay hidden and the rows that say visible draw their rider; a rider carrying a flag at a hidden seat shows the flag to a second player."
     },
     {
+      "id": "vehicle-rider-facing",
+      "issues": [
+        "T3BackEndServer#1452"
+      ],
+      "summary": "The rider's mesh sits on the seat bone turned back by the way the player mesh faces (model.rider.faces '+Y': Tribes3MapTool rider_pose.py TO_PLAYER turns each source clip 90 degrees of yaw onto it), in the bone's own frame, so the rider's front is the bone's front (the hull's nose) on a tilted seat too. _rider() gave the bone's plain turn, so in test .005 every rider sat turned 90 degrees to the right on the Grav Cycle and the Shrike (DeadManWalking, Jan 1), and the rear rider's hips went to the side instead of behind the driver. No pack rebuild: the pack's data was right.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "Tribes3MapTool rider_pose.py TO_PLAYER (90 degrees of yaw) for faces '+Y', the only facing _rider_check() accepts.",
+        "vehicle_model.lua riderCapsule() taking the rider rotation as the mesh's and removing the character's own base mesh turn (the usual -90).",
+        "vehicle_station.lua's lean turning the mesh in world terms about the hull's pivot, so it needs no change for the capsule's yaw."
+      ],
+      "guards": [
+        "test_vehicle_rider_pose.ContractRiderTests.test_guard_the_riders_front_is_the_seat_bones_front",
+        "test_vehicle_rider_pose.ContractRiderTests.test_undo_proof_the_facing_guard_fails_on_the_bones_plain_turn"
+      ],
+      "in_game": "pending (#1452): on a test server, a rider on the Grav Cycle (driver and rear seat together) and the Shrike faces forward, hands on the bars, the rear rider's hips behind the driver."
+    },
+    {
       "id": "vehicle-rider-pose",
       "issues": [
         1452,
@@ -10856,7 +10928,8 @@
         "Tribes3MapTool's rider rows (#886): pose.place {on: bone, origin: mesh, offset}, sets[] with armor_type and team_type, clips[] with asset, at.flat and when, and model.rider {format, cm_per_unit, faces +Y, rest}.",
         "vehicle_model.lua seatPlace() turning the rider place onto the capsule as it turns the seat place (centre, Yaw -90, spec.scale); riderCapsule() using ACharacter's class-default base mesh offset and turn, the same on the host and every Starter.",
         "The Starter's vehicle_station.lua resolve() matching a rider row only at the capsule offset riderCapsule() gives the body's class, so a body the host left at today's place keeps today's pose; poseSync() restoring the mesh's mode on leaving, the hull gone, the own body back, a new mesh, an error and close.",
-        "vehicle-rider-shot, vehicle-rider-damage and vehicle-hitscan-host-check reading the rider's capsule place, which is now where the body is drawn."
+        "vehicle-rider-shot, vehicle-rider-damage and vehicle-hitscan-host-check reading the rider's capsule place, which is now where the body is drawn.",
+        "The Starter's capsule() being asked for every body on a rider seat at each scan, so a failed read not asked for in a second means the body left the seat and is forgotten (#1635 review)."
       ],
       "guards": [
         "test_vehicle_rider_pose.ContractRiderTests.test_guard_the_rider_place_is_the_seat_bone_and_the_pose_offset_never_the_socket",
@@ -10876,7 +10949,8 @@
         "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_body_that_fails_is_read_at_most_once_a_second_and_kept_after_ten",
         "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_not_ready_guards_fail_without_the_retry_rules",
         "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_rider_the_host_moves_to_the_rider_place_is_matched_and_posed",
-        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_moved_rider_guard_fails_without_the_rider_row_match"
+        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_moved_rider_guard_fails_without_the_rider_row_match",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_body_that_leaves_the_seat_is_read_again_when_it_boards"
       ],
       "in_game": "pending (#1452): on GS01 with TA-VEH 2026.12.31.001, ride a Grav Cycle as a heavy driver with a light passenger, seen by a third player who joins after boarding: both sit in their clips on the bike; shots and splash hit where the riders are drawn; each leaves beside the hull, a heavy included; on leaving, the body plays its usual animations again."
     },

@@ -354,24 +354,27 @@ return function(env)
         -- place out again at every boarding: that body is read again, at most once a second (a read walks its
         -- skeleton), so a rider the host seats on the rider place is matched and posed here once the body is
         -- ready. A bone still missing or moved after 10 s on the same body stays for that body. Each reason is said
-        -- once per seat; an entry goes with its body.
+        -- once per seat; an entry goes with its body, and when the body leaves the seat: this is asked for a body on
+        -- the seat at every scan, so an entry not asked for in a second is forgotten, and a body that boards again
+        -- is read again (T3BackEndServer#1635 review).
         local now=riderNow or 0
         if not swept or now<swept or now-swept>=1 then
          swept=now
          for key,f in pairs(failed) do
-          if not (valid(f.body) and f.body:GetFullName()==f.name) then failed[key]=nil end
+          if not (valid(f.body) and f.body:GetFullName()==f.name) or now<f.seen or now-f.seen>1 then failed[key]=nil end
          end
         end
         local key,bodyName=body:GetAddress(),body:GetFullName()
         local f=failed[key]
-        if f and (f.name~=bodyName or now<f.first) then f=nil end
+        if f and (f.name~=bodyName or now<f.first or now<f.seen or now-f.seen>1) then f=nil end -- left the seat
+        if f then f.seen=now end
         if f and (f.kept or now-f.at<1) then return nil end
         local capsule,why=model.riderCapsule(name=='passenger',body)
         if capsule or why=='scale' then
          byClass[class],failed[key]=capsule or false,nil
         else
          f=f or {body=body,name=bodyName,first=now}
-         f.at=now
+         f.at,f.seen=now,now
          f.kept=(why=='bone_missing' or why=='bone_moved') and now-f.first>=10
          failed[key]=f
         end
