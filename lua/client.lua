@@ -9452,6 +9452,27 @@ return function(env)
   return math.max(EASE_MIN,math.min(EASE_MAX,distance/EASE_RATE))
  end
  local function length(v)return math.sqrt(v.X^2+v.Y^2+v.Z^2)end
+ -- FIX(flag-release-restore) #1149: retry a failed cleanup once, before the next drop can inherit the offset.
+ -- Depends on: owned checking the kept mesh, its attachment, collision and last relative location.
+ local function restore_picture(id,row)
+  local running,hadOwner,owner=active
+  local function restore()
+   if not valid(row.flag) then return end
+   if hadOwner==nil then
+    local initial=row.flag:GetOwner()
+    hadOwner=valid(initial)
+    if hadOwner then owner=keep(initial) end
+   end
+   if not owned(row) or not same(row.root:GetOwner(),row.flag) then return end
+   local current=row.flag:GetOwner()
+   if (hadOwner and not same(owner,current)) or (not hadOwner and valid(current)) then return end
+   if not same(row.flag.RootComponent,row.root) then return end
+   if active~=running or pending[id] or blends[id] then return end
+   row.mesh:K2_SetRelativeLocation(row.home,false,{},true)
+  end
+  -- A changed pose belongs to the game. Only an exception gets a second check, never a scheduled callback.
+  if not pcall(restore) then restore() end
+ end
  local function finish(id,reason)
   local blend=blends[id]
   if not blend then return end
@@ -9462,11 +9483,7 @@ return function(env)
     lead.startCm,lead.endCm,lead.maxCm,lead.time*1000,(lead.when-lead.began)*1000,lead.capped,lead.failed,
     lead.unreadable,lead.refused,traceOff and 1 or 0,reason or 'ended'))
   end
-  for _,row in ipairs(blend) do
-   pcall(function()
-    if owned(row) then row.mesh:K2_SetRelativeLocation(row.home,false,{},true) end
-   end)
-  end
+  for _,row in ipairs(blend) do pcall(restore_picture,id,row) end
  end
  local function prepare_visuals()
   signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})

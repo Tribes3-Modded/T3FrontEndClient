@@ -1660,6 +1660,90 @@ assert(b.offset()==0 and a.offset()==0 and #queue==0 and a.writes==0)
 assert(service.retire())
 ''', lua=runtime())
 
+    def test_flag_picture_returns_after_one_failed_read_or_write(self):
+        from test_kept_object_identity import runtime
+
+        for own in (False, True):
+            for ending in ('catch', 'return', 'attach'):
+                for fault in ('none', 'GetOwner', 'GetAttachParent', 'GetCollisionEnabled', 'K2_SetRelativeLocation'):
+                    with self.subTest(own=own, ending=ending, fault=fault):
+                        self.run_overlap(f"local own,ending,fault={str(own).lower()},'{ending}','{fault}'\n" + r'''
+local a,held=flag(0,own),{bReturned=false}
+function a:GetHeldBy() return held end
+a.throw(182,.04,2000)
+assert(a.offset()==-182 and a.writes==1)
+local target,calls=fault=='GetOwner' and a or a.mesh,0
+local key=fault=='none' and 'K2_SetRelativeLocation' or fault
+local original=target[key]
+target[key]=function(...)
+    calls=calls+1
+    if calls==1 and fault~='none' then error('temporary') end
+    return original(...)
+end
+if ending=='catch' then held.Holder=object();a.movement()
+elseif ending=='return' then held.bReturned=true;a.movement()
+else a.reattach() end
+assert(a.offset()==0 and calls==(fault=='none' and 1 or fault=='GetOwner' and 3 or 2))
+step(.2)
+assert(a.writes==1 and #queue==0)
+-- A later death drop has no ease of its own to hide a stale offset.
+held.bReturned,held.Holder=false,nil
+a.carrier.bInitialized=true
+function a.carrier:IsAlive() return false end
+a.throw(150,.04,0,true)
+assert(a.offset()==0 and a.writes==1 and #queue==0)
+assert(service.retire())
+''', lua=runtime())
+
+    def test_flag_picture_retry_stops_on_lost_ownership_or_new_release(self):
+        from test_kept_object_identity import runtime
+
+        for change in ('permanent', 'after_write', 'owner', 'new_owner', 'parent', 'root', 'collision', 'pose',
+                       'replacement', 'owner_during_retry', 'new_release', 'retire'):
+            with self.subTest(change=change):
+                self.run_overlap(f"local change='{change}'\n" + r'''
+local a,held=flag(0,false),{bReturned=false}
+function a:GetHeldBy() return held end
+a.throw(182,.04,2000)
+if change=='new_owner' then function a:GetOwner() return a.carrier end end
+local calls,set=0,a.mesh.K2_SetRelativeLocation
+function a.mesh:K2_SetRelativeLocation(...)
+    calls=calls+1
+    if change=='permanent' then error('permanent') end
+    if calls>1 then return set(self,...) end
+    if change=='after_write' then set(self,...)
+    elseif change=='owner' or change=='new_owner' then function a:GetOwner() return viewer end
+    elseif change=='parent' then function self:GetAttachParent() return viewer end
+    elseif change=='root' then a.RootComponent=object()
+    elseif change=='collision' then function self:GetCollisionEnabled() return 1 end
+    elseif change=='pose' then self.RelativeLocation=vec(37)
+    elseif change=='replacement' then
+        mark();purge({self.addr});make(self.addr,'Replacement');_G.now=3
+    elseif change=='owner_during_retry' then
+        function self:GetCollisionEnabled()
+            function a:GetOwner() return viewer end
+            return 0
+        end
+    elseif change=='new_release' then
+        held.bReturned=false
+        self.RelativeLocation=vec(5)
+        a.throw(182,.04,2000) -- Same offset, different release.
+    elseif change=='retire' then service.retire() end
+    error('interrupted')
+end
+held.bReturned=true
+a.movement()
+assert(calls==(change=='permanent' and 2 or 1))
+if change=='new_release' then
+    assert(a.offset()==-182 and a.writes==2)
+    a.mesh.K2_SetRelativeLocation=set
+    a.reattach()
+end
+for i=1,8 do step(.1) end
+assert(#queue==0 and calls==(change=='permanent' and 2 or 1))
+if change~='retire' then assert(service.retire()) end
+''', lua=runtime())
+
     def test_catch_or_return_before_owner_cancels_pending_release(self):
         for own in (True, False):
             for change in ('catch', 'return'):
