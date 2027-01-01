@@ -143,6 +143,61 @@ class SharedCheckTests(unittest.TestCase):
                             'during_read': (True, 5, 5, True), 'stop': (True, 5, 5, True)}
                 self.assertEqual(result, expected[mode])
 
+    def interrupted_bind(self, stage, action):
+        lua = runtime()
+        lua.globals().create_loop = lua.execute((ROOT / 'runtime-fixes/objective_anim.lua').read_text('utf-8'))
+        return lua.execute('''
+            local stage,action=...
+            local c=make('component','Component A')
+            local service,entered,after,stale=nil,false,false,0
+            local loop={asset='X',full_when={'alive'},otherwise=0,full=1,interp_speed=2,rate=1}
+            local function start(alive) return service.bind('a',c,loop,function() return alive end) end
+            local function interrupt(at)
+                if entered or stage~=at then return end
+                entered=true
+                if action=='stop' then service.stop()
+                elseif action=='reuse' then
+                    mark(); purge({'component'}); make('component','Effect B'); now=3
+                else
+                    assert(start(true))  -- The newer loop uses the same id and the same component.
+                end
+                after=true
+                if action=='rebind_error' then error('old setter failed') end
+            end
+            for _,method in ipairs({'SetAnimationMode','SetAnimation','SetPlayRate','SetPosition','Play',
+                                     'Stop','SetSkinnedAssetAndUpdate'}) do
+                c[method]=function()
+                    if after then stale=stale+1 end
+                    interrupt(method)
+                end
+            end
+            function c:GetSkeletalMeshAsset() interrupt('mesh'); return {} end
+            service=create_loop({valid=kept_valid,report=function()end,
+                keep=function(o) local held=kept_keep(o); interrupt('keep'); return held end,
+                load=function()
+                    if not entered and (stage=='Stop' or stage=='mesh') then return nil end
+                    interrupt('load')
+                    return make('clip','AnimSequence X')
+                end})
+            local bound=start(false)
+            if stage=='normal' then assert(bound and start(true)); after=true end
+            service.tick(.1)
+            return bound,after,stale,service.scale('a'),c.bForceRefpose
+        ''', stage, action)
+
+    def test_guard_stop_or_component_reuse_interrupts_loop_setup(self):
+        for stage in ('load', 'SetAnimationMode', 'SetAnimation', 'SetPlayRate', 'SetPosition', 'Play'):
+            for action in ('stop', 'reuse'):
+                with self.subTest(stage=stage, action=action):
+                    self.assertEqual(self.interrupted_bind(stage, action)[:4], (False, True, 0, None))
+
+    def test_guard_rebinding_the_same_mesh_retires_old_setup_and_cleanup(self):
+        self.assertEqual(self.interrupted_bind('normal', 'rebind'), (True, True, 0, 1, False))
+        for stage in ('keep', 'load', 'SetAnimation', 'Play', 'Stop', 'mesh'):
+            with self.subTest(stage=stage):
+                self.assertEqual(self.interrupted_bind(stage, 'rebind'), (False, True, 0, 1, False))
+        self.assertEqual(self.interrupted_bind('SetAnimation', 'rebind_error'), (False, True, 0, 1, False))
+
     def test_guard_sensor_reads_power_only_from_its_current_component(self):
         lua = runtime()
         start = CLIENT.index(' local function objective_holds(actor)')
