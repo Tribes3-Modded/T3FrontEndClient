@@ -336,17 +336,42 @@ return function(env)
       local place=model.seatPlace(name=='passenger')
       assert(place.name==seat.name and place.bone==seat.bone,'wrong_seat')
       result[name][#result[name]+1]={place=place,role=choice.spec.role}
+      -- vehicle-rider-pose: the same seat with the body sitting on its rider place. Where that capsule goes depends on
+      -- the body's class (its base mesh offset) and whether it passes the checks: worked out once per class, the
+      -- way the host works it out for the body it seats (vehicle_seat.lua seatOffset()).
+      if place.rider then
+       local byClass,said={},{}
+       result[name][#result[name]+1]={place=place,role=choice.spec.role,rider=true,capsule=function(body)
+        local class=body:GetClass():GetFullName()
+        if byClass[class]~=nil then return byClass[class] or nil end
+        local capsule,why=model.riderCapsule(name=='passenger',body)
+        -- 'mesh' and 'unread' say how this body is now (its 3P mesh, a part not ready yet), not its class: read again
+        -- on the next scan. Each reason is said once per class.
+        if capsule or (why~='mesh' and why~='unread') then byClass[class]=capsule or false end
+        local line=class..'|'..tostring(why)
+        if not capsule and why~='no_rider' and env.report and not said[line] then
+         said[line]=true
+         env.report('VEHICLE_RIDER_POSE|fallback|'..seat.name..'|'..tostring(why))
+        end
+        return capsule or nil
+       end}
+      end
      end
     end
    end
    seats=result
    return seats
   end
-  local function resolve(socket,p,role)
+  local function resolve(socket,p,role,body)
    if not p or gap2(p,{0,0,0})<=1 then return end
    local found
    for _,row in ipairs(seatRows()[socket] or {}) do
-    if (not role or row.role==role) and gap2(p,row.place.location)<=1 then
+    local at=row.place.location
+    if row.rider then
+     local capsule=valid(body) and row.capsule(body)
+     at=capsule and capsule.location
+    end
+    if at and (not role or row.role==role) and gap2(p,at)<=1 then
      if found then return nil,true end
      found=row
     end
@@ -358,7 +383,7 @@ return function(env)
   local function seatFor(root,hull,role)
    local socket=root:GetAttachSocketName():ToString():lower()
    local p=offset(root)
-   local row,ambiguous=resolve(socket,p,role)
+   local row,ambiguous=resolve(socket,p,role,root:GetOwner())
    if not ambiguous or role then return row end
    local parent=hull.RootComponent
    local children=parent.AttachChildren
@@ -375,9 +400,9 @@ return function(env)
         and env.infantry(crew) and same(crew:GetAttachParentActor(),hull)
         and not valid(crew.Controller) and not valid(crew.PlayerState) then
       if row then return end
-      local witness=resolve(opposite,offset(other))
+      local witness=resolve(opposite,offset(other),nil,crew)
       if not witness then return end
-      row=resolve(socket,p,witness.role)
+      row=resolve(socket,p,witness.role,root:GetOwner())
       if not row then return end
      end
     end
@@ -461,7 +486,203 @@ return function(env)
    if closed then return end
    mesh:K2_SetRelativeLocation({X=v[1],Y=v[2],Z=v[3]},false,{},true)
   end
+  -- FIX(vehicle-rider-pose) T3BackEndServer#1452 #1121: a rider the host seated on a seat's rider place (its capsule
+  -- offset is the one riderCapsule() gives this body's class) sits in the pack's clip: single node, held still at the
+  -- clip's flat frame (at.flat; the lean is vehicle-rider-lean's). The clip is the most specific pack set
+  -- for the body's armor (BP_TopazCharacter_<Light|Medium|Heavy>_C: 0, 1, 2) and the hull's team, then the first
+  -- clip whose when holds, else the one without when. Only state changes play: a new rider, another clip, a rider gone.
+  -- Anything that ends the seat (leaving, a wreck, death, a new body or mesh, the player's own body back, an error,
+  -- close) puts back the mode the mesh had (its anim blueprint). A rider the host left at today's place matches no
+  -- rider row and keeps today's pose.
+  -- Depends on: vehicle_model.lua seatPlace().rider and riderCapsule(); vehicle_seat.lua seatOffset() on the host;
+  -- UE 5.3's SetAnimationMode needing both its parameters through UE4SS (vehicle-anim-mode-arguments).
+  local seated,wantPose={},{}
+  local view -- vehicle-rider-lean: the station's view, for the Starter's view.cycleLean (set below)
+  local ARMOR={Light=0,Medium=1,Heavy=2}
+  local function holds(when,hull,k)
+   if when.input~='forward_speed' then return false end -- throttle, steering and boost are the pilot's alone
+   local ok,v=pcall(function()
+    local vel,yaw=hull:GetVelocity(),math.rad(hull:K2_GetActorRotation().Yaw)
+    return vel.X*math.cos(yaw)+vel.Y*math.sin(yaw)
+   end)
+   if not ok or type(v)~='number' then return false end
+   v=v/k -- source units a second, as the pack's thresholds
+   if when.gt~=nil then return v>when.gt end
+   if when.lt~=nil then return v<when.lt end
+   if when.eq~=nil then return v==when.eq end
+   return false
+  end
+  local function clipFor(rider,body,hull,team)
+   local armor=ARMOR[body:GetClass():GetFullName():match('%.BP_TopazCharacter_(%a+)_C$') or '']
+   if armor==nil then return nil end
+   local best,score
+   for _,set in ipairs(rider.sets) do
+    -- A hull whose team this Starter can't tell takes any team's set; a known team prefers its own.
+    if (set.armor==nil or set.armor==armor) and (set.team==nil or team==nil or set.team==team) then
+     local n=(set.armor~=nil and 2 or 0)+(set.team~=nil and set.team==team and 1 or 0)
+     if not score or n>score then best,score=set,n end
+    end
+   end
+   if not best then return nil end
+   local fallback
+   for _,clip in ipairs(best.clips) do
+    if clip.when then
+     if holds(clip.when,hull,rider.scale) then return clip end
+    elseif not fallback then fallback=clip end
+   end
+   return fallback
+  end
+  -- FIX(vehicle-rider-lean) T3BackEndServer#1452 T3FrontEndClient#1119: a posed rider leans with the Grav Cycle as drawn
+  -- here. The drawn copy's lean (view.cycleLean: its relative roll turned into the world about its pivot, read once per
+  -- hull for both riders) turns the rider's own third-person mesh about that pivot, locally. The host, the capsule,
+  -- shots and the camera stay as they are. The mesh's place under the lean is kept and put back when the copy is lost or
+  -- neutral, and by unpose(): leaving the seat, a new body or mesh, the own body back, an error or close. Only what this
+  -- wrote and is still there is put back. It writes only while the body owns the mesh, the mesh hangs on the body's
+  -- capsule, the capsule on the hull and the hull is the fleet's for that id. A place something else wrote since becomes
+  -- the place under the lean, once, with one line.
+  -- Depends on: vehicle_nozzles.lua view.cycleLean (the Starter only; the host seats no posed rider); unpose()
+  -- calling unlean(); view.tick() calling leanSync() every frame; the rider's capsule at world scale 1.
+  local leanFault,leanMoved
+  local function vec(v) return {X=v.X,Y=v.Y,Z=v.Z} end
+  local function rot(r) return {Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll} end
+  local function near(a,b) return math.abs(a.X-b.X)<=.01 and math.abs(a.Y-b.Y)<=.01 and math.abs(a.Z-b.Z)<=.01 end
+  local function turnOf(r) return env.shapes.rotator_quat({r.Pitch,r.Yaw,r.Roll}) end
+  local function sameTurn(r,q)
+   local p=turnOf(r)
+   return math.abs(p.X*q.X+p.Y*q.Y+p.Z*q.Z+p.W*q.W)>=1-1e-9
+  end
+  local function inverse(q) return {X=-q.X,Y=-q.Y,Z=-q.Z,W=q.W} end
+  local function leanOwner(s)
+   local body,mesh,hull=s.body,s.mesh,s.hull
+   local root=valid(body) and body.RootComponent
+   local known=s.id and active[s.id]
+   return valid(mesh) and valid(hull) and valid(root) and known and same(known.pawn,hull)
+      and mesh:GetFullName()==s.meshName and ownedMesh(mesh,body) and same(body:GetMesh3P(),mesh)
+      and same(mesh:GetAttachParent(),root) and same(root:GetAttachParent(),hull.RootComponent)
+      and same(body:GetAttachParentActor(),hull) and not valid(body.Controller) and not valid(body.PlayerState)
+  end
+  local function unlean(s)
+   local l=s.lean
+   s.lean=nil
+   if not l then return end
+   local mesh=s.mesh
+   if not (valid(mesh) and mesh:GetFullName()==s.meshName and ownedMesh(mesh,s.body)) then return end
+   if near(mesh.RelativeLocation,l.wrote.location) then mesh:K2_SetRelativeLocation(l.rest.location,false,{},true) end
+   if sameTurn(mesh.RelativeRotation,l.wrote.turn) then
+    mesh:K2_SetRelativeRotation(l.rest.rotation,false,{},true)
+   end
+  end
+  local function leanTo(s,h,f)
+   if not leanOwner(s) then return unlean(s) end -- the next scan sees where the rider went
+   local mesh,l=s.mesh,s.lean
+   local rest
+   if l then
+    rest=l.rest
+    local at,turn=mesh.RelativeLocation,mesh.RelativeRotation
+    local moved=not near(at,l.wrote.location) or not sameTurn(turn,l.wrote.turn)
+    if not near(at,l.wrote.location) then rest.location=vec(at) end
+    if not sameTurn(turn,l.wrote.turn) then rest.rotation=rot(turn) end
+    if moved and not leanMoved then
+     leanMoved=true
+     env.report('VEHICLE_RIDER_LEAN|moved')
+    end
+   else
+    rest={location=vec(mesh.RelativeLocation),rotation=rot(mesh.RelativeRotation)}
+   end
+   local sh,root=env.shapes,s.body.RootComponent
+   local at,qb=root:K2_GetComponentLocation(),turnOf(root:K2_GetComponentRotation())
+   local back=inverse(qb)
+   -- The lean and its pivot in the capsule's own space; the mesh's place under the lean turned about it.
+   local turn=sh.quat_mul(sh.quat_mul(back,f.turn),qb)
+   local pivot=sh.rotate(back,{f.pivot[1]-at.X,f.pivot[2]-at.Y,f.pivot[3]-at.Z})
+   local r=rest.location
+   local d=sh.rotate(turn,{r.X-pivot[1],r.Y-pivot[2],r.Z-pivot[3]})
+   local scale=vec(mesh.RelativeScale3D)
+   local place={X=pivot[1]+d[1],Y=pivot[2]+d[2],Z=pivot[3]+d[3]}
+   local q=sh.quat_mul(turn,turnOf(rest.rotation))
+   -- What this writes is known before the write: a setter that fails after taking effect is still put back.
+   s.lean={rest=rest,side=h.side,copy=h.copy,wrote={location=place,turn=q}}
+   mesh:K2_SetRelativeTransform({Rotation=q,Translation=place,Scale3D=scale},false,{},true)
+   s.lean.wrote={location=vec(mesh.RelativeLocation),turn=turnOf(mesh.RelativeRotation)}
+  end
+  local function leanSync(scanned)
+   if not next(seated) then return end
+   local handles,frames={},{}
+   for key,s in pairs(seated) do
+    local ok,why=pcall(function()
+     if not s.id then return unlean(s) end
+     local h=handles[s.id]
+     if h==nil then
+      h=view and view.cycleLean and view.cycleLean(s.id) or false
+      handles[s.id]=h
+     end
+     if not h then return unlean(s) end
+     local l=s.lean
+     if l and l.side==h.side and l.copy==h.copy and (not scanned or (leanOwner(s)
+        and near(s.mesh.RelativeLocation,l.wrote.location) and sameTurn(s.mesh.RelativeRotation,l.wrote.turn))) then
+      return
+     end
+     frames[s.id]=frames[s.id] or h.read()
+     leanTo(s,h,frames[s.id])
+    end)
+    if not ok and seated[key]==s then
+     pcall(unlean,s)
+     if not leanFault then
+      leanFault=true
+      env.report('VEHICLE_RIDER_LEAN|error|'..tostring(why):gsub('[%c|]',' '):sub(1,120))
+     end
+    end
+   end
+  end
+  local function unpose(key)
+   local s=seated[key]
+   seated[key]=nil
+   if not s then return end
+   pcall(unlean,s) -- vehicle-rider-lean
+   pcall(function()
+    if valid(s.mesh) and s.mesh:GetFullName()==s.meshName then
+     s.mesh:Stop()
+     s.mesh:SetAnimationMode(s.mode,true)
+    end
+   end)
+  end
+  local function poseSync()
+   for key,s in pairs(seated) do
+    local w=wantPose[key]
+    if not (w and same(w.body,s.body) and valid(s.mesh) and same(w.body:GetMesh3P(),s.mesh)) then unpose(key) end
+   end
+   for key,w in pairs(wantPose) do
+    if closed then return end
+    local ok,why=pcall(function()
+     local clip=clipFor(w.rider,w.body,w.hull,w.team)
+     local s=seated[key]
+     if s and clip and s.asset==clip.asset and s.at==clip.at then return end
+     if not clip then unpose(key);return end
+     local mesh=w.body:GetMesh3P()
+     assert(valid(mesh) and same(mesh,w.body.Mesh),'rider mesh')
+     local full=clip.asset..'.'..assert(clip.asset:match('([^/]+)$'),'rider clip')
+     local asset=StaticFindObject(full)
+     if not valid(asset) then asset=env.load(full) end
+     assert(valid(asset) and asset:GetFullName()=='AnimSequence '..full,'rider clip')
+     local mode=s and s.mode or mesh:GetAnimationMode()
+     seated[key]={body=w.body,mesh=mesh,meshName=mesh:GetFullName(),mode=mode,asset=clip.asset,at=clip.at,
+                  hull=w.hull,id=w.id,lean=s and s.lean} -- vehicle-rider-lean: the lean stays with the mesh
+     mesh:SetAnimationMode(1,true) -- EAnimationMode 1 = AnimationSingleNode
+     mesh:SetAnimation(asset)
+     mesh:Stop()
+     mesh:SetPosition(clip.at,false)
+    end)
+    if not ok then
+     unpose(key)
+     if not lookFault then
+      lookFault=true
+      env.report('VEHICLE_RIDER_POSE|error|'..tostring(why):gsub('[%c|]',' '):sub(1,120))
+     end
+    end
+   end
+  end
   local function riderScan(want,proofs,visible)
+   wantPose={}
    local nextHomes={}
    if not (ctx.replica and env.rows and env.rows.vehicles
        and env.fleet.observer and env.matchLive and env.matchLive()) then homes,listed={},{};return end
@@ -506,6 +727,9 @@ return function(env)
       end
      end
      meshHome(body,root,key,row,nextHomes,hull,role,known)
+     if row.rider and row.place.rider then
+      wantPose[key]={body=body,hull=hull,rider=row.place.rider,team=known and known.team,id=known and known.id}
+     end
     end
    end
    local ok,bodies=pcall(FindAllOf,'ValCharacter')
@@ -534,7 +758,8 @@ return function(env)
     pruneListed()
     local proofs,visible={},{}
     local want=hiddenSeats(proofs)
-    if not pcall(riderScan,want,proofs,visible) then homes={} end
+    if not pcall(riderScan,want,proofs,visible) then homes,wantPose={},{} end
+    poseSync() -- vehicle-rider-pose
     for key,l in pairs(looks) do
      if not (valid(l.body) and want[key]==l.body) then restore(key,false,visible[key]) end
     end
@@ -583,6 +808,7 @@ return function(env)
     local p=valid(pc) and pc.Pawn
     local key=valid(p) and p:GetAddress()
     if key and looks[key] then restore(key) end
+    if key then unpose(key) end -- vehicle-rider-pose
    end)
   end
   local function lookup(p)
@@ -599,6 +825,7 @@ return function(env)
     if not next(looks) then break end
     showAll(true) -- vehicle-rider-seat-shown: the vehicles stop or the map ends
    end
+   for key in pairs(seated) do unpose(key) end -- vehicle-rider-pose
    if driver then driver.close() end
    if camera then camera.close() end
    if removeGround then removeGround();removeGround=nil end
@@ -608,7 +835,7 @@ return function(env)
    if env.fleet.close then env.fleet.close() end
    closed=true
   end
-  local view={refresh=refresh,lookup=lookup,close=close}
+  view={refresh=refresh,lookup=lookup,close=close}
   function view.replica(id)
    local r=not closed and active[id]
    if r then return lookup(r.pawn) end
@@ -781,9 +1008,11 @@ return function(env)
   end
   function view.tick(pc,now,enabled)
    if stopping and not closed then return end
+   local scanned -- vehicle-rider-lean
    assert(paired(world) and type(now)=='number' and now>=0 and now<math.huge,'invalid station tick')
    if not nextScan or now>=nextScan or now<nextScan-.1 then
     -- vehicle-rider-seat-shown: the look runs whether refresh() fails or not; refresh's error is raised as before.
+    scanned=true -- vehicle-rider-lean
     local fresh,fault=pcall(refresh,now)
     look() -- vehicle-rider-seat-hidden, vehicle-rider-seat-shown
     if not fresh then error(fault,0) end
@@ -797,6 +1026,7 @@ return function(env)
     nextScan=now+.1
    end
    own(pc) -- vehicle-rider-seat-shown
+   leanSync(scanned) -- vehicle-rider-lean
    if not driver then
     -- FIX(vehicle-ride-wait-view) T3BackEndServer#1231: or a seat the host gave whose model is not bound yet.
     -- Depends on: view.awaiting (vehicle_client.lua; nil on the host and in other clients).

@@ -24,9 +24,41 @@ return function(env,world,view,probe)
  local SEAT_S=1
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
+ -- FIX(vehicle-view-switch) T3BackEndServer#1626: the engine's own switch to a newly possessed pawn is held off while
+ -- a ride is on and while the view after it is put right (vehicle_client.lua's view.viewHold), so the seat pawn's eye
+ -- point (inside the seated body) and the body before it is ready are never drawn. A ride's camera stays on screen
+ -- through the change of pawn (release()); from it the view goes straight to the next seat's camera (open()) or, once
+ -- the body is ready, to its eyes (restoreEyes(): after the settle and the one cycle, or at the hold's deadline); a
+ -- kept camera nothing takes over goes after SEAT_S s (tick()). A restore that stops for any reason gives the view to
+ -- the body (leave()). Without the hold (an unwritable flag) every switch is as before.
+ -- Depends on: view.viewHold's get/take/give/peek; steady(), restoreEyes() and the ride's checks taking the kept camera
+ -- for the body; FTViewTarget.CheckViewTarget falling back to the pawn when a kept camera is gone.
+ local function holding(pc) local v=view.viewHold;return v and v.get(pc) end
+ local function give(pc,to) local v=view.viewHold;if v then v.give(pc,to) end end
+ -- Our last chase camera, still on screen through a change of pawn.
+ local function kept(pc)
+  local h=holding(pc)
+  if h and h.why=='between' and h.mine and here(h.on) and same(pc:GetViewTarget(),h.on) then return h.on end
+ end
+ -- What a new ride's camera switches from instead of the pawn: the body a boarding kept, or a kept camera.
+ local function keptFor(pc)
+  local h=holding(pc)
+  if h and (h.why=='board' or h.why=='between') and valid(h.on) and same(pc:GetViewTarget(),h.on) then return h.on end
+ end
+ -- A restore that ends: the body gets the view from a kept camera; with no live body the engine has it; a seat pawn's
+ -- view waits for that seat's camera (tick() bounds that wait; finish() ends it once the vehicles have stopped).
+ local possessed
+ local function leave(pc)
+  local h=holding(pc)
+  if not (h and h.why=='between') then return end
+  local read,p=pcall(function() return possessed(pc) end)
+  p=read and p or nil
+  if p and not env.infantry(p) then return end
+  give(pc,p)
+ end
  -- FIX(vehicle-driver-view) #258
  -- Depends on: The Starter role being known before replicated player flags, plus live possession and team checks.
- local function possessed(pc)
+ function possessed(pc)
   if env.host or not env.player or not here(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
   local p,ps=pc.Pawn,pc.PlayerState
   if here(p) and here(ps) and not p:HasAuthority() and same(p.Controller,pc) and same(p.PlayerState,ps)
@@ -67,15 +99,26 @@ return function(env,world,view,probe)
   local s=active
   active=nil
   if not s then return end
+  local h=holding(s.pc)
   if not here(s.camera) then
+   -- vehicle-view-switch: nothing of ours is on screen; the engine's fallback has the view and its switch comes back.
+   if h and h.why=='ride' then give(s.pc) end
    if stopping and not valid(s.camera) then stoppedOnFoot(s,possessed(s.pc),'camera_gone') end
    return
   end
   -- Only restore our own view. A death camera, menu or manual switch wins.
+  local keep
   local ok,why=pcall(function()
    local p=possessed(s.pc)
+   -- vehicle-view-switch: a short gap with no pawn (alive, not spectating) keeps the camera too; tick() bounds it.
+   local ps=s.pc.PlayerState
+   if not p and not stopping and h and h.why=='ride' and not valid(s.pc.Pawn) and same(ps,s.ps) and ps.r_bDead==false
+      and not ps.bIsSpectator and not ps.bOnlySpectator and same(s.pc:GetViewTarget(),s.camera) then keep=true end
    if p and same(s.pc.PlayerState,s.ps) and same(s.pc:GetViewTarget(),s.camera) then
-    s.pc:SetViewTargetWithBlend(p,0,0,0,false)
+    -- vehicle-view-switch: held, the camera stays on screen through the change of pawn, for the exit's restore or the
+    -- next seat's camera to take over.
+    keep=not stopping and h and h.why=='ride'
+    if not keep then s.pc:SetViewTargetWithBlend(p,0,0,0,false) end
     -- FIX(vehicle-exit-view) #749: the host can end the ride (seat row, parked hull) a tick
     -- before the client sees the infantry pawn. Arm the restore now, for the pawn change.
     -- Depends on: our own chase camera still being the view target when the ride ends.
@@ -86,7 +129,13 @@ return function(env,world,view,probe)
    end
    if stopping then stoppedOnFoot(s,p,'pawn_changed') end
   end)
-  s.camera:K2_DestroyActor()
+  -- vehicle-view-switch: not kept (a death or spectator view: no possessed pawn; a stop): the camera goes and the
+  -- ride's hold is given back at once, before any respawn.
+  if not (keep and view.viewHold.take(s.pc,'between',s.camera,true,clockNow)) then
+   s.camera:K2_DestroyActor()
+   h=holding(s.pc)
+   if h and h.why=='ride' then give(s.pc) end
+  end
   if not ok then env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160)) end
  end
  -- FIX(vehicle-ride-wait-view) T3BackEndServer#1231: with the host's seat (view.awaiting) and no model bound yet, the
@@ -123,7 +172,9 @@ return function(env,world,view,probe)
   -- vehicle-camera-pivot: the arm it was placed with, for a new attitude of the hull (adjust()).
   active.arm={boom.position.X,boom.position.Z}
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
-  camera.CameraComponent:SetFieldOfView(84)
+  -- FIX(vehicle-camera-fov) T3BackEndServer#1624: the vehicle's own field of view, TA's, for every seat in it.
+  -- Depends on: vehicle_runtime.lua's boomFor entry for the seat's role carrying it (fov).
+  camera.CameraComponent:SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) -- vehicle-camera-fov
   -- FIX(vehicle-camera-screen-shape) T3FrontEndClient#891: a ride's view keeps the screen's own shape, as on foot; the
   -- engine sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), which drew a 16:9 picture with bars at
   -- the sides of a wider screen and changed the picture size at each boarding and exit.
@@ -134,10 +185,12 @@ return function(env,world,view,probe)
    return camera.CameraComponent.bConstrainAspectRatio==false
   end
   pcall(freeShape)
-  assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and (r and current(pc,p)==r
+  assert(same(possessed(pc),p) and (same(pc:GetViewTarget(),p) or keptFor(pc)) and (r and current(pc,p)==r
          or not r and view.awaiting(pc,p,clockNow)==wait),'occupant_changed')
   pc:SetViewTargetWithBlend(camera,0,0,0,false)
   assert(same(pc:GetViewTarget(),camera),'chase_camera_rejected')
+  -- vehicle-view-switch: straight from the eyes or the last seat's camera; the ride holds the engine's switch off.
+  if view.viewHold then view.viewHold.take(pc,'ride',nil,false,clockNow) end
   -- Confirm the activated component once. Retry only if activation left the view constrained.
   local shaped,free=pcall(function()
    return camera.CameraComponent.bConstrainAspectRatio==false or freeShape()
@@ -366,7 +419,7 @@ return function(env,world,view,probe)
  -- The body the ride ended into, still ours, alive, initialized and on screen.
  local function steady(pc,s)
   local p=possessed(pc)
-  if p and same(p,s.body) and p.bInitialized and same(pc:GetViewTarget(),p) then return p end
+  if p and same(p,s.body) and p.bInitialized and (same(pc:GetViewTarget(),p) or kept(pc)) then return p end
  end
  local function ownsInput(pc,s,p)
   return same(pc.PlayerState,s.ps) and s.ps.r_TeamId==s.team and same(pc.AcknowledgedPawn,p)
@@ -447,6 +500,7 @@ return function(env,world,view,probe)
   if not s then return end
   local function skip(why)
    returning=nil
+   leave(pc) -- vehicle-view-switch
    if not s.cycle then return note(s,'skipped|'..why) end
    -- vehicle-exit-view-settle: we put the game in third person; the next live body gets first person back.
    if s.phase=='settle' and (not observe or why=='dead') then owed={pc=pc,at=now,want=s.home==true} end
@@ -461,6 +515,7 @@ return function(env,world,view,probe)
    local body=steady(pc,s)
    local function stop(why,values,errs)
     returning=nil
+    leave(pc) -- vehicle-view-switch
     -- We put the game in third person: the player's next live body gets first person back.
     if s.phase=='settle' and why=='changed' and not observe then owed={pc=pc,at=now,want=s.home==true} end
     if not s.cycle then return note(s,'skipped|'..why) end
@@ -533,6 +588,7 @@ return function(env,world,view,probe)
     -- vehicle-exit-view-late-log: the line waits for the watch's end, which writes it once (note()).
     s.timedOut=cycleLine(s,'stopped|settle_timeout',values,errs)
     s.phase,s.since,s.ticks,s.watched='late',now,0,true
+    leave(pc) -- vehicle-view-switch: control comes back at the deadline, the eyes as they are
     return
    end
    s.ticks=ok and s.ticks+1 or 0
@@ -540,6 +596,7 @@ return function(env,world,view,probe)
    pc:ToggleThirdPerson()
    if pc:IsThirdPerson()~=(s.home==true) then return stop('toggle_no_effect') end
    returning=nil
+   leave(pc) -- vehicle-view-switch: the body is ready; straight to its eyes
    checking={s=s,pc=pc,p=body,at=now,next=now+CHECK_EVERY}
    return
   end
@@ -549,7 +606,9 @@ return function(env,world,view,probe)
     if not same(p,s.body) then return skip('other_body') end
    end
    local target=pc:GetViewTarget()
-   if valid(target) and not same(target,p) and not same(target,s.pawn) then return skip('other_view') end
+   if valid(target) and not same(target,p) and not same(target,s.pawn) and not kept(pc) then
+    return skip('other_view')
+   end
    return
   end
   if not s.at then
@@ -566,8 +625,10 @@ return function(env,world,view,probe)
   if s.body and not same(p,s.body) then return skip('other_body') end
   s.body=p
   local target=pc:GetViewTarget()
-  if valid(target) and not same(target,p) and not same(target,s.pawn) then return skip('other_view') end
-  if not same(target,p) then s.waiting='view_target';return end
+  if valid(target) and not same(target,p) and not same(target,s.pawn) and not kept(pc) then
+   return skip('other_view')
+  end
+  if not (same(target,p) or kept(pc)) then s.waiting='view_target';return end
   if not same(pc.AcknowledgedPawn,p) then s.waiting='acknowledged';return end
   if not same(s.ps.PawnPrivate,p) then s.waiting='player_state_pawn';return end
   if not p.bInitialized then s.waiting='initialized';return end
@@ -763,7 +824,7 @@ return function(env,world,view,probe)
   -- Wait through an empty target only. A live foreign view ends recovery.
   local target=pc:GetViewTarget()
   if prior and not valid(target) then resume=prior;return end
-  if not same(target,p) then return end
+  if not (same(target,p) or keptFor(pc)) then return end -- vehicle-view-switch
   -- vehicle-exit-view-late-log: a late watch that a new ride ends still reports its exit, once.
   local s=returning or checking and checking.s
   if s and s.timedOut then note(s,'stopped|new_ride') end
@@ -805,8 +866,21 @@ return function(env,world,view,probe)
    local paid,err=pcall(payOwed,pc,now)
    if not paid then owed=nil;env.report('VEHICLE_VIEW_ERROR|'..tostring(err):sub(1,160)) end
   end
+  -- vehicle-view-switch: a kept camera that no restore and no new seat took over goes after SEAT_S s (a seat the host
+  -- gave waits its own time), the view to the pawn; a ride's hold without its ride ends.
+  local watched,err2=pcall(function()
+   local h=holding(pc)
+   if not h or active then return end
+   if h.why=='ride' then return give(pc) end
+   if h.why~='between' or returning or checking then return end
+   local p=possessed(pc)
+   if p and view.awaiting and view.awaiting(pc,p,now) then return end
+   if not h.since or now<h.since or now-h.since>SEAT_S then give(pc,p) end
+  end)
+  if not watched then give(pc);env.report('VEHICLE_VIEW_ERROR|hold|'..tostring(err2):sub(1,150)) end
   if not ok then
    release()
+   leave(pc) -- vehicle-view-switch
    -- vehicle-exit-view-late-log: so does a late watch's check that an error ends.
    local s=returning or checking and checking.s
    if returning or (s and s.timedOut) then note(s,'skipped|error') end
@@ -830,6 +904,8 @@ return function(env,world,view,probe)
     env.scope()
     if not env.live() then
      returning,checking,owed=nil,nil,nil
+     local h=view.viewHold and view.viewHold.peek()
+     if h and h.why=='between' then give(h.pc) end -- vehicle-view-switch
      if s then note(s,'skipped|world') end
      return
     end
@@ -851,6 +927,7 @@ return function(env,world,view,probe)
      returning,checking,owed=nil,nil,nil
      if held and same(steady(s.pc,s),s.body) and ownsInput(s.pc,s,s.body)
         and s.pc:IsThirdPerson()==holds(s) then s.pc:ToggleThirdPerson() end
+     if s then leave(s.pc) end -- vehicle-view-switch
      if s then note(s,'skipped|clock_stalled') end
      return
     end
@@ -861,10 +938,15 @@ return function(env,world,view,probe)
    end)
    if not ok then
     returning,checking,owed=nil,nil,nil
+    if s then pcall(leave,s.pc) end -- vehicle-view-switch
     if s then note(s,'skipped|error') end
     env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
    elseif returning or checking or owed then
     ExecuteInGameThreadWithDelay(16,step)
+   else
+    -- vehicle-view-switch: the restore is over, however it ended, and no tick() watches a kept camera any more.
+    local h=view.viewHold and view.viewHold.peek()
+    if h and h.why=='between' and not pcall(function() give(h.pc,possessed(h.pc)) end) then give(h.pc) end
    end
   end
   step()
@@ -888,6 +970,9 @@ return function(env,world,view,probe)
     stoppedOnFoot(seat,p,'pawn_changed_no_view')
    end
   end
+  -- vehicle-view-switch: a kept camera no restore will end goes now, the view to the body.
+  local h=view.viewHold and view.viewHold.peek()
+  if h and h.why~='board' and not returning and not checking then give(h.pc,possessed(h.pc)) end
   closed,resume=true,nil
   finish()
  end

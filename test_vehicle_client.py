@@ -821,6 +821,323 @@ class VehicleClientTests(unittest.TestCase):
                     RUNTIME_SOURCE_OVERRIDE.pop(name, None)
                 self.assertTrue(result.failures or result.errors, 'the passenger guard passed without: ' + old)
 
+    # FIX(vehicle-view-switch) T3BackEndServer#1626: the engine as it is. ClientRestart makes a newly possessed pawn the
+    # view target only while bAutoManageActiveCameraTarget is on (UE 5.3 PlayerController.cpp), and a destroyed view
+    # target gives way to the pawn (FTViewTarget.CheckViewTarget). frames: what each drawn frame shows, one right after
+    # each change of pawn (drawn before any Lua of ours runs) and one after each tick: 'eyes' (the infantry body),
+    # 'seat' (a possessed seat pawn's own eye point, inside the seated body), 'chase' (a live chase camera) or
+    # 'other'; with the third-person toggles so far, whether the engine's own switch is on, and whether the change was
+    # to the body.
+    ENGINE = """
+        pc.bAutoManageActiveCameraTarget=true
+        frames={}
+        function drawn(why)
+         local t=pc:GetViewTarget()
+         local name=t==p and 'eyes' or t and t==pc.Pawn and 'seat' or t and t.CameraComponent and not t.dead and 'chase'
+                    or 'other'
+         frames[#frames+1]={name=name,changes=changes or 0,auto=pc.bAutoManageActiveCameraTarget,why=why,
+                            body=pc.Pawn==p}
+        end
+        function possess(v)
+         pc.Pawn=v
+         if pc.bAutoManageActiveCameraTarget~=false then pc.target=v end
+         drawn('possess')
+        end
+        function pc:GetViewTarget() if self.target and self.target.dead then return self.Pawn end;return self.target end
+        local step=tick
+        function tick(...) step(...);drawn('tick') end
+    """
+    # The exit view's game (as in GS01_005): first person, the camera at the eyes.
+    EXIT_GAME = """
+        changes,third=0,false
+        function pc:IsThirdPerson() return third end
+        function pc:ToggleThirdPerson() changes=changes+1;third=not third end
+        p.BaseEyeHeight,p.Mesh=62,{bOwnerNoSee=true}
+        function p:GetPawnViewLocation() error('loaded_identity_required') end
+        pc.PlayerCameraManager={GetCameraLocation=function() return {X=p.pos.X,Y=p.pos.Y,Z=p.pos.Z+62} end}
+    """
+    EXIT = "possess(p);pc.AcknowledgedPawn,ps.PawnPrivate=p,p;visible[1]=nil;for _=1,20 do tick() end"
+
+    def switched(self, *scripts):
+        run = self.observed()
+        source = RUNTIME_SOURCE_OVERRIDE.get('vehicle_fleet.lua') or (RUNTIME / 'vehicle_fleet.lua').read_text('utf-8')
+        self.lua.globals().fleetSource = self.lua.execute(source)
+        run(self.ENGINE)
+        for script in scripts:
+            run(script)
+        frames = self.lua.globals().frames
+        count = self.lua.eval('#frames')
+        return [(f.name, f.changes, f.auto, f.why, f.body) for f in (frames[i] for i in range(1, count + 1))]
+
+    def assert_straight(self, frames, exits):
+        """No frame shows a seat pawn or anything else in between; each exit keeps the chase view until its cycle is
+        done and shows the eyes on the frame it ends, with the engine's own switch back on."""
+        names = [f[0] for f in frames]
+        self.assertNotIn('seat', names, frames)
+        self.assertNotIn('other', names, frames)
+        starts = [i for i, f in enumerate(frames) if f[3] == 'possess' and f[4]]
+        self.assertEqual(len(starts), exits, frames)
+        for i in starts:
+            changes = frames[i][1]
+            eyes = next((j for j in range(i, len(frames)) if frames[j][0] == 'eyes'), None)
+            self.assertIsNotNone(eyes, frames[i:])
+            self.assertTrue(all(f[0] == 'chase' for f in frames[i:eyes]), frames[i:eyes + 1])
+            self.assertEqual(frames[eyes][1], changes + 2, frames[i:eyes + 1])
+            self.assertTrue(frames[eyes][2], frames[i:eyes + 1])
+            self.assertEqual(frames[eyes - 1][1], changes + 1, frames[i:eyes + 1])
+
+    def test_guard_the_driver_goes_straight_between_eyes_and_chase_view(self):
+        """FIX(vehicle-view-switch) #1626: GS01 .005's driver: ordered, out, back on with G. Getting in goes from the
+        eyes to the chase view, getting out from the chase view to the eyes once the body is ready; nothing between."""
+        frames = self.switched(self.GS01_005)
+        self.assert_straight(frames, 1)
+        self.assertEqual(frames[-1][0], 'chase')
+        self.assertFalse(frames[-1][2], 'a ride holds the engine switch off')
+        self.assertIn('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=0|body_hidden=1|on_foot=?',
+                      list(self.lua.globals().events.values()))
+
+    def test_guard_the_passenger_goes_straight_between_eyes_and_chase_view(self):
+        """FIX(vehicle-view-switch) #1626: GS01 .005's passenger: on with G, the host's receipt, then out."""
+        frames = self.switched(self.EXIT_GAME, self.GS01_005_PASSENGER, self.EXIT)
+        self.assert_straight(frames, 1)
+        self.assertEqual(frames[-1][0], 'eyes')
+        self.assertTrue(frames[-1][2])
+
+    def test_guard_a_wreck_goes_straight_to_the_eyes_too(self):
+        """FIX(vehicle-view-switch) #1626: the hull destroyed under the driver, who lands on foot."""
+        first = self.GS01_005.split('        -- 2. The exit.')[0]
+        frames = self.switched(first, "p.pos={X=0,Y=0,Z=0};car.dead=true;" + self.EXIT)
+        self.assert_straight(frames, 1)
+        self.assertEqual(frames[-1][0], 'eyes')
+
+    def test_guard_a_death_or_a_seat_nothing_takes_over_gives_the_switch_back(self):
+        """FIX(vehicle-view-switch) #1626: a death on the seat gives the engine its switch at once, so the next body is
+        shown as ever; a new seat whose camera never opens gets the view after SEAT_S s; no chase camera is left."""
+        first = self.GS01_005.split('        -- 2. The exit.')[0]
+        self.switched(first, """
+            ps.r_bDead=true;pc.Pawn=nil;tick();tick()
+            assert(pc.bAutoManageActiveCameraTarget==true and camera.dead,'the death kept the hold')
+            ps.r_bDead=false;possess(p);pc.AcknowledgedPawn,ps.PawnPrivate=p,p
+            assert(frames[#frames].name=='eyes','the next body was not shown')
+        """)
+        frames = self.switched(first, """
+            other=object();other.PlayerState,other.Controller=ps,pc
+            possess(other);pc.AcknowledgedPawn,ps.PawnPrivate=other,other
+            for _=1,4 do tick() end
+            assert(frames[#frames].name=='chase','the chase view did not stay for the new seat')
+            for _=1,3 do tick() end
+            assert(pc:GetViewTarget()==other and pc.bAutoManageActiveCameraTarget==true and camera.dead,
+                   'a kept camera outlived its wait')
+        """)
+        self.assertEqual(frames[-1][0], 'seat')
+
+    def test_guard_an_unwritable_switch_changes_nothing_else_and_says_so_once(self):
+        """FIX(vehicle-view-switch) #1626: a controller whose flag can't be written: every switch as before (the seat
+        pawn's frame included), one VEHICLE_VIEW_HOLD line, and the rides still get their views."""
+        frames = self.switched("""
+            pc.bAutoManageActiveCameraTarget=nil
+            setmetatable(pc,{__index=function(_,k) if k=='bAutoManageActiveCameraTarget' then return true end end,
+             __newindex=function(t,k,v) if k~='bAutoManageActiveCameraTarget' then rawset(t,k,v) end end})
+        """, self.GS01_005)
+        self.assertIn('seat', [f[0] for f in frames])
+        self.assertEqual(frames[-1][0], 'chase')
+        lines = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_VIEW_HOLD|')]
+        self.assertEqual(lines, ['VEHICLE_VIEW_HOLD|unwritable'])
+
+    # FIX(vehicle-view-switch) T3BackEndServer#1626: every way a ride and its exit can end, with the engine's own
+    # switch held (ENGINE's rules on the exit-view fixture). Each ends with the switch back on, our camera gone and a
+    # live view.
+    HOLD_SETUP = """
+        pc.bAutoManageActiveCameraTarget=true
+        function possess(v) pc.Pawn=v;if pc.bAutoManageActiveCameraTarget~=false then pc.target=v end end
+        function pc:GetViewTarget() if self.target and self.target.dead then return self.Pawn end;return self.target end
+    """
+    SHUTDOWN = "for _=1,300 do if scheduled or side then tick() end end"
+    WAYS_OUT = {
+        'exit': "exitRide(true);for _=1,6 do tick() end;settle();for _=1,25 do tick() end",
+        'death_while_settling': "exitRide(true);tick();tick();ps.r_bDead=true;pc.Pawn=nil;for _=1,10 do tick() end",
+        'spectator_while_settling': ("exitRide(true);tick();tick();ps.bOnlySpectator=true;possess(object());"
+                                     "for _=1,10 do tick() end"),
+        'wreck_while_settling': ("exitRide(true);tick();car.dead=true;for _=1,6 do tick() end;settle();"
+                                 "for _=1,25 do tick() end"),
+        'body_never_settles': "exitRide(true);for _=1,300 do tick() end",
+        'view_never_right': "exitRide(false,true);function settledNow() return false end;for _=1,300 do tick() end",
+        'view_unknown': "exitRide(false);third=nil;for _=1,25 do tick() end",
+        'another_seat_while_settling': ("exitRide(true);tick();possess(vehicle(14,'grav_cycle'));"
+                                        "for _=1,25 do tick() end"),
+        'match_ends_while_settling': "exitRide(true);tick();service.stop();settle();" + SHUTDOWN,
+        'match_ends_before_the_pawn_changes': "service.stop();" + SHUTDOWN,
+        'match_ends_and_body_never_settles': "exitRide(true);tick();service.stop();" + SHUTDOWN,
+        'match_ends_then_the_world_goes': "exitRide(true);tick();service.stop();live=false;" + SHUTDOWN,
+        'match_ends_then_view_unknown': "exitRide(false);service.stop();third=nil;" + SHUTDOWN,
+        'match_ends_then_another_seat': ("exitRide(true);tick();service.stop();possess(vehicle(14,'grav_cycle'));"
+                                         + SHUTDOWN),
+        'match_ends_then_death': "exitRide(true);tick();service.stop();ps.r_bDead=true;pc.Pawn=nil;" + SHUTDOWN,
+    }
+
+    def way_out(self, script):
+        run = self.start(self.HOLD_SETUP)
+        run(self.SETTLE)
+        run("""
+            assert(camera and not camera.dead and pc:GetViewTarget()==camera,'no ride')
+            assert(pc.bAutoManageActiveCameraTarget==false,'the ride does not hold the switch')
+        """)
+        run(script)
+        return self.lua.eval("""(function()
+            -- No pawn (a death): nothing shown is the engine's own fallback.
+            local t=pc:GetViewTarget()
+            return {auto=pc.bAutoManageActiveCameraTarget,camera=camera.dead==true,
+                    target=(t~=nil and not t.dead) or (t==nil and pc.Pawn==nil),timers=scheduled==nil and side==nil}
+        end)()""")
+
+    def test_guard_the_engine_gets_its_switch_back_on_every_way_out(self):
+        """FIX(vehicle-view-switch) #1626: death, a spectator view, a wreck, a body or view that never comes right, an
+        unknown view, another seat, and the match ending at each of those points: the view never stays held."""
+        for name, script in self.WAYS_OUT.items():
+            with self.subTest(way=name):
+                end = self.way_out(script)
+                self.assertEqual((end.auto, end.camera, end.target), (True, True, True), name)
+                if name.startswith('match_ends'):
+                    self.assertTrue(end.timers, name)
+
+    def test_guard_an_exit_holds_the_switch_only_until_its_view_is_put_right(self):
+        """FIX(vehicle-view-switch) #1626: on the exit fixture too, the chase camera stays on screen while the body
+        settles and its cycle runs, and the eyes come with the switch back on."""
+        run = self.start(self.HOLD_SETUP)
+        run(self.SETTLE)
+        run("""
+            exitRide(true)
+            for _=1,6 do
+             tick();assert(pc:GetViewTarget()==camera and not camera.dead,'the body was shown unsettled')
+            end
+            assert(pc.bAutoManageActiveCameraTarget==false)
+            settle()
+            for _=1,25 do tick() end
+            assert(pc:GetViewTarget()==p and pc.bAutoManageActiveCameraTarget==true and camera.dead and changes==2)
+        """)
+        self.assertEqual(self.exit_view_lines(), [self.RESTORED])
+
+    def test_undo_proof_every_way_out_needs_its_give_back(self):
+        undo = (
+            # A short gap with no pawn ending the hold: the body drawn before it settles.
+            ("      and not ps.bIsSpectator and not ps.bOnlySpectator and same(s.pc:GetViewTarget(),s.camera) then keep=true end\n",
+             "      and false then keep=true end\n", 'exit'),
+            # A restore that ends on the shutdown timer without a give-back.
+            ("    if h and h.why=='between' and not pcall(function() give(h.pc,possessed(h.pc)) end) then give(h.pc) end\n",
+             "", 'match_ends_then_view_unknown'),
+        )
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf-8')
+        for old, new, way in undo:
+            with self.subTest(way=way):
+                self.assertEqual(source.count(old), 1, old)
+                RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = source.replace(old, new)
+                try:
+                    if way == 'exit':
+                        # The body shown before it settles.
+                        with self.assertRaisesRegex(Exception, 'unsettled'):
+                            self.way_out("exitRide(true);unsettle();for _=1,6 do tick();"
+                                         "assert(pc:GetViewTarget()==camera,'unsettled') end")
+                        continue
+                    end = self.way_out(self.WAYS_OUT[way])
+                finally:
+                    RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+                self.assertFalse(end.auto and end.camera, way + ' gave the switch back without: ' + old)
+
+    BOARD_WAYS_OUT = {
+        'no_answer': "for _=1,200 do tick() end",
+        'death_while_waiting': "ps.r_bDead=true;pc.Pawn=nil;for _=1,5 do tick() end",
+        'match_ends_while_waiting': "service.stop()",
+        # The host's seat given, its camera not yet open, a death on the next tick: back on that tick.
+        'death_after_the_seat': ("service.stationReply(pc,'grav_cycle|ready');possess(car);"
+                                 "pc.AcknowledgedPawn,ps.PawnPrivate=car,car;"
+                                 "service.stationReply(pc,'grav_cycle|driver|1|2');"
+                                 "ps.r_bDead=true;pc.Pawn=nil;tick()"),
+        # The same, with the dead seat pawn still possessed until the respawn.
+        'death_on_the_seat': ("service.stationReply(pc,'grav_cycle|ready');possess(car);"
+                              "pc.AcknowledgedPawn,ps.PawnPrivate=car,car;"
+                              "service.stationReply(pc,'grav_cycle|driver|1|2');"
+                              "ps.r_bDead=true;tick()"),
+        'seat_without_a_receipt': "possess(car);pc.AcknowledgedPawn,ps.PawnPrivate=car,car;for _=1,200 do tick() end",
+    }
+
+    def test_guard_a_boarding_gives_the_switch_back_on_every_way_out(self):
+        """FIX(vehicle-view-switch) #1626: an order at the station holds the switch (the body stays on screen) only
+        while it waits: no answer, a death, the match ending, or a seat the host gives with no receipt; then it is
+        back on."""
+        order = self.GS01_005.split("        service.stationReply(pc,'grav_cycle|ready')\n")[0]
+        for name, script in self.BOARD_WAYS_OUT.items():
+            with self.subTest(way=name):
+                self.switched(order + """
+                    assert(pc.bAutoManageActiveCameraTarget==false and pc:GetViewTarget()==p,'no boarding hold')
+                """, script + """
+                    assert(pc.bAutoManageActiveCameraTarget==true,'the boarding hold stayed')
+                    local t=pc:GetViewTarget()
+                    assert(t==pc.Pawn or pc.Pawn==nil,'the view is not the pawn') -- no pawn: the engine keeps its view
+                """)
+
+    def test_undo_proof_a_boarding_needs_its_give_backs(self):
+        undo = (
+            # The watcher never ending a boarding hold.
+            ("   view.viewHold.give(pc,valid(pc.Pawn) and pc.Pawn or nil)\n", "", ('no_answer', 'death_while_waiting')),
+            # The vehicles stopping with a boarding hold.
+            ("   if h and h.why=='board' then view.viewHold.give(h.pc,valid(h.pc.Pawn) and h.pc.Pawn or nil) end\n", "",
+             ('match_ends_while_waiting',)),
+            # The seat's wait read without its pawn and player state: the hold outlives a death.
+            ("  if boarding and boarding.why=='board' and not request\n"
+             "     and not (view.awaiting(pc,pc.Pawn,now) and pc.PlayerState.r_bDead==false) then\n",
+             "  if boarding and boarding.why=='board' and not request and not (seatWait and now<seatWait.untilTime) then\n",
+             ('death_after_the_seat', 'death_on_the_seat')),
+            # A death that keeps its seat pawn possessed.
+            ("     and not (view.awaiting(pc,pc.Pawn,now) and pc.PlayerState.r_bDead==false) then\n",
+             "     and not view.awaiting(pc,pc.Pawn,now) then\n", ('death_on_the_seat',)),
+        )
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        for old, new, ways in undo:
+            self.assertEqual(source.count(old), 1, old)
+            for way in ways:
+                with self.subTest(way=way):
+                    RUNTIME_SOURCE_OVERRIDE['vehicle_client.lua'] = source.replace(old, new)
+                    try:
+                        result = unittest.TestResult()
+                        test = VehicleClientTests('test_guard_a_boarding_gives_the_switch_back_on_every_way_out')
+                        ways_out = self.BOARD_WAYS_OUT
+                        with unittest.mock.patch.object(VehicleClientTests, 'BOARD_WAYS_OUT', {way: ways_out[way]}):
+                            test.run(result)
+                    finally:
+                        RUNTIME_SOURCE_OVERRIDE.pop('vehicle_client.lua', None)
+                    self.assertTrue(result.failures or result.errors, way + ' passed without: ' + old)
+
+    def test_undo_proof_the_view_switch_guards_fail_without_their_parts(self):
+        undo = (
+            # The engine's switch never held off.
+            ('vehicle_client.lua', "    local wrote=pcall(function() controller.bAutoManageActiveCameraTarget=false end)\n",
+             "    local wrote=true\n"),
+            # No hold for a boarding.
+            ('vehicle_client.lua', "  if not (h and h.why~='board') then view.viewHold.take(pc,'board',body,false,now) end\n",
+             ""),
+            # A new ride's camera waiting for the pawn to be shown.
+            ('vehicle_view.lua', "  if not (same(target,p) or keptFor(pc)) then return end -- vehicle-view-switch\n",
+             "  if not same(target,p) then return end\n"),
+            # The ride's camera not kept through the change of pawn.
+            ('vehicle_view.lua', "    keep=not stopping and h and h.why=='ride'\n", "    keep=false\n"),
+            # The eyes not given at the end of the cycle.
+            ('vehicle_view.lua', "   leave(pc) -- vehicle-view-switch: the body is ready; straight to its eyes\n", ""),
+        )
+        guards = ('test_guard_the_driver_goes_straight_between_eyes_and_chase_view',
+                  'test_guard_the_passenger_goes_straight_between_eyes_and_chase_view')
+        for name, old, new in undo:
+            source = (RUNTIME / name).read_text('utf-8')
+            self.assertEqual(source.count(old), 1, old)
+            for guard in guards:
+                with self.subTest(old=old, guard=guard):
+                    RUNTIME_SOURCE_OVERRIDE[name] = source.replace(old, new)
+                    try:
+                        result = unittest.TestResult()
+                        VehicleClientTests(guard).run(result)
+                    finally:
+                        RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                    self.assertTrue(result.failures or result.errors, guard + ' passed without: ' + old)
+
     def test_undo_proof_the_gs01_005_guard_fails_without_its_fixes(self):
         undo = (
             # GS01 .005's code: a board waits for no receipt.
@@ -3602,6 +3919,57 @@ class VehicleClientTests(unittest.TestCase):
                 with self.assertRaises(LuaError):
                     self.seat_view(role, source.replace(old, new))
 
+    TA_FOV = {'grav_cycle': 90, 'assault_tank': 80, 'scout_flier': 90}
+
+    def seat_fov(self, runtime=None, view=None):
+        """Each seat's wrong field of view, as '<role> <driver|passenger>: <error>'; none when all are TA's."""
+        from lupa.lua54 import LuaError
+        saved = {name: RUNTIME_SOURCE_OVERRIDE.get(name) for name in ('vehicle_runtime.lua', 'vehicle_view.lua')}
+        for name, text in (('vehicle_runtime.lua', runtime), ('vehicle_view.lua', view)):
+            if text is not None:
+                RUNTIME_SOURCE_OVERRIDE[name] = text
+        wrong = []
+        try:
+            for role, want in self.TA_FOV.items():
+                for passenger in ((False, True) if role != 'scout_flier' else (False,)):
+                    run = self.start(WEAPON_FIXTURE)
+                    try:
+                        run(f"""
+                            mount(13,'{role}',{str(passenger).lower()})
+                            assert(camera and not camera.dead,'no ride camera')
+                            local fov=camera.CameraComponent.fov
+                            assert(fov=={want},'field of view '..tostring(fov))
+                            service.stop()
+                        """)
+                    except LuaError as error:
+                        wrong.append(f"{role} {'passenger' if passenger else 'driver'}: {error}")
+        finally:
+            for name, text in saved.items():
+                RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                if text is not None:
+                    RUNTIME_SOURCE_OVERRIDE[name] = text
+        return wrong
+
+    def test_guard_every_seat_has_its_vehicles_ta_field_of_view(self):
+        """FIX(vehicle-camera-fov) T3BackEndServer#1624: Grav Cycle 90, Beowulf 80, Shrike 90, driver and passenger."""
+        self.assertEqual(self.seat_fov(), [])
+
+    def test_undo_proof_the_field_of_view_guard_fails_without_its_fix(self):
+        source = (RUNTIME / 'vehicle_runtime.lua').read_text('utf8')
+        old = ' env.boomFor.grav_cycle.fov,env.boomFor.assault_tank.fov,env.boomFor.scout_flier.fov=90,80,90\n'
+        self.assertEqual(source.count(old), 1)
+        for values, seats in (('84,84,84', 5), ('90,90,90', 2)):
+            with self.subTest(undo=values):
+                wrong = self.seat_fov(source.replace(old, old.replace('90,80,90', values)))
+                self.assertEqual(len(wrong), seats, wrong)
+                self.assertTrue(all('field of view' in line for line in wrong), wrong)
+        view = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        line = "SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) -- vehicle-camera-fov"
+        self.assertEqual(view.count(line), 1)
+        with self.subTest(undo='SetFieldOfView(84)'):
+            wrong = self.seat_fov(view=view.replace(line, 'SetFieldOfView(84)'))
+            self.assertEqual(len(wrong), 5, wrong)
+
     def ride_shape(self, view=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
         if view is not None:
@@ -3650,7 +4018,7 @@ class VehicleClientTests(unittest.TestCase):
                      if '{state}'=='reset' and target==camera then constrained=true end
                     end
                     mount(13,'grav_cycle',false)
-                    assert(not constrained and camera.CameraComponent.fov==84 and pc.target==camera)
+                    assert(not constrained and camera.CameraComponent.fov==90 and pc.target==camera)
                     tick();tick();assert(count==('{state}'=='normal' and 1 or 2))
                     for _,line in ipairs(events) do assert(line~='VEHICLE_VIEW_SHAPE|kept_16_9') end
                     service.stop()

@@ -9282,6 +9282,57 @@
       "in_game": "pending (T3BackEndServer#1289): on a test server, a Shrike diving 20 degrees and banking keeps its hull under the crosshair as in level flight; a Grav Cycle and a Beowulf on a slope keep theirs too."
     },
     {
+      "id": "vehicle-camera-fov",
+      "issues": [
+        "T3BackEndServer#1624"
+      ],
+      "summary": "Each vehicle's view has TA's field of view, for every seat in it: the vehicle's DefaultFOV (TribesGame.u: Default__TrVehicle_GravCycle 90, Default__TrVehicle_Beowulf 80, Default__TrVehicle_Shrike 90), which TA's UTPlayerController.ClientRestart takes for a UTVehicle and for a UTWeaponPawn's base vehicle in place of the player's own. Horizontal, as in TA. The Starter used 84 for all three before; a T2 seat's socket view keeps 84 (T2 not read).",
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle_view.lua's open() setting the chase camera's field of view from the seat's boomFor entry, for a bound and a waiting view.",
+        "A passenger's seat naming the vehicle's role (the host's passenger receipt carries the driver's role)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_every_seat_has_its_vehicles_ta_field_of_view",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_field_of_view_guard_fails_without_its_fix"
+      ],
+      "in_game": "pending (T3BackEndServer#1624): on a test server, the Grav Cycle and Shrike views are a little wider and the Beowulf's a little narrower than before, for driver and passenger; shots still go to the crosshair."
+    },
+    {
+      "id": "vehicle-view-switch",
+      "issues": [
+        "T3BackEndServer#1626",
+        "T3BackEndServer#1377"
+      ],
+      "summary": "Getting in and out of a vehicle draws nothing in between. The engine makes a newly possessed pawn the view target itself (PlayerController.ClientRestart, bAutoManageActiveCameraTarget), a frame or more before the Starter's Lua runs: a boarding drew the seat pawn's own eye point (a bare Character, inside the seated body) until the chase camera opened, and an exit drew the body before it had settled and its one view cycle had run (the chest moments). While a boarding is asked, a ride is on, or the view after it is put right, that switch is held off and every switch is the Starter's, straight from one view to the next: the eyes to the chase camera, one chase camera to the next on a change of seat, the chase camera to the eyes on the frame the cycle ends (or at the settle deadline). The same path covers driver and passenger on all three vehicles, a wreck, and a short gap with no pawn between seat and body. Every way out gives the switch back: a death or spectator view at once; a body or view that never comes right at the settle deadline; a kept camera nothing takes over after SEAT_S s; a boarding whose request ends, or whose seat's wait ends on a death or new life; the vehicles stopping, the world going or the shutdown timer ending however the restore ended. An unwritable flag changes nothing and says VEHICLE_VIEW_HOLD|unwritable once.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "PlayerController.bAutoManageActiveCameraTarget (UE 5.3) deciding whether ClientRestart switches the view; FTViewTarget.CheckViewTarget falling back to the pawn when a kept camera is gone.",
+        "vehicle_client.lua's board and order requests and seatWait bounding a boarding hold; vehicle_view.lua's release(), open(), restoreEyes() and tick() taking, moving and giving it back.",
+        "vehicle-exit-view-settle's one cycle still putting the body's view right while the chase camera is on screen (not seen in game yet)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_driver_goes_straight_between_eyes_and_chase_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_passenger_goes_straight_between_eyes_and_chase_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_wreck_goes_straight_to_the_eyes_too",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_death_or_a_seat_nothing_takes_over_gives_the_switch_back",
+        "test_vehicle_client.VehicleClientTests.test_guard_an_unwritable_switch_changes_nothing_else_and_says_so_once",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_view_switch_guards_fail_without_their_parts",
+        "test_vehicle_client.VehicleClientTests.test_guard_an_exit_holds_the_switch_only_until_its_view_is_put_right",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_engine_gets_its_switch_back_on_every_way_out",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_boarding_gives_the_switch_back_on_every_way_out",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_every_way_out_needs_its_give_back",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_boarding_needs_its_give_backs"
+      ],
+      "in_game": "pending (T3BackEndServer#1626): on a test server, get in and out as driver and passenger (Grav Cycle, Beowulf, Shrike) and once in a wreck: no moment inside the chest either way; the exit line still reads restored|cycles=1; no VEHICLE_VIEW_HOLD line."
+    },
+    {
       "id": "scout-flier-gun",
       "issues": [
         927
@@ -10694,6 +10745,75 @@
         "test_vehicle_rider_look.RiderLookTests.test_undo_proof_the_look_guards_fail_without_their_fixes"
       ],
       "in_game": "pending: on GS01, while the TA-VEH pack has no seat rows, no rider is drawn on any seat, and riders still see enemy markers as on foot (#1138); after Map Tool #708, the Beowulf's seats stay hidden and the rows that say visible draw their rider; a rider carrying a flag at a hidden seat shows the flag to a second player."
+    },
+    {
+      "id": "vehicle-rider-pose",
+      "issues": [
+        1452,
+        1121,
+        "Tribes3MapTool#886"
+      ],
+      "summary": "A seat whose pack rows carry the sitting clips in the format the runtime reads (Tribes3MapTool#886, pose.format 'milf-rider-1') and that the source draws gets a rider block in the shared contract: the seat bone's chain plus pose.place.offset, never the socket's own offset and turn (which put the Grav Cycle's rear rider about 3.4 m up), the clips and the checks a body must pass (model.rider's player bones within 1 cm, the clips' scale). The host seats the body's capsule so its mesh origin lands there (vehicle_model.lua riderCapsule()), so the place hit and the place drawn are the same; every Starter finds that capsule offset, plays the clip for the body's armor and the hull's team held at its flat frame, only on a change, and puts the mesh's own mode back on every way out. A failed check, or anything out of shape, keeps today's place and today's pose together, with one VEHICLE_RIDER_POSE|fallback|<seat>|<why> line.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/vehicle_model.lua",
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract._seat_place's fold of gameplay.skeleton (reference pose, parent chain) with Unreal's FRotator/FQuat conventions; _rider gives no block for anything out of shape.",
+        "Tribes3MapTool's rider rows (#886): pose.place {on: bone, origin: mesh, offset}, sets[] with armor_type and team_type, clips[] with asset, at.flat and when, and model.rider {format, cm_per_unit, faces +Y, rest}.",
+        "vehicle_model.lua seatPlace() turning the rider place onto the capsule as it turns the seat place (centre, Yaw -90, spec.scale); riderCapsule() using ACharacter's class-default base mesh offset and turn, the same on the host and every Starter.",
+        "The Starter's vehicle_station.lua resolve() matching a rider row only at the capsule offset riderCapsule() gives the body's class, so a body the host left at today's place keeps today's pose; poseSync() restoring the mesh's mode on leaving, the hull gone, the own body back, a new mesh, an error and close.",
+        "vehicle-rider-shot, vehicle-rider-damage and vehicle-hitscan-host-check reading the rider's capsule place, which is now where the body is drawn."
+      ],
+      "guards": [
+        "test_vehicle_rider_pose.ContractRiderTests.test_guard_the_rider_place_is_the_seat_bone_and_the_pose_offset_never_the_socket",
+        "test_vehicle_rider_pose.ContractRiderTests.test_guard_a_seat_without_the_format_or_out_of_shape_keeps_todays_place_and_no_rider",
+        "test_vehicle_rider_pose.ContractRiderTests.test_guard_the_vehicle_rows_carry_the_rider_block",
+        "test_vehicle_rider_pose.ModelRiderTests.test_guard_the_capsule_puts_the_drawn_mesh_origin_on_the_rider_place",
+        "test_vehicle_rider_pose.ModelRiderTests.test_guard_a_failed_check_gives_no_capsule_and_says_why",
+        "test_vehicle_rider_pose.ModelRiderTests.test_undo_proof_the_model_guard_fails_without_the_rider",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_rider_on_the_rider_place_sits_in_its_clip_until_it_leaves",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_every_way_out_puts_the_mesh_mode_back",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_rider_at_todays_place_keeps_todays_pose",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_starter_whose_check_fails_keeps_todays_pose_with_one_line",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_seated_rider_never_runs_at_any_hull_speed",
+        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_speed_guard_fails_when_the_anim_blueprint_stays",
+        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_starter_guard_fails_without_the_clip",
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_body_not_ready_at_its_first_read_is_posed_once_it_is",
+        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_not_ready_guard_fails_when_every_read_is_kept"
+      ],
+      "in_game": "pending (#1452): on GS01 with TA-VEH 2026.12.31.001, ride a Grav Cycle as a heavy driver with a light passenger, seen by a third player who joins after boarding: both sit in their clips on the bike; shots and splash hit where the riders are drawn; each leaves beside the hull, a heavy included; on leaving, the body plays its usual animations again."
+    },
+    {
+      "id": "vehicle-rider-lean",
+      "issues": [
+        1452,
+        1121,
+        1119
+      ],
+      "summary": "A rider posed on the Grav Cycle's rider place leans with the bike as this Starter draws it (vehicle-cycle-lean-view banks only a local copy). The copy's relative roll and its pivot are read once per hull for both riders (vehicle_nozzles.lua view.cycleLean) and turn each rider's own third-person mesh about that pivot, locally, written only on a change. The host, the capsule, shots and the camera stay as they are. The mesh's place under the lean is put back when the copy is lost or neutral, on leaving the seat, a new body or mesh, the own body back, an error or close, and only where this write is still in place. No write while the body doesn't own the mesh, the mesh is off its capsule, the capsule off the hull or the hull isn't the fleet's for that id; a place something else wrote becomes the place under the lean, with one VEHICLE_RIDER_LEAN|moved line.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_nozzles.lua"
+      ],
+      "depends_on": [
+        "vehicle-rider-pose seating the rider (seated records, unpose() on every way out) and vehicle-cycle-lean-view's bank() writing the copy's relative rotation with the copy snapped to the source's origin.",
+        "view.tick() calling leanSync() every frame (the scan frame rechecks the place and the owner); the rider's capsule at world scale 1; asset_pack_shapes rotator_quat, quat_mul and rotate using Unreal's conventions."
+      ],
+      "guards": [
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_both_riders_lean_with_the_copy_and_come_back_at_neutral",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_every_way_out_puts_the_mesh_place_back",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_a_stale_seat_or_mesh_is_never_leaned",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_a_place_written_elsewhere_becomes_the_place_under_the_lean",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_no_lean_without_the_copy",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_lean_guard_fails_without_the_frame_sync",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_way_out_guard_fails_without_unlean",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_stale_guard_fails_without_the_owner_check",
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_guard_the_riders_read_the_shown_copys_lean_only",
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_without_the_copy_check"
+      ],
+      "in_game": "pending (#1452): on GS01, ride a Grav Cycle with a passenger, seen by a third player: both riders lean with the bike to each side and sit upright again at neutral; shots still hit where the host has the riders; on leaving, each body stands as usual."
     },
     {
       "id": "vehicle-rider-seat-shown",

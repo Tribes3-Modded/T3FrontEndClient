@@ -21,6 +21,56 @@ return function(env)
           Roll=math.deg(math.atan(sign*sp,cb*cp))}
  end
  local function bodyRotation(r) return quarter(r,-1) end
+ -- FIX(vehicle-rider-pose) T3BackEndServer#1452: Unreal's FRotator/FQuat conventions (UnrealMath.cpp), for the rider's
+ -- capsule: the place that puts the body's mesh origin on the seat's rider place, read the same way on the host and
+ -- every Starter. Depends on: asset_pack_contract._rotator_quat and _quat_rotator using the same conventions.
+ local function quat(r)
+  local h=math.pi/360
+  local sp,cp=math.sin(r[1]*h),math.cos(r[1]*h)
+  local sy,cy=math.sin(r[2]*h),math.cos(r[2]*h)
+  local sr,cr=math.sin(r[3]*h),math.cos(r[3]*h)
+  return {cr*sp*sy-sr*cp*cy,-cr*sp*cy-sr*cp*sy,cr*cp*sy-sr*sp*cy,cr*cp*cy+sr*sp*sy}
+ end
+ local function qmul(a,b)
+  return {a[4]*b[1]+a[1]*b[4]+a[2]*b[3]-a[3]*b[2],a[4]*b[2]-a[1]*b[3]+a[2]*b[4]+a[3]*b[1],
+          a[4]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[4],a[4]*b[4]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3]}
+ end
+ local function qinv(q) return {-q[1],-q[2],-q[3],q[4]} end
+ local function qrot(q,v)
+  local x,y,z,w=q[1],q[2],q[3],q[4]
+  local tx,ty,tz=2*(y*v[3]-z*v[2]),2*(z*v[1]-x*v[3]),2*(x*v[2]-y*v[1])
+  return {v[1]+w*tx+y*tz-z*ty,v[2]+w*ty+z*tx-x*tz,v[3]+w*tz+x*ty-y*tx}
+ end
+ local function rotator(q)
+  local x,y,z,w=q[1],q[2],q[3],q[4]
+  local test=z*x-w*y
+  local yaw=math.deg(math.atan(2*(w*z+x*y),1-2*(y*y+z*z)))
+  local function norm(a) a=a%360;if a>180 then a=a-360 end;return a end
+  if test<-.4999995 then return {-90,yaw,norm(-yaw-2*math.deg(math.atan(x,w)))} end
+  if test>.4999995 then return {90,yaw,norm(yaw-2*math.deg(math.atan(x,w)))} end
+  return {math.deg(math.asin(2*test)),yaw,math.deg(math.atan(-2*(w*x+y*z),1-2*(x*x+y*y)))}
+ end
+ -- The 3P mesh's reference pose, in its own space, for one bone (cm): the bone's chain from the root.
+ local function restPlace(mesh,bone)
+  local chain,name={},FName(bone)
+  for _=1,64 do
+   local i=mesh:GetBoneIndex(name)
+   if type(i)~='number' or i<0 then return nil end
+   chain[#chain+1]=i
+   local parent=mesh:GetParentBone(name)
+   if not parent or parent:ToString()=='None' then break end
+   name=parent
+  end
+  local t,q={0,0,0},{0,0,0,1}
+  for n=#chain,1,-1 do
+   local f=mesh:GetRefPoseTransform(chain[n])
+   local fq={f.Rotation.X,f.Rotation.Y,f.Rotation.Z,f.Rotation.W}
+   local at=qrot(q,{f.Translation.X,f.Translation.Y,f.Translation.Z})
+   t={t[1]+at[1],t[2]+at[2],t[3]+at[3]}
+   q=qmul(q,fq)
+  end
+  return t
+ end
  local className='Class /Script/Engine.SkeletalMeshActor'
  local zero={X=0,Y=0,Z=0}
  local asset,materials,actor,world,team,localVisual
@@ -396,6 +446,48 @@ return function(env)
   local c=find(pawn,actor)
   if c then c:K2_SetRelativeRotation(quarter(rot,1),false,{},true) end
  end
+ -- FIX(vehicle-rider-seat) T3BackEndServer#1288, #1121: where a rider sits on the hull's own capsule, the
+ -- parent every Starter has (the host's model never reaches them, GS01 .005: none_near). The seat's place in
+ -- the model (asset_pack_contract._seat_place) turned and scaled as spawnVisual() hangs the model on the capsule:
+ -- at its centre, Yaw -90 for a Y-forward mesh or zero for X-forward, spec.scale. visible: whether the source draws the rider there (hidden unless said).
+ -- Depends on: spawnVisual() keeping that transform; the contract's place, bone and visible on each seat.
+ local function seatPlace(passenger)
+  local name=passenger and ({grav_cycle='Seat_Rear',assault_tank='Seat_Top'})[spec.role] or 'Seat_Driver'
+  local seat=env.choice.seats[name]
+  local place=seat and seat.place
+  assert(place and type(place.location)=='table' and type(place.rotation)=='table','unknown_seat_place')
+  local l,r,k=place.location,place.rotation,spec.scale
+  for i=1,3 do
+   assert(type(l[i])=='number' and math.abs(l[i])<=2000 and type(r[i])=='number' and math.abs(r[i])<=360,
+     'invalid_seat_place')
+  end
+  local function onCapsule(l,r)
+   if spec.forward_x then return {l[1]*k,l[2]*k,l[3]*k},{r[1],r[2],r[3]} end
+   return {l[2]*k,-l[1]*k,l[3]*k},{r[1],r[2]-90,r[3]}
+  end
+  local location,rotation=onCapsule(l,r)
+  -- FIX(vehicle-rider-pose) T3BackEndServer#1452 #1121: a seat with clips the runtime reads also gives where the
+  -- rider's mesh origin goes on the capsule (rider: the seat bone plus the pack's offset, turned and scaled as
+  -- the seat), its clips and the checks the body must pass. Out of shape: no rider, the seat stays as today.
+  -- Depends on: asset_pack_contract._rider; vehicle_seat.lua seatOffset() and vehicle_station.lua poseSync()
+  -- reading rider the same way on the host and every Starter.
+  local rider=seat.rider
+  if type(rider)=='table' then
+   local rl,rr=rider.location,rider.rotation
+   local fine=type(rl)=='table' and type(rr)=='table' and type(rider.sets)=='table'
+      and type(rider.check)=='table' and type(rider.check.rest)=='table'
+      and type(rider.check.scale)=='number'
+   for i=1,3 do
+    fine=fine and type(rl[i])=='number' and math.abs(rl[i])<=2000 and type(rr[i])=='number' and math.abs(rr[i])<=360
+   end
+   if fine then
+    local at,turn=onCapsule(rl,rr)
+    rider={location=at,rotation=turn,sets=rider.sets,check=rider.check,scale=k}
+   else rider=nil end
+  else rider=nil end
+  return {name=name,bone=seat.bone,visible=seat.visible==true,location=location,rotation=rotation,
+          rider=seat.visible==true and rider or nil}
+ end
  return {bodyRotation=bodyRotation,observer=observer,prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
          transfer=transfer,
          accepts=function(w,a,pawn)
@@ -427,27 +519,39 @@ return function(env)
           end
           return actor.RootComponent,seat
          end,
-         -- FIX(vehicle-rider-seat) T3BackEndServer#1288, #1121: where a rider sits on the hull's own capsule, the
-         -- parent every Starter has (the host's model never reaches them, GS01 .005: none_near). The seat's place in
-         -- the model (asset_pack_contract._seat_place) turned and scaled as spawnVisual() hangs the model on the capsule:
-         -- at its centre, Yaw -90 for a Y-forward mesh or zero for X-forward, spec.scale. visible: whether the source draws the rider there (hidden unless said).
-         -- Depends on: spawnVisual() keeping that transform; the contract's place, bone and visible on each seat.
-         seatPlace=function(passenger)
-          local name=passenger and ({grav_cycle='Seat_Rear',assault_tank='Seat_Top'})[spec.role] or 'Seat_Driver'
-          local seat=env.choice.seats[name]
-          local place=seat and seat.place
-          assert(place and type(place.location)=='table' and type(place.rotation)=='table','unknown_seat_place')
-          local l,r,k=place.location,place.rotation,spec.scale
-          for i=1,3 do
-           assert(type(l[i])=='number' and math.abs(l[i])<=2000 and type(r[i])=='number' and math.abs(r[i])<=360,
-             'invalid_seat_place')
-          end
-          if spec.forward_x then
-           return {name=name,bone=seat.bone,visible=seat.visible==true,
-                   location={l[1]*k,l[2]*k,l[3]*k},rotation={r[1],r[2],r[3]}}
-          end
-          return {name=name,bone=seat.bone,visible=seat.visible==true,
-                  location={l[2]*k,-l[1]*k,l[3]*k},rotation={r[1],r[2]-90,r[3]}}
+         seatPlace=seatPlace,
+         -- FIX(vehicle-rider-pose) T3BackEndServer#1452 #1121: where a body's capsule goes on this seat so that its
+         -- mesh origin lands on the seat's rider place: capsule = rider * inverse(the character's base mesh offset).
+         -- Nil and why when the seat has no rider or the body fails a check: its 3P mesh is its Mesh, the clips'
+         -- scale is the vehicle's, and each player bone the clips were made for is where model.rider says, within 1 cm.
+         -- A failed check means today's place AND today's pose, on the host and every Starter alike, because both
+         -- run this same function on the same body class and pack.
+         -- Depends on: ACharacter's GetBaseTranslationOffset and GetBaseRotationOffsetRotator (class defaults, the same
+         -- on every machine); USkinnedMeshComponent's GetBoneIndex, GetParentBone and GetRefPoseTransform.
+         riderCapsule=function(passenger,body)
+          local at=seatPlace(passenger)
+          local rider=at.rider
+          if not rider then return nil,'no_rider' end
+          if math.abs(rider.scale-rider.check.scale)>rider.check.scale*1e-3 then return nil,'scale' end
+          local ok,result,why=pcall(function()
+           local mesh=body.Mesh
+           if not (valid(mesh) and valid(body:GetMesh3P()) and mesh:GetAddress()==body:GetMesh3P():GetAddress()) then
+            return nil,'mesh'
+           end
+           for _,row in ipairs(rider.check.rest) do
+            local p,want=restPlace(mesh,row.bone),row.position
+            if not p then return nil,'bone_missing' end
+            if (p[1]-want[1])^2+(p[2]-want[2])^2+(p[3]-want[3])^2>1 then return nil,'bone_moved' end
+           end
+           local v,r=body:GetBaseTranslationOffset(),body:GetBaseRotationOffsetRotator()
+           local qm=quat({r.Pitch,r.Yaw,r.Roll})
+           local qc=qmul(quat(rider.rotation),qinv(qm))
+           local tm=qrot(qc,{v.X,v.Y,v.Z})
+           local l=rider.location
+           return {location={l[1]-tm[1],l[2]-tm[2],l[3]-tm[3]},rotation=rotator(qc)}
+          end)
+          if not ok then return nil,'unread' end
+          return result,why
          end,
          team=function()return team end,seat=env.choice.seats.Seat_Driver}
 end

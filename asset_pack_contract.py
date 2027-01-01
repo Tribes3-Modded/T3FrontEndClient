@@ -1170,6 +1170,80 @@ def _seat_place(gameplay, socket, row):
     return dict(location=[round(n, 4) for n in point], rotation=[round(n, 4) for n in _quat_rotator(turn)])
 
 
+# FIX(vehicle-rider-pose) T3BackEndServer#1452 #1121: a seat whose pack row carries sitting clips in the format the
+# runtime reads (Tribes3MapTool#886, pose.format 'milf-rider-1') and that the source draws gets a rider block: where
+# the rider's mesh origin goes, in model space (the seat bone's chain in reference pose, then pose.place.offset in the
+# bone's frame; never the socket's own offset or turn, which lifts the Grav Cycle's rear rider about 3.4 m), the clips
+# to play and the checks the body must pass first (model.rider: the player bones' rest places and the clips' scale).
+# Anything else, or anything out of shape, gives None: the seat stays as today, place and pose both.
+# Depends on: the same gameplay.skeleton fold as _seat_place; Tribes3MapTool's asset_pack_rider.py writing pose.place
+# {on: bone, origin: mesh, offset}, sets[] with clips[] {asset, at.flat, when} and model.rider {format, cm_per_unit,
+# faces, rest[{bone, position}]}.
+RIDER_FORMAT = 'milf-rider-1'
+
+
+def _rider_clip(raw):
+    """One clip as the runtime plays it, or None."""
+    if not isinstance(raw, dict):
+        return None
+    asset, at = raw.get('asset'), raw.get('at')
+    flat = at.get('flat') if isinstance(at, dict) else None
+    if (not isinstance(asset, str) or not asset.startswith('/Game/') or '.' in asset or len(asset) > 256
+            or type(flat) not in (int, float) or not 0 <= flat <= 60):
+        return None
+    when = raw.get('when')
+    if when is not None and not isinstance(when, dict):
+        return None
+    return dict(asset=asset, at=float(flat), **({'when': dict(when)} if when else {}))
+
+
+def _rider_sets(pose):
+    """pose.sets as [{armor, team, clips}] (armor 2 = heavy, team 0/1 as the source's; None = any), or None."""
+    out = []
+    for row in pose.get('sets') if isinstance(pose.get('sets'), list) else ():
+        if not isinstance(row, dict):
+            return None
+        armor, team = row.get('armor_type'), row.get('team_type')
+        if armor not in (None, 0, 1, 2) or team not in (None, 0, 1) or type(armor) is bool or type(team) is bool:
+            return None
+        clips = [_rider_clip(clip) for clip in row.get('clips') or ()]
+        if not clips or None in clips or not any('when' not in clip for clip in clips):
+            return None
+        out.append(dict(armor=armor, team=team, clips=clips))
+    return out or None
+
+
+def _rider_check(model):
+    """model.rider's checks: {scale, rest: [{bone, position}]}, or None."""
+    rider = model.get('rider') if isinstance(model, dict) else None
+    if not isinstance(rider, dict) or rider.get('format') != RIDER_FORMAT or rider.get('faces') != '+Y':
+        return None
+    scale, rest = rider.get('cm_per_unit'), rider.get('rest')
+    if type(scale) not in (int, float) or not 0 < scale < 100 or not isinstance(rest, list) or not 3 <= len(rest) <= 64:
+        return None
+    bones = []
+    for row in rest:
+        if (not isinstance(row, dict) or not isinstance(row.get('bone'), str) or not row['bone'].isidentifier()
+                or not vector(row.get('position'))):
+            return None
+        bones.append(dict(bone=row['bone'], position=[float(n) for n in row['position']]))
+    return dict(scale=float(scale), rest=bones)
+
+
+def _rider(gameplay, model, socket, row):
+    """The seat's rider block {location, rotation, sets, check} in model space, or None (the seat stays as today)."""
+    pose = row.get('pose') if isinstance(row, dict) else None
+    if not (isinstance(pose, dict) and pose.get('format') == RIDER_FORMAT and row.get('visible') is True):
+        return None
+    place, sets, check = pose.get('place'), _rider_sets(pose), _rider_check(model)
+    if (not isinstance(place, dict) or place.get('on') != 'bone' or place.get('origin') != 'mesh'
+            or not vector(place.get('offset')) or sets is None or check is None):
+        return None
+    # The bone itself as the socket: no offset, no turn of its own.
+    at = _seat_place(gameplay, dict(bone=socket['bone'], location=[0.0, 0.0, 0.0], rotation=[0.0, 0.0, 0.0]),
+                     dict(offset=place['offset']))
+    return dict(location=at['location'], rotation=at['rotation'], sets=sets, check=check)
+
 def _seat_rows(gameplay):
     """gameplay.seats keyed by socket: {visible, offset} as the pack gives them; a bad row is left out."""
     found = {}
@@ -1397,6 +1471,11 @@ def _vehicle_options(packs, rows):
                             'place': _seat_place(gameplay, sockets[name], described.get(name)),
                             'visible': described.get(name, {}).get('visible', False)}
                      for name in VEHICLE_SEATS[role]}
+            # vehicle-rider-pose (#1452): a seat with clips the runtime reads also says where its rider sits.
+            for name, seat in seats.items():
+                rider = _rider(gameplay, model, sockets[name], described.get(name))
+                if rider is not None:
+                    seat['rider'] = rider
             options.append(dict(spec=spec, seats=seats, offset=offsets[role]))
         # FIX(vehicle-station-touch) #991: TA's own touch cylinder of the station starts its use (TrVehicleStation's
         # Touch): the host's one user and the Starter's stop and menu read the same shape. Nothing collides with it.

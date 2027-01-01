@@ -388,3 +388,63 @@ class CycleLeanTests(unittest.TestCase):
                 with patch.dict(client.RUNTIME_SOURCE_OVERRIDE, {path.name: source.replace(old, new)}):
                     with self.assertRaisesRegex(LuaError, 'key or throttle'):
                         self.start(SETUP)(self.INPUT)
+
+
+# vehicle-rider-lean: the station's view, as vehicle_client.lua and vehicle_nozzles.lua share it.
+CAPTURE = """
+local made=modules.station
+modules.station=function(e)
+ local make=made(e)
+ return function(...) stationView=make(...);return stationView end
+end
+"""
+
+
+class RiderLeanReadTests(unittest.TestCase):
+    """FIX(vehicle-rider-lean) T3BackEndServer#1452 #1119: what the riders read from the drawn copy."""
+    start = client.VehicleClientTests.start
+    assert_healthy = client.VehicleClientTests.assert_healthy
+
+    READS = """
+    drive();cycle(false);negotiate()
+    function root:K2_GetComponentRotation() return {Pitch=0,Yaw=30,Roll=0} end
+    tick({A=true});lean(-10)
+    function copy:K2_GetComponentLocation() return {X=5,Y=6,Z=7} end
+    local h=stationView.cycleLean(42)
+    assert(h and h.side==-1 and h.copy==copy:GetAddress(),'no lean for the shown copy')
+    local f=h.read()
+    local sh=env.shapes
+    local qc=sh.rotator_quat({0,30,0})
+    local want=sh.quat_mul(sh.quat_mul(qc,sh.rotator_quat({-10,0,0})),{X=-qc.X,Y=-qc.Y,Z=-qc.Z,W=qc.W})
+    assert(math.abs(math.abs(f.turn.X*want.X+f.turn.Y*want.Y+f.turn.Z*want.Z+f.turn.W*want.W)-1)<1e-12,'turn')
+    assert(f.pivot[1]==5 and f.pivot[2]==6 and f.pivot[3]==7,'pivot')
+    assert(stationView.cycleLean(41)==nil,'another row')
+    tick({});lean(0);assert(stationView.cycleLean(42)==nil,'neutral')
+    tick({D=true});lean(10);assert(stationView.cycleLean(42).side==1)
+    local name=copy.name;copy.name='Another copy';assert(stationView.cycleLean(42)==nil,'a replaced copy');copy.name=name
+    root.shown=true;assert(stationView.cycleLean(42)==nil,'two pictures');root.shown=false
+    service.wreck(pc,'42');tick({D=true});lean(0);assert(stationView.cycleLean(42)==nil,'wreck')
+    """
+
+    def run_reads(self):
+        run = self.start(SETUP + CAPTURE)
+        real = self.lua.execute((client.RUNTIME / 'asset_pack_shapes.lua').read_text('utf-8'))
+        shapes = self.lua.globals().env.shapes
+        for name in ('rotator_quat', 'quat_mul', 'rotate'):
+            shapes[name] = real[name]
+        run(self.READS)
+
+    def test_guard_the_riders_read_the_shown_copys_lean_only(self):
+        """The shown copy's side and identity, its roll turned into the world about its origin; nil at neutral, for
+        another row, a replaced copy, both pictures shown and after a wreck."""
+        self.run_reads()
+
+    def test_undo_proof_the_read_guard_fails_without_the_copy_check(self):
+        path = client.RUNTIME / 'vehicle_nozzles.lua'
+        source = path.read_text('utf-8')
+        old = "      and p:IsVisible() and not c:IsVisible()) then return end\n  return {side=t.side"
+        self.assertEqual(source.count(old), 1)
+        undone = source.replace(old, "      ) then return end\n  return {side=t.side", 1)
+        with patch.dict(client.RUNTIME_SOURCE_OVERRIDE, {path.name: undone}):
+            with self.assertRaises(LuaError):
+                self.run_reads()
