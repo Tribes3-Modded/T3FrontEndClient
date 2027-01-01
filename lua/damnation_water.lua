@@ -279,8 +279,14 @@ local function liquid_profiles(packs, report, sound_set)
     return profiles
 end
 
+-- FIX(liquid-surface-id) #1169: keep the exact surface ID for duplicate checks and splash reports.
+-- Depends on: authored IDs allowing up to 40 ASCII letters, digits, underscores or hyphens.
+local function liquid_id(value)
+    return named(value) or (type(value)=='string' and #value<=40 and value:match('^[A-Za-z0-9_%-]+$'))
+end
+
 local function authored_surface(item,profiles)
-    assert(type(item)=='table' and named(item.id) and named(item.splash_pool_tag),'liquid_identity_invalid')
+    assert(type(item)=='table' and liquid_id(item.id) and named(item.splash_pool_tag),'liquid_identity_invalid')
     local profile=assert(profiles[item.liquid_type],'liquid_type_unknown')
     local lo,hi,z=item.box_min_cm,item.box_max_cm,item.surface_z_cm
     assert(count_list(lo,3)==3 and count_list(hi,3)==3 and finite(z),'liquid_bounds_invalid')
