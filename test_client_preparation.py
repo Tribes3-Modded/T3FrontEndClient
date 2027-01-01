@@ -1059,8 +1059,9 @@ class OneKeptGame(unittest.TestCase):
             consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'], stable=kept)
             return kept.game
 
-    def kept_maps(self, lines):
-        return next(line for line in lines if line.startswith('CLIENT_PREPARATION_KEPT_MAPS|')).split('|')[1]
+    def kept_maps(self, lines, reason=None):
+        fields = next(line for line in lines if line.startswith('CLIENT_PREPARATION_KEPT_MAPS|')).split('|')
+        return fields[1] if reason is None else dict(field.split('=') for field in fields[2:])[reason]
 
     def test_a_menu_start_keeps_a_played_map(self):
         game = self.played()
@@ -1083,6 +1084,7 @@ class OneKeptGame(unittest.TestCase):
         lines = []
         self.restart(lines)
         self.assertEqual(self.kept_maps(lines), '0')
+        self.assertEqual(self.kept_maps(lines, 'changed'), '1')
         self.assertFalse((game / self.ARENA).exists())
         from client_preparation import open_menu_game
         with lock_stable_game(self.package, self.source, self.workspace):
@@ -1096,6 +1098,7 @@ class OneKeptGame(unittest.TestCase):
         lines = []
         self.restart(lines)
         self.assertEqual(self.kept_maps(lines), '0')
+        self.assertEqual(self.kept_maps(lines, 'outdated'), '1')
         self.assertFalse((game / self.ARENA).exists())
 
     def test_an_unknown_file_is_removed(self):
@@ -1106,6 +1109,7 @@ class OneKeptGame(unittest.TestCase):
         lines = []
         self.restart(lines)
         self.assertEqual(self.kept_maps(lines), '1')
+        self.assertEqual(self.kept_maps(lines, 'unknown'), '1')
         self.assertFalse(stray.exists())
         self.assertTrue((game / self.ARENA).exists())
 
@@ -1116,7 +1120,37 @@ class OneKeptGame(unittest.TestCase):
             lines = []
             self.restart(lines)
         self.assertEqual(self.kept_maps(lines), '0')
+        self.assertEqual(self.kept_maps(lines, 'limit'), '1')
         self.assertFalse((game / self.ARENA).exists())
+
+    def test_a_join_cut_off_midway_keeps_only_what_the_record_confirms(self):
+        from client_preparation import open_menu_game
+        from bulk_asset_cache import BulkStageCache
+        game = self.played()
+        stamp = identity(game / self.ARENA)
+        half = 'Topaz/Content/Community/Maps/Half.umap'
+        raw = b'half of a map'
+        download = self.workspace / 'map-downloads' / (hashlib.sha256(raw).hexdigest() + '.asset')
+        download.write_bytes(raw)
+        self.install({'content/Community/Maps/Half.umap': raw})  # its version is installed: only the record decides
+        row = {'path': 'content/Community/Maps/Half.umap', 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+        def cut_off(cache, source, destination, **_):
+            Path(destination).write_bytes(raw[:4])  # the Starter was closed while this file was written
+            raise KeyboardInterrupt
+
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            with patch.object(BulkStageCache, 'stage', cut_off), self.assertRaises(KeyboardInterrupt):
+                self.stage(shared, additive=True, map_overlay=[(row, None, download)])
+        (game / half).write_bytes(raw[:4])  # also a half file under the map's own name
+        lines = []
+        self.restart(lines)
+        self.assertEqual(self.kept_maps(lines), '1')
+        self.assertEqual(identity(game / self.ARENA), stamp, 'a file the record confirms was not kept')
+        self.assertEqual(sorted(path.name for path in (game / half).parent.iterdir()), ['Arena.umap'],
+                         'a half-written file was kept')
 
     def test_a_map_that_differs_from_the_one_the_game_has_open_stops_the_join(self):
         from client_preparation import open_menu_game

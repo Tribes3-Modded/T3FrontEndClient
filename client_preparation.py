@@ -645,21 +645,30 @@ MAP_KEEP_LIMIT=16*1024**3  # the map download cache's own cap: with hard links a
 
 
 def _kept_map_files(existing,wanted,prior,installed):
- """{name: [sha256, identity]} of prepared map files a non-additive start may leave in the kept game."""
+ """({name: [sha256, identity]}, {reason: count}): the prepared map files a non-additive start may leave in the kept
+ game, and why each other map file goes (unknown: no record; outdated: no installed version has it; changed: not the
+ file the record names; limit: over MAP_KEEP_LIMIT)."""
  kept,size={},0
+ dropped=dict.fromkeys(('unknown','outdated','changed','limit'),0)
  for name in sorted(existing):
   path=existing[name]
   if os.path.normcase(str(path)) in wanted or not name.startswith(STALE_REPLACEABLE):continue
   record=prior.get(name)
-  if not isinstance(record,list) or len(record)!=2 or record[0] not in installed.get(name,()):continue
+  if not isinstance(record,list) or len(record)!=2:
+   dropped['unknown']+=1;continue
+  if record[0] not in installed.get(name,()):
+   dropped['outdated']+=1;continue
   try:
    current=list(identity(path))
   except (OSError,ValueError):
-   continue
-  if current!=record[1] or size+current[2]>MAP_KEEP_LIMIT:continue
+   current=None
+  if current!=record[1]:
+   dropped['changed']+=1;continue
+  if size+current[2]>MAP_KEEP_LIMIT:
+   dropped['limit']+=1;continue
   size+=current[2]
   kept[name]=record
- return kept
+ return kept,dropped
 
 
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
@@ -883,8 +892,9 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
     installed=installed_map_files(workspace)
    except (OSError,ValueError):
     installed={}  # nothing known to be installed: nothing is kept
-   kept_maps=_kept_map_files(existing,wanted,prior,installed)
-   emit('CLIENT_PREPARATION_KEPT_MAPS|'+str(len(kept_maps)))
+   kept_maps,dropped=_kept_map_files(existing,wanted,prior,installed)
+   emit('CLIENT_PREPARATION_KEPT_MAPS|'+str(len(kept_maps))+''.join('|'+reason+'='+str(count)
+                                                                    for reason,count in dropped.items()))
   # Remove only unexpected files in the owned game tree, including prior per-run Lua.
   for name,path in existing.items():
    if os.path.normcase(str(path)) not in wanted and name not in kept_maps:path.unlink()

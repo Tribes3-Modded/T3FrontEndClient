@@ -123,7 +123,8 @@
         "test_client_preparation.OneKeptGame.test_a_changed_map_file_is_removed_and_prepared_again",
         "test_client_preparation.OneKeptGame.test_an_outdated_map_version_is_removed",
         "test_client_preparation.OneKeptGame.test_an_unknown_file_is_removed",
-        "test_client_preparation.OneKeptGame.test_kept_maps_stay_under_the_limit"
+        "test_client_preparation.OneKeptGame.test_kept_maps_stay_under_the_limit",
+        "test_client_preparation.OneKeptGame.test_a_join_cut_off_midway_keeps_only_what_the_record_confirms"
       ],
       "in_game": "pending: on Linux, the first join after a Starter restart on a map played before prepares only changed files."
     },
