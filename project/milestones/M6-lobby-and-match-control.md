@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1129 Handle a temporary Windows rename failure when completing a skin catalog
 - [ ] #1123 Show when a player can use the inventory station again
 
 - [ ] #1124 Explain when the game is closing to return to the lobby
@@ -371,3 +372,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1123 (dev/t24085). Show the remaining seconds on a refused inventory station visit. Verified deadline rounding, separate HUD labels and old host compatibility offline. Player check pending.
 - 2027-01-01: #1112 on dev/t24085. Stop interrupted animation setup and cleanup from changing a replacement component or a new loop on the same mesh. Offline checks covered a stop during clip loading, slot reuse between writes, failed setters and normal rebinding. Match and menu transitions still need a player check.
 - 2027-01-01: Refs #1124 for dev/t24085. Explain automatic closure after results and retain the final notice through the Linux handoff. Simulated launcher, retail travel and unexpected exit checks passed. Packaged play remains unverified.
+- 2027-01-01: Refs #1129 on dev/t24085 for PR #1126. Retry a temporary Windows access denial on the final catalog folder move for up to 350 ms. Mocked denial, collision and cleanup tests and the synthetic world materials check passed. No live catalog or game run.

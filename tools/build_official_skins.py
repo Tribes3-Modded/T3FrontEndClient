@@ -2,6 +2,7 @@
 import argparse
 from base64 import b64encode
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -80,6 +81,22 @@ def _release(args, folder):
     return encoded(index), len(designs), len(files), total
 
 
+# FIX(skin-catalog-rename) #1129: Windows can briefly deny the last move of a completed folder.
+# Depends on: staging beside the output and Path.rename refusing an existing destination on Windows.
+def _finish_catalog(stage, output):
+    for delay in (.05, .1, .2, None):
+        if os.path.lexists(output):
+            raise FileExistsError(output)
+        try:
+            stage.rename(output)
+            return
+        except PermissionError as error:
+            if (sys.platform != 'win32' or getattr(error, 'winerror', None) != 5 or delay is None
+                    or not stage.is_dir() or os.path.lexists(output)):
+                raise
+            time.sleep(delay)
+
+
 def build(args):
     output = args.output.absolute()
     if output.exists() or not output.parent.is_dir():
@@ -104,7 +121,7 @@ def build(args):
                              'signature': b64encode(signature.read_bytes()).decode()})
             skins._verified(index, args.channel)
             (folder / (args.channel + '.json')).write_bytes(index)
-        stage.rename(output)
+        _finish_catalog(stage, output)
     status = 'Unsigned rehearsal only' if args.unsigned else 'Signed catalog'
     print(f'{status} | {args.channel} r{args.revision} | {designs} designs | {count} files | {total} bytes')
 

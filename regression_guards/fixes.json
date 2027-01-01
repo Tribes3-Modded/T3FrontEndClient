@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "skin-catalog-rename",
+      "issues": [
+        1129
+      ],
+      "summary": "Retry only the final skin catalog folder move after a temporary Windows access denial. Stop on a missing stage, a competing destination or a lasting failure.",
+      "code": [
+        "tools/build_official_skins.py"
+      ],
+      "depends_on": [
+        "The temporary stage and output share a parent volume. Windows Path.rename refuses an existing destination."
+      ],
+      "guards": [
+        "test_official_skins.CatalogRenameTests.test_one_denial_retries_only_the_same_rename",
+        "test_official_skins.CatalogRenameTests.test_repeated_denials_raise_the_final_error",
+        "test_official_skins.CatalogRenameTests.test_destination_created_during_wait_is_never_replaced"
+      ],
+      "in_game": "Offline tool only. No gameplay change."
+    },
+    {
       "id": "vote-hint-write",
       "issues": [
         1112
