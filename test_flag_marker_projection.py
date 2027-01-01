@@ -1462,9 +1462,9 @@ assert(drawn(again)==0.25,'a new widget was not sized')
     def test_undo_proof_the_size_is_read_on_every_placement_without_the_fix(self):
         self.placement(self.SIZE_ONCE + "\nassert(f.moreReads==5,f.moreReads)", scale=0.25,
                        mutate=lambda source: source.replace(
-                           '        if done and done.scale==markerScale and valid(done.widget) then return end\n',
+                           '        if same and done.scale==markerScale then return done end\n',
                            "        local s=container.RenderTransform.Scale\n"
-                           "        if s.X==markerScale and s.Y==markerScale then return end\n", 1))
+                           "        if s.X==markerScale and s.Y==markerScale then return done end\n", 1))
 
     def test_size_changed_during_a_match_applies_without_rejoining(self):
         # DMW Dec 14 (#491): 25% in the Starter did nothing to the match he was playing.
@@ -2064,6 +2064,100 @@ assert(near(position(widget).Y+BOTTOM*0.5,ui({X=2000,Y=0,Z=0}).Y-8),'the hook do
 replicated(flag);f.clock=1;frame();tick(5)
 update(widget,target)
 assert(near(position(widget).Y+BOTTOM*0.5,ui({X=2000,Y=0,Z=0}).Y-8),'the state path undid the hook lift')
+''')
+
+    def fallback(self, body):
+        # Force the real offset verdict. Each read of Container wraps the same underlying panel anew.
+        RetailFlagOverlayTest.run_lua(self, PLACEMENT + r'''
+local percent=25
+io.open=function(path,mode)
+    assert(path=='mock-size' and mode=='rb')
+    return {read=function() return '{"sizePercent":'..percent..'}' end,close=function()end}
+end
+local env,names=policy_env(),setmetatable({},{__mode='k'})
+env.keep=function(o) names[o]=o.name;return o end
+env.valid=function(o) return valid(o) and (not names[o] or names[o]==o.name) end
+observe=flag_marker_policy(env)
+f.overlay();tick(1)
+''' + STAND_LIFT + r'''
+local widget,flag=stand_icon({X=2000,Y=0,Z=-200})
+local target,top={X=2000,Y=0,Z=-50},{X=2000,Y=0,Z=0}
+local panel=widget.Container
+panel.name='First'
+function panel:GetAddress() return 91 end
+rawset(widget,'GetAddress',function() return 50 end)
+rawset(widget,'Container',nil)
+getmetatable(widget).__index=function(_,key)
+    if key=='Container' then return setmetatable({},{__index=panel,__newindex=panel}) end
+end
+tick(2);offset_write(widget,true);tick(3)
+assert(reported('FLAG_STAND_OFFSET|unused|placement=hook')==1 and f.registrations==1)
+update(widget,target);assert(clears(widget,top,0.25))
+collectgarbage('collect')
+local function resize(p)
+    percent=p;tick(f.now+1);update(widget,target)
+    assert(drawn(widget)==p/100)
+end
+''' + body + '\nassert(#errors==0,table.concat(errors))\nreturn true', scale=0.25, size_file='mock-size')
+
+    def test_guard_fresh_wrappers_keep_the_lift_through_a_resize(self):
+        self.fallback(r'''
+function panel:GetDesiredSize() return {} end
+resize(50);assert(clears(widget,top,0.5))
+resize(100);assert(clears(widget,top,1))
+local writes=panel.translationWrites
+update(widget,target)
+assert(panel.translationWrites==writes and reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1)
+flag.heldBy.bReturned=false;update(widget,target)
+flag.heldBy.bReturned=true;resize(25);assert(lift(widget).Y==0)
+''')
+
+    def test_guard_a_fading_stand_keeps_the_current_screen_clamp(self):
+        self.fallback(r'''
+function panel:GetDesiredSize() return {Y=0} end
+flag.at={X=300,Y=0,Z=40};flag.Mesh.base=flag.at
+target={X=300,Y=0,Z=190}
+resize(100);assert(near(position(widget).Y-32,0))
+flag.Mesh.invalid=true -- the projection fails too, so clamp the last good projection at this size
+resize(50);assert(near(position(widget).Y-16,0))
+flag.Mesh.invalid=false
+update(widget,{X=-1,Y=0,Z=0});resize(25);assert(lift(widget).Y==0)
+''')
+
+    def test_guard_a_new_container_never_inherits_the_previous_lift(self):
+        for address in (91, 92):
+            with self.subTest(address=address):
+                self.fallback(r'''
+if ADDRESS==91 then panel.name='Recycled' end -- otherwise the old panel is still valid elsewhere
+panel=placed_widget('UI_Game_Overlay_FlagBase',flag).Container
+panel.name='Replacement'
+function panel:GetAddress() return ADDRESS end
+function panel:GetDesiredSize() return {} end
+update(widget,target)
+assert(drawn(widget)==0.25 and lift(widget).Y==0)
+resize(50);assert(lift(widget).Y==0)
+'''.replace('ADDRESS', str(address)))
+
+    def test_guard_a_new_widget_in_the_same_slot_starts_without_a_lift(self):
+        self.fallback(r'''
+rawset(widget,'invalid',true)
+widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+rawset(widget,'GetAddress',function() return 50 end)
+rawset(widget,'Container',panel)
+panel.RenderTransform.Translation={X=0,Y=0}
+function panel:GetDesiredSize() return {} end
+update(widget,target)
+assert(lift(widget).Y==0)
+''')
+
+    def test_guard_the_fallback_releases_a_retired_widget(self):
+        self.fallback(r'''
+local old=setmetatable({widget},{__mode='v'})
+rawset(widget,'invalid',true)
+overlay.FlagStands.items={}
+widget,panel=nil,nil
+tick(4);collectgarbage('collect')
+assert(old[1]==nil,'the hook still retains the retired widget')
 ''')
 
     def test_a_stand_too_close_to_tell_gets_no_verdict(self):

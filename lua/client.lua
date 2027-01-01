@@ -902,15 +902,22 @@ local asset_pack_runtime=function(env)
   local mesh=visual_mesh(item)
   return valid(mesh) and mesh:GetAddress()==(address or item.meshAddress) and mesh:GetFullName()==(name or item.meshName)
  end
+ local function follows_state(item,base)
+  return base.states or base.destroyed_effects or item.model.turret_effects
+ end
  local function capture_visual(item)
   local look=team_look(item.model,item.team)
   local base=look and look.mesh and look or item.model
-  if not base.states and not base.destroyed_effects and not item.model.turret_effects then return end
+  if not follows_state(item,base) and not item.model.loop then return end
   item.base=base
   -- Keep values, not a second wrapper that can resolve to a replacement at the same address.
   local ok=pcall(function()
    local c=item.component
    item.address,item.name=c:GetAddress(),c:GetFullName()
+   if item.model.loop then
+    item.ownerAddress,item.ownerName=item.owner:GetAddress(),item.owner:GetFullName()
+    assert(item.ownerAddress and item.ownerName)
+   end
    item.meshName=mesh_name(item,base.mesh)
    item.meshAddress=visual_mesh(item):GetAddress()
    assert(item.address and item.name and item.meshAddress and current_mesh(item))
@@ -939,7 +946,7 @@ local asset_pack_runtime=function(env)
    end
   end
   item.retail,item.gameplay,item.placement=nil,nil,nil
-  changing[#changing+1]=item
+  if follows_state(item,base) then changing[#changing+1]=item end
  end
  local function state_of(item)
   local actor=item.owner
@@ -960,12 +967,22 @@ local asset_pack_runtime=function(env)
  end
  local function current_visual(item,address,name)
   local c=item.component
-  if not valid(c) or not valid(item.owner) then return false end
+  if not valid(item.owner) or not visual_identity(item) then return false end
   local actor=c:GetOwner()
+  if not valid(actor) or actor:GetAddress()~=item.owner:GetAddress() then return false end
+  if item.ownerAddress and (actor:GetAddress()~=item.ownerAddress or actor:GetFullName()~=item.ownerName
+      or item.owner:GetFullName()~=item.ownerName) then return false end
   local w,drawWorld=item.owner:GetWorld(),c:GetWorld()
-  return valid(actor) and actor:GetAddress()==item.owner:GetAddress() and valid(w) and tostring(w:GetAddress())==world
+  return valid(w) and tostring(w:GetAddress())==world
          and valid(drawWorld) and tostring(drawWorld:GetAddress())==world
          and visual_identity(item) and current_mesh(item,address,name)
+ end
+ -- FIX(objective-loop-visual) #1174 [MUST STAY ACTIVE]
+ -- Depends on: capture_visual checking loop-only models too. Pin this loop to its own mesh
+ -- even when a later state change updates item.meshAddress. Repair binds the live mesh again.
+ local function bind_loop(item,address,name)
+  local function displayed() return current_visual(item,address,name) end
+  objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner),displayed,item)
  end
  local function switch_mesh(item,want)
   local c=item.component
@@ -999,7 +1016,7 @@ local asset_pack_runtime=function(env)
    assert(current_visual(item,expectedAddress,expectedName),'state_mesh_changed')
    if not skeletal then return end
    if path==item.base.mesh and item.model.loop then
-    objective_loop().bind(item.id,c,item.model.loop,objective_holds(item.owner))
+    bind_loop(item,expectedAddress,expectedName)
    end
    assert(current_visual(item,expectedAddress,expectedName),'stale_owner')
    local handled=item.model.turret and turrets and turrets.set_alternate
@@ -1473,7 +1490,7 @@ local asset_pack_runtime=function(env)
      end
      if item.scenery then sceneryMeshes[item.id]=item.component end
      if type(item.model.loop)=='table' then
-      objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner))
+      bind_loop(item,item.meshAddress,item.meshName)
      end
      watch_state(item)
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
@@ -4793,18 +4810,35 @@ local function flag_marker_placement(env)
     -- size once set stays. A new widget, a reused one in a freed slot, or a new size sets it again.
     -- Depends on: keep and valid (kept-object-identity) telling a new widget from the one sized; retail writing only
     -- Container's slot (#416 probe), never its render scale.
-    local sized={} -- widget address -> {widget=the kept widget, scale=the size set on it}
+    -- FIX(flag-stand-kept-lift) #1076: the placement hook gets a fresh wrapper on each Container read.
+    -- Depends on: keep and valid retiring reused widget and panel addresses (kept-object-identity).
+    local sized={} -- widget address -> kept widget and size, plus the hook's stand panel and lift
     local function apply_size(widget,container,slot,markerScale)
         markerScale=markerScale or 1
         local address=widget:GetAddress()
         local done=sized[address]
-        if done and done.scale==markerScale and valid(done.widget) then return end
+        local same=done and valid(done.widget)
+        if same and done.container then
+            local panel=done.container
+            same=valid(panel) and (panel==container or panel:GetAddress()==container:GetAddress())
+        end
+        if same and done.scale==markerScale then return done end
         if done or markerScale~=1 then
             local pivot=slot:GetAlignment()
             container:SetRenderTransformPivot({X=pivot.X,Y=pivot.Y})
             container:SetRenderScale({X=markerScale,Y=markerScale})
         end
-        sized[address]={widget=remember(widget),scale=markerScale}
+        if not same then
+            done={widget=remember(widget)}
+            sized[address]=done
+        end
+        done.scale=markerScale
+        return done
+    end
+    local function retire_sizes()
+        for address,row in pairs(sized) do
+            if not valid(row.widget) or (row.container and not valid(row.container)) then sized[address]=nil end
+        end
     end
 
     local top={X=0,Y=0,Z=0} -- the flag top, rewritten by each flag_top call and only read in that placement
@@ -4865,7 +4899,7 @@ local function flag_marker_placement(env)
     -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
     -- Returns the lift's parts, or nil and a reason. 'away' (flag off its stand) and
     -- 'off_screen' (native edge clamp) mean no lift; any other reason is a failed read.
-    local function stand_lift(widget,container,target,pc)
+    local function stand_lift(widget,container,target,pc,previous)
         local flag,why=home_flag(widget,target)
         if not flag then return nil,why or 'away' end
         local top=flag_top(flag)
@@ -4882,20 +4916,21 @@ local function flag_marker_placement(env)
         local toX,toY=on_screen(pc,top,dpi)
         if not toX then return nil,'flag_top_behind' end
         local bottom,half=icon_bottom(widget,container)
-        if not bottom then return nil,'icon_size' end
+        if not bottom then
+            if not previous then return nil,'icon_size' end
+            -- A fading icon can lose its size while the camera still moves. Keep the new projection.
+            bottom,half,why=previous.bottom,previous.half,'icon_size'
+        end
         -- The lift in parts that do not depend on the size: the gap from the stand target up
         -- to the flag top, and the icon's unscaled bottom edge. lift = gap + bottom * size.
-        return {X=toX-fromX,gap=fromY-toY+margin,bottom=bottom,top=fromY,half=half}
+        return {X=toX-fromX,gap=fromY-toY+margin,bottom=bottom,top=fromY,half=half},why
     end
-    -- The last good lift parts per icon, so a failed read rescales them to the current size
-    -- instead of keeping a pixel lift made for another size (#491).
-    local kept=setmetatable({},{__mode='k'})
-    local function lift_for(parts,markerScale,clamp)
+    local function lift_for(parts,markerScale)
         local scale=markerScale or 1
         local lift=parts.gap+parts.bottom*scale
         if lift<=0 then return 0,0 end
         -- Keep the icon's top edge on screen when the flag reaches above it.
-        if clamp then lift=math.min(lift,math.max(0,parts.top-parts.half*scale)) end
+        lift=math.min(lift,math.max(0,parts.top-parts.half*scale))
         return parts.X,-lift
     end
 
@@ -4909,7 +4944,7 @@ local function flag_marker_placement(env)
         local container=read(widget,'Container')
         local slot=valid(container) and read(container,'Slot')
         if not valid(slot) then unavailable(kind=='flag' and 'UI_Game_Overlay_FlagObjective_C' or 'UI_Game_Overlay_FlagBase_C','Container');return end
-        apply_size(widget,container,slot,markerScale)
+        local row=apply_size(widget,container,slot,markerScale)
         if kind~='stand' or type(target)~='table' or type(target.X)~='number' then return end
         local transform=read(container,'RenderTransform')
         -- Lift with Container's render translation, as the size uses its render scale.
@@ -4918,22 +4953,22 @@ local function flag_marker_placement(env)
         -- translation. It is absolute, so it cannot build up.
         -- A failed read keeps the last lift rather than dropping the icon onto the flag
         -- (#491); each such reason is reported once.
-        local parts,why=stand_lift(widget,container,target,pc)
+        if not row.container then row.container=remember(container) end
+        local parts,why=stand_lift(widget,container,target,pc,row.parts)
         local current=transform and read(transform,'Translation')
         local x,y
-        if parts then
-            kept[container]=parts
-            x,y=lift_for(parts,markerScale,true)
-        elseif why=='away' or why=='off_screen' then
-            kept[container]=nil
+        if why=='away' or why=='off_screen' then
+            row.parts=nil
             x,y=0,0
         else
-            if not missing['lift'..why] then
+            if why and not missing['lift'..why] then
                 missing['lift'..why]=true
                 report('FLAG_STAND_LIFT_KEPT|reason='..why)
             end
-            if not kept[container] then return end
-            x,y=lift_for(kept[container],markerScale)
+            if parts and row.container then row.parts=parts end
+            parts=parts or row.parts
+            if not parts then return end
+            x,y=lift_for(parts,markerScale)
         end
         if current and type(current.X)=='number' and current.X==x and current.Y==y then return end
         container:SetRenderTranslation({X=x,Y=y})
@@ -5121,7 +5156,7 @@ local function flag_marker_placement(env)
     end
 
     return place,{size=size_widget,stand=set_stand,state=stand_state,edge=set_edge,edges=watch_edges,check=check_stand,
-        restore=restore_stands}
+        restore=restore_stands,retire=retire_sizes}
 end
 
 -- Use the retail Blueprint to own objective updates and the flag stand handoff.
@@ -5902,6 +5937,7 @@ local function flag_marker_policy(env)
     -- or size changed, the one verdict on the stand offset, and which flag belongs to which stand for the flag events.
     -- A state change or an edge the frame step should have set first, found here instead, is reported once a match.
     local function lift_pass(pc)
+        if offsetCheck=='unused' then lifts.retire() end
         local overlay=activeOverlay
         if not valid(overlay) then return end
         local flags=overlay.Flags
@@ -9417,6 +9453,9 @@ return function(env)
  local world=env.world
  local active,logged=true,0
  local pending={}
+ -- FIX(flag-placement-catch) #1173. A new notification can arrive during a native read.
+ -- Depends on: each movement or attachment ending the previous placement for that flag alone.
+ local placing={}
  -- The release offset is the carrier's speed times the network delay, in any
  -- throw direction. Limits follow both; fixed bounds only stop teleports.
  local MARGIN_CM,SANITY_CM,BASE_AGE,MAX_AGE,MAX_LOGS=400,4000,0.20,1.0,200
@@ -9836,6 +9875,7 @@ return function(env)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
   if type(components)~='table' or #components>12 then return false end
+  if stillNative and not stillNative() then return false end
   -- FIX(flag-release-overlap) #853: only another local throw supersedes our own.
   -- Watched flags ease independently, including while the thrower's lead is active.
   -- Depends on: localThrow captured at detach and the per-flag callback identity check below.
@@ -9868,6 +9908,7 @@ return function(env)
     end
    end
   end
+  if blends[id]~=blend then return false end
   if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
   -- Only the thrower's own art leads; other players' art eases with no lead (flag-release-watch-ease).
@@ -9969,7 +10010,8 @@ return function(env)
   if not active or not valid(flag) or flag:GetClass():GetFullName()~=flagClass
      or flag:HasAuthority() or not same(flag:GetWorld(),world) then return end
   scope()
-  pending[flag:GetAddress()]=nil
+  local id=flag:GetAddress()
+  pending[id],placing[id]=nil,nil
   local root,holder=flag.RootComponent,flag.r_HeldBy
   if not valid(root) or not same(root:GetOwner(),flag) or not valid(root:GetAttachParent())
      or not valid(holder) then return end
@@ -9988,7 +10030,7 @@ return function(env)
   end)
   local speed,velocity=0
   if valid(carrier) then speed,velocity=carrier_speed(carrier) end
-  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=ok and carried or nil,
+  pending[id]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=ok and carried or nil,
    carrier=valid(carrier) and keep(carrier) or nil,dead=carrier_dead(carrier),
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=speed,velocity=velocity,ping=valid(pc) and round_trip() or nil}
@@ -10004,7 +10046,7 @@ return function(env)
   local ok,started=false,false
   if visualOK and valid(meshClass) then
    ok,started=pcall(smooth,id,release,delta,duration,stillNative)
-   if not ok then finish(id,'error') end
+   if not ok and blends[id] and blends[id].release==release then finish(id,'error') end
   end
   if ok and started then
    note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
@@ -10074,10 +10116,10 @@ return function(env)
       and unchanged(flag.ReplicatedMovement.Location,source) and unchanged(flag.ReplicatedMovement.LinearVelocity,v)
   end
   local function stillNative(row)
-   if not valid(flag) then return false end
+   if placing[id]~=release or not valid(flag) then return false end
    local p=flag:K2_GetActorLocation()
    return bounded_vector(p) and (p.X-target.X)^2+(p.Y-target.Y)^2+(p.Z-target.Z)^2<1
-      and sameSample(row) and active and not pending[id]
+      and sameSample(row) and active and not pending[id] and placing[id]==release
   end
   local function tryNative()
    -- The logged age and allowance describe the original movement notification.
@@ -10088,20 +10130,68 @@ return function(env)
   -- Movement can notify before native placement. Wait one frame only if still at the hands.
   local p=release.carried
   if (p.X-to.X-delta.X)^2+(p.Y-to.Y-delta.Y)^2+(p.Z-to.Z-delta.Z)^2>=1 then return false end
+  if placing[id]~=release or pending[id] then return true end
   release.waiting=sameSample
   pending[id]=release
   local ok=pcall(ExecuteInGameThreadAfterFrames,1,function()
    if pending[id]~=release then return end
    pending[id]=nil
+   placing[id]=release
    pcall(tryNative)
+   if placing[id]==release then placing[id]=nil end
   end)
   if not ok and pending[id]==release then pending[id]=nil end
   return ok
+ end
+ local function place(id,flag,release,age,maxAge)
+  local location=flag.ReplicatedMovement.Location
+  if not bounded_vector(location) then return end
+  local source=vector(location)
+  local to=statics:RebaseZeroOriginOntoLocal(flag,vector(source))
+  if not bounded_vector(to) then return end
+  local from=flag:K2_GetActorLocation()
+  if placing[id]~=release or not active or not bounded_vector(from) then return end
+  -- A movement notification may already have placed the root. In that case
+  -- bridge from the last attached picture without touching the actor again.
+  local placed=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2<1
+  if placed and release.carried then from=release.carried end
+  local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
+  local distance=length(delta)
+  local allowed=limits(release,age)
+  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
+  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
+  if age>maxAge or distance>allowed then
+   local flight=not release.localThrow and watchedFlight(flag,release,age,delta)
+   if not flight and native_only(id,release,delta,distance,age,allowed,to,placed) then return end
+   if not flight then skipped(age>maxAge and 'too_old' or 'too_far',release,distance,age,allowed);return end
+   allowed=flight
+  end
+  -- Recheck after native reads, before seeding even a death drop. A catch
+  -- during component discovery must also stop the first picture write.
+  local function loose(row)
+   local root=release.root
+   if placing[id]~=release or not active or not same(flag,release.flag) or flag:HasAuthority()
+      or not same(flag:GetWorld(),world) or not same(flag.RootComponent,root) or not same(root:GetOwner(),flag)
+      or valid(flag:GetOwner()) or valid(root:GetAttachParent()) or transferred(release) then return false end
+   if row and not owned(row) then return false end
+   local holder=flag.r_HeldBy
+   if valid(holder) and holder:GetAddress()~=release.holder and not same(holder,release.carrier) then return false end
+   return same(flag.RootComponent,root) and unchanged(flag.ReplicatedMovement.Location,source)
+      and active and placing[id]==release
+  end
+  local ok,current=pcall(loose)
+  if not ok or not current then return end
+  if not placed and not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
+   skipped('seed_refused',release,distance,age,allowed);return
+  end
+  if release.dead then skipped('carrier_dead',release,distance,age,allowed,not placed);return end
+  show(id,release,delta,distance,age,allowed,nil,loose)
  end
  local function on_movement(context)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  if placing[id] then placing[id]=nil end
   local event=standEvents[id]
   if event then pcall(event,id) end
   local blend=blends[id]
@@ -10133,39 +10223,20 @@ return function(env)
    if owner:GetAddress()~=release.holder then pending[id]=nil;skipped('picked_up',release,nil,age) end
    return
   end
+  if pending[id]~=release then return end
   pending[id]=nil
-  local location=flag.ReplicatedMovement.Location
-  if not bounded_vector(location) then return end
-  local to=statics:RebaseZeroOriginOntoLocal(flag,{X=location.X,Y=location.Y,Z=location.Z})
-  if not bounded_vector(to) then return end
-  local from=flag:K2_GetActorLocation()
-  if not bounded_vector(from) then return end
-  -- A movement notification may already have placed the root. In that case
-  -- bridge from the last attached picture without touching the actor again.
-  local placed=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2<1
-  if placed and release.carried then from=release.carried end
-  local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
-  local distance=length(delta)
-  local allowed=limits(release,age)
-  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
-  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
-  if age>maxAge or distance>allowed then
-   local flight=not release.localThrow and watchedFlight(flag,release,age,delta)
-   if not flight and native_only(id,release,delta,distance,age,allowed,to,placed) then return end
-   if not flight then skipped(age>maxAge and 'too_old' or 'too_far',release,distance,age,allowed);return end
-   allowed=flight
-  end
-  if not placed and not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
-   skipped('seed_refused',release,distance,age,allowed);return
-  end
-  if release.dead then skipped('carrier_dead',release,distance,age,allowed,not placed);return end
-  show(id,release,delta,distance,age,allowed)
+  placing[id]=release
+  local ok,why=pcall(place,id,flag,release,age,maxAge)
+  -- A read from a replaced throw cannot turn off the new throw or the other flag.
+  if placing[id]~=release then return end
+  placing[id]=nil
+  if not ok then error(why,0) end
  end
  local function guarded(fn)
   return function(...)
    local ok,why=pcall(fn,...)
    if not ok and active then
-    active=false;pending={}
+    active=false;pending,placing={},{}
     report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(why))
    end
   end
@@ -10174,6 +10245,7 @@ return function(env)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  if placing[id] then placing[id]=nil end
   local event=standEvents[id]
   if event then pcall(event,id) end
   if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id,'reattached') end
@@ -10182,7 +10254,7 @@ return function(env)
  local ok,mp,mq=pcall(RegisterHook,move,function()end,guarded(on_movement))
  if not ok then UnregisterHook(attach,pre,post);error(mp) end
  return {retire=function()
-  active=false;pending={}
+  active=false;pending,placing={},{}
   for id in pairs(blends) do finish(id,'retired') end
   local detach=pcall(UnregisterHook,attach,pre,post)
   local movement=pcall(UnregisterHook,move,mp,mq)

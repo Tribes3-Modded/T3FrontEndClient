@@ -65,8 +65,13 @@ class ModelStatesTest(unittest.TestCase):
             changes=0
             function mesh:SetSkinnedAssetAndUpdate(m,b) changes=changes+1;set(self,m,b) end
         """.replace('STATION', 'true' if station else 'false').replace('ROOT', repr(ROOT))
+        generators = """(function()
+            local g=generator(1,1000,2000,250)
+            function g:GetFullName() return 'Generator A' end
+            return {g}
+        end)()"""
         log, _ = self.run_lua(self.station_rows() if station else self.rows(), fixtures.ClientLuaTest.LAYOUT,
-                              models=apc.lua_value({role: drawn}), ticks=10,
+                              models=apc.lua_value({role: drawn}), generators=generators, ticks=10,
                               actors=fixtures.PlainActorClientTest.ACTORS if station else 'nil',
                               radars='{radar(1,1000,2000,300)}' if station else '{}',
                               after_first=init + extra, steps='{' + steps + '}')
@@ -257,14 +262,104 @@ class ModelStatesTest(unittest.TestCase):
             end
         """)
 
-    def test_powered_loop_resumes_on_repair(self):
+    def loop_model(self):
         drawn = self.drawn()
         drawn['loop'] = dict(asset=ROOT + '/Anim_Run.Anim_Run', rate=1, full_when=['alive'],
                              full=1, otherwise=0, interp_speed=2)
-        self.simulate(drawn, """
+        return drawn
+
+    def test_powered_loop_resumes_on_repair(self):
+        self.simulate(self.loop_model(), """
             [4]=function() assert(visual.plays==1 and not visual.bForceRefpose);owner.hp=0 end,
             [5]=function() assert(visual.bForceRefpose);owner.hp=100 end,
             [6]=function() assert(visual.plays==2 and not visual.bForceRefpose) end
+        """)
+
+    def test_guard_repaired_loop_clears_only_its_own_damaged_panels(self):
+        from test_generator_panels import generator
+        for speed in (None, 2):
+            with self.subTest(speed=speed):
+                drawn = self.loop_model()
+                loop = drawn['loop']
+                loop.update(panels=asset_packs._generator_panels(generator()['roles']['generator']),
+                            panel_mesh=drawn['mesh'])
+                if speed:
+                    loop['restore_speed'] = speed
+                self.simulate(drawn, """
+                    [4]=function() assert(writes==0);owner.hp=0;owner.online=false end,
+                    [5]=function() assert(writes==10 and amount==1 and morph==1)
+                        assert(visual.mesh.path==root..'/Down.Down') end,
+                    [6]=function() owner.hp=80;owner.online=true end,
+                    [7]=function() assert(visual.plays==2 and writes==10);CLOCK=.125 end,
+                    [8]=function() assert(writes==10);owner.hp=100;CLOCK=.25 end,
+                    [9]=function() assert(writes==20 and amount==EXPECTED and morph==EXPECTED)
+                        visual.SkeletalMesh=foreign;visual.mesh=foreign;CLOCK=.375 end,
+                    [10]=function() assert(writes==20) end
+                """.replace('EXPECTED', '.75' if speed else '0'), self.foreign_mesh + """
+                    function world:GetFullName() return 'World' end
+                    function g:GetHealthMax() return 100 end
+                    function mesh:GetSkeletalMeshAsset() return self.mesh end
+                    FName=function(n) return n end
+                    writes=0
+                    function mesh:SetMorphTarget(k,v) writes=writes+1;morph=v end
+                    function mesh:GetMorphTarget(k) return morph end
+                    function mesh:SetScalarParameterValueOnMaterials(k,v) writes=writes+1;amount=v end
+                """)
+
+    def test_guard_rate_stays_off_the_down_mesh_and_resumes_after_repair(self):
+        self.simulate(self.loop_model(), """
+            [4]=function() assert(visual.plays==1 and not visual.bForceRefpose)
+                CLOCK=1;owner.hp=0;owner.online=false end,
+            [5]=function() assert(visual.bForceRefpose and visual.rate==.5)
+                assert(visual.mesh.path==root..'/Down.Down');CLOCK=1.1 end,
+            [6]=function() assert(visual.rate==.5);owner.hp=100;owner.online=true;CLOCK=1.2 end,
+            [7]=function() assert(visual.plays==2 and not visual.bForceRefpose)
+                assert(visual.rate==1 and visual.mesh.path==root..'/Live.Live')
+                owner.online=false;CLOCK=2 end,
+            [8]=function() assert(visual.rate==.5 and visual.mesh.path==root..'/Down.Down') end
+        """)
+
+    def test_guard_loop_only_updates_the_original_displayed_model(self):
+        for change in ("visual.SkeletalMesh=foreign;visual.mesh=foreign",
+                       "function visual:GetOwner()return nil end",
+                       "function visual:GetOwner()return foreign end",
+                       "foreign.GetAddress=owner.GetAddress;function visual:GetOwner()return foreign end",
+                       "function owner:GetFullName()return 'Generator B' end",
+                       "generators={};function owner:GetAddress()return 237 end",
+                       "function visual:GetWorld()return {GetAddress=function()return 2 end} end",
+                       "function owner:GetWorld()return {GetAddress=function()return 2 end} end",
+                       "function visual:GetFullName()return 'Other component' end",
+                       "visual.address=visual.address+1"):
+            with self.subTest(change=change):
+                self.simulate(self.loop_model(), """
+                    [4]=function() assert(visual.plays==1 and visual.rate==1)
+                        CHANGE;owner.online=false;CLOCK=1 end,
+                    [5]=function() CLOCK=1.1 end,
+                    [6]=function() assert(visual.rate==1 and changes==0 and not visual.bForceRefpose) end
+                """.replace('CHANGE', change), self.foreign_mesh)
+
+    def test_loop_guard_distinguishes_a_new_wrapper_from_a_new_owner(self):
+        self.simulate(self.loop_model(), """
+            [4]=function()
+                function visual:GetOwner()return setmetatable({},{__index=owner}) end
+                owner.online=false;CLOCK=1
+            end,
+            [5]=function() assert(visual.rate==.5 and visual.mesh.path==root..'/Down.Down') end
+        """)
+
+    def test_guard_loop_without_state_art_leaves_a_new_mesh_alone_on_cleanup(self):
+        drawn = self.loop_model()
+        del drawn['states']
+        self.simulate(drawn, """
+            [4]=function() assert(visual.plays==1)
+                visual.SkeletalMesh=foreign;visual.mesh=foreign
+                function owner:IsOnline()error('unavailable') end
+                CLOCK=1 end,
+            [5]=function() assert(stops==0 and changes==0 and not visual.bForceRefpose) end
+        """, self.foreign_mesh + """
+            stops=0
+            function mesh:Stop()stops=stops+1 end
+            function mesh:GetSkeletalMeshAsset()return self.mesh end
         """)
 
     def test_static_state_and_repair(self):

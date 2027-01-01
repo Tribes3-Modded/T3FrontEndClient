@@ -1422,6 +1422,27 @@ local function stop_match_world(reason)
     report("RETAIL_MATCH_WORLD_STOP|after|reason=" .. reason)
 end
 
+-- FIX(match-watch-diagnostics) #1159: report a key chain error or a missing frame once per interruption.
+-- Depends on: the connected menu continuing to poll independently of the single game-thread key chain.
+local function watch_problem(match, reason)
+    if retailMatch ~= match or match.returning or match.worldGone or match.watchReported then return end
+    match.watchReported = true
+    pcall(report, "RETAIL_MATCH_KEY_CHAIN_ERROR|reason=" .. reason)
+end
+
+local function check_watch_progress(match)
+    if not match.watching or match.watchReported then return end
+    -- Each scheduled frame clears the observation. Only count time while the menu itself keeps ticking.
+    -- Allow a full second between its usual 40 or 80 ms polls and start over after a hitch or a clock reset.
+    local at = now()
+    if not match.watchSince or at < match.watchChecked or at - match.watchChecked > 1 then
+        match.watchSince = at
+    elseif at - match.watchSince >= 2 then
+        watch_problem(match, "no_frame")
+    end
+    match.watchChecked = at
+end
+
 local function install_match_runtime(match)
     local env = setmetatable({}, {__index=_G})
     local hooks = {}
@@ -1436,7 +1457,9 @@ local function install_match_runtime(match)
                 if not world_left(match) then
                     match.last = part
                     if nests then return run_part(record, callback, ...) end
-                    write_trail(record)
+                    -- FIX(match-watch-diagnostics) #1159: an object notice keeps the running part's record.
+                    -- Depends on: run_part owning the depth. An object notice only observes it.
+                    if partDepth == 0 then write_trail(record) end
                     return callback(...)
                 end
                 stop_match_world("world_left")
@@ -1481,16 +1504,29 @@ local function install_match_runtime(match)
     match.watches = {}
     local keyNames
     local watch_keys
+    local function guard_watch(phase, work, ...)
+        local ok, why = pcall(work, ...)
+        if not ok then
+            watch_problem(match, phase)
+            error(why, 0)
+        end
+    end
     local function next_watch()
         match.watching = true
+        match.watchSince, match.watchReported = nil, nil
         ExecuteInGameThreadAfterFrames(1, watch_keys)
     end
-    function watch_keys()
-        if retailMatch ~= match or match.returning or match.worldGone then
-            match.watching, match.watches = false, {}
-            return
-        end
-        if world_left(match) then
+    -- An active check, key read or callback can return to the menu or even start another match.
+    local function watch_stopped()
+        if retailMatch == match and not match.returning and not match.worldGone then return false end
+        if match.watching then match.watching, match.watches = false, {} end
+        return true
+    end
+    local function poll_keys()
+        if watch_stopped() then return end
+        local left = world_left(match)
+        if watch_stopped() then return end
+        if left then
             match.watching, match.watches = false, {}
             stop_match_world("world_left")
             return
@@ -1503,18 +1539,24 @@ local function install_match_runtime(match)
         for _, watch in ipairs(current) do
             -- A watch that fails is reported and ends; the others go on.
             local ok, keep = pcall(function()
-                if not valid(watch.pc) or (watch.active and watch.active() ~= true) then return false end
+                if not valid(watch.pc) or watch_stopped() then return false end
+                if watch.active and (watch.active() ~= true or watch_stopped()) then return false end
                 local down = watch.pc:IsInputKeyDown(watch.key) == true
+                if watch_stopped() then return false end
                 local pressed = down and watch.down == false
                 watch.down = down
                 return not (pressed and watch.callback() == false)
             end)
             if ok and keep then live[#live+1] = watch
             elseif not ok then report("RETAIL_MATCH_KEY_ERROR|detail=" .. tostring(keep):gsub("[\r\n|]", " "):sub(1, 200)) end
+            if watch_stopped() then return end
         end
         if #live > 0 then next_watch() else match.watching = false end
     end
-    env.WatchKey = function(pc, key, callback, active)
+    function watch_keys()
+        guard_watch("frame", poll_keys)
+    end
+    local function add_watch(pc, key, callback, active)
         if not keyNames then
             keyNames = {}
             for constant, name in pairs({ESCAPE="Escape", LEFT_MOUSE_BUTTON="LeftMouseButton",
@@ -1528,6 +1570,11 @@ local function install_match_runtime(match)
         assert(ExecuteInGameThreadAfterFrames, "WatchKey: this UE4SS has no frame callbacks")
         match.watches[#match.watches+1] = {pc=pc, key={KeyName=FName(name)}, callback=owned(callback, "key"), active=active}
         if not match.watching then next_watch() end
+    end
+    env.WatchKey = function(...)
+        -- Adding another key during a live pass cannot stop the chain. Keep its per-watch handling.
+        if match.watching then return add_watch(...) end
+        guard_watch("start", add_watch, ...)
     end
     env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback, "game_thread")) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
@@ -1834,6 +1881,7 @@ local function check_retail_match(pc, standalone, worldKey)
     end
     if retailMatch then
         if retailMatch.connected and not standalone then
+            pcall(check_watch_progress, retailMatch)
             update_pause_page(pc, retailMatch)
             pcall(mode_hint, pc, retailMatch)
         end

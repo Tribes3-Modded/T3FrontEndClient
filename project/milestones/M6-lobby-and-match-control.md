@@ -18,6 +18,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #1162 Show when inventory station ammo refill is unavailable
 - [ ] #1164 Preserve the last match events when the menu closes unexpectedly
+- [ ] #1159 Keep the running callback's record and report interruptions to watched keys
 - [ ] #1155 Wait for the new level's local controller during map rotation
 - [ ] #1144 Explain the handoff between public rounds when the old session closes
 - [ ] #1129 Handle a temporary Windows rename failure when completing a skin catalog
@@ -25,6 +26,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #1124 Explain when the game is closing to return to the lobby
 - [ ] #1112 Refresh match references during animation and the return to the menu
+- [ ] #1174 Stop objective animation updates when the displayed model changes
 - [ ] #1145 Stop updating a base light after its actor or component is replaced
 - [ ] #1130 Esc during a match closes the game again (exit code 3), last script: vehicle ground trace
 - [ ] #1139 Search for the pause roster once per menu opening, not every menu tick
@@ -394,8 +396,12 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1148. The Starter and host check each movement setting after applying it, including rounding to 32 bits. An ignored write gets one retry on the same player. Offline checks covered delays, refusals, respawns and restoration. In-game checks remain open.
 - 2027-01-01: #1155 on dev/t24085. The menu waits for a local controller in the current level before loading the next match. Offline Lua tests covered both controller orders, delayed arrival, callback cleanup and return to the menu. In-game rotation remains unverified.
 - 2027-01-01: #1155 on dev/t24085. If the viewport disappears during travel, the Starter ignores the departing controller and checks the viewport again when it returns. Offline tests covered both orders, a reused address and a return to the previous level. In-game travel remains unverified.
+- 2027-01-01: #1174 on dev/t24085. Objective animation and generator panel updates follow the checked owner, component, mesh and world. Offline Lua tests covered replacement between ticks, damage notices, destruction and recovery on repair. In-game checks are pending.
 - 2027-01-01: #1145 Recheck the world after reading the light owner. An unavailable light reports once and no longer stops its neighbors. Six simulated normal, alarm and blink transitions cover ownership errors and travel. A live lighting check is pending.
 - 2027-01-01: #1127: while the Starter prepares files for a private match it checks its lobby, says that the match has started, waits for the match once the files are ready, and says why when the match is over. Tests and undo proofs passed. Not checked on a server or in the game.
 - 2027-01-01: #1127 (follow-up): when the match never lets a prepared player in, the message also gives the server's last answer, and a late lobby answer no longer says anything about the next join. Tests and undo proofs passed; not checked on a server.
 - 2027-01-01: #1162 (dev/t24085). Leaders and guests can see why an inventory station cannot refill ammo. The disabled control keeps the saved choice for a lobby that supports it. Offline window checks covered rejoining, a late selection and older descriptions. Player verification remains open.
 - 2027-01-01: #1164 for dev/t24085. Keep the last match's event tail in memory when returning home. Save it in that run's local report on a game error before Windows or Proton panels close. Synthetic tests cover preparing again, repeated travel to one map, missing or unreadable events and clean exits. In-game checks are pending.
+- 2027-01-01: #1159 for dev/t24085. Object notices keep the running callback's record. The menu reports a key watch error or a missing frame once per interruption. Offline Lua tests and undo checks passed for nested calls, scheduler errors, late frames, hitches and travel. Player checks are pending.
+- 2027-01-01: #1174 on dev/t24085. Recheck the display and its world during a panel notice. After a destroyed model is repaired, clear retained damage only on the same live component and mesh, with the usual restore rate.
+- 2027-01-01: #1159 on dev/t24085. Stop the outgoing key loop when the match changes during an active check, a key read or a press. Thirteen simulated transitions include a rejoin during a world lookup. The old loop leaves the new one running.

@@ -139,7 +139,10 @@ class LoopWiringTest(unittest.TestCase):
 
     def test_client_binds_the_checked_model_and_ticks_it(self):
         text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        self.assertIn("objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner))", text)
+        self.assertIn("objective_loop().bind(item.id,item.component,item.model.loop,"
+                      "objective_holds(item.owner),displayed,item)", text)
+        self.assertIn("bind_loop(item,item.meshAddress,item.meshName)", text)
+        self.assertIn("bind_loop(item,expectedAddress,expectedName)", text)
         self.assertIn("loadfile(directory()..'objective_anim.lua')", text)
         self.assertIn("objectives.tick(objectiveClock and math.min(now-objectiveClock,0.25) or 0)", text)
         self.assertIn("if name=='alive' then return actor:IsOnline()~=false end", text)

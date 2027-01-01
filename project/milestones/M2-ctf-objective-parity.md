@@ -53,6 +53,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #1136 Play declared inventory station particle cues on an accepted visit
 - [ ] #1149 Restore the flag picture after a temporary read or write failure on pickup
 - [ ] #1165 Ease backward throws on native placement after a lost movement update
+- [ ] #1173 Stop the flag handoff when a catch arrives during placement
 
 ## Progress log
 
@@ -163,3 +164,6 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2027-01-01: #1149 Ignore the previous frame after a catch and a new throw during a mesh reset. Four simulated releases snapped to the end before this change. The thrower and observer now see the new release continue even if the earlier reset reports an error. Match verification remains pending.
 - 2027-01-01: #1165 (dev/t24085). A carrier death or elapsed sample during the last owner read cancels the visual handoff. Both simulated changes stopped the blend and left the physical flag untouched.
 - 2027-01-01: #1165 on dev/t24085. For a backward throw just beyond the normal limit, check native placement once more within 50 ms and ease only the non-colliding picture. For level reverse throws with a clear speed loss, the same 400 cm allowance also covers carrier travel during that sample. Offline checks at 50 m/s covered both viewers, late first updates, owner changes, pickup, return and stale data. Player views remain unverified.
+- 2027-01-01: #1173 on dev/t24085. Recheck the loose flag before placing it and before moving its picture. A catch or return stops that release, and an interrupted read leaves a newer throw alone. Offline checks covered thrower and observer views, death drops, a second throw and both flags moving at once. Match verification remains pending.
+- 2027-01-01: #1173 on dev/t24085. Check both release copies against the saved flag ID. The store check must catch the removal of either the flag or root reference.
+- 2027-01-01: #1173 on dev/t24085. Check the active release before showing an immediate or one-frame backward throw. Discard a late error from a superseded position read without interrupting either flag.

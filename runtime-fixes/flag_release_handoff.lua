@@ -15,6 +15,9 @@ return function(env)
  local world=env.world
  local active,logged=true,0
  local pending={}
+ -- FIX(flag-placement-catch) #1173. A new notification can arrive during a native read.
+ -- Depends on: each movement or attachment ending the previous placement for that flag alone.
+ local placing={}
  -- The release offset is the carrier's speed times the network delay, in any
  -- throw direction. Limits follow both; fixed bounds only stop teleports.
  local MARGIN_CM,SANITY_CM,BASE_AGE,MAX_AGE,MAX_LOGS=400,4000,0.20,1.0,200
@@ -434,6 +437,7 @@ return function(env)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
   if type(components)~='table' or #components>12 then return false end
+  if stillNative and not stillNative() then return false end
   -- FIX(flag-release-overlap) #853: only another local throw supersedes our own.
   -- Watched flags ease independently, including while the thrower's lead is active.
   -- Depends on: localThrow captured at detach and the per-flag callback identity check below.
@@ -466,6 +470,7 @@ return function(env)
     end
    end
   end
+  if blends[id]~=blend then return false end
   if #blend==0 then blends[id]=nil;return false end
   local started=statics:GetTimeSeconds(world)
   -- Only the thrower's own art leads; other players' art eases with no lead (flag-release-watch-ease).
@@ -567,7 +572,8 @@ return function(env)
   if not active or not valid(flag) or flag:GetClass():GetFullName()~=flagClass
      or flag:HasAuthority() or not same(flag:GetWorld(),world) then return end
   scope()
-  pending[flag:GetAddress()]=nil
+  local id=flag:GetAddress()
+  pending[id],placing[id]=nil,nil
   local root,holder=flag.RootComponent,flag.r_HeldBy
   if not valid(root) or not same(root:GetOwner(),flag) or not valid(root:GetAttachParent())
      or not valid(holder) then return end
@@ -586,7 +592,7 @@ return function(env)
   end)
   local speed,velocity=0
   if valid(carrier) then speed,velocity=carrier_speed(carrier) end
-  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=ok and carried or nil,
+  pending[id]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=ok and carried or nil,
    carrier=valid(carrier) and keep(carrier) or nil,dead=carrier_dead(carrier),
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=speed,velocity=velocity,ping=valid(pc) and round_trip() or nil}
@@ -602,7 +608,7 @@ return function(env)
   local ok,started=false,false
   if visualOK and valid(meshClass) then
    ok,started=pcall(smooth,id,release,delta,duration,stillNative)
-   if not ok then finish(id,'error') end
+   if not ok and blends[id] and blends[id].release==release then finish(id,'error') end
   end
   if ok and started then
    note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
@@ -672,10 +678,10 @@ return function(env)
       and unchanged(flag.ReplicatedMovement.Location,source) and unchanged(flag.ReplicatedMovement.LinearVelocity,v)
   end
   local function stillNative(row)
-   if not valid(flag) then return false end
+   if placing[id]~=release or not valid(flag) then return false end
    local p=flag:K2_GetActorLocation()
    return bounded_vector(p) and (p.X-target.X)^2+(p.Y-target.Y)^2+(p.Z-target.Z)^2<1
-      and sameSample(row) and active and not pending[id]
+      and sameSample(row) and active and not pending[id] and placing[id]==release
   end
   local function tryNative()
    -- The logged age and allowance describe the original movement notification.
@@ -686,20 +692,68 @@ return function(env)
   -- Movement can notify before native placement. Wait one frame only if still at the hands.
   local p=release.carried
   if (p.X-to.X-delta.X)^2+(p.Y-to.Y-delta.Y)^2+(p.Z-to.Z-delta.Z)^2>=1 then return false end
+  if placing[id]~=release or pending[id] then return true end
   release.waiting=sameSample
   pending[id]=release
   local ok=pcall(ExecuteInGameThreadAfterFrames,1,function()
    if pending[id]~=release then return end
    pending[id]=nil
+   placing[id]=release
    pcall(tryNative)
+   if placing[id]==release then placing[id]=nil end
   end)
   if not ok and pending[id]==release then pending[id]=nil end
   return ok
+ end
+ local function place(id,flag,release,age,maxAge)
+  local location=flag.ReplicatedMovement.Location
+  if not bounded_vector(location) then return end
+  local source=vector(location)
+  local to=statics:RebaseZeroOriginOntoLocal(flag,vector(source))
+  if not bounded_vector(to) then return end
+  local from=flag:K2_GetActorLocation()
+  if placing[id]~=release or not active or not bounded_vector(from) then return end
+  -- A movement notification may already have placed the root. In that case
+  -- bridge from the last attached picture without touching the actor again.
+  local placed=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2<1
+  if placed and release.carried then from=release.carried end
+  local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
+  local distance=length(delta)
+  local allowed=limits(release,age)
+  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
+  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
+  if age>maxAge or distance>allowed then
+   local flight=not release.localThrow and watchedFlight(flag,release,age,delta)
+   if not flight and native_only(id,release,delta,distance,age,allowed,to,placed) then return end
+   if not flight then skipped(age>maxAge and 'too_old' or 'too_far',release,distance,age,allowed);return end
+   allowed=flight
+  end
+  -- Recheck after native reads, before seeding even a death drop. A catch
+  -- during component discovery must also stop the first picture write.
+  local function loose(row)
+   local root=release.root
+   if placing[id]~=release or not active or not same(flag,release.flag) or flag:HasAuthority()
+      or not same(flag:GetWorld(),world) or not same(flag.RootComponent,root) or not same(root:GetOwner(),flag)
+      or valid(flag:GetOwner()) or valid(root:GetAttachParent()) or transferred(release) then return false end
+   if row and not owned(row) then return false end
+   local holder=flag.r_HeldBy
+   if valid(holder) and holder:GetAddress()~=release.holder and not same(holder,release.carrier) then return false end
+   return same(flag.RootComponent,root) and unchanged(flag.ReplicatedMovement.Location,source)
+      and active and placing[id]==release
+  end
+  local ok,current=pcall(loose)
+  if not ok or not current then return end
+  if not placed and not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
+   skipped('seed_refused',release,distance,age,allowed);return
+  end
+  if release.dead then skipped('carrier_dead',release,distance,age,allowed,not placed);return end
+  show(id,release,delta,distance,age,allowed,nil,loose)
  end
  local function on_movement(context)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  if placing[id] then placing[id]=nil end
   local event=standEvents[id]
   if event then pcall(event,id) end
   local blend=blends[id]
@@ -731,39 +785,20 @@ return function(env)
    if owner:GetAddress()~=release.holder then pending[id]=nil;skipped('picked_up',release,nil,age) end
    return
   end
+  if pending[id]~=release then return end
   pending[id]=nil
-  local location=flag.ReplicatedMovement.Location
-  if not bounded_vector(location) then return end
-  local to=statics:RebaseZeroOriginOntoLocal(flag,{X=location.X,Y=location.Y,Z=location.Z})
-  if not bounded_vector(to) then return end
-  local from=flag:K2_GetActorLocation()
-  if not bounded_vector(from) then return end
-  -- A movement notification may already have placed the root. In that case
-  -- bridge from the last attached picture without touching the actor again.
-  local placed=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2<1
-  if placed and release.carried then from=release.carried end
-  local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
-  local distance=length(delta)
-  local allowed=limits(release,age)
-  if distance>SANITY_CM then skipped('teleport',release,distance,age,allowed);return end
-  if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
-  if age>maxAge or distance>allowed then
-   local flight=not release.localThrow and watchedFlight(flag,release,age,delta)
-   if not flight and native_only(id,release,delta,distance,age,allowed,to,placed) then return end
-   if not flight then skipped(age>maxAge and 'too_old' or 'too_far',release,distance,age,allowed);return end
-   allowed=flight
-  end
-  if not placed and not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then
-   skipped('seed_refused',release,distance,age,allowed);return
-  end
-  if release.dead then skipped('carrier_dead',release,distance,age,allowed,not placed);return end
-  show(id,release,delta,distance,age,allowed)
+  placing[id]=release
+  local ok,why=pcall(place,id,flag,release,age,maxAge)
+  -- A read from a replaced throw cannot turn off the new throw or the other flag.
+  if placing[id]~=release then return end
+  placing[id]=nil
+  if not ok then error(why,0) end
  end
  local function guarded(fn)
   return function(...)
    local ok,why=pcall(fn,...)
    if not ok and active then
-    active=false;pending={}
+    active=false;pending,placing={},{}
     report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(why))
    end
   end
@@ -772,6 +807,7 @@ return function(env)
   local flag=context:get()
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
+  if placing[id] then placing[id]=nil end
   local event=standEvents[id]
   if event then pcall(event,id) end
   if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id,'reattached') end
@@ -780,7 +816,7 @@ return function(env)
  local ok,mp,mq=pcall(RegisterHook,move,function()end,guarded(on_movement))
  if not ok then UnregisterHook(attach,pre,post);error(mp) end
  return {retire=function()
-  active=false;pending={}
+  active=false;pending,placing={},{}
   for id in pairs(blends) do finish(id,'retired') end
   local detach=pcall(UnregisterHook,attach,pre,post)
   local movement=pcall(UnregisterHook,move,mp,mq)
