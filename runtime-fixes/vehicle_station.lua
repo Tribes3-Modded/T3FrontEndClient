@@ -109,7 +109,7 @@ return function(env)
   end
 
   env.fleet.prepare(world)
-  local driver,camera,removeGround,nextScan
+  local driver,camera,removeGround,nextScan,riderNow -- riderNow: vehicle-rider-pose, the scan's time
   local function drop(id)
    local row=active[id]
    assert(service.unbind_replica(row.pawn))
@@ -340,16 +340,36 @@ return function(env)
       -- the body's class (its base mesh offset) and whether it passes the checks: worked out once per class, the
       -- way the host works it out for the body it seats (vehicle_seat.lua seatOffset()).
       if place.rider then
-       local byClass,said={},{}
+       local byClass,said,failed,swept={},{},{},nil
        result[name][#result[name]+1]={place=place,role=choice.spec.role,rider=true,capsule=function(body)
         local class=body:GetClass():GetFullName()
         if byClass[class]~=nil then return byClass[class] or nil end
+        -- Only a capsule or another scale (the pack's, fixed for the match) is kept for the class. Any other failure
+        -- can be how this body is now (its 3P mesh, its skeleton or a part not ready yet), while the host works the
+        -- place out again at every boarding: that body is read again, at most once a second (a read walks its
+        -- skeleton), so a rider the host seats on the rider place is matched and posed here once the body is
+        -- ready. A bone still missing or moved after 10 s on the same body stays for that body. Each reason is said
+        -- once per seat; an entry goes with its body.
+        local now=riderNow or 0
+        if not swept or now<swept or now-swept>=1 then
+         swept=now
+         for key,f in pairs(failed) do
+          if not (valid(f.body) and f.body:GetFullName()==f.name) then failed[key]=nil end
+         end
+        end
+        local key,bodyName=body:GetAddress(),body:GetFullName()
+        local f=failed[key]
+        if f and (f.name~=bodyName or now<f.first) then f=nil end
+        if f and (f.kept or now-f.at<1) then return nil end
         local capsule,why=model.riderCapsule(name=='passenger',body)
-        -- Only a capsule or another scale (the pack's, fixed for the match) is kept. Any other failure can be how
-        -- this body is now (its 3P mesh, its skeleton or a part not ready yet), while the host works the place out
-        -- again at every boarding: read again on the next scan, so a rider the host seats on the rider place is
-        -- matched and posed here as soon as the body is ready. Each reason is said once per seat.
-        if capsule or why=='scale' then byClass[class]=capsule or false end
+        if capsule or why=='scale' then
+         byClass[class],failed[key]=capsule or false,nil
+        else
+         f=f or {body=body,name=bodyName,first=now}
+         f.at=now
+         f.kept=(why=='bone_missing' or why=='bone_moved') and now-f.first>=10
+         failed[key]=f
+        end
         local line=tostring(why)
         if not capsule and why~='no_rider' and env.report and not said[line] then
          said[line]=true
@@ -1015,6 +1035,7 @@ return function(env)
    if not nextScan or now>=nextScan or now<nextScan-.1 then
     -- vehicle-rider-seat-shown: the look runs whether refresh() fails or not; refresh's error is raised as before.
     scanned=true -- vehicle-rider-lean
+    riderNow=now -- vehicle-rider-pose
     local fresh,fault=pcall(refresh,now)
     look() -- vehicle-rider-seat-hidden, vehicle-rider-seat-shown
     if not fresh then error(fault,0) end

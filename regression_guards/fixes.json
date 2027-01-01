@@ -10826,7 +10826,8 @@
         "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_speed_guard_fails_when_the_anim_blueprint_stays",
         "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_starter_guard_fails_without_the_clip",
         "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_body_not_ready_at_its_first_read_is_posed_once_it_is",
-        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_not_ready_guard_fails_when_every_read_is_kept"
+        "test_vehicle_rider_pose.StarterRiderTests.test_guard_a_body_that_fails_is_read_at_most_once_a_second_and_kept_after_ten",
+        "test_vehicle_rider_pose.StarterRiderTests.test_undo_proof_the_not_ready_guards_fail_without_the_retry_rules"
       ],
       "in_game": "pending (#1452): on GS01 with TA-VEH 2026.12.31.001, ride a Grav Cycle as a heavy driver with a light passenger, seen by a third player who joins after boarding: both sit in their clips on the bike; shots and splash hit where the riders are drawn; each leaves beside the hull, a heavy included; on leaving, the body plays its usual animations again."
     },
