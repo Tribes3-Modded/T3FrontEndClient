@@ -224,7 +224,7 @@ class StarterUpdateTest(unittest.TestCase):
         def fail_once(path, raw):
             if path == self.inventory and raw != encoded(self.manifest):
                 raise OSError('simulated failed manifest replacement')
-            atomic_write(path, raw)
+            return atomic_write(path, raw)
 
         with patch('starter_update.atomic_write', side_effect=fail_once), self.assertRaises(OSError):
             self.stage({'lua/client.lua': b'-- new\n'})
@@ -280,6 +280,61 @@ class StarterUpdateTest(unittest.TestCase):
         self.assertEqual((self.root / 'lua/client.lua').read_bytes(), self.files['lua/client.lua'])
         self.assertFalse((self.state / 'pending').exists())
         self.assertEqual(list(self.root.rglob('*.tmp')), [])
+
+    def check_post_swap_failure(self, denied_path):
+        payload = self.root / 'lua/client.lua'
+        original = self.inventory.read_bytes()
+        replace, lstat = os.replace, Path.lstat
+        swapped = []
+        error = self.denied()
+
+        def move(source, target):
+            replace(source, target)
+            if target == denied_path:
+                swapped.append(target)
+
+        def inspect(path):
+            if path == denied_path and len(swapped) == 1:
+                swapped.append('denied')
+                raise error
+            return lstat(path)
+
+        with (patch('starter_update.os.replace', move), patch.object(Path, 'lstat', inspect),
+              self.assertRaises(PermissionError) as caught):
+            self.stage({'lua/client.lua': b'-- new'}, revision=1)
+        self.assertIs(caught.exception, error)
+        self.assertEqual(payload.read_bytes(), self.files['lua/client.lua'])
+        self.assertEqual(self.inventory.read_bytes(), original)
+        self.assertEqual(swapped, [denied_path, 'denied', denied_path])
+        self.assertEqual(json.loads((self.state / 'rejected.json').read_bytes()), 1)
+        self.assertFalse(recover(self.root, self.state))
+        self.assertEqual(list(self.root.rglob('*.tmp')), [])
+
+    def test_post_swap_payload_read_failure_restores_the_payload_and_inventory(self):
+        self.check_post_swap_failure(self.root / 'lua/client.lua')
+
+    def test_post_swap_manifest_read_failure_restores_the_payload_and_inventory(self):
+        self.check_post_swap_failure(self.inventory)
+
+    def test_post_swap_competing_file_with_the_same_bytes_is_left_alone(self):
+        payload = self.root / 'lua/client.lua'
+        rival = self.root / 'other'
+        new = b'-- new'
+        rival.write_bytes(new)
+        identity = rival.stat()
+        replace = os.replace
+
+        def move(source, target):
+            replace(source, target)
+            if target == payload:
+                replace(rival, target)
+
+        with patch('starter_update.os.replace', move), self.assertRaisesRegex(ValueError, 'changed during replacement'):
+            self.stage({'lua/client.lua': new})
+        self.assertTrue(os.path.samestat(identity, payload.stat()))
+        self.assertEqual(payload.read_bytes(), new)
+        self.assertEqual(self.inventory.read_bytes(), encoded(self.manifest))
+        self.assertFalse((self.state / 'pending').exists())
 
     def test_competing_update_during_rename_is_not_overwritten_by_retry_or_rollback(self):
         replace = os.replace

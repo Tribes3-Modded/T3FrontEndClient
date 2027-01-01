@@ -245,8 +245,13 @@ def atomic_write(path, raw):
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
+        # Windows can finalize the modification time on close. Capture it before publishing the file.
+        prepared = temporary.lstat()
+        if not os.path.samestat(prepared, created):
+            raise ValueError('Starter update temporary file changed before replacement.')
         _replace_file(temporary, created, path, raw)
         created = None
+        return prepared
     finally:
         if created is not None and _owns_temp(temporary, created):
             temporary.unlink(missing_ok=True)
@@ -397,8 +402,11 @@ def prepare(root, state, *, channel=CHANNEL, fetch=None, verifier=verify):
                 target = inside(root, name)
                 if target.read_bytes() != originals[name]:
                     raise ValueError('Starter files changed during update preparation.')
-                atomic_write(target, raw)
-                written[name] = _file_version(target.lstat(), raw)
+                prepared = atomic_write(target, raw)
+                # Record our write before any fallible destination read, including the inventory swap.
+                written[name] = _file_version(prepared, raw)
+                if not os.path.samestat(prepared, target.lstat()):
+                    raise ValueError('Starter file changed during replacement.')
         except BaseException:
             recover(root, state, channel=channel, written=written)
             raise

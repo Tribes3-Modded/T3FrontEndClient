@@ -95,11 +95,14 @@
       "code": ["starter_update.py"],
       "depends_on": [
         "The startup lock serializes updates to each package. A temporary file is flushed and closed beside its destination before replacement.",
-        "The pending journal holds verified originals. Immediate rollback knows which files this update wrote."
+        "The pending journal holds verified originals. Each closed temporary file supplies the identity and final timestamp for immediate rollback before the next destination read."
       ],
       "guards": [
         "test_starter_update.StarterUpdateTest.test_windows_rename_reuses_the_prepared_manifest_after_short_denials",
         "test_starter_update.StarterUpdateTest.test_lasting_manifest_denial_rolls_back_only_files_this_update_replaced",
+        "test_starter_update.StarterUpdateTest.test_post_swap_payload_read_failure_restores_the_payload_and_inventory",
+        "test_starter_update.StarterUpdateTest.test_post_swap_manifest_read_failure_restores_the_payload_and_inventory",
+        "test_starter_update.StarterUpdateTest.test_post_swap_competing_file_with_the_same_bytes_is_left_alone",
         "test_starter_update.StarterUpdateTest.test_competing_update_during_rename_is_not_overwritten_by_retry_or_rollback",
         "test_starter_update.StarterUpdateTest.test_rename_retry_refuses_changed_source_or_destination",
         "test_starter_update.StarterUpdateTest.test_unrelated_rename_errors_are_not_retried",
@@ -12133,7 +12136,7 @@
       "issues": [
         1131
       ],
-      "summary": "The Play list refreshes every 3 seconds while it is open, also while the Starter does other work, and at once when Play opens or a lobby is left. Refresh matches is never lost. It says Loading matches… until a server has answered. Other servers keep their own timer and are asked at once only when Play opens and on Refresh matches. Classic and in-game windows share it.",
+      "summary": "The Play list refreshes every 3 seconds while it is open, also while the Starter does other work, and at once when Play opens or a lobby is left. Refresh matches is never lost. It says Loading matchesâ€¦ until a server has answered. Other servers keep their own timer and are asked at once only when Play opens and on Refresh matches. Classic and in-game windows share it.",
       "code": [
         "desktop_launcher.py",
         "experimental/direct-hosting/src/direct_client.py"
