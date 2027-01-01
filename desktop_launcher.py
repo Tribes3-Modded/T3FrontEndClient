@@ -3281,8 +3281,8 @@ class Desktop:
         from phoenix_menu_panels import requested_page
 
         page = requested_page(self.embedded.request)
-        if page in ('match', 'roster'):
-            # During a match the game draws a board only on its results screen.
+        if page == 'match':
+            # In play the game draws no board. The roster page has the pause menu to draw it on.
             print('Match results open in a window: a match is running.', flush=True)
             return False
         title, score = self.result_heading(result)

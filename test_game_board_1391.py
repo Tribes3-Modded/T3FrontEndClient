@@ -425,9 +425,20 @@ class ResultTests(Case):
         self.tick()
         self.tick()
         self.assertEqual(self.texts(), [])
-        self.app.embedded.request.write_bytes(b'roster\n')
+        self.app.embedded.request.write_bytes(b'match\n')
         self.app.show_match_result(self.result)
         self.app.open_result_window.assert_called_once_with(self.result)
+
+    def test_guard_the_roster_page_of_a_match_draws_them_too(self):
+        self.app.embedded.request.write_bytes(b'roster\n')
+        self.app.show_match_result(self.result)
+        self.tick()
+        self.assertIn('Katabatic', self.texts())
+        self.app.embedded.request.write_bytes(b'match\n')  # the pause menu closed
+        self.tick()
+        self.tick()
+        self.assertEqual(self.texts(), [])
+        self.app.open_result_window.assert_not_called()
 
     def test_guard_the_classic_starter_keeps_its_window(self):
         self.app.embedded = False
@@ -451,10 +462,12 @@ class ResultTests(Case):
 class GameSideTests(Case):
     # FIX(game-drawn-board) guard: nothing is read in a match before its results, and nothing after them.
     def test_guard_a_match_polls_only_from_results_to_the_end_of_them(self):
-        body = MENU[MENU.index('    env.PostMatchBoard = '):MENU.index('    env.ExecuteInGameThread = function')]
+        body = MENU[MENU.index('    match.pause_menu = '):MENU.index('    env.ExecuteInGameThread = function')]
         start = self.lua.execute('''
-            local env, match, polls, timers, closed = {}, {}, 0, {}, 0
-            local gameBoard = {poll=function(tree) assert(tree() == 'tree'); polls = polls + 1 end,
+            local env, match, polls, timers, closed, boardOpen = {}, {}, 0, {}, 0, false
+            local function valid(w) return w ~= nil end
+            local expected = 'tree'
+            local gameBoard = {poll=function(tree) assert(tree() == expected); polls = polls + 1 end,
                                close=function() closed = closed + 1 end}
             local function owned(callback, kind) assert(kind == 'timer') return callback end
             local function ExecuteInGameThreadWithDelay(delay, callback)
@@ -462,7 +475,9 @@ class GameSideTests(Case):
             end
             ''' + body + '''
             return {open=env.PostMatchBoard, polls=function() return polls end, closed=function() return closed end,
-                    timers=function() return #timers end, run=function() table.remove(timers, 1)() end}
+                    timers=function() return #timers end,
+                    pause=function(widget) match.pauseMenu = widget; match.pauseName = 'Pause'
+                                           expected = widget and 'pause tree' or 'tree' end, run=function() table.remove(timers, 1)() end}
         ''')
         self.assertEqual((start.polls(), start.timers()), (0, 0))
         result, alive = self.lua.table_from({'WidgetTree': 'tree'}), [True]
@@ -471,9 +486,41 @@ class GameSideTests(Case):
         self.assertEqual((start.polls(), start.timers()), (1, 1))
         start.run()
         self.assertEqual((start.polls(), start.timers()), (2, 1))
+        # The pause menu covers the results screen: the board is drawn there, and here again after it.
+        start.pause(self.lua.eval("{WidgetTree='pause tree', GetFullName=function() return 'Pause' end}"))
+        start.run()
+        start.pause(None)
+        start.run()
         alive[0] = False
         start.run()
-        self.assertEqual((start.polls(), start.timers(), start.closed()), (2, 0, 1))
+        self.assertEqual((start.polls(), start.timers(), start.closed()), (4, 0, 1))
+
+    # FIX(game-drawn-results) guard (#1179).
+    def test_guard_play_reads_no_board_unless_the_pause_menu_is_open(self):
+        refresh = MENU[MENU.index('local boardOpen, boardWait'):MENU.index('local function load_menu_class')]
+        pause = MENU[MENU.index('local function pause_board(match)'):MENU.index('-- The fixed, non-interactive label')]
+        run = self.lua.execute('''
+            local polls, closed, shown, open, menu, STARTER_PANELS, pendingPage = 0, 0, nil, false, {}, 'x', nil
+            local tree, match = nil, {}
+            local gameBoard = {poll=function(get) polls = polls + 1; tree = get() return open end,
+                               close=function() closed = closed + 1 end}
+            local function publish_panel_page() end
+            local function pause_roster() return shown ~= nil, shown end
+            match.pause_menu = function() return match.pauseMenu end
+            ''' + refresh + pause + '''
+            for _ = 1, 200 do update_pause_page({}, match) end
+            assert(polls == 0 and closed == 0, 'play looked for a board')
+            shown, open = {WidgetTree='pause tree', GetFullName=function() return 'Pause' end}, true
+            for _ = 1, 20 do update_pause_page({}, match) end
+            assert(polls >= 17 and tree == 'pause tree' and match.pausePage == 'roster')
+            shown, polls = nil, 0
+            for _ = 1, 20 do update_pause_page({}, match) end
+            assert(polls == 0 and closed == 1, 'the board stayed after the pause menu')
+            shown, match.boardResult = {WidgetTree='t', GetFullName=function() return 'Pause' end}, {}
+            for _ = 1, 20 do update_pause_page({}, match) end
+            return polls
+        ''')
+        self.assertEqual(run, 0)  # after the match only the results screen's chain polls
 
     def test_guard_the_results_widget_is_checked_before_every_use(self):
         block = CLIENT[CLIENT.index(' local boardFor\n'):CLIENT.index(' local function on_escape()')]
@@ -529,7 +576,10 @@ class GameSideTests(Case):
         tick = MENU[MENU.index('local function tick()'):]
         change = tick[tick.index('if key ~= worldKey then'):tick.index('report("WORLD|"')]
         self.assertIn('gameBoard.forget()', change)
-        self.assertLess(tick.index('if retailMatch then return end'), tick.index('pcall(refresh_board)'))
+        # Home's look comes after both ways out of the tick: a requested or running match, and a network world.
+        for way_out in ('if retailMatch then return end', 'if not standalone then'):
+            self.assertLess(tick.index(way_out), tick.index('pcall(refresh_board'))
+        self.assertEqual(MENU.count('pcall(refresh_board'), 2)
 
     def test_the_board_ships_and_is_handed_to_the_menu(self):
         sys.path.insert(0, str(ROOT / 'tools'))

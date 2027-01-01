@@ -13279,9 +13279,10 @@
       "issues": [
         1179
       ],
-      "summary": "In the in-game menu the game draws the match results: map, score and every player's line, twelve to a page, closed with its button or Escape. The separate results window opens only when the game never drew them; the Classic Starter keeps it.",
+      "summary": "In the in-game menu the game draws the match results: map, score and every player's line, twelve to a page, closed with its button or Escape. The separate results window opens only when the game never drew them. From the roster page of a match they are drawn on the pause menu; the Classic Starter keeps it.",
       "code": [
         "lua/phoenix_retail_board.lua",
+        "lua/phoenix_retail_menu.lua",
         "phoenix_menu_panels.py",
         "desktop_launcher.py"
       ],
@@ -13291,6 +13292,8 @@
         "Escape read through GetAsyncKeyState only while the results are drawn and the game or a panel is in front; the vote never asks for it."
       ],
       "guards": [
+        "test_game_board_1391.ResultTests.test_guard_the_roster_page_of_a_match_draws_them_too",
+        "test_game_board_1391.GameSideTests.test_guard_play_reads_no_board_unless_the_pause_menu_is_open",
         "test_game_board_1391.ResultTests.test_guard_every_line_is_drawn_in_the_game_page_by_page",
         "test_game_board_1391.ResultTests.test_guard_escape_closes_the_results_once_it_is_pressed_anew",
         "test_game_board_1391.ResultTests.test_guard_the_vote_comes_first_and_never_reads_escape",
