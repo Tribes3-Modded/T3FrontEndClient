@@ -10,7 +10,8 @@ from asset_pack_contract import TA_VEHICLE_PACK
 
 
 RUNTIME = Path(__file__).resolve().parent / 'runtime-fixes'
-MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'flight', 'motion', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'blast', 'shot', 'mounts')
+MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'flight', 'motion', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'blast', 'shot', 'mounts',
+           'shot_log')
 FIXTURE = r"""
 function object()
  local o={}
@@ -235,8 +236,13 @@ modules.ground=function(ctx,rangeOnly)
          return wall==true
         end
 end
+-- UE4SS's hooks, for a module that hooks when it loads (the shot log on the test channel): recorded here, never
+-- called. A test that drives hooks defines its own RegisterHook after this.
+fixtureHooks={}
+function RegisterHook(path,before,after) fixtureHooks[#fixtureHooks+1]={path=path};return #fixtureHooks,#fixtureHooks end
+function UnregisterHook(path,pre,post) if fixtureHooks[pre] then fixtureHooks[pre].gone=true end end
 function loadfile(path)
- local key=assert(path:match('^fixture/vehicle_([a-z]+)%.lua$'))
+ local key=assert(path:match('^fixture/vehicle_([a-z_]+)%.lua$'))
  return function()return assert(modules[key],key)end
 end
 env={test_logging=true,infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
@@ -537,7 +543,8 @@ class VehicleClientTests(unittest.TestCase):
     def assert_healthy(self, lua):
         failures = [line for line in lua.globals().events.values()
                     if line.startswith(('VEHICLE_UNAVAILABLE|', 'VEHICLE_VIEW_ERROR|', 'VEHICLE_NOZZLES_UNAVAILABLE|',
-                                        'VEHICLE_LIGHTS_UNAVAILABLE|', 'VEHICLE_DEBRIS_UNAVAILABLE|'))]
+                                        'VEHICLE_LIGHTS_UNAVAILABLE|', 'VEHICLE_DEBRIS_UNAVAILABLE|',
+                                        'VEHICLE_SHOT_LOG_UNAVAILABLE|'))]
         self.assertEqual(failures, [])
 
     def actions(self):
