@@ -268,7 +268,7 @@ class OneOwnerTest(unittest.TestCase):
         self.assertIn('self.start_local_host(open_when_ready=True, request=request)', SOURCE)
         self.assertIn('self.open_local_host(request)', SOURCE)
         runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):][:900]
-        self.assertIn('local_play_steps(self.lobby, name, request)', runner)
+        self.assertIn('local_play_steps(self.lobby, name, request, learn=learn)', runner)
 
     def test_the_exit_question_names_the_owned_host(self):
         local = SOURCE[SOURCE.index('class LocalDesktop(Desktop):'):][:1200]

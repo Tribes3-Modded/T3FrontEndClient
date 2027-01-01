@@ -2,6 +2,44 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "local-play-page",
+      "issues": [
+        1085
+      ],
+      "summary": "The Local Play entry opens a page with mode, map, bots and score limit, filled with the last choices and the maps the local host offered last time. Start saves the choices and runs the one Local Play path into the match; the bots control stops at the host's team size once known.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "play_local(request) and local_play_steps' learn hook; show_panel hiding the page before the pug and stats pages return."
+      ],
+      "guards": [
+        "test_local_play_page.SavedStateTest.test_last_choices_come_back",
+        "test_local_play_page.SameNameTest.test_maps_sharing_a_name_keep_their_ids",
+        "test_local_play_page.ScoreChoiceTest.test_a_pick_survives_mode_changes_and_arena_and_is_saved",
+        "test_local_play_page.PageWiringTest.test_the_entry_opens_the_page_and_start_runs_the_one_path"
+      ],
+      "in_game": "pending: open Local Play, Start with the last choices, land in the match with the chosen bots and score."
+    },
+    {
+      "id": "lobby-team-size",
+      "issues": [
+        1085
+      ],
+      "summary": "With T3BackEndServer#1597 the host reports lobbyTeamSize. A Local Play request with more bots than that stops before any lobby is made, saying the PC's limit, and the page's bots control stops there.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The host's lobbyTeamSize being the number its botCount check uses (T3BackEndServer#1597)."
+      ],
+      "guards": [
+        "test_local_play_page.TeamSizeTest.test_more_bots_than_the_host_takes_stop_before_any_lobby",
+        "test_local_play_page.PageWiringTest.test_the_bots_stop_at_the_team_size"
+      ],
+      "in_game": "pending: on a 14-slot PC the bots stop at 7."
+    },
+    {
       "id": "local-play-options",
       "issues": [
         1085

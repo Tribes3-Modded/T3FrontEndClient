@@ -76,7 +76,7 @@ class UnavailableReasonTest(unittest.TestCase):
 class LocalPlayWiringTest(unittest.TestCase):
     def test_the_entry_sits_under_play_and_is_disabled_with_the_reason(self):
         """Guard for local-play-entry: the entry is always shown; without a host it is disabled and says why."""
-        setup = SOURCE[SOURCE.index("gui.local_play_nav = gui.button(gui.sidebar, 'Local Play', gui.play_local"):]
+        setup = SOURCE[SOURCE.index("gui.local_play_nav = gui.button(gui.sidebar, 'Local Play', lambda: gui.show_panel('localplay')"):]
         setup = setup[:setup.index('gui.local_buttons')]
         self.assertIn('after=gui.lobbies_nav', setup)
         self.assertIn("configure(state='disabled')", setup)
