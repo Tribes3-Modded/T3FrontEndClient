@@ -9457,11 +9457,11 @@ return function(env)
  local function carrier_speed(carrier)
   local ok,v=pcall(function()return carrier:GetVelocity()end)
   if not ok or type(v)~='table' and type(v)~='userdata' then return 0 end
-  local okv,speed=pcall(function()
+  local okv,speed,velocity=pcall(function()
    if not bounded_vector(v) then return 0 end
-   return math.sqrt(v.X^2+v.Y^2+v.Z^2)
+   return math.sqrt(v.X^2+v.Y^2+v.Z^2),vector(v)
   end)
-  return okv and speed or 0
+  return okv and speed or 0,velocity
  end
  local function limits(release,age)
   local allowed=release.speed*(age+(release.ping or 0))+MARGIN_CM
@@ -9786,7 +9786,7 @@ return function(env)
   local ok,reason=pcall(transfer,release)
   if ok then return reason end
  end
- local function smooth(id,release,delta,duration)
+ local function smooth(id,release,delta,duration,stillNative)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
   if type(components)~='table' or #components>12 then return false end
@@ -9811,6 +9811,10 @@ return function(env)
       -- Depends on: keep rejecting unnamed wrappers and owned rechecking attachment after the name read.
       local row={flag=flag,root=root,mesh=keep(mesh),home=home,last=home}
       if owned(row) and blends[id]==blend then
+       if stillNative and (not stillNative(row) or blends[id]~=blend) then
+        if blends[id]==blend then finish(id,'changed') end
+        return false
+       end
        blend[#blend+1]=row
        local target={X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z}
        if not place_picture(id,blend,row,target) then return false end
@@ -9936,10 +9940,117 @@ return function(env)
    local p=flag:K2_GetActorLocation()
    if p and bounded_vector(p) then return vector(p) end
   end)
+  local speed,velocity=0
+  if valid(carrier) then speed,velocity=carrier_speed(carrier) end
   pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=ok and carried or nil,
    carrier=valid(carrier) and keep(carrier) or nil,dead=carrier_dead(carrier),
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
-   speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
+   speed=speed,velocity=velocity,ping=valid(pc) and round_trip() or nil}
+ end
+ local function show(id,release,delta,distance,age,allowed,back,stillNative)
+  -- FIX(flag-release-watch-ease) #853: another player's throw also eases only the flag art, from where it
+  -- was drawn on the carrier onto the flag, so it leaves from the carrier instead of jumping ahead. The
+  -- world offset shrinks to zero while the mesh follows the moving root. The root and collision
+  -- stay at the server's position. Only the thrower's own picture gets a lead.
+  -- Depends on: flag-release-handoff, the attached pose, the first movement packet's
+  -- velocity for delayed throws and owned frame callbacks (#833).
+  local duration=ease_time(distance)
+  local ok,started=false,false
+  if visualOK and valid(meshClass) then
+   ok,started=pcall(smooth,id,release,delta,duration,stillNative)
+   if not ok then finish(id,'error') end
+  end
+  if ok and started then
+   note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
+    ..string.format('|easeMs=%.0f%s|mode=%s',duration*1000,
+     back and string.format('|nativeBackCmPerS=%.1f',back) or '',release.localThrow and 'blend' or 'watch'))
+  else
+   skipped('no_visual',release,distance,age,allowed,not back)
+  end
+ end
+ -- FIX(flag-backward-handoff) #1165: a lost 20 Hz sample adds relative travel when a fast carrier
+ -- throws straight back. Only native placement can qualify. Never grant extra actor movement.
+ -- Depends on: the retained carrier velocity and position, measured RTT and the same loose movement sample.
+ local SAMPLE=0.05
+ -- The two signs of sin(180 +/- 5 degrees) can round to different sides of the same slope.
+ local MAX_SLOPE=math.tan(math.rad(5))+1e-12
+ local function backward(release,age,delta)
+  local c=release.velocity
+  -- The evidence rounds to whole milliseconds. Never qualify a reported age of 50 ms.
+  if not c or not release.carried or release.dead or not release.ping or age>=SAMPLE-.0005 then return end
+  local speed=math.sqrt(c.X^2+c.Y^2)
+  if speed<1 then return end
+  local x,y=c.X/speed,c.Y/speed
+  local v=flight_velocity(release.flag)
+  local along=x*v.X+y*v.Y
+  local back=speed-along
+  -- The flag still travels forward, but loses speed along the carrier's horizontal axis.
+  -- Require a reverse impulse within five degrees and the carried picture ahead on that axis.
+  if along<=0 or back<=0 or math.abs(x*v.Y-y*v.X)>back*MAX_SLOPE
+     or x*delta.X+y*delta.Y<=0 or (x*delta.Y-y*delta.X)^2+delta.Z^2>MARGIN_CM^2 then return end
+  -- A late sample can also include carrier travel beyond the measured round trip.
+  -- Count at most one interval of that travel, only on a level line with a clear
+  -- speed loss larger than the five-degree lateral allowance. Never infer extra ping.
+  local ahead=x*delta.X+y*delta.Y
+  local level=release.ping>=SAMPLE and back>speed*MAX_SLOPE and math.abs(c.Z)<=speed*MAX_SLOPE
+     and math.abs(v.Z-c.Z)<=back*MAX_SLOPE
+     and (x*delta.Y-y*delta.X)^2+delta.Z^2<=(ahead*MAX_SLOPE)^2
+  return back,v,level and speed or 0
+ end
+ local function unchanged(a,b)
+  return a and a.X==b.X and a.Y==b.Y and a.Z==b.Z
+ end
+ local function native_only(id,release,delta,distance,age,allowed,to,placed)
+  local ok,back,v,carry=pcall(backward,release,age,delta)
+  if not ok or not back then return false end
+  local function bound(rate)
+   return math.min(SANITY_CM,allowed+math.min(MARGIN_CM,rate*(SAMPLE-age)))
+  end
+  local cap=bound(back)
+  if distance>cap and carry>0 then cap=bound(back+carry) end
+  if distance>cap then return false end
+  local flag,root=release.flag,release.root
+  local target,source=vector(to),vector(flag.ReplicatedMovement.Location)
+  local function sameSample(row)
+   if not active or not valid(flag) or flag:HasAuthority() or not same(flag:GetWorld(),world)
+      or not same(flag.RootComponent,root) or not same(root:GetOwner(),flag)
+      or not valid(release.carrier) or carrier_dead(release.carrier) or not valid(env.controller)
+      or same(env.controller.Pawn,release.carrier)~=release.localThrow then return false end
+   local now=statics:GetTimeSeconds(world)-release.at
+   if now<age or now>=SAMPLE then return false end
+   local ok,reason=pcall(transfer,release)
+   if not ok or reason or valid(root:GetAttachParent()) or valid(flag:GetOwner()) then return false end
+   -- The native reads above can hand the flag off or change the picture's collision.
+   if row and not owned(row) then return false end
+   local holder=flag.r_HeldBy
+   if valid(holder) and holder:GetAddress()~=release.holder and not same(holder,release.carrier) then return false end
+   return same(flag.RootComponent,root) and same(env.controller.Pawn,release.carrier)==release.localThrow
+      and unchanged(flag.ReplicatedMovement.Location,source) and unchanged(flag.ReplicatedMovement.LinearVelocity,v)
+  end
+  local function stillNative(row)
+   if not valid(flag) then return false end
+   local p=flag:K2_GetActorLocation()
+   return bounded_vector(p) and (p.X-target.X)^2+(p.Y-target.Y)^2+(p.Z-target.Z)^2<1
+      and sameSample(row) and active and not pending[id]
+  end
+  local function tryNative()
+   -- The logged age and allowance describe the original movement notification.
+   if stillNative() then show(id,release,delta,distance,age,cap,back,stillNative)
+   else skipped('too_far',release,distance,age,allowed) end
+  end
+  if placed then return pcall(tryNative) end
+  -- Movement can notify before native placement. Wait one frame only if still at the hands.
+  local p=release.carried
+  if (p.X-to.X-delta.X)^2+(p.Y-to.Y-delta.Y)^2+(p.Z-to.Z-delta.Z)^2>=1 then return false end
+  release.waiting=sameSample
+  pending[id]=release
+  local ok=pcall(ExecuteInGameThreadAfterFrames,1,function()
+   if pending[id]~=release then return end
+   pending[id]=nil
+   pcall(tryNative)
+  end)
+  if not ok and pending[id]==release then pending[id]=nil end
+  return ok
  end
  local function on_movement(context)
   local flag=context:get()
@@ -9955,6 +10066,12 @@ return function(env)
   end
   local release=pending[id]
   if not release then return end
+  if release.waiting then
+   -- Repeated notification of this sample can carry native placement. A new sample cancels the retry.
+   local ok,unchangedSample=pcall(release.waiting)
+   if (not ok or not unchangedSample) and pending[id]==release then pending[id]=nil end
+   return
+  end
   local age=statics:GetTimeSeconds(world)-release.at
   local _,maxAge=limits(release,0)
   if age<0 or flag:HasAuthority() or not same(flag:GetWorld(),world)
@@ -9988,6 +10105,7 @@ return function(env)
   if distance<1 then skipped('no_offset',release,distance,age,allowed);return end
   if age>maxAge or distance>allowed then
    local flight=not release.localThrow and watchedFlight(flag,release,age,delta)
+   if not flight and native_only(id,release,delta,distance,age,allowed,to,placed) then return end
    if not flight then skipped(age>maxAge and 'too_old' or 'too_far',release,distance,age,allowed);return end
    allowed=flight
   end
@@ -9995,24 +10113,7 @@ return function(env)
    skipped('seed_refused',release,distance,age,allowed);return
   end
   if release.dead then skipped('carrier_dead',release,distance,age,allowed,not placed);return end
-  -- FIX(flag-release-watch-ease) #853: another player's throw also eases only the flag art, from where it
-  -- was drawn on the carrier onto the flag, so it leaves from the carrier instead of jumping ahead. The
-  -- world offset shrinks to zero while the mesh follows the moving root. The root and collision
-  -- stay at the server's position. Only the thrower's own picture gets a lead.
-  -- Depends on: flag-release-handoff, the attached pose, the first movement packet's
-  -- velocity for delayed throws and owned frame callbacks (#833).
-  local duration=ease_time(distance)
-  local ok,started=false,false
-  if visualOK and valid(meshClass) then
-   ok,started=pcall(smooth,id,release,delta,duration)
-   if not ok then finish(id,'error') end
-  end
-  if ok and started then
-   note('FLAG_RELEASE_HANDOFF|'..fields(release,distance,age,allowed)
-    ..string.format('|easeMs=%.0f|mode=%s',duration*1000,release.localThrow and 'blend' or 'watch'))
-  else
-   skipped('no_visual',release,distance,age,allowed,true)
-  end
+  show(id,release,delta,distance,age,allowed)
  end
  local function guarded(fn)
   return function(...)

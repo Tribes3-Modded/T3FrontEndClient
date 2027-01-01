@@ -2,6 +2,30 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "flag-backward-handoff",
+      "issues": [
+        1165
+      ],
+      "summary": "A backward throw after a missing sample eases only native non-colliding art on the first placement within 50 ms.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The carrier velocity, RTT and carried picture at detach match the same loose flag and root.",
+        "The first movement gives a horizontal velocity and a native target. The deferred check still owns this notification."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagThrowLeadTests.test_backward_sample_moves_only_native_art_on_both_views",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_backward_sample_duplicate_and_adjacent_limits",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_backward_sample_accepts_both_five_degree_edges_only",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_backward_sample_cannot_seed_or_survive_a_changed_release",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_backward_sample_handles_a_late_tail_without_loosening_near_or_weak_motion",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_backward_sample_bounds_and_ordinary_handoffs"
+      ],
+      "in_game": "Pending thrower and observer comparison through a backward throw at speed, landing, catch and return with added delay and loss."
+    },
+    {
       "id": "vehicle-boost-absolute-receipt",
       "issues": [
         1166
