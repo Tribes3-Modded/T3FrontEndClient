@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 import unittest
+from unittest.mock import patch
 
 import linux_release as linux
 from release_channel import LAUNCH_ENV
@@ -200,6 +201,51 @@ class LinuxReleaseTests(unittest.TestCase):
         linux.select(self.base, repaired)
         (repaired / 'client.py').unlink()
         self.assertEqual(linux.active_folder(self.base), previous)
+
+    def test_damaged_selected_base_uses_newest_intact_earlier_copy_without_repair(self):
+        self.install('v2026.12.02.007')
+        earlier = self.install('v2026.12.02.008')
+        damaged = self.install('v2026.12.02.009')
+        beta = self.install(self.beta)
+        self.install('v2026.12.02.012')  # Staging an update cannot select it.
+        linux.select(self.base, self.base)
+        saved = linux.store(self.base) / linux.SELECTION
+        choice = saved.read_bytes()
+        for folder in (damaged, self.base):
+            member = folder / 'client.py'
+            member.write_bytes(b'x' * member.stat().st_size)
+        self.assertEqual(linux.active_folder(self.base), earlier)
+        self.assertEqual(linux.active_folder(beta), earlier)
+        self.assertEqual(saved.read_bytes(), choice)
+        (self.base / 'client.py').write_bytes(self.stable.encode())
+        self.assertEqual(linux.active_folder(earlier), self.base)
+
+    def test_missing_base_file_only_falls_back_to_a_complete_same_channel_copy(self):
+        earlier = self.install('v2026.12.02.009')
+        self.install('test-v2026.12.02.008')
+        linux.select(self.base, self.base)
+        (self.base / 'client.py').unlink()
+        self.assertEqual(linux.active_folder(self.base), earlier)
+        (earlier / 'client.py').unlink()
+        self.assertEqual(linux.active_folder(self.base), self.base)  # No intact alternative.
+
+    def test_ordinary_base_launch_skips_inventory_without_a_usable_earlier_candidate(self):
+        linux.select(self.base, self.base)
+        with patch.object(linux, '_installed_release_is_intact', side_effect=AssertionError('unexpected hash')):
+            self.assertEqual(linux.active_folder(self.base), self.base)
+        self.install('test-v2026.12.02.009')
+        self.install('v2026.12.02.012')
+        incomplete = self.install('v2026.12.02.008')
+        (incomplete / 'package-manifest.json').unlink()
+        with patch.object(linux, '_installed_release_is_intact', side_effect=AssertionError('unexpected hash')):
+            self.assertEqual(linux.active_folder(self.base), self.base)
+        self.install('v2026.12.02.007')
+        with patch.object(linux, '_installed_release_is_intact', wraps=linux._installed_release_is_intact) as verify:
+            self.assertEqual(linux.active_folder(self.base), self.base)
+            verify.assert_called_once_with(self.base, self.stable)
+        (linux.store(self.base) / linux.SELECTION).unlink()
+        with patch.object(linux, '_installed_release_is_intact', side_effect=AssertionError('unexpected hash')):
+            self.assertEqual(linux.active_folder(self.base), self.base)
 
     def test_corrupt_selected_release_falls_back_to_intact_same_channel(self):
         previous = self.install(self.beta)

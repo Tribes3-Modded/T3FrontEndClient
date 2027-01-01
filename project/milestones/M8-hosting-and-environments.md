@@ -18,6 +18,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 
 ## Issues
 
+- [ ] #1150 Start an earlier working Linux release when the selected base is damaged
 - [ ] #1137 Recover from a temporary Windows denial when installing a release
 - [ ] #1100 Shortcut question comes back for every install folder and blocks automatic start
 - [ ] #1064 Keep verified asset hashes across large map rotations
@@ -159,3 +160,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-31: Refs #1039 and T3BackEndServer#1536 on dev/t24085. The movement limits poll now drops destroyed components while preserving original values for valid bodies outside the roster. Offline respawn and restoration checks passed on both sides. Match memory verification pending.
 - 2026-12-31: Dec 31, dev/aoakeley (#1100, local only so far): the desktop shortcut question comes once per player (any saved answer counts, from any folder or an earlier Starter) and never on a start that leads into a match (Local Play start options, a lobby to reopen, a ranked link). Unit tests not run yet; not checked in the Starter.
 - 2027-01-01: #1137 on dev/t24085. Retry a temporary Windows denial only at the final folder move. Check competing installs and repaired files against the pinned manifest before selection. Offline tests passed for delayed success, cleanup, preserved selection and concurrent repairs. Packaged Windows update pending.
+- 2027-01-01: #1150 on dev/t24085. A saved Linux base without a same-tag repair now checks its inventory when an earlier copy is available on that channel. Offline tests passed for missing and damaged files, intact copies, staged updates and unchanged selections. Packaged Linux startup pending.

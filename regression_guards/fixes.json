@@ -2,6 +2,22 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "linux-selected-base-fallback",
+      "issues": [1150],
+      "summary": "When a saved Linux base release is damaged and has no same-tag repair, use the newest intact earlier copy on its channel.",
+      "code": ["linux_release.py"],
+      "in_game": "Pending a packaged Linux cold start and restart with an earlier Stable copy and a damaged selected base.",
+      "depends_on": [
+        "The saved tag identifies the base, and stage keeps other releases in separate tag folders.",
+        "The local package inventory verifies the base and any earlier copy before fallback."
+      ],
+      "guards": [
+        "test_linux_release.LinuxReleaseTests.test_damaged_selected_base_uses_newest_intact_earlier_copy_without_repair",
+        "test_linux_release.LinuxReleaseTests.test_missing_base_file_only_falls_back_to_a_complete_same_channel_copy",
+        "test_linux_release.LinuxReleaseTests.test_ordinary_base_launch_skips_inventory_without_a_usable_earlier_candidate"
+      ]
+    },
+    {
       "id": "menu-fallback-mount-paths",
       "issues": [
         1151,
