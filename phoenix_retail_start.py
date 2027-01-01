@@ -518,7 +518,7 @@ class RetailSession:
             self.lock.release()
 
     def mount_match(self, prepared_game, files):
-        from client_preparation import STALE_REFUSED, STALE_REPLACEABLE, _replace_open
+        from client_preparation import STALE_REFUSED, STALE_REPLACEABLE, _link_owned, _replace_link, _rollback_file
         from client_support import digest, relative
 
         created = []
@@ -534,16 +534,16 @@ class RetailSession:
                     if not source.samefile(target) and digest(source) != digest(target):
                         if not self.between_matches():
                             raise ValueError(STALE_REFUSED)
-                        # The last match is over: swap in this match's file (a link, as below).
-                        _replace_open(target, lambda temporary, source=source: os.link(source, temporary))
+                        # FIX(short-windows-replacement) #1170: stage the link beside the menu's target.
+                        # Depends on: _replace_link using the checked name and tracking the link it created.
+                        _replace_link(target, source)
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
-                os.link(source, target)
-                created.append(target)
+                created.append((target, _link_owned(source, target)))
             self._retire_pack_files(files)
         except BaseException:
-            for target in reversed(created):
-                target.unlink(missing_ok=True)
+            for target, owner in reversed(created):
+                _rollback_file(target, owner)
             raise
 
     # FIX(menu-retire-old-pack-files) T3BackEndServer#919

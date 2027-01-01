@@ -697,5 +697,162 @@ class ForceFieldAccessTest(unittest.TestCase):
         self.assertIn('  row.shield_access=kept\n', entry)
 
 
+class UprightPositionTest(unittest.TestCase):
+    """#1171. Use the field poll's own clock and engine objects with independently arriving values."""
+
+    def setUp(self):
+        case = ForceFieldAccessTest()
+        case.setUp()
+        self.case = case
+        self.lua, self.fakes = case.lua, case.fakes
+        self.lua.execute('seconds=0; os.clock=function()return seconds end')
+
+    def poll(self, step, count=1, interval=.05):
+        for _ in range(count):
+            self.lua.globals().seconds += interval
+            step()
+        self.assertFalse(any(s.startswith('FORCE_FIELD_ACCESS_UNAVAILABLE') for s in self.case.lines()))
+
+    def panel(self, index, team):
+        return (f'{{id="Panel{index}",team={team},power_group="G{team}",passable="team",shots="none",'
+                f'position_cm={{{1100 + 9000 * index},200,300}},yaw_degrees=90,half_size_cm={{3172.62,1131.217}}}}')
+
+    def test_four_panels_on_join_repair_and_repossession(self):
+        for team in (1, 2):
+            with self.subTest(team=team):
+                self.setUp()
+                rows = [self.panel(i, i // 2 + 1) for i in range(4)]
+                step = self.case.start(rows, [])
+                for cycle in ('join', 'repair'):
+                    self.fakes.respawn(team, cycle)
+                    for i in range(4):
+                        self.fakes.actors[i + 1] = self.case.field(0, 0, i // 2 + 1, {'name': str(i)})
+                    before = len(self.case.lines())
+                    self.poll(step, 1 if cycle == 'join' else 60)
+                    self.assertEqual(len(self.case.lines()), before)
+                    # New wrappers, same identities. Only the other team's pawn is present when the poses settle.
+                    self.fakes.respawn(3 - team, 'other')
+                    for i in range(4):
+                        self.fakes.actors[i + 1] = self.case.field(1100 + 9000 * i, 200, i // 2 + 1, {'name': str(i)})
+                    self.poll(step, 10)
+                    self.fakes.respawn(team, 'back')
+                    self.poll(step, 10)
+                    lines = self.case.lines()[before:]
+                    for i in range(4):
+                        self.assertEqual(lines.count(f'collision {i} 3'), 1)
+                        self.assertEqual(lines.count(f'all {i} 2'), 1)
+                    self.assertCountEqual([s for s in lines if s.startswith('ignore ')],
+                                          [f'ignore {"back" if i // 2 + 1 == team else "other"} {i} true'
+                                           for i in range(4)])
+                    for i in range(4):
+                        self.fakes.actors[i + 1] = None
+                    self.poll(step)
+
+    def test_team_and_position_can_finish_in_either_order(self):
+        for first in ('team', 'position', 'together'):
+            with self.subTest(first=first):
+                self.setUp()
+                actor = self.case.field(0, 0, 0, {'name': 'a'})
+                self.lua.execute("""
+                  local a=...
+                  a.x,a.team=0,0
+                  a.GetTeamId=function()return a.team end
+                  a.K2_GetActorLocation=function()return {X=a.x,Y=200,Z=300} end
+                """, actor)
+                step = self.case.start([self.panel(0, 1)], [actor])
+                self.poll(step, 8)
+                if first == 'position':
+                    actor.x = 1100
+                if first == 'team':
+                    actor.team = 1
+                self.poll(step, 8)
+                self.assertEqual(self.case.lines(), [])
+                actor.team, actor.x = 1, 1100
+                self.poll(step, 10)
+                self.assertEqual(self.case.lines().count('ignore c1 a true'), 1)
+
+    def test_unchanged_positions_skip_gate_searches_across_fresh_wrappers(self):
+        # One distant actor. A second search is due only when its coordinates change.
+        self.lua.execute("""
+          reads,searches,x=0,0,8000
+          function wrap(a)
+           a.K2_GetActorLocation=function()reads=reads+1;return {X=x,Y=200,Z=300} end
+           return a
+          end
+          function observe(row)
+           local point=row.position_cm
+           row.position_cm=nil
+           return setmetatable(row,{__index=function(_,k)
+            if k=='position_cm' then searches=searches+1;return point end
+           end})
+          end
+        """)
+        step = self.case.start(['observe(' + self.panel(0, 1) + ')'], [])
+        for _ in range(250):
+            self.fakes.actors[1] = self.lua.globals().wrap(self.case.field(8000, 200, 1, {'name': 'x'}))
+            self.poll(step, interval=.01)
+        self.assertEqual(self.case.lines(), [])
+        self.assertLessEqual(self.lua.globals().reads, 12)
+        self.assertEqual(self.lua.globals().searches, 1)
+        self.lua.globals().x = 1100
+        self.poll(step, 10)
+        self.assertEqual(self.case.lines().count('collision x 3'), 1)
+        self.assertEqual(self.lua.globals().searches, 2)
+        settled = self.lua.globals().reads
+        self.poll(step, 100)
+        self.assertEqual(self.lua.globals().reads, settled)
+
+    def test_position_retry_applies_only_to_the_current_unowned_field(self):
+        for changed in ('GetOwner', 'GetInstigator', 'HasAuthority', 'GetTeamId', 'GetAddress', 'GetFullName', 'Box'):
+            with self.subTest(changed=changed):
+                self.setUp()
+                actor = self.case.field(0, 0, 1, {'name': 'a'})
+                step = self.case.start([self.panel(0, 1)], [actor])
+                self.poll(step)
+                self.lua.execute("""
+                  local a,method=...
+                  a.K2_GetActorLocation=function()
+                   if method=='Box' then a.Box=nil
+                   elseif method=='GetTeamId' then a[method]=function()return 2 end
+                   elseif method=='GetAddress' or method=='GetFullName' then a[method]=function()return 'new' end
+                   else a[method]=function()return a end end
+                   return {X=1100,Y=200,Z=300}
+                  end
+                """, actor, changed)
+                self.poll(step, interval=.3)
+                self.assertEqual(self.case.lines(), [])
+                self.fakes.actors[1] = self.case.field(1100, 200, 1, {'name': 'a'})
+                self.poll(step)
+                self.assertEqual(self.case.lines().count('collision a 3'), 1)
+
+    def test_leaving_and_returning_checks_the_new_position_at_once(self):
+        actor = self.case.field(0, 0, 1, {'name': 'a'})
+        step = self.case.start([self.panel(0, 1)], [actor])
+        self.poll(step, 3)
+        gs = self.fakes.gs
+        self.fakes.gs = None
+        self.poll(step)
+        self.fakes.gs = gs
+        self.fakes.actors[1] = self.case.field(1100, 200, 1, {'name': 'a'})
+        self.poll(step)
+        self.assertEqual(self.case.lines().count('collision a 3'), 1)
+
+    def test_a_new_layout_uses_the_tilted_box_even_for_the_same_identity(self):
+        descriptors = self.lua.execute(f'return {{map={{world="{WORLD}",shield_access={{{self.panel(0, 1)}}}}}}}')
+        tick = self.case.access(self.fakes.env(descriptors))
+
+        def step():
+            tick(self.fakes.gs, self.fakes.pc)
+
+        self.fakes.actors[1] = self.case.field(0, 0, 1, {'name': 'field'})
+        self.poll(step, 3)
+        self.assertEqual(self.case.lines(), [])
+        tilted, actor = self.case.tilted(roll=-39.4)
+        descriptors.map.shield_access = self.lua.execute(f'return {{{tilted}}}')
+        self.fakes.actors[1] = actor
+        self.poll(step)
+        self.assertEqual(self.case.lines().count('ignore c1 field true'), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

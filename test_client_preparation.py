@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import nullcontext, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import io
 import sys
 from types import SimpleNamespace
@@ -164,11 +164,16 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_NOT_STAGED|id=TA-BASE|reason=path_too_long|') for line in lines))
  def test_windows_path_limit_counts_both_names_in_utf16_units(self):
   # A user folder may contain a supplementary character even when every published name is ASCII.
+  from content_paths import placed_length
   for sep in ('/', '\\'):
    for marker in ('\u00e9','\udc80','\U0001f680','\ud83d\ude80'):
     prefix='C:'+sep+'Users'+sep+marker+sep
     room=259-len(prefix.encode('utf-16-le','surrogatepass'))//2
-    for path in (prefix+'x'*room, prefix+'d'*(room-42)+sep+'x'):
+    regular=prefix+'d'*(room-42)+sep+'x'
+    self.assertEqual(placed_length(regular),259)
+    self.assertEqual(placed_length(regular.replace('Users','Usersx')),260)
+    self.assertEqual(client_preparation._too_long([regular.replace('Users','Usersx')],259),0)
+    for path in (prefix+'x'*room, prefix+'d'*(room-32)+sep+'x'):
      with self.subTest(path=ascii(path)):
       self.assertEqual(client_preparation._too_long([path],259),0)
       self.assertEqual(client_preparation._too_long([path],258),259)
@@ -184,7 +189,7 @@ class ClientPreparationTest(unittest.TestCase):
   rows=self.cached_rows((('sound-packs/TA-ENV/pack.json',b'{}'),('content/'+sound,b'sound')),cache.file)
   with self.stable() as stable:
    target=stable.game/'Topaz/Content'/sound
-   limit=len(str(target.with_name('.staging-'+'0'*32)).encode('utf-16-le'))//2
+   limit=len(str(target.with_name('.tmp-'+'a'*26)).encode('utf-16-le'))//2
    lines=[]
    self.prepare(stable=stable,sound_packs=rows,path_limit=limit-1,emit=lines.append)
    self.assertFalse(target.exists())
@@ -200,13 +205,233 @@ class ClientPreparationTest(unittest.TestCase):
   overlay=[(dict(original,path='content/'+name),original['path'],None)]
   with self.stable() as stable:
    target=stable.game/'Topaz/Content'/name
-   limit=len(str(target.with_name('.staging-'+'0'*32)).encode('utf-16-le'))//2
+   limit=len(str(target.with_name('.tmp-'+'a'*26)).encode('utf-16-le'))//2
    self.prepare(stable=stable,map_overlay=overlay,path_limit=None)
    self.assertEqual(target.read_bytes(),b'cooked-map')
    self.prepare(stable=stable,map_overlay=overlay,additive=True,path_limit=limit)
    with self.assertRaisesRegex(ValueError,'too long for Windows.*map.uasset'):
     self.prepare(stable=stable,map_overlay=overlay,additive=True,path_limit=limit-1)
    self.assertEqual(target.read_bytes(),b'cooked-map')
+ def test_windows_deep_map_uses_short_sibling_then_reuses_the_same_file(self):
+  from content_paths import placed_length
+  self.workspace=self.root/'user-\U0001f680'
+  self.workspace.mkdir()
+  row=next(item for item in self.package_manifest['files'] if item['path']=='content/Maps/map.uasset')
+  with self.stable() as kept:
+   prefix=str(kept.game/'Topaz/Content/Community/Example')
+   fill=259-len(prefix.encode('utf-16-le'))//2-2-31
+   self.assertGreater(fill,0)
+   name='Community/Example/'+'z'*fill+'/short.uasset'
+   overlay=[(dict(row,path='content/'+name),row['path'],None)]
+   target=kept.game/'Topaz/Content'/name
+   self.assertEqual(placed_length(target),269)
+   limit=259
+   swapped=[]
+   replace=os.replace
+   def observe(path,destination):
+    if destination==target:
+     self.assertEqual(path.parent,target.parent)
+     self.assertRegex(path.name,r'^\.tmp-[a-z2-7]{26}$')
+     self.assertEqual(len(str(path).encode('utf-16-le'))//2,limit)
+     swapped.append(path)
+    return replace(path,destination)
+   with patch('os.replace',observe):
+    for additive in (False,False,True):
+     descriptor=self.prepare(stable=kept,map_overlay=overlay,additive=additive,path_limit=limit)
+     record=self.claim(descriptor,stable=kept,additive=additive)
+     self.assertEqual(record['stable_game'],str(kept.game))
+     self.assertEqual(target.read_bytes(),b'cooked-map')
+    self.assertEqual(len(swapped),1)
+    self.assertFalse(swapped[0].exists())
+    changed=self.workspace/'updated.asset'
+    changed.write_bytes(b'new version')
+    update=[(dict(overlay[0][0],bytes=changed.stat().st_size,sha256=digest(changed)),None,changed)]
+    with self.assertRaisesRegex(ValueError,'different revision of an open map asset'):
+     self.prepare(stable=kept,map_overlay=update,additive=True,path_limit=limit)
+    self.assertEqual(target.read_bytes(),b'cooked-map')
+    descriptor=self.prepare(stable=kept,map_overlay=update,additive=True,replace_stale=True,path_limit=limit)
+    self.claim(descriptor,stable=kept,additive=True)
+    self.assertEqual(len(swapped),2)
+    self.assertFalse(swapped[1].exists())
+   with self.assertRaisesRegex(ValueError,'too long for Windows.*short.uasset'):
+    self.prepare(stable=kept,map_overlay=update,path_limit=limit-1)
+   self.assertEqual(target.read_bytes(),b'new version')
+ def test_rejected_map_names_the_file_that_is_still_too_long(self):
+  row=next(item for item in self.package_manifest['files'] if item['path']=='content/Maps/map.uasset')
+  with self.stable() as kept:
+   # With the ordinary temporary leaf the first row looks longer. Only the second still fails.
+   entries=['Community/'+'d'*55+'/a.uasset','Community/'+'b'*81+'.uasset']
+   overlay=[(dict(row,path='content/'+item),row['path'],None) for item in entries]
+   last=kept.game/'Topaz/Content'/entries[1]
+   limit=len(str(last).encode('utf-16-le'))//2-1
+   with self.assertRaisesRegex(ValueError,r'too long for Windows.*b{81}\.uasset'):
+    self.prepare(stable=kept,map_overlay=overlay,path_limit=limit)
+   self.assertFalse(last.exists())
+ def test_only_overflow_shortens_a_temporary_name(self):
+  from content_paths import placed_length
+  folder=self.workspace/('x'*18)
+  folder.mkdir()
+  target=folder/'test.uasset'
+  normal=placed_length(target)
+  for limit,pattern in ((None,r'^\.staging-[0-9a-f]{32}$'), (normal,r'^\.staging-[0-9a-f]{32}$'),
+                        (normal-1,r'^\.tmp-[a-z2-7]{26}$'),(normal-10,r'^\.tmp-[a-z2-7]{26}$')):
+   with self.subTest(limit=limit):
+    with patch('os.replace',wraps=os.replace) as replace:
+     client_preparation._replace_text(target,'content',path_limit=limit)
+    self.assertRegex(replace.call_args.args[0].name,pattern)
+    self.assertEqual(target.read_bytes(),b'content')
+    self.assertEqual(list(folder.iterdir()),[target])
+  self.assertEqual(placed_length(target),normal)
+  self.assertEqual(client_preparation._too_long([target],normal-11),normal-10)
+ def test_failed_replacement_preserves_unowned_files(self):
+  target=self.workspace/'map.uasset'
+  target.write_bytes(b'before')
+  def interrupted(path,created):
+   with client_preparation._new_file(path,created) as stream:stream.write(b'partial')
+   raise OSError('interrupted')
+  with self.assertRaisesRegex(OSError,'interrupted'):
+   client_preparation._replace_owned(target,interrupted)
+  self.assertEqual(list(self.workspace.iterdir()),[target])
+  for failure in (OSError,FileExistsError):
+   with self.subTest(failure=failure):
+    moved=self.workspace/'moved'
+    def displaced(path,created):
+     with client_preparation._new_file(path,created) as stream:stream.write(b'partial')
+     path.rename(moved)
+     path.write_bytes(b'unrelated')
+     raise failure('interrupted')
+    with self.assertRaisesRegex(failure,'interrupted'):
+     client_preparation._replace_owned(target,displaced)
+    others=[p for p in self.workspace.iterdir() if p not in (target,moved)]
+    self.assertEqual([p.read_bytes() for p in others],[b'unrelated'])
+    others[0].unlink()
+    moved.unlink()
+  self.assertEqual(target.read_bytes(),b'before')
+ def test_collision_before_a_copy_or_menu_link_keeps_the_unrelated_file(self):
+  import uuid
+  from content_paths import placed_length
+  target=self.workspace/'map.uasset'
+  target.write_bytes(b'before')
+  source=self.package/'content/Maps/map.uasset'
+  for limit,leaf in ((None,'.staging-'+'0'*32),(placed_length(target)-1,'.tmp-'+'a'*26)):
+   with self.subTest(limit=limit),patch('client_preparation.uuid.uuid4',return_value=uuid.UUID(int=0)):
+    foreign=target.with_name(leaf)
+    foreign.write_bytes(b'unrelated')
+    with self.assertRaises(FileExistsError):
+     client_preparation._replace_text(target,'new',path_limit=limit)
+    with self.assertRaises(FileExistsError):
+     client_preparation._replace_link(target,source,path_limit=limit)
+    self.assertTrue(foreign.exists())
+    self.assertEqual(foreign.read_bytes(),b'unrelated')
+    self.assertEqual(target.read_bytes(),b'before')
+ def test_launcher_writes_utf8_and_native_newlines_without_reopening_a_reserved_name(self):
+  binary=self.workspace/EXECUTABLE.parent
+  script=binary/'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
+  mods=binary/'ue4ss/Mods/mods.txt'
+  text='-- caf\u00e9 \U0001f30d\nreturn "second"\n'
+  expected={script:text.replace('\n',os.linesep).encode('utf-8'),mods:('CommunityLauncher : 1'+os.linesep).encode()}
+  client_entry.write_launcher_script(binary,text)
+  self.assertEqual({p:p.read_bytes() for p in expected},expected)
+  original=client_preparation._new_file
+  for target in expected:
+   for replace in (False,True):
+    with self.subTest(target=target.name,replace=replace):
+     target.write_bytes(b'previous')
+     moved=self.workspace/f'moved-{target.name}-{replace}'
+     temporary=[]
+     @contextmanager
+     def after_close(path,created):
+      with original(path,created) as stream:
+       yield stream
+      if path.parent==target.parent:
+       temporary.append(path)
+       path.rename(moved)
+       if replace:path.write_bytes(b'unrelated')
+     with patch.object(client_preparation,'_new_file',after_close),self.assertRaisesRegex(ValueError,'changed before replacement'):
+      client_entry.write_launcher_script(binary,text)
+     self.assertEqual(target.read_bytes(),b'previous')
+     self.assertEqual(len(temporary),1)
+     if replace:
+      self.assertEqual(temporary[0].read_bytes(),b'unrelated')
+      temporary[0].unlink()
+     else:self.assertFalse(temporary[0].exists())
+     self.assertEqual(moved.read_bytes(),expected[target])
+     moved.unlink()
+ def test_cleanup_denial_keeps_the_original_populate_error(self):
+  target=self.workspace/'map.uasset'
+  target.write_bytes(b'before')
+  for operation in ('lstat','unlink'):
+   with self.subTest(operation=operation):
+    failure=OSError('copy failed')
+    def interrupted(path,created):
+     with client_preparation._new_file(path,created) as output:
+      output.write(b'partial')
+     raise failure
+    with patch.object(Path,operation,side_effect=PermissionError('locked')),self.assertRaises(OSError) as caught:
+     client_preparation._replace_owned(target,interrupted)
+    self.assertIs(caught.exception,failure)
+    self.assertEqual(target.read_bytes(),b'before')
+    retained,=[p for p in self.workspace.iterdir() if p!=target]
+    self.assertEqual(retained.read_bytes(),b'partial')
+    retained.unlink()
+ def test_failed_bulk_copy_and_link_remove_only_their_partial_file(self):
+  from content_paths import placed_length
+  target=self.workspace/'map.uasset'
+  target.write_bytes(b'before')
+  source=self.package/'content/Maps/map.uasset'
+  limit=placed_length(target)-10
+  for fs in (None,'NTFS'):
+   with self.subTest(fs=fs):
+    cache=BulkStageCache(self.workspace/'cache',filesystem_loader=lambda _:fs,emit=lambda _:None)
+    def populate(path,created):
+     cache.stage(source,path,expected_sha256=digest(source),expected_bytes=source.stat().st_size,on_created=created)
+    method='_fill_owned_file' if fs is None else '_count'
+    with patch.object(cache,method,side_effect=OSError('interrupted')),self.assertRaisesRegex(OSError,'interrupted'):
+     client_preparation._replace_owned(target,populate,path_limit=limit)
+    self.assertFalse(list(target.parent.glob('.tmp-*')))
+    self.assertEqual(target.read_bytes(),b'before')
+    self.assertEqual(source.read_bytes(),b'cooked-map')
+ def test_short_stale_link_respects_a_locked_target_and_retries_after_release(self):
+  from content_paths import placed_length
+  source=self.package/'content/Maps/map.uasset'
+  target=self.workspace/'stale.uasset'
+  target.write_bytes(b'before')
+  limit=placed_length(target)-10
+  original=os.link
+  def link(file,path):
+   self.assertRegex(path.name,r'^\.tmp-[a-z2-7]{26}$')
+   original(file,path)
+  with patch('os.link',link),patch('os.replace',side_effect=PermissionError('in use')),self.assertRaises(client_preparation.OpenAssetLocked):
+   client_preparation._replace_link(target,source,path_limit=limit)
+  self.assertEqual(target.read_bytes(),b'before')
+  self.assertEqual(list(self.workspace.iterdir()),[target])
+  with patch('os.link',link):
+   client_preparation._replace_link(target,source,path_limit=limit)
+  self.assertTrue(source.samefile(target))
+  self.assertEqual(list(self.workspace.iterdir()),[target])
+ def test_cached_link_is_owned_before_its_last_check(self):
+  source=self.package/'content/Maps/map.uasset'
+  target=self.workspace/'map.uasset'
+  sha=digest(source)
+  cache=BulkStageCache(self.workspace/'cache',filesystem_loader=lambda _:'NTFS',emit=lambda _:None)
+  cached=cache.root/sha[:2]/(sha+'.asset')
+  cached.parent.mkdir()
+  cached.write_bytes(source.read_bytes())
+  original=os.link
+  def cross_volume(file,path):
+   if file==source:
+    error=OSError('other volume')
+    error.winerror=17
+    raise error
+   return original(file,path)
+  def stop(name):
+   if name=='cache_hardlinks':raise OSError('after link')
+  def populate(path,created):
+   cache.stage(source,path,expected_sha256=sha,expected_bytes=source.stat().st_size,on_created=created)
+  with patch('os.link',cross_volume),patch.object(cache,'_count',stop),self.assertRaisesRegex(OSError,'after link'):
+   client_preparation._replace_owned(target,populate,path_limit=None)
+  self.assertEqual(list(self.workspace.iterdir()),[cache.root])
+  self.assertEqual(cached.read_bytes(),b'cooked-map')
  def test_a_map_file_too_long_stops_before_copying_and_names_the_file(self):
   # Guard for map-path-limit-plain-error (#1424): a plain error naming the file, before anything is copied. A
   # tiny limit stands in for a long one: the fixture can't write a real over-long file on every Windows.
@@ -1484,11 +1709,15 @@ class OneKeptGame(unittest.TestCase):
 
         def name(folder, temporary=False):
             prefix = str(kept.game / 'Topaz/Content' / folder) + os.sep
-            suffix = '/.staging-' + 'a' * 32 if temporary else '.uasset'
+            suffix = '/.tmp-' + 'a' * 26 if temporary else '.uasset'
             fill = units - len((prefix + suffix).encode('utf-16-le')) // 2
             self.assertGreater(fill, 0)
             result = folder + '/' + 'x' * fill + ('/a.uasset' if temporary else suffix)
-            self.assertEqual(placed_length(kept.game / 'Topaz/Content' / result), units)
+            target = kept.game / 'Topaz/Content' / result
+            if temporary:
+                self.assertEqual(placed_length(target), units + 10)  # the published 41-unit allowance
+            else:
+                self.assertEqual(len(str(target).encode('utf-16-le')) // 2, units)
             return 'content/' + result
 
         overlay = self.match_maps()[:1]

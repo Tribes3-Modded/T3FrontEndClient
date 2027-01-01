@@ -1,6 +1,7 @@
 """The menu's game takes a changed match's community files once its last match is over (#663)."""
 import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import os
+import stat
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -63,7 +64,7 @@ class MenuStaleFiles(unittest.TestCase):
 
     def test_a_file_the_game_holds_open_restarts_the_game_and_the_player_joins_again(self):
         def locked(_session):
-            _replace_open(self.game / TANK, lambda path: (_ for _ in ()).throw(PermissionError(13, 'in use')))
+            _replace_open(self.game / TANK, lambda path, created: (_ for _ in ()).throw(PermissionError(13, 'in use')))
 
         with self.assertRaisesRegex(CommunityError, 'restarting'):
             self.join(locked)
@@ -71,6 +72,79 @@ class MenuStaleFiles(unittest.TestCase):
         self.assertFalse(self.session.between_matches())
         self.assertEqual((self.game / TANK).read_bytes(), b'tank as published')
         self.assertTrue(issubclass(OpenAssetLocked, OSError))
+
+    def test_a_replaced_temporary_link_is_neither_mounted_nor_deleted(self):
+        original = os.link
+        changed = []
+
+        def swap(source, temporary):
+            original(source, temporary)
+            temporary.unlink()
+            temporary.write_bytes(b'another file')
+            changed.append(temporary)
+
+        with patch('os.link', swap), self.assertRaisesRegex(ValueError, 'changed before replacement'):
+            self.join(lambda session: session.mount_match(self.prepared, [TANK]))
+        self.assertEqual([path.read_bytes() for path in changed], [b'another file'])
+        self.assertEqual((self.game / TANK).read_bytes(), b'tank as published')
+        self.assertEqual((self.prepared / TANK).read_bytes(), b'tank render copy')
+
+    def test_failed_mount_rolls_back_only_its_own_links_and_keeps_the_original_error(self):
+        link, lstat, unlink = os.link, Path.lstat, Path.unlink
+        for case in ('unchanged', 'file', 'directory', 'missing', 'unreadable', 'locked', 'early', 'device', 'symlink'):
+            with self.subTest(case=case):
+                names = [f'Topaz/Content/Community/{case}/{n}.uexp' for n in (1, 2, 3)]
+                first, second, third = [self.game / name for name in names]
+                for name in names:
+                    source = self.prepared / name
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_bytes(b'prepared')
+                failure = FileExistsError('another writer won the third link')
+
+                def mount(source, target):
+                    if target == third:
+                        if case in ('file', 'directory', 'missing'):
+                            second.unlink()
+                        if case == 'file':
+                            second.write_bytes(b'unrelated')
+                        if case == 'directory':
+                            second.mkdir()
+                        third.write_bytes(b'existing')
+                        raise failure
+                    link(source, target)
+                    if target == second and case == 'early':
+                        second.unlink()
+                        second.write_bytes(b'unrelated')
+
+                def inspect(path, *args, **kwargs):
+                    info = lstat(path, *args, **kwargs)
+                    if path == second and third.exists():
+                        if case == 'unreadable':
+                            raise PermissionError('cannot inspect second link')
+                        if case in ('device', 'symlink'):
+                            return SimpleNamespace(st_mode=stat.S_IFLNK if case == 'symlink' else info.st_mode,
+                                                   st_dev=info.st_dev + (case == 'device'), st_ino=info.st_ino)
+                    return info
+
+                def remove(path, *args, **kwargs):
+                    if path == second and case == 'locked':
+                        raise PermissionError('cannot remove second link')
+                    return unlink(path, *args, **kwargs)
+
+                with patch('os.link', mount), patch.object(Path, 'lstat', inspect), patch.object(Path, 'unlink', remove):
+                    with self.assertRaises(FileExistsError) as caught:
+                        self.join(lambda session: session.mount_match(self.prepared, names))
+                self.assertIs(caught.exception, failure)
+                self.assertFalse(first.exists())
+                self.assertEqual(third.read_bytes(), b'existing')
+                if case in ('file', 'early'):
+                    self.assertEqual(second.read_bytes(), b'unrelated')
+                elif case == 'directory':
+                    self.assertTrue(second.is_dir())
+                elif case in ('unreadable', 'locked', 'device', 'symlink'):
+                    self.assertTrue(second.samefile(self.prepared / names[1]))
+                else:
+                    self.assertFalse(second.exists())
 
     # Guards FIX(menu-retire-old-pack-files) T3BackEndServer#919.
     def upgraded_pack(self):

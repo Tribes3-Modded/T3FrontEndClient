@@ -2,6 +2,72 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "short-windows-replacement",
+      "issues": [1170],
+      "summary": "Use a shorter temporary name when needed on Windows and remove only files this preparation created.",
+      "code": ["client_preparation.py", "bulk_asset_cache.py", "phoenix_retail_start.py", "client_entry.py"],
+      "depends_on": [
+        "The shared publication allowance stays at 41 temporary units. The Starter can use all UUID bytes in a 31-unit name beside the target.",
+        "Planning counts both names at each game destination, including the open menu on fallback. A copy or link records ownership before any later failure.",
+        "The menu records each fresh link's source identity. Rollback checks regular file, device and inode separately for every link and preserves the mount error.",
+        "Launcher scripts use one exclusive handle from creation through the UTF-8 write. Cleanup leaves an inaccessible file alone and preserves the original failure."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_windows_deep_map_uses_short_sibling_then_reuses_the_same_file",
+        "test_client_preparation.ClientPreparationTest.test_rejected_map_names_the_file_that_is_still_too_long",
+        "test_client_preparation.ClientPreparationTest.test_only_overflow_shortens_a_temporary_name",
+        "test_client_preparation.ClientPreparationTest.test_failed_replacement_preserves_unowned_files",
+        "test_client_preparation.ClientPreparationTest.test_collision_before_a_copy_or_menu_link_keeps_the_unrelated_file",
+        "test_client_preparation.ClientPreparationTest.test_failed_bulk_copy_and_link_remove_only_their_partial_file",
+        "test_client_preparation.ClientPreparationTest.test_short_stale_link_respects_a_locked_target_and_retries_after_release",
+        "test_client_preparation.ClientPreparationTest.test_cached_link_is_owned_before_its_last_check",
+        "test_menu_stale_files.MenuStaleFiles.test_a_replaced_temporary_link_is_neither_mounted_nor_deleted",
+        "test_menu_stale_files.MenuStaleFiles.test_failed_mount_rolls_back_only_its_own_links_and_keeps_the_original_error",
+        "test_client_preparation.ClientPreparationTest.test_launcher_writes_utf8_and_native_newlines_without_reopening_a_reserved_name",
+        "test_client_preparation.ClientPreparationTest.test_cleanup_denial_keeps_the_original_populate_error"
+      ],
+      "in_game": "Pending a packaged Windows join from a deep install and a second match in the same menu."
+    },
+    {
+      "id": "liquid-player-samples",
+      "issues": [
+        1172
+      ],
+      "summary": "Keep water and lava splashes and sounds running when another player's character is still loading.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "Each liquid tick reads each player once. Only complete positions and positive capsule heights enter the next crossing check.",
+        "After a gap, the first complete sample sets a new starting point. A failed read can report once per world."
+      ],
+      "guards": [
+        "test_liquid_players.LiquidPlayerTests.test_guard_one_loading_player_keeps_the_other_players_effects",
+        "test_liquid_players.LiquidPlayerTests.test_guard_recovery_never_replays_a_missed_exit",
+        "test_liquid_players.LiquidPlayerTests.test_guard_repeated_fault_warns_once_without_extra_polls"
+      ],
+      "in_game": "Pending a two-player check. Cross water and lava while the other player loads or respawns. Both players should get effects on their next crossings."
+    },
+    {
+      "id": "liquid-surface-id",
+      "issues": [
+        1169
+      ],
+      "summary": "Keep authored water and lava IDs with hyphens so the Starter plays the surface's splash and sound on entry and exit.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "Authored surface IDs use up to 40 ASCII letters, digits, underscores or hyphens. Earlier IDs without hyphens keep their 64-byte limit.",
+        "The splash player uses the original ID for duplicate checks and reports. Pool tags and profile names retain their own rules."
+      ],
+      "guards": [
+        "test_damnation_water.DamnationWaterContactTests.test_guard_hyphenated_liquid_id_keeps_entry_and_exit",
+        "test_damnation_water.DamnationWaterContactTests.test_guard_liquid_id_limits_are_separate_from_pool_and_profile_names"
+      ],
+      "in_game": "Pending. Enter and leave water and lava with hyphenated IDs and working sound cues. Check each splash and its sound."
+    },
+    {
       "id": "settings-running-release",
       "issues": [1167],
       "summary": "Settings marks the running Starter tag as current and shows a different installed tag separately.",
@@ -288,7 +354,7 @@
       ],
       "depends_on": [
         "The menu uses its kept game even when the first slot probe fails. RetailSession.mount_match links only STALE_REPLACEABLE files.",
-        "content_paths.placed_length counts UTF-16 units and the temporary replacement name."
+        "client_preparation._placement counts UTF-16 units for the final name and the temporary name chosen at each destination."
       ],
       "guards": [
         "test_client_preparation.OneKeptGame.test_menu_retry_checks_pack_paths_at_the_kept_game",
@@ -379,20 +445,27 @@
     {
       "id": "upright-field-team",
       "issues": [
-        1143
+        1143,
+        1171
       ],
-      "summary": "Wait for a nearby upright field's team before caching a miss. Keep neutral matches and unrelated fields unchanged.",
+      "summary": "Apply upright field settings when the position and team are ready in either order. Keep neutral matches and unrelated fields unchanged.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "Upright actors and gate rows share X and Y. The field poll forgets actors when power drops and reads ownership again on return."
+        "Upright actors and gate rows share X and Y. The field poll tracks unresolved values by actor identity, repeats the gate search only for changed values and checks ownership before applying settings."
       ],
       "guards": [
         "test_force_field_access.ForceFieldAccessTest.test_upright_access_waits_for_the_team_on_join_and_repair",
         "test_force_field_access.ForceFieldAccessTest.test_waiting_upright_field_rechecks_position_without_repeated_searches",
         "test_force_field_access.ForceFieldAccessTest.test_waiting_upright_field_forgets_a_removed_actor_and_rechecks_ownership",
-        "test_force_field_access.ForceFieldAccessTest.test_an_unreadable_upright_team_does_not_stop_the_next_field"
+        "test_force_field_access.ForceFieldAccessTest.test_an_unreadable_upright_team_does_not_stop_the_next_field",
+        "test_force_field_access.UprightPositionTest.test_four_panels_on_join_repair_and_repossession",
+        "test_force_field_access.UprightPositionTest.test_team_and_position_can_finish_in_either_order",
+        "test_force_field_access.UprightPositionTest.test_unchanged_positions_skip_gate_searches_across_fresh_wrappers",
+        "test_force_field_access.UprightPositionTest.test_position_retry_applies_only_to_the_current_unowned_field",
+        "test_force_field_access.UprightPositionTest.test_leaving_and_returning_checks_the_new_position_at_once",
+        "test_force_field_access.UprightPositionTest.test_a_new_layout_uses_the_tilted_box_even_for_the_same_identity"
       ],
       "in_game": "Pending both teams at both Bella Omega base fields after late join, generator loss, repair and rejoin."
     },
@@ -403,10 +476,11 @@
       ],
       "summary": "Count the longer of the final path and the temporary replacement path in Windows UTF-16 code units.",
       "code": [
-        "content_paths.py"
+        "content_paths.py",
+        "client_preparation.py"
       ],
       "depends_on": [
-        "Host and Starter share the same limits and count the 41-unit staging name in the destination folder."
+        "Host and Starter share the same limits and count the 41-unit staging name for publication. Only a Windows replacement that exceeds its local limit can use the 31-unit name."
       ],
       "guards": [
         "test_client_preparation.ClientPreparationTest.test_windows_path_limit_counts_both_names_in_utf16_units",
@@ -11883,7 +11957,7 @@
         "client_preparation.py"
       ],
       "depends_on": [
-        "content_paths.placed_length counting the .staging- temporary name _replace_file uses.",
+        "client_preparation._placement counting the temporary name _replace_owned uses.",
         "path_limit being Windows' limit on Windows.",
         "Sound pack rows naming content/Community/SoundPacks/<set>/<type>/ or sound-packs/<set>-<type>/pack.json."
       ],

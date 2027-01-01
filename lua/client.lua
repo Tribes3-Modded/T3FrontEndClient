@@ -6791,14 +6791,21 @@ local force_field_access=function(env)
    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
   end
  end
- -- FIX(upright-field-team) #1143: a field can appear before its team. Wait only near a team gate,
- -- checking just the team until it changes. A real neutral match still takes effect immediately.
+ -- FIX(upright-field-team) #1143, #1171: match an upright field as its team and position arrive.
  -- Depends on: upright actors sharing the gate's X and Y and the field poll dropping absent actors.
- local waiting={}
+ local POSITION_POLL_S=0.25
+ local waiting,fieldGates={}
  local function upright_gate(gates,actor,key)
+  local last,now=waiting[key],os.clock()
+  -- A nearby field can get its team on the very next tick. Distant actors only need a periodic check.
+  if last and now<last.retry and not last.watchTeam then return end
   local team=actor:GetTeamId()
-  if waiting[key] and waiting[key].team==team then return end
+  if last and now<last.retry and team==last.team then return end
   local location=actor:K2_GetActorLocation()
+  if last and last.team==team and last.x==location.X and last.y==location.Y then
+   last.retry=now+POSITION_POLL_S
+   return
+  end
   local unknown=team~=1 and team~=2
   local best,nearest,nearTeam
   for _,gate in ipairs(gates) do
@@ -6811,11 +6818,17 @@ local force_field_access=function(env)
     end
    end
   end
+  if not best then
+   -- Give a newly arrived team field one quick confirmation, then only rescan gates for changed values.
+   waiting[key]={team=team,x=location.X,y=location.Y,watchTeam=unknown and nearTeam,
+                 retry=not last and not unknown and now or now+POSITION_POLL_S}
+   return
+  end
   waiting[key]=nil
-  if not best and unknown and nearTeam then waiting[key]={team=team};return end
-  if best and (not valid(actor) or actor:GetTeamId()~=team or actor:HasAuthority()
-     or valid(actor:GetOwner()) or valid(actor:GetInstigator())) then return end
-  return best or false
+  if not valid(actor) or actor:GetTeamId()~=team or actor:HasAuthority()
+     or actor:GetFullName()..'|'..tostring(actor:GetAddress())~=key or not valid(actor.Box)
+     or valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return end
+  return best
  end
  local function usable(value,default)
   return type(value)=='number' and value==value and value>0 and value<1000 and value or default
@@ -7103,10 +7116,12 @@ local force_field_access=function(env)
   entry.capsule,entry.ignored=key,want
  end
  return function(gs,pc)
-  if failed or not valid(gs) then return end
+  if failed then return end
+  if not valid(gs) then fieldGates=nil;return end
   local ok,why=pcall(function()
    local row=map_row(gs)
    local gates=row and row.shield_access
+   if gates~=fieldGates then fields,waiting,fieldGates={},{},gates end
    if type(gates)~='table' then slowing,samples={},{} return end
    local pawn=valid(pc) and pc.Pawn or nil
    local capsule=valid(pawn) and pawn.CapsuleComponent or nil

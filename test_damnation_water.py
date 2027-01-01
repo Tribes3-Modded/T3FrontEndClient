@@ -98,16 +98,46 @@ class DamnationWaterContactTests(unittest.TestCase):
                 self.check_authored_water_splashes('T2', 'reused')
         self.assertIn('a reused splash slot was called', str(caught.exception))
 
-    def check_authored_water_splashes(self, sound_set, binding, liquid_type='river_water'):
+    def test_guard_hyphenated_liquid_id_keeps_entry_and_exit(self):
+        cue = '/Game/Community/Water/Audio/Override.Override'
+        for kind in ('river_water', 'stagnant_water', 'lava'):
+            with self.subTest(kind=kind):
+                sounds = self.check_authored_water_splashes('TA', 'override', kind, 'pool-2')
+                if kind == 'lava':
+                    self.assertEqual(sounds, (cue, cue))
+
+    def test_guard_liquid_id_limits_are_separate_from_pool_and_profile_names(self):
+        self.lua.execute('''
+            local _,_,surface,profiles=assert(loadfile(liquid_runtime))()
+            local defaults=profiles(nil,error)
+            local item={liquid_type='lava',splash_pool_tag='CwSplash',
+                        box_min_cm={-30,-40,-50},box_max_cm={50,60,70},surface_z_cm=0}
+            for _,id in ipairs({'pool-2','pool_2',string.rep('A',39)..'-',string.rep('B',64)}) do
+                item.id=id
+                assert(surface(item,defaults).id==id)
+            end
+            for _,id in ipairs({false,3,{},'','a b','x/y','x|y','x.y','x-'..string.char(0),
+                                string.rep('A',40)..'-',string.rep('B',65)}) do
+                item.id=id
+                assert(not pcall(surface,item,defaults))
+            end
+            item.id,item.splash_pool_tag='pool-2','pool-tag'
+            assert(not pcall(surface,item,defaults))
+            local warnings={}
+            profiles({{format=1,profiles={['new-name']={}}}},function(w)warnings[#warnings+1]=w end)
+            assert(#warnings==1 and warnings[1]:find('liquid_profile_pack_entry_invalid',1,true))
+        ''')
+
+    def check_authored_water_splashes(self, sound_set, binding, liquid_type='river_water', pool_id='TestPool'):
         return self.lua.execute('''
-            local sound_set,binding,liquid_type=...
+            local sound_set,binding,liquid_type,pool_id=...
             local factory,contact,surface,profiles,tier=assert(loadfile(liquid_runtime))()
             local prefix='/Game/Community/Water/Audio/'
             local lava=liquid_type=='lava'
             local packs={{format=1,profiles={[liquid_type]={minimum=500,medium=800,hard=2000,vfx={scale={medium=1.2}},
                    sounds={medium=prefix..'S.S',exit=prefix..'E.E'},attenuation=prefix..'A.A'}}},
                    {format=2,profiles={[liquid_type]={minimum=2000}}}}
-            local liquid={id='TestPool',liquid_type=liquid_type,splash_pool_tag='CwSplash',
+            local liquid={id=pool_id,liquid_type=liquid_type,splash_pool_tag='CwSplash',
                           box_min_cm={-1000,-1000,-100},box_max_cm={1000,1000,0},surface_z_cm=0,
                           overrides={minimum=600,vfx={scale={exit=.45}}},tint={.2,.3,.4}}
             if lava then
@@ -199,6 +229,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             tick(gs,pc);nextTick()
             if binding=='diagonal' then x=125 end
             z=-35;t=.05;nextTick()
+            assert(table.concat(events,string.char(10)):find('LIQUID_SPLASH|id='..pool_id..'|',1,true))
             assert(material.color.G==.3 and material.color.A==1)
             assert(actor.size==((binding=='diagonal' and sound_set=='T2') and 1.4 or 1.2))
             assert(actor.impact.Z==23 and actor.hidden==false, 'splash FX still shows')
@@ -283,7 +314,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             local joined=table.concat(events,string.char(10))
             assert(joined:find('LIQUID_READY|map=TestMap',1,true) and joined:find('LIQUID_ENTRY_SKIPPED',1,true))
             assert(not joined:find('LIQUID_ERROR',1,true) and not joined:find('LIQUID_AUDIO_ERROR',1,true))
-        ''', sound_set, binding, liquid_type)
+        ''', sound_set, binding, liquid_type, pool_id)
 
     def run_tagged_layout(self, level, case=None):
         # #738. Both versions of a portable map have identical tags and no authored liquids.

@@ -279,8 +279,14 @@ local function liquid_profiles(packs, report, sound_set)
     return profiles
 end
 
+-- FIX(liquid-surface-id) #1169: keep the exact surface ID for duplicate checks and splash reports.
+-- Depends on: authored IDs allowing up to 40 ASCII letters, digits, underscores or hyphens.
+local function liquid_id(value)
+    return named(value) or (type(value)=='string' and #value<=40 and value:match('^[A-Za-z0-9_%-]+$'))
+end
+
 local function authored_surface(item,profiles)
-    assert(type(item)=='table' and named(item.id) and named(item.splash_pool_tag),'liquid_identity_invalid')
+    assert(type(item)=='table' and liquid_id(item.id) and named(item.splash_pool_tag),'liquid_identity_invalid')
     local profile=assert(profiles[item.liquid_type],'liquid_type_unknown')
     local lo,hi,z=item.box_min_cm,item.box_max_cm,item.surface_z_cm
     assert(count_list(lo,3)==3 and count_list(hi,3)==3 and finite(z),'liquid_bounds_invalid')
@@ -1975,6 +1981,26 @@ local function factory(env)
                 actor:SetActorHiddenInGame(false)
             end
 
+            -- FIX(liquid-player-samples) #1172: a character can be loading while others cross the surface.
+            -- Depends on: replacing previous with this tick's observations so a gap cannot replay a crossing.
+            local sample_warned=false
+            local function sample_player(item)
+                local player=item:get()
+                if not valid(player) or player:GetWorld():GetAddress()~=world_address then return end
+                local pawn=player:GetPawn()
+                if not valid(pawn) or not pawn:IsA(character_class) or pawn.bInitialized~=true then return end
+                local key,capsule=pawn:GetAddress(),pawn.CapsuleComponent
+                if not finite(key) or not valid(capsule) then return end
+                local half_height=capsule:GetScaledCapsuleHalfHeight()
+                if not finite(half_height) or half_height<=0 then return end
+                local p=pawn:K2_GetActorLocation()
+                local x,y,z=p.X,p.Y,p.Z
+                if not finite(x) or not finite(y) or not finite(z) then return end
+                local underwater=update_underwater and
+                    {pawn=pawn,capsule=capsule,position={X=x,Y=y,Z=z},top=z+half_height}
+                return key,{X=x,Y=y,Z=z-half_height},pawn,half_height,underwater
+            end
+
             local function update()
                 local now = gameplay:GetTimeSeconds(game_state)
                 local dt = last and now-last or 0
@@ -1995,18 +2021,10 @@ local function factory(env)
                 local observed = {}
                 local underwater_players=update_underwater and {}
                 game_state.PlayerArray:ForEach(function(_, item)
-                    local player = item:get()
-                    if valid(player) and player:GetWorld():GetAddress() == world_address then
-                        local pawn = player:GetPawn()
-                        if valid(pawn) and pawn:IsA(character_class) and pawn.bInitialized == true then
-                            local key = pawn:GetAddress()
-                            local p = pawn:K2_GetActorLocation()
-                            local capsule=pawn.CapsuleComponent
-                            local half_height=capsule:GetScaledCapsuleHalfHeight()
-                            local sample = {X=p.X, Y=p.Y, Z=p.Z-half_height}
-                            if underwater_players then
-                                underwater_players[key]={pawn=pawn,capsule=capsule,position=p,top=p.Z+half_height}
-                            end
+                    local ok,key,sample,pawn,half_height,underwater=pcall(sample_player,item)
+                    if ok then
+                        if key then
+                            if underwater_players then underwater_players[key]=underwater end
                             observed[key] = sample
                             local old = previous[key]
                             if steps then
@@ -2074,6 +2092,9 @@ local function factory(env)
                                 end
                             end
                         end
+                    elseif not sample_warned then
+                        sample_warned=true
+                        report('LIQUID_SAMPLE_SKIPPED|player read failed')
                     end
                 end)
                 previous = observed

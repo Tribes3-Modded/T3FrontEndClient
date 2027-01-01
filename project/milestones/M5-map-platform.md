@@ -16,6 +16,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #1169 Keep authored water and lava surfaces when the ID contains a hyphen
+- [ ] #1171 Finish applying force field settings when the position arrives late
 - [ ] #1160 Keep lava entry and exit silent when the selected Ascend environment lacks a usable sound
 - [ ] #1151 Check menu destination paths when match preparation retries in a shorter folder
 - [ ] #1143 Restore team access when an upright field arrives before its team
@@ -25,6 +27,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1061 Measure the once-a-second client checks and cut repeated work
 - [ ] #1146 Water search repeats for 10 s after a map loads
 - [ ] #1158 Pack effects load their assets again after the engine frees them
+- [ ] #1172 Keep water and lava effects running while a player is loading
 - [ ] #1072 Client script creates about 25 MB of unneeded data a second: find the cause
 - [ ] #1073 Performance review: client jobs that run every frame or many times a second
 - [ ] #1074 Performance review: once-a-second checks that set the same thing again
@@ -313,6 +316,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1053/#1110 (dev/aoakeley, PR into test): the map check uses one folder listing (no lookup of a missing name; create timed as its own step); retail maps in a ZIP show as already there; a map whose files the ZIP doesn't all have is turned down before unpacking; verified files of a stopped map stay and go into the cache ledger; a join waiting for the map lock makes a ZIP import stop after the current file and take the map again afterwards. Offline tests on Windows only; not checked on Linux.
 - 2027-01-01: #1128 (dev/t24085): field access follows the live box and team on tilted placements. Simulated both teams, power changes and late joins. A match check is pending.
 - 2027-01-01: #1143 (dev/t24085) An upright field near a team gate now waits for its team. Offline tests covered late joins, repair, rejoining on both teams, unrelated actors and changes of ownership. A Bella Omega match check is pending.
+- 2027-01-01: #1171 (dev/t24085) Upright fields apply team and projectile settings as their positions arrive. Offline checks covered both teams, repair, rejoining and ownership changes. Unchanged positions skip repeated gate searches. Match verification is pending.
 - 2027-01-01: #1110 follow-up (dev/aoakeley, PR into test): under cache pressure, files a ZIP import kept for maps nobody joined go before played map versions; a restore the ZIP lacks files for is 'Not installed' with the count, not 'Restored'; join-first comment narrowed. Offline tests on Windows only.
 - 2027-01-01: #1118 (dev/aoakeley, PR into test): the Maps list checks cache files with one lstat and the shared process digest cache, one folder check and one listing, no per-file resolve; progress line only after 1 s. Whether rehashing or the per-file lookups were the real cost on Linux is not measured. Offline tests on Windows only.
 - 2027-01-01: #1120 (dev/aoakeley, PR into test): the sound pack full check hashes through the shared process digest cache, so unchanged TA-ENV/TA-MUS files are read once per Starter run; damaged files are still found and downloaded again. Offline tests on Windows only.
@@ -325,9 +329,11 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1146 (dev/aoakeley, not pushed): the liquid runtime searches a world once and again only when a level is added (no 1 s retry for 10 s); an empty liquids list skips the search. water-search-once with 5 guards and 4 undo proofs; test_damnation_water 37 OK, the guards fail on test's old code, 6 related modules 81 OK, test_client_preparation 80 OK. UWorld.Levels read not checked in the game.
 - 2027-01-01: #1146 (dev/aoakeley, not pushed): the base lighting scan passes over actors with an empty tag list before its name and tag calls (base-lighting-tag-filter, 2 guards and an undo proof; same lights found as before). test_base_lighting OK; 95 modules reading client.lua 1,985 tests, 1 failure in test_map_sync that passes alone (order-dependent, not this change). No saving claimed until measured in a match.
 - 2027-01-01: #1110 The Outpost test now puts the shared file in the partial ZIP. Its count no longer depends on which worker finishes first during the preceding failed import. Both worker orders passed offline on NTFS and exFAT.
+- 2027-01-01: #1172 for dev/t24085. Water and lava effects continue for other players while one character loads. Offline tests covered two players, missed entry and exit samples, recovery and a single warning for repeated read errors. A two-player match remains pending.
 - 2027-01-01: T3BackEndServer#1424 (dev/t24085) counts UTF-16 units in Windows game folders and replacement paths. Offline tests cover a cached sound pack, a requested map already in place and the unlimited path setting. A Windows join remains pending.
 - 2027-01-01: #1158: the pack effect player holds each effect layer's mesh and material for the match (one hidden holder per layer), so a turret flash or impact no longer loads 6-8 assets again in one frame after a collection (T3BackEndServer#1568 recording). Each object's effects are also queued when it is set up and held one file per tick, so the first shot loads nothing either; a holder that fails is destroyed and not tried again. 12 guards (undo proofs checked), 114 modules reading the changed files pass (2,212 tests); not pushed, not checked in game.
 - 2027-01-01: #1151 on dev/t24085. Load the hidden window test helper before the menu preparation fixtures import the launcher. Keep the whole-suite window check enabled.
 - 2027-01-01: #1151 and T3BackEndServer#1424 (dev/t24085) check both folders on a menu fallback, including a failed slot probe. Offline checks cover Windows path limits for map files and whole sound and model packs. A packaged Windows menu join remains pending.
 - 2027-01-01: #1153 The busy sound store test skips only the simulated retry delay. Both download workers ran normally. All 37 offline sound pack tests passed, including cancellation during the wait and full checks of the installed packs. The runtime is unchanged.
 - 2027-01-01: #1160 on dev/t24085. Lava entry and exit now use the selected Ascend environment or its verified overrides. Missing cues stay silent. Offline tests covered the two splash visuals, older maps and #1146 level discovery. Player check pending.
+- 2027-01-01: #1169 for dev/t24085. Keep hyphens in authored water and lava IDs. Offline checks covered entry and exit effects, sound, ID limits and unchanged pool and profile names. Player check pending.

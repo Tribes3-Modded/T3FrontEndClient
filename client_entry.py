@@ -1094,15 +1094,16 @@ def asset_pack_announcement(value):
 
 
 def write_launcher_script(binary, template):
-    from client_preparation import _replace_file
+    # FIX(short-windows-replacement) #1170: never reopen a temporary name to write launcher text.
+    # Depends on: _replace_text writing native newlines through the same exclusively created file.
+    from client_preparation import _replace_text
 
     mod = binary / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
     mod.parent.mkdir(parents=True, exist_ok=True)
     if mod.parent.resolve(strict=True) != mod.parent or mod.parent.is_junction():
         raise ValueError('The client launcher scripts directory escaped its game tree.')
-    _replace_file(mod, lambda path: path.write_text(template, encoding='utf-8'))
-    _replace_file(mod.parents[2] / 'mods.txt',
-                  lambda path: path.write_text('CommunityLauncher : 1\n', encoding='utf-8'))
+    _replace_text(mod, template)
+    _replace_text(mod.parents[2] / 'mods.txt', 'CommunityLauncher : 1\n')
 
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
