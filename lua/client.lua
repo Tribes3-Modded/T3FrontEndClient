@@ -4795,9 +4795,13 @@ local function flag_marker_placement(env)
     end
     -- The offset that puts the placed point on the flag top, from the stand's location.
     local function home_offset(widget,entry)
-        if entry.offset then return entry.offset end
         local stand=read(widget,'CachedTopFlagStandActor')
         if not valid(stand) then unavailable('UI_Game_Overlay_FlagBase_C','CachedTopFlagStandActor');return nil,'stand' end
+        -- The offset belongs to the stand it was measured on: a widget the overlay gives to another stand measures again.
+        local standAddress=stand:GetAddress()
+        if entry.offset and entry.stand==standAddress then return entry.offset end
+        entry.offset,entry.base,entry.stand=nil,nil,nil
+        if entry.applied=='home' then entry.applied=nil end
         local base=vector_of(stand:K2_GetActorLocation())
         if not base then return nil,'stand' end
         local own=entry.original
@@ -4807,6 +4811,7 @@ local function flag_marker_placement(env)
         if not top then return nil,'flag_bounds' end
         entry.base=base
         entry.offset={X=top.X-base.X,Y=top.Y-base.Y,Z=top.Z-base.Z}
+        entry.stand=standAddress
         return entry.offset
     end
     local function lift_once(why)
@@ -4850,7 +4855,13 @@ local function flag_marker_placement(env)
     end
     local function stand_state(widget)
         local entry=standLifts[widget:GetAddress()]
-        if entry and valid(entry.widget) then return entry.applied,entry.scale,entry.done end
+        if not entry or not valid(entry.widget) then return end
+        if entry.stand then
+            -- A widget the overlay gave to another stand is set again, with the offset measured there.
+            local stand=read(widget,'CachedTopFlagStandActor')
+            if valid(stand) and stand:GetAddress()~=entry.stand then return nil,entry.scale,false end
+        end
+        return entry.applied,entry.scale,entry.done
     end
     -- The game holds the icon at the screen edge, or lets it go: no lift at the edge. Any overlay icon can call this;
     -- only a stand icon this sets is read.
@@ -4858,12 +4869,13 @@ local function flag_marker_placement(env)
         local entry=standLifts[widget:GetAddress()]
         if not entry or not valid(entry.widget) then return end
         local off=read(widget,'bIsOffScreen')==true
-        if entry.edge==off then return end
+        if entry.edge==off then return false end
         entry.edge=off
         if entry.applied=='home' then
             entry.applied=nil
             set_stand(widget,true,entry.scale)
         end
+        return true
     end
     -- Once a match, after a home lift: 'used' when the game drew the icon at the flag top, 'unused' when at the
     -- stand's own target. nil while it can't tell (either point off screen, or the two too close on screen).
@@ -5547,6 +5559,7 @@ local function flag_marker_policy(env)
     local offsetCheck
     local checkTries=0
     local lateReported=false
+    local edgeLateReported,heldFired,edgeFired=false,false,false
     -- The placement hook: only when the game ignores the stand offset (offsetCheck 'unused').
     local function install_placement()
         -- One hook per runtime: a later service in the same runtime replaces the
@@ -5649,6 +5662,11 @@ local function flag_marker_policy(env)
                     end
                     lifts.stand(widget,home,markerScale)
                 end
+                -- The edge hook is the early path, not the only one: the pass reads the edge once a second too.
+                if lifts.edge(widget) and not edgeLateReported then
+                    edgeLateReported=true
+                    report('FLAG_STAND_EDGE_LATE')
+                end
                 if offsetCheck==nil then offset_verdict(widget,pc) end
             end
         end
@@ -5679,8 +5697,16 @@ local function flag_marker_policy(env)
                 end)
             if not ok then report('FLAG_STAND_EDGE_HOOK_UNAVAILABLE|'..tostring(why):sub(1,160)) end
         end
-        shared.held=function(context) guarded(liftState,held_changed,context:get()) end
-        shared.edge=function(context) guarded(liftState,edge_changed,context:get()) end
+        -- A hook on a function the game doesn't call natively registers without error and never fires, so each says once
+        -- a match that it did.
+        shared.held=function(context)
+            if not heldFired then heldFired=true;report('FLAG_STAND_HELD_HOOK_FIRED') end
+            guarded(liftState,held_changed,context:get())
+        end
+        shared.edge=function(context)
+            if not edgeFired then edgeFired=true;report('FLAG_STAND_EDGE_HOOK_FIRED') end
+            guarded(liftState,edge_changed,context:get())
+        end
         report('FLAG_MARKER_STATE_READY|owner=held_state_and_stand_offset|size='..markerScale)
     end
     return function(pc,ps,gs)

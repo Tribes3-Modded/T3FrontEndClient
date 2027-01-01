@@ -1668,6 +1668,7 @@ STAND_LIFT = r"""
 local function stand_actor(at)
     local stand={at=at}
     function stand:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
+    function stand:GetAddress() return self end
     return stand
 end
 local original={X=0,Y=0,Z=150}
@@ -1807,6 +1808,41 @@ rawset(widget,'bIsOffScreen',false);edge({get=function() return widget end})
 assert(lift(widget).Y<0,'not lifted again back on screen')
 local other=placed_widget('UI_Game_Overlay_Generator',world_flag({X=900,Y=0,Z=0}))
 edge({get=function() return other end}) -- other overlay icons are left alone
+''')
+
+    # Review of #1072 piece 1: the edge hook is the early path, the pass the sure one.
+    def test_guard_a_silent_edge_hook_is_covered_by_the_next_pass(self):
+        self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+assert(lift(widget).Y<0)
+rawset(widget,'bIsOffScreen',true);tick(3)
+assert(lift(widget).Y==0,'still lifted at the edge without the edge hook')
+rawset(widget,'bIsOffScreen',false);tick(4)
+assert(lift(widget).Y<0,'not lifted again back on screen')
+assert(reported('FLAG_STAND_EDGE_LATE')==1)
+''')
+
+    def test_each_state_hook_says_once_a_match_that_it_fired(self):
+        self.lift(r'''
+local widget,flag,stand=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+assert(reported('FLAG_STAND_HELD_HOOK_FIRED')==0 and reported('FLAG_STAND_EDGE_HOOK_FIRED')==0)
+held({get=function() return stand end});held({get=function() return stand end})
+edge({get=function() return widget end});edge({get=function() return widget end})
+assert(reported('FLAG_STAND_HELD_HOOK_FIRED')==1 and reported('FLAG_STAND_EDGE_HOOK_FIRED')==1)
+''')
+
+    def test_guard_a_widget_given_to_another_stand_measures_its_offset_again(self):
+        self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+assert(near(widget.VectorOffset.Z,200))
+local other=stand_actor({X=2000,Y=0,Z=-400})
+rawset(widget,'CachedTopFlagStandActor',other)
+tick(3)
+assert(near(widget.VectorOffset.Z,400),'the old stand\'s offset stayed on the new stand: '..widget.VectorOffset.Z)
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_LIFT_LATE',1,true),line) end
 ''')
 
     def test_guard_the_offset_is_confirmed_once_a_match(self):

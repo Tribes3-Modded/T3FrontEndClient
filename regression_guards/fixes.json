@@ -11264,14 +11264,15 @@
       "issues": [
         1072
       ],
-      "summary": "T3FrontEndClient issue. No flag marker code runs per frame. The home-stand icon's lift is set when something changes: the flag's held state (TopFlagStand:OnFlagHeldByChanged), a stand icon appearing or a new size (the once-a-second marker tick), the game holding the icon at the screen edge or letting it go (ValRHUIGameOverlay:OnOffScreenChanged). The widget's VectorOffset is moved to the flag top (world units, measured once per stand icon the first time its flag is home on it), so the game's own placement keeps the icon there at every range and view, and one render translation (the icon's bottom edge plus 8 at this size) lifts it clear. Away puts the widget's own offset back with no translation: the icon at the ground (#522). Once a match the first home lift on screen is checked against where the game drew it: FLAG_STAND_OFFSET|used, or |unused and the placement hook takes over (flag-marker-hook-garbage), or |unchecked after 30 tries. A level stand's state first seen by the tick is set there and named once (FLAG_STAND_LIFT_LATE).",
+      "summary": "T3FrontEndClient issue. No flag marker code runs per frame. The home-stand icon's lift is set when something changes: the flag's held state (TopFlagStand:OnFlagHeldByChanged), a stand icon appearing or a new size (the once-a-second marker tick), the game holding the icon at the screen edge or letting it go (ValRHUIGameOverlay:OnOffScreenChanged). The widget's VectorOffset is moved to the flag top (world units, measured once per stand icon the first time its flag is home on it), so the game's own placement keeps the icon there at every range and view, and one render translation (the icon's bottom edge plus 8 at this size) lifts it clear. Away puts the widget's own offset back with no translation: the icon at the ground (#522). Once a match the first home lift on screen is checked against where the game drew it: FLAG_STAND_OFFSET|used, or |unused and the placement hook takes over (flag-marker-hook-garbage), or |unchecked after 30 tries. A level stand's state first seen by the tick is set there and named once (FLAG_STAND_LIFT_LATE). The tick also reads the edge hold once a second, so a silent edge hook is covered (FLAG_STAND_EDGE_LATE, once); each state hook says once a match that it fired (FLAG_STAND_HELD_HOOK_FIRED, FLAG_STAND_EDGE_HOOK_FIRED), because a hook on a function the game doesn't call natively registers without error and never fires. The offset belongs to the stand it was measured on: a widget given to another stand is set again with a new measurement.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
         "The game adding the stand widget's VectorOffset to the stand's location when it places the stand icon: not yet seen in a native run; the once-a-match check falls back to the placement hook when it is not so.",
         "TopFlagStand:OnFlagHeldByChanged reaching this client for level stands (registered and seen firing in probe 545); local stands are set by the marker tick, where sync_local_stands gives them their state.",
-        "ValRHUIGameOverlay:OnOffScreenChanged being hookable and bIsOffScreen naming the edge hold; a failed registration is reported (FLAG_STAND_EDGE_HOOK_UNAVAILABLE).",
+        "ValRHUIGameOverlay:OnOffScreenChanged being hookable and bIsOffScreen naming the edge hold; a failed registration is reported (FLAG_STAND_EDGE_HOOK_UNAVAILABLE), a silent one is covered by the tick (FLAG_STAND_EDGE_LATE).",
+        "Both state hooks fire only if their UFunctions are native (HookProcessInternal and HookProcessLocalScriptFunction are off, regression_guards/ue4ss_shipped_hooks.json); FLAG_STAND_*_HOOK_FIRED says whether they did.",
         "Container's slot position being the placed point in screen UI units (the #416 probe), for the once-a-match check.",
         "flag-marker-hook-per-match: one pair of state hooks per runtime whose handlers are replaced.",
         "flag-marker-size-once: sizes set once per widget and size, now from the marker tick."
@@ -11285,9 +11286,14 @@
         "test_flag_marker_projection.FlagStandLiftTest.test_at_the_screen_edge_the_icon_is_not_lifted",
         "test_flag_marker_projection.FlagStandLiftTest.test_guard_the_offset_is_confirmed_once_a_match",
         "test_flag_marker_projection.FlagStandLiftTest.test_guard_a_game_that_ignores_the_offset_gets_the_placement_hook",
+        "test_flag_marker_projection.FlagStandLiftTest.test_guard_a_silent_edge_hook_is_covered_by_the_next_pass",
+        "test_flag_marker_projection.FlagStandLiftTest.test_each_state_hook_says_once_a_match_that_it_fired",
+        "test_flag_marker_projection.FlagStandLiftTest.test_guard_a_widget_given_to_another_stand_measures_its_offset_again",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_hooked_functions_are_native",
+        "test_ue4ss_shipped_hooks.ShippedHookTests.test_the_hook_pattern_sees_every_form_of_registration",
         "test_frequent_job_garbage.FlagStandLiftGarbageTest.test_guard_no_flag_marker_code_runs_per_frame"
       ],
-      "in_game": "pending (#1072): one short local run for FLAG_STAND_OFFSET (used or unused); then the home-stand icon just above the flag far away, running up and spawning next to it; size 25/100 % mid-match; taken, dropped, returned, captured; edge of the screen; a retail and a Map Tool map."
+      "in_game": "pending (#1072): one short local run for FLAG_STAND_OFFSET (used or unused) and FLAG_STAND_HELD_HOOK_FIRED / FLAG_STAND_EDGE_HOOK_FIRED; then the home-stand icon just above the flag far away, running up and spawning next to it; size 25/100 % mid-match; taken, dropped, returned, captured; edge of the screen; a retail and a Map Tool map."
     },
     {
       "id": "weapon-input-garbage",

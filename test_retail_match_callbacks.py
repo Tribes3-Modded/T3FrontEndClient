@@ -115,6 +115,7 @@ local flag=world_flag({X=2000,Y=0,Z=-200})
 local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
 local stand={at={X=2000,Y=0,Z=-200}}
 function stand:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
+function stand:GetAddress() return self end
 rawset(widget,'CachedTopFlagStandActor',stand)
 local overlay=f.overlays[#f.overlays]
 overlay.FlagStands.items[#overlay.FlagStands.items+1]=widget
