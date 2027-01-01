@@ -114,10 +114,12 @@ class CheckRequestTest(unittest.TestCase):
 
 
 class FakeLocalClient:
-    team_slots = 7  # a host with 14 match slots, like the first kit run's PC
+    team_slots = 7  # a host with 14 match slots
+    close_polls = 0  # state reads while a changed native rule closes the prepared match (lobby_controller)
 
     def __init__(self, *, team=None, caps=CAPS):
         self.caps, self.calls, self.server_maps, self.team = caps, [], MAPS, team
+        self.closing = 0
 
     def capabilities(self):
         self.calls.append(('capabilities',))
@@ -126,7 +128,9 @@ class FakeLocalClient:
     def room(self, **changes):
         room = {'code': 'ABC234', 'playerId': 'p1', 'map': 'DMW_Katabatic_TA',
                 'players': [{'id': 'p1', 'team': self.team}],
-                'matchLimits': getattr(self, 'room_limits', {'scoreLimit': None, 'matchMinutes': None})}
+                'matchLimits': getattr(self, 'room_limits', {'scoreLimit': None, 'matchMinutes': None}),
+                'rules': {'botCount': getattr(self, 'bots', 0)},
+                'preparation': {'status': 'stopping' if self.closing else 'ready'}}
         room.update(changes)
         return room
 
@@ -138,6 +142,13 @@ class FakeLocalClient:
         self.calls.append((operation, data))
         if operation == 'rules' and data.get('botCount', 0) > self.team_slots:  # lobby_controller's own check
             raise CommunityError(f'Players and bots must fit within the {2 * self.team_slots} match slots.')
+        if operation == 'rules':
+            self.bots = data.get('botCount', getattr(self, 'bots', 0))
+            self.closing = self.close_polls  # a changed native rule closes the prepared match
+        if operation == 'state' and self.closing:
+            self.closing -= 1
+        if operation == 'start' and self.closing:
+            raise CommunityError('The previous preparation is still closing. Please try again shortly.', 409)
         if operation == 'team':
             self.team = data['team']
         if operation == 'start':
@@ -268,7 +279,7 @@ class OneOwnerTest(unittest.TestCase):
         self.assertIn('self.start_local_host(open_when_ready=True, request=request)', SOURCE)
         self.assertIn('self.open_local_host(request)', SOURCE)
         runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):][:900]
-        self.assertIn('local_play_steps(self.lobby, name, request)', runner)
+        self.assertIn('local_play_steps(self.lobby, name, request, learn=learn)', runner)
 
     def test_the_exit_question_names_the_owned_host(self):
         local = SOURCE[SOURCE.index('class LocalDesktop(Desktop):'):][:1200]

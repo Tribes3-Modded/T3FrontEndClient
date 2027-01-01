@@ -2,6 +2,82 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "local-play-page",
+      "issues": [
+        1085
+      ],
+      "summary": "The Local Play entry opens a page with mode, map, bots and score limit, filled with the last choices and the maps the local host offered last time. Start saves the choices and runs the one Local Play path into the match; the bots control stops at the host's team size once known.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "play_local(request) and local_play_steps' learn hook; show_panel hiding the page before the pug and stats pages return."
+      ],
+      "guards": [
+        "test_local_play_page.SavedStateTest.test_last_choices_come_back",
+        "test_local_play_page.SameNameTest.test_maps_sharing_a_name_keep_their_ids",
+        "test_local_play_page.ScoreChoiceTest.test_a_pick_survives_mode_changes_and_arena_and_is_saved",
+        "test_local_play_page.PageWiringTest.test_the_entry_opens_the_page_and_start_runs_the_one_path"
+      ],
+      "in_game": "pending: open Local Play, Start with the last choices, land in the match with the chosen bots and score."
+    },
+    {
+      "id": "local-play-first-visit",
+      "issues": [
+        1085
+      ],
+      "summary": "On a fresh install the Local Play page already shows this PC's team size and the maps per mode, from the installed local host's own code and map manifest run in its own Python before the host starts, and the bots start at that team size while no choice is saved. A saved 0 stays 0.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "local-host/operator carrying host_capacity.py and portable_maps.py; direct_service sizing a Local Play lobby with this_host(None, slots=1) and team_slots = private_slots(max_players) // 2; match_allocator listing maps per mode with map_modes."
+      ],
+      "guards": [
+        "test_local_play_page.FirstVisitTest.test_a_fresh_install_opens_with_bots_maps_and_the_limit",
+        "test_local_play_page.FirstVisitTest.test_a_saved_zero_stays_zero",
+        "test_local_play_page.FirstVisitTest.test_the_check_runs_the_hosts_own_code"
+      ],
+      "in_game": "pending: fresh install, open Local Play, see bots, maps and the limit, Start into a match with those bots."
+    },
+    {
+      "id": "local-play-start-wait",
+      "issues": [
+        1085
+      ],
+      "summary": "Match 2 of the Dec 31 kit run: the host accepted --bots 12 and the score, but each changed native rule closes the lobby's prepared match, and the start sent straight after was refused while it closed, so Local Play stopped before the match. The path now waits while the room shows preparation.status stopping, as the lobby's Start button does, then starts; after 120 s it stops and says to select Start match.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The host's room showing preparation.status 'stopping' until the old preparation has closed (lobby_controller refusing start meanwhile)."
+      ],
+      "guards": [
+        "test_local_play_page.StartWaitTest.test_the_start_waits_for_the_old_preparation_to_close",
+        "test_local_play_page.StartWaitTest.test_the_stand_in_refuses_an_early_start_like_the_host"
+      ],
+      "in_game": "pending: Local Play with bots, a score limit and --start lands in the match with those bots."
+    },
+    {
+      "id": "lobby-team-size",
+      "issues": [
+        1085
+      ],
+      "summary": "With T3BackEndServer#1597 the host reports lobbyTeamSize. A Local Play request with more bots than that plays at the host's team size, and the launcher log and the status line say so, so the match never starts without bots; the page's bots control stops there too. (Until the Dec 31 review on PR 1093 it stopped before any lobby; replaced because the page may offer more than a host takes when its check fails.)",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The host's lobbyTeamSize being the number its botCount check uses (T3BackEndServer#1597); local_play_ready_text naming the lowered number."
+      ],
+      "guards": [
+        "test_local_play_page.TeamSizeTest.test_more_bots_than_the_host_takes_play_at_the_host_limit",
+        "test_local_play_page.TeamSizeTest.test_a_failed_page_check_still_starts_with_bots",
+        "test_local_play_page.PageWiringTest.test_the_bots_stop_at_the_team_size"
+      ],
+      "in_game": "pending: on a 14-slot PC, --bots 12 plays with 7 per team and the status line says so."
+    },
+    {
       "id": "local-play-options",
       "issues": [
         1085

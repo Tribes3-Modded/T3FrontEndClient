@@ -24,7 +24,7 @@ from direct_network import (ENDPOINT_FIELDS, ENROLL_ROUTE, GROUP_FILE, MATCH_SLO
                             VOICE_RELEASE, VOICE_ROUTE, VOICE_SAMPLE_RATE,
                             locked_state, read_json, server_display_identity, valid_public_address,
                             validate_endpoint, validate_group, write_json)
-from direct_network import TOOL_TIPS_ROUTE, TOOL_TIPS_LIMIT, decode_tool_tips
+from direct_network import TOOL_TIPS_ROUTE, TOOL_TIPS_LIMIT, decode_tool_tips, write_json
 from community_transport import (CommunityClient, CommunityConnectionError, CommunityError, PinnedHTTPSConnection,
                                  PUBLIC_QUEUE, PUBLIC_QUEUE_FIELD, PUBLIC_QUEUE_NEXT_MAP, PUBLIC_QUEUE_NO_SEAT,
                                  PUBLIC_QUEUE_OFFERED, PUBLIC_QUEUE_STATES, validated_projectile_settings)
@@ -964,19 +964,20 @@ def bot_units(caps):
     return 'Fill to (per team)' if caps.get('lobbyBotFill') is True else 'Total bots'
 
 
+LOCAL_PLAY_START_WAIT = 120  # seconds for the host to close a prepared match before the start
 LOCAL_PLAY_STEPS = {'check': 'checking the map and mode', 'create': 'creating the lobby', 'map': 'choosing the map',
                     'bots': 'setting the bots', 'score': 'setting the score limit', 'team': 'taking a team',
                     'start': 'starting the match'}
 
 
-def local_play_steps(client, name, request, *, log=print):
+def local_play_steps(client, name, request, *, log=print, learn=None, wait=time.sleep, clock=time.monotonic):
     """The one Local Play path inside the private lobby (#1085): check the request, create the lobby with its map and
     mode, set the bots, take a team when the host did not give one (T3BackEndServer#1592), and start the match.
     Returns the room; the Starter's automatic join then puts the player in.
 
     FIX(local-play-options) #1085: every outcome writes a LOCAL_PLAY line to the launcher log, and a refused step
-    stops the path with the step named (the first kit run lost --bots 12 to a silent refusal: the host's team size
-    was 7). Depends on: the host refusing botCount above its team size; nothing after a refused step being sent."""
+    stops the path with the step named (the kit runs' paths stopped with nothing logged). Depends on: nothing after a
+    refused step being sent."""
     from map_sync_contract import SESSION_VERSION
     step = 'check'
     units = 'bots'
@@ -986,6 +987,11 @@ def local_play_steps(client, name, request, *, log=print):
         maps = client.server_maps
         if maps is None:
             raise CommunityError('This local host does not list its maps. Update the Starter.')
+        if learn is not None:  # the Local Play page offers what this host has, next time it opens
+            try:
+                learn(caps, maps)
+            except Exception as exc:  # best effort: an odd host list never stops the match
+                log(f'LOCAL_PLAY|facts not saved|{exc}', flush=True)
         map_id, mode = check_local_play_request(request, maps, caps)
         options = {}
         if mode != 'ctf':
@@ -997,11 +1003,20 @@ def local_play_steps(client, name, request, *, log=print):
         if map_id is not None and room.get('map') != map_id:
             step = 'map'
             room = client.action('map', map=map_id)
-        if request['bots'] is not None:
+        bots = request['bots']
+        size = caps.get('lobbyTeamSize')
+        if type(size) is int and bots is not None and bots > size:
+            # FIX(lobby-team-size) T3BackEndServer#1597: more bots than the host's team size play at the host's team
+            # size, and the log and the status line say so; the match still starts with bots.
+            # Depends on: the host reporting lobbyTeamSize, the number its botCount check uses; local_play_ready_text
+            # naming the lowered number.
+            log(f'LOCAL_PLAY|bots lowered|asked={bots}|host={size}', flush=True)
+            bots = size
+        if bots is not None:
             step = 'bots'
             if caps.get('matchRulesEnabled') is not True:
                 raise CommunityError('This local host has no bot setting.')
-            room = client.action('rules', botCount=request['bots'])
+            room = client.action('rules', botCount=bots)
         if request.get('score') is not None:
             step = 'score'
             if caps.get('matchLimitsEnabled') is not True:
@@ -1014,6 +1029,21 @@ def local_play_steps(client, name, request, *, log=print):
             room = client.action('team', team='blue')
         if request['start']:
             step = 'start'
+            # FIX(local-play-start-wait) #1085: match 2 of the Dec 31 kit run. The bots and score were accepted, but a
+            # changed native rule closes the host's prepared match, and a start sent during that is refused ("The
+            # previous preparation is still closing"), so the path stopped before the match. Wait for it as the lobby's
+            # Start button does (desktop_launcher.match_start_wait_message), then start.
+            # Depends on: the host's room showing preparation.status 'stopping' until the old preparation has closed.
+            deadline, told = clock() + LOCAL_PLAY_START_WAIT, False
+            while (room.get('preparation') or {}).get('status') == 'stopping':
+                if clock() >= deadline:
+                    raise CommunityError('the previous server preparation is still closing. The lobby is open: '
+                                         'select Start match in a moment.')
+                if not told:
+                    log('LOCAL_PLAY|waiting|previous preparation closing', flush=True)
+                    told = True
+                wait(0.5)
+                room = client.action('state')
             room = client.action('start')
     except Exception as exc:
         log(f'LOCAL_PLAY|failed|step={step}|{exc}', flush=True)
@@ -1037,10 +1067,243 @@ def local_play_ready_text(room, request):
     text = ('Starting the match\u2026' if isinstance(match, dict)
             else 'Local Play lobby ready. Select Start match when you are.')
     bots = ((room or {}).get('rules') or {}).get('botCount', 0)
+    if type(request.get('bots')) is int and bots and request['bots'] > bots:
+        text += f' Bots: {bots} per team, the most this PC takes (you chose {request["bots"]}).'
     if not bots:
         text += (' No bots: none were set. Add --bots N to the start options, or set the bots box.'
                  if request['bots'] is None else ' No bots (--bots 0).')
     return text
+
+
+# FIX(local-play-first-visit) #1085: the page knows this PC's team size and maps before any Local Play match. The
+# installed local host's own Python runs its own rule (host_capacity, as direct_service sizes a Local Play lobby) and
+# reads its own map manifest (portable_maps, as match_allocator lists maps per mode); the Starter keeps no copy.
+# Depends on: local-host/operator carrying host_capacity.py and portable_maps.py; direct_service giving Local Play
+# this_host(None, slots=1) and LobbyController team_slots = private_slots(max_players) // 2.
+LOCAL_PLAY_FACTS_CODE = (
+    'import json, pathlib, sys\n'
+    'root = pathlib.Path(sys.argv[1])\n'
+    'sys.path.insert(0, str(root / "operator"))\n'
+    'from host_capacity import private_slots, this_host\n'
+    'from portable_maps import host_definitions, map_modes, read_host_manifest\n'
+    '_, manifest = read_host_manifest(root / "host")\n'
+    'maps = {}\n'
+    'for name, row in host_definitions(manifest).items():\n'
+    '    for code in map_modes(manifest, name):\n'
+    '        maps.setdefault(code, []).append([name, row.label])\n'
+    'print(json.dumps({"teamSize": private_slots(this_host(None, slots=1)["max_players"]) // 2, "maps": maps}))\n')
+LOCAL_PLAY_FILE = 'local-play.json'
+SCORE_CHOICES = ('Map default', 'Unlimited') + tuple(str(value) for value in range(1, 51))
+
+
+def read_local_play(path):
+    """The Local Play page's saved state (#1085): the last choices and what the local host offered last time."""
+    try:
+        saved = read_json(path, 256 * 1024)
+    except (OSError, ValueError):
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    choices = saved.get('choices') if isinstance(saved.get('choices'), dict) else {}
+    host = saved.get('host') if isinstance(saved.get('host'), dict) else {}
+    mode = choices.get('mode') if choices.get('mode') in ('ctf', 'tdm', 'ta_arena') else 'ctf'
+    # None: nothing saved yet, so the page fills in this PC's team size; a saved 0 stays 0.
+    bots = choices.get('bots') if type(choices.get('bots')) is int and 0 <= choices['bots'] <= 12 else None
+    score = choices.get('score') if type(choices.get('score')) is int and 0 <= choices['score'] <= 50 else None
+    game_map = choices.get('map') if isinstance(choices.get('map'), str) and choices['map'].strip() else None
+    size = host.get('teamSize') if type(host.get('teamSize')) is int and 1 <= host['teamSize'] <= 12 else None
+    maps = host.get('maps') if isinstance(host.get('maps'), dict) else {}
+    maps = {code: [[pair[0], pair[1]] for pair in names
+                   if isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair)]
+            for code, names in maps.items() if code in ('ctf', 'tdm', 'ta_arena') and isinstance(names, list)}
+    maps = {code: pairs for code, pairs in maps.items() if pairs}
+    units = host.get('units') if host.get('units') in ('Fill to (per team)', 'Total bots') else 'Fill to (per team)'
+    return {'choices': {'map': game_map, 'mode': mode, 'bots': bots, 'score': score, 'start': True},
+            'host': {'teamSize': size, 'maps': maps, 'units': units}}
+
+
+def save_local_play(path, *, choices=None, caps=None, maps=None, facts=None):
+    """Keep the last choices, what the host offered (its maps per mode, team size and bot units), or what the
+    installed host reports before it runs (local_play_facts: team size and maps per mode; the units stay)."""
+    saved = read_local_play(path)
+    if facts is not None:
+        modes = facts.get('maps') if isinstance(facts, dict) and isinstance(facts.get('maps'), dict) else {}
+        size = facts.get('teamSize') if isinstance(facts, dict) else None
+        saved['host'] = dict(saved['host'], teamSize=size if type(size) is int and 1 <= size <= 12 else None,
+                             maps={code: sorted(([name, label] for name, label in pairs),
+                                                key=lambda pair: (pair[1], pair[0]))
+                                   for code, pairs in modes.items() if code in ('ctf', 'tdm', 'ta_arena')
+                                   and isinstance(pairs, list) and pairs
+                                   and all(isinstance(pair, list) and len(pair) == 2
+                                           and all(isinstance(part, str) for part in pair) for pair in pairs)})
+    if choices is not None:
+        saved['choices'] = {key: choices.get(key) for key in ('map', 'mode', 'bots', 'score')}
+    if caps is not None and maps is not None:
+        modes = caps.get('lobbyModes') if isinstance(caps.get('lobbyModes'), dict) else {}
+        offered = {}
+        for code in ('ctf', 'tdm', 'ta_arena'):
+            names = modes.get(code)
+            # [id, label] pairs: names may repeat (a map's identity is its id), so the page keeps the id behind each.
+            if isinstance(names, list):
+                ids = {name for name in names if isinstance(name, str) and name in maps}
+            else:
+                ids = set(maps) if code == 'ctf' else set()
+            offered[code] = sorted(([name, str(maps[name])] for name in ids), key=lambda pair: (pair[1], pair[0]))
+        saved['host'] = {'teamSize': caps.get('lobbyTeamSize') if type(caps.get('lobbyTeamSize')) is int else None,
+                         'maps': {code: names for code, names in offered.items() if names},
+                         'units': bot_units(caps)}
+    write_json(path, saved)
+
+
+# FIX(local-play-page) #1085: the page opens with the last choices and the host's own maps and team size; Start saves
+# the choices and runs the one Local Play path. Depends on: play_local(request); local_play_steps' learn hook writing
+# what the host offered; show_panel hiding the page before pages that return early.
+def map_choices(pairs):
+    """{shown name: map id} for the page's map list: the name, or "name (id)" where two maps share a name."""
+    counts = {}
+    for _name, label in pairs:
+        counts[label] = counts.get(label, 0) + 1
+    return {(label if counts[label] == 1 else f'{label} ({name})'): name for name, label in pairs}
+
+
+class LocalPlayPage:
+    """The Local Play page (#1085): map, mode, bots and score, opening with the last choices; Start runs the one
+    Local Play path into the match. The bots stop at this PC's team size, and start at it until a choice is saved.
+    ``facts`` (LocalHostSession.local_play_facts) reports the team size and maps from the installed host."""
+
+    MODE_LABELS = {'ctf': 'Capture the Flag', 'tdm': 'Team Deathmatch', 'ta_arena': 'Arena (Tribes: Ascend)'}
+
+    def __init__(self, tk, desktop, path, facts=None):
+        from tkinter import ttk
+        from desktop_launcher import BG, MUTED, PANEL, TEXT
+        self.desktop, self.path = desktop, path
+        self.panel = tk.Frame(desktop.root, bg=BG)
+        desktop.panel_heading(self.panel, 'Local Play')
+        desktop.label(self.panel, 'A private match with bots on this PC. Start takes you straight into the match.',
+                      10, color=MUTED).pack(anchor='w', pady=(2, 12))
+        form = tk.Frame(self.panel, bg=PANEL, padx=16, pady=14)
+        form.pack(anchor='w', fill='x')
+        self.map_name, self.mode_label = tk.StringVar(), tk.StringVar()
+        self.bots, self.score = tk.StringVar(), tk.StringVar()
+        self.units_text, self.limit_text = tk.StringVar(), tk.StringVar()
+        desktop.label(form, 'Mode', 10, bg=PANEL).grid(row=0, column=0, sticky='w', pady=4)
+        self.mode_box = ttk.Combobox(form, textvariable=self.mode_label, state='readonly', width=28,
+                                     values=tuple(self.MODE_LABELS.values()))
+        self.mode_box.grid(row=0, column=1, sticky='w', padx=(10, 0), pady=4)
+        self.mode_box.bind('<<ComboboxSelected>>', lambda _event: self.offer_maps())
+        desktop.label(form, 'Map', 10, bg=PANEL).grid(row=1, column=0, sticky='w', pady=4)
+        self.map_box = ttk.Combobox(form, textvariable=self.map_name, width=28)
+        self.map_box.grid(row=1, column=1, sticky='w', padx=(10, 0), pady=4)
+        tk.Label(form, textvariable=self.units_text, bg=PANEL, fg=TEXT, font=('Segoe UI', 10),
+                 anchor='w').grid(row=2, column=0, sticky='w', pady=4)
+        self.bots_box = ttk.Spinbox(form, textvariable=self.bots, from_=0, to=12, width=5, state='readonly')
+        self.bots_box.grid(row=2, column=1, sticky='w', padx=(10, 0), pady=4)
+        tk.Label(form, textvariable=self.limit_text, bg=PANEL, fg=MUTED, font=('Segoe UI', 9),
+                 anchor='w').grid(row=3, column=1, sticky='w', padx=(10, 0))
+        desktop.label(form, 'Score limit', 10, bg=PANEL).grid(row=4, column=0, sticky='w', pady=4)
+        self.score_box = ttk.Combobox(form, textvariable=self.score, state='readonly', width=12, values=SCORE_CHOICES)
+        self.score_box.grid(row=4, column=1, sticky='w', padx=(10, 0), pady=4)
+        self.start_button = desktop.button(self.panel, 'Start', self.start, True)
+        self.start_button.pack(anchor='w', pady=(14, 0))
+        self.host, self.map_ids, self.kept_score = {}, {}, 'Map default'
+        self.facts, self.checking, self.filled_bots = facts, None, None
+
+    def open(self):
+        saved = read_local_play(self.path)
+        self.host, choices = saved['host'], saved['choices']
+        self.mode_label.set(self.MODE_LABELS[choices['mode']])
+        # Nothing saved yet: the bots start at this PC's team size (filled_bots), refilled when the check below reports
+        # it, unless the player changed them first. A saved 0 stays 0.
+        self.filled_bots = '' if choices['bots'] is None else None
+        self.bots.set('' if choices['bots'] is None else str(choices['bots']))
+        score = choices['score']
+        self.kept_score = 'Map default' if score is None else 'Unlimited' if score == 0 else str(score)
+        self.score.set(self.kept_score)
+        if self.facts is not None and self.checking is None:
+            self.check_pc()
+        self.show_host(choices['map'])
+
+    def show_host(self, keep=None):
+        size = self.host['teamSize']
+        self.units_text.set('Bots: ' + self.host['units'].lower())
+        self.bots_box.configure(to=size or 12)
+        self.limit_text.set(f'This PC takes up to {size} per team.' if size
+                            else 'Checking what this PC takes...' if self.checking is not None
+                            else 'This PC\'s limit shows after the first Local Play match.')
+        if self.filled_bots is not None and self.bots.get() == self.filled_bots:
+            self.filled_bots = str(size or 12)
+            self.bots.set(self.filled_bots)
+        else:
+            self.bots.set(str(min(int(self.bots.get() or 0), size or 12)))
+        self.offer_maps(keep)
+
+    def check_pc(self):
+        """Ask the installed host for this PC's team size and maps in the background; facts_arrived shows them."""
+        result = {}
+
+        def ask():
+            try:
+                result['facts'] = self.facts()
+            except Exception as exc:  # the page keeps what it had
+                result['error'] = exc
+        self.checking = threading.Thread(target=ask, name='Local Play facts', daemon=True)
+        self.checking.start()
+
+        def wait():
+            if self.checking is not None and self.checking.is_alive():
+                self.desktop.root.after(100, wait)
+            else:
+                self.facts_arrived(result.get('facts'), result.get('error'))
+        self.desktop.root.after(100, wait)
+
+    def facts_arrived(self, facts, error=None):
+        self.checking = None
+        keep = self.request()['map']
+        if facts is not None:
+            try:
+                save_local_play(self.path, facts=facts)
+                self.host = read_local_play(self.path)['host']
+            except (OSError, ValueError) as exc:
+                error = exc
+        if error is not None:
+            print('LOCAL_PLAY|facts not read|' + str(error)[:300], flush=True)
+        self.show_host(keep)
+
+    def offer_maps(self, keep=None):
+        code = self.mode_code()
+        self.map_ids = map_choices(self.host['maps'].get(code, []) if self.host else [])
+        names = list(self.map_ids)
+        self.map_box.configure(values=names)
+        current = keep if keep is not None else self.map_name.get()
+        current = next((shown for shown, name in self.map_ids.items() if name == current), current)  # a saved id
+        if names and current not in names:
+            current = names[0]
+        self.map_name.set(current or '')
+        arena = code == 'ta_arena'
+        if str(self.score_box.cget('state')) != 'disabled':
+            self.kept_score = self.score.get()  # the player's pick survives a mode change and Arena
+        self.score_box.configure(state='disabled' if arena else 'readonly')
+        self.score.set('Map default' if arena else self.kept_score)
+
+    def mode_code(self):
+        return next((code for code, label in self.MODE_LABELS.items() if label == self.mode_label.get()), 'ctf')
+
+    def request(self):
+        score = self.score.get()
+        game_map = self.map_name.get().strip()
+        game_map = self.map_ids.get(game_map, game_map)  # the id behind the name; typed text as it is
+        return {'map': game_map or None, 'mode': self.mode_code(), 'bots': int(self.bots.get() or 0),
+                'score': None if score == 'Map default' else 0 if score == 'Unlimited' else int(score), 'start': True}
+
+    def start(self):
+        request = self.request()
+        # Arena sends no score but keeps the last one for the other modes.
+        kept = self.kept_score if request['mode'] == 'ta_arena' else self.score.get()
+        choices = dict(request, score=None if kept == 'Map default' else 0 if kept == 'Unlimited' else int(kept))
+        try:
+            save_local_play(self.path, choices=choices)
+        except OSError as exc:
+            print('Local Play choices not saved:', exc, flush=True)
+        self.desktop.play_local(request)
 
 
 # FIX(local-play-entry) #1085: the Local Play entry runs today's steps by itself: start the host if needed, then open
@@ -1086,6 +1349,21 @@ class LocalHostSession:
                 and (self.package/'python/python.exe').is_file()):
             return 'This install has no Local Play host. Install the full Starter to get it.'
         return None
+
+    def local_play_facts(self):
+        """This PC's team size and the maps per mode, from the local host's own code and map manifest (#1085
+        follow-up), without starting the host. Raises on any failure; the caller keeps what it had."""
+        import subprocess
+        done = subprocess.run(
+            [str(self.package/'python/python.exe'), '-I', '-B', '-c', LOCAL_PLAY_FACTS_CODE, str(self.runtime)],
+            capture_output=True, timeout=60, cwd=str(self.runtime/'operator'),
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if done.returncode != 0:
+            raise CommunityError('The local host could not report its maps: '
+                                 + done.stderr.decode('utf-8', 'replace').strip()[-300:])
+        if len(done.stdout) > 512 * 1024:
+            raise CommunityError('The local host reported too many maps.')
+        return json.loads(done.stdout.decode('utf-8'))
 
     def verify_runtime(self):
         from verified_file_cache import verify_package
@@ -5817,6 +6095,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         local_desktop = None
         local_room = None
         local_play_owned = None
+        local_play_page = None
         local_row = 'this-pc-local-host'
 
         def local_play_enabled(self):
@@ -5976,7 +6255,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                         self.status.set('Leave this lobby first to start another Local Play match.')
                         return
                     self.status.set('Creating the Local Play lobby\u2026')
-                    self.enter_lobby(lambda name: local_play_steps(self.lobby, name, request),
+                    learn = lambda caps, maps: save_local_play(local / LOCAL_PLAY_FILE, caps=caps, maps=maps)
+                    self.enter_lobby(lambda name: local_play_steps(self.lobby, name, request, learn=learn),
                                      success=lambda room: self.local_play_ready(room, request))
 
                 def local_play_ready(self, room, request):
@@ -6047,6 +6327,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 self.tool_tips.event('open_tab', tab)
             if self.armor_panel is not None:
                 self.armor_panel.panel.pack_forget()
+            if self.local_play_page is not None:
+                self.local_play_page.panel.pack_forget()
             if self.public_panel is not None:
                 self.public_panel.panel.pack_forget()
             if self.maps_panel is not None:
@@ -6061,6 +6343,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     self.pack_page(panel, pady=24)
                     self.pug_panel.open(name)
                     return
+            if self.local_play_page is not None and name == 'localplay':
+                self.current_panel = 'localplay'
+                self.lobby_panel.pack_forget()
+                self.pack_page(self.local_play_page.panel)
+                self.local_play_page.open()
+                return
             if name == 'armor' and self.armor_panel is not None:
                 self.current_panel = 'armor'
                 self.lobby_panel.pack_forget()
@@ -6158,7 +6446,9 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         gui=DirectDesktop(window,lobby,factory,
                           steam_name_loader=lambda:read_steam_name(source,root/'base-game-manifest.json'),
                           map_sync=map_sync, release_server_id=selected[1][0] if selected and selected[1] else None)
-        gui.local_play_nav = gui.button(gui.sidebar, 'Local Play', gui.play_local, False)
+        facts = (lambda: LocalHostSession(root, source, workspace).local_play_facts()) if local_available else None
+        gui.local_play_page = LocalPlayPage(tk, gui, local / LOCAL_PLAY_FILE, facts)  # map, mode, bots, score, Start
+        gui.local_play_nav = gui.button(gui.sidebar, 'Local Play', lambda: gui.show_panel('localplay'), False)
         gui.local_play_nav.pack(fill='x', padx=18, pady=(6, 0), after=gui.lobbies_nav)
         if not local_available:
             gui.local_play_nav.configure(state='disabled')
