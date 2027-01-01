@@ -47,6 +47,7 @@ local function object(class,w)
     end
     function o:GetWorld() return w end
     function o:GetAddress() return self end
+    function o:K2_GetActorLocation() local at=rawget(self,'at') or {X=0,Y=0,Z=0};return {X=at.X,Y=at.Y,Z=at.Z} end
     return o
 end
 local pc=object('controller',world)
@@ -113,6 +114,8 @@ function f.marker(class,flag)
     if stand then
         function widget:IsFriendly() return false end
         function widget:OnFlagHeldChanged() end
+        -- The stand icon's world offset from its stand (probe 545 names the field; the value here is the fixture's).
+        widget.VectorOffset={X=0,Y=0,Z=150}
     else
         widget.CachedActor=flag
         widget.CachedHolderInfo={bReturned=true}
@@ -196,7 +199,7 @@ end
 
 
 class RetailFlagOverlayTest(unittest.TestCase):
-    def run_lua(self, case, scale=None, *, enabled=True, size_file=None, mutate=None):
+    def run_lua(self, case, scale=None, *, enabled=True, size_file=None, mutate=None, placement=None):
         source = SOURCE.read_text(encoding='utf-8')
         if mutate:
             source = mutate(source)
@@ -214,7 +217,7 @@ local errors={}
 f.reports={}
 f.registrations=0
 local function policy_env()
-    return {enabled=ENABLED,scope=function()end,valid=valid,signature=function() end,flag_holder=flag_hud_holder,
+    return {enabled=ENABLED,placement=PLACEMENT_MODE,scope=function()end,valid=valid,signature=function() end,flag_holder=flag_hud_holder,
     register=function(path,pre,post) f.registrations=f.registrations+1;f.hooks[path]=post end,report=function(line)
     f.reports[#f.reports+1]=line
     if line:find('OPTIONAL_FLAG_MARKER_ERROR',1,true) then errors[#errors+1]=line end
@@ -226,7 +229,9 @@ local function tick(now)
     observe(pc,ps,gs)
 end
 """
-        self.assertTrue(LuaRuntime().execute(FIXTURE + adapter + setup.replace("ENABLED", str(enabled).lower()) + case))
+        setup = setup.replace("ENABLED", str(enabled).lower()).replace(
+            "PLACEMENT_MODE", json.dumps(placement) if placement else 'nil')
+        self.assertTrue(LuaRuntime().execute(FIXTURE + adapter + setup + case))
 
     def test_disabled_indicators_hide_home_and_moving_flags_only_for_the_local_hud(self):
         self.run_lua(r'''
@@ -1324,7 +1329,11 @@ end
 
 
 class FlagMarkerPlacementTest(unittest.TestCase):
-    """#416: marker size and the home-stand lift on the probed retail widgets."""
+    """#416: marker size and the home-stand lift on the probed retail widgets, through the placement hook.
+
+    Since #1072 the hook is the fallback for a game that does not apply the stand's VectorOffset (FlagStandLiftTest);
+    these cases run it from the start (env placement='hook').
+    """
 
     def placement(self, body, scale=1.0, size_file=None, mutate=None):
         RetailFlagOverlayTest.run_lua(self, PLACEMENT + r'''
@@ -1335,7 +1344,8 @@ assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_posi
 assert(f.hooks[root..'UpdatePosition_Vector'] and not f.hooks[root..'UpdatePosition'],
     'the game only calls UpdatePosition_Vector')
 assert(#errors==0)
-''' + body + '\nassert(#errors==0)\nreturn true', scale=scale, size_file=size_file, mutate=mutate)
+''' + body + '\nassert(#errors==0)\nreturn true', scale=scale, size_file=size_file, mutate=mutate,
+                                  placement='hook')
 
     def test_home_stand_icon_clears_its_flag_at_every_size_view_and_ui_scale(self):
         for quarter in (1, 2, 3, 4):
@@ -1651,3 +1661,201 @@ local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
 update(widget,target)
 assert(drawn(widget)==0.5 and position(widget).Y<ui(target).Y,'the current match handles the hook')
 ''', scale=0.5)
+
+STAND_LIFT = r"""
+-- A stand at the flag's home, and the game's placement under #1072's reading: the stand icon goes to the stand's
+-- location plus the widget's VectorOffset. ignoreOffset is a game that places it at the stand's own target.
+local function stand_actor(at)
+    local stand={at=at}
+    function stand:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
+    return stand
+end
+local original={X=0,Y=0,Z=150}
+local function offset_write(widget,ignoreOffset)
+    local stand=widget.CachedTopFlagStandActor
+    local v=ignoreOffset and original or widget.VectorOffset
+    native_write(widget,{X=stand.at.X+v.X,Y=stand.at.Y+v.Y,Z=stand.at.Z+v.Z})
+end
+local overlay=f.overlays[1]
+local function stand_icon(at)
+    local flag=world_flag(at)
+    local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+    local stand=stand_actor(at)
+    rawset(widget,'CachedTopFlagStandActor',stand)
+    overlay.FlagStands.items[#overlay.FlagStands.items+1]=widget
+    return widget,flag,stand
+end
+local held=f.hooks['/Script/Topaz.TopFlagStand:OnFlagHeldByChanged']
+local edge=f.hooks['/Script/ValhallaUI.ValRHUIGameOverlay:OnOffScreenChanged']
+local function lift(widget) return widget.Container.RenderTransform.Translation end
+-- The icon's bottom edge clears the flag top by the margin exactly, or the icon is at the native target.
+local function clears(widget,top,scale)
+    return near(position(widget).Y+BOTTOM*scale,ui(top).Y-8) and near(position(widget).X,ui(top).X)
+end
+"""
+
+
+class FlagStandLiftTest(unittest.TestCase):
+    """flag-stand-lift-on-state (#1072): the home-stand lift is set on state changes, not on every placement."""
+
+    def lift(self, body, scale=0.5, size_file=None, mutate=None):
+        RetailFlagOverlayTest.run_lua(self, PLACEMENT + r'''
+f.overlay();tick(1)
+assert(f.reports[1]=='FLAG_MARKER_STATE_READY|owner=held_state_and_stand_offset|size='..@@SIZE@@,f.reports[1])
+''' .replace('@@SIZE@@', repr(scale)) + STAND_LIFT + body + '\nassert(#errors==0)\nreturn true',
+                                      scale=scale, size_file=size_file, mutate=mutate)
+
+    # The guard: no hook on the game's placement, and one lift that holds while the view and range change.
+    def test_guard_the_lift_is_set_once_and_the_game_carries_it_at_every_range_and_view(self):
+        self.lift(r'''
+assert(not f.hooks[root..'UpdatePosition_Vector'],'a hook runs on every native placement')
+local near_,nearFlag=stand_icon({X=2000,Y=300,Z=-150})
+local far_,farFlag=stand_icon({X=66800,Y=1200,Z=400})
+tick(2)
+for _,w in ipairs({near_,far_}) do
+    local v,stand=w.VectorOffset,w.CachedTopFlagStandActor
+    assert(near(v.Z,200) and near(v.X,0) and near(v.Y,0),'the offset is not the flag top: '..v.Z)
+    assert(near(lift(w).Y,-(8+BOTTOM*0.5)) and lift(w).X==0,'the pixel lift is not the bottom edge and margin')
+end
+local writes=near_.Container.translationWrites+far_.Container.translationWrites
+for _,view in ipairs({{W=1920,H=1080},{W=3440,H=1440}}) do
+    for _,dpi in ipairs({1.0,1.3333,2.0}) do
+        f.view,f.dpi=view,dpi
+        for _,w in ipairs({near_,far_}) do
+            offset_write(w)
+            local at=w.CachedTopFlagStandActor.at
+            assert(clears(w,{X=at.X,Y=at.Y,Z=at.Z+200},0.5),'the icon does not sit just above the flag')
+            assert(w.Container.Slot.writes==0)
+        end
+    end
+end
+assert(near_.Container.translationWrites+far_.Container.translationWrites==writes,'the lift was written again')
+''')
+
+    def test_undo_proof_the_placement_hook_is_back_without_the_fix(self):
+        with self.assertRaises(Exception):
+            self.lift("assert(not f.hooks[root..'UpdatePosition_Vector'],'a hook runs on every native placement')",
+                      mutate=lambda source: source.replace("        if env.placement=='hook' then\n",
+                                                           "        if true then\n", 1))
+
+    def test_guard_the_flag_leaving_and_coming_home_moves_the_icon_at_once(self):
+        # #522: away puts the icon on the stand's own target (the ground); home lifts it again, on the held-state call.
+        self.lift(r'''
+local widget,flag,stand=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+local top={X=2000,Y=0,Z=0}
+offset_write(widget);assert(clears(widget,top,0.5))
+flag.heldBy={bReturned=false,Holder={}}
+flag.at={X=9000,Y=900,Z=0}
+held({get=function() return stand end})
+assert(widget.VectorOffset==original or (widget.VectorOffset.Z==150 and widget.VectorOffset.X==0),'own offset not back')
+assert(lift(widget).Y==0,'the icon stayed lifted over an empty stand')
+offset_write(widget)
+assert(near(position(widget).Y,ui({X=2000,Y=0,Z=-50}).Y),'the icon is not on the stand target')
+flag.heldBy={bReturned=true};flag.at={X=2000,Y=0,Z=-200}
+held({get=function() return stand end})
+offset_write(widget);assert(clears(widget,top,0.5),'returned flag not lifted at once')
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_LIFT_LATE',1,true),line) end
+''')
+
+    def test_a_held_call_before_the_flag_is_back_on_its_stand_keeps_the_measured_offset(self):
+        self.lift(r'''
+local widget,flag,stand=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+flag.heldBy={bReturned=false};held({get=function() return stand end})
+flag.heldBy={bReturned=true};flag.at={X=7000,Y=3000,Z=0} -- home by state; its place not replicated yet
+held({get=function() return stand end})
+assert(near(widget.VectorOffset.Z,200),'the offset was measured again from a flag not on its stand')
+''')
+
+    def test_a_missed_held_call_is_set_by_the_next_pass_and_reported_once(self):
+        self.lift(r'''
+local widget,flag=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+flag.heldBy={bReturned=false}
+tick(3)
+assert(lift(widget).Y==0)
+flag.heldBy={bReturned=true};tick(4)
+assert(lift(widget).Y<0)
+assert(reported('FLAG_STAND_LIFT_LATE|from=home|to=away')==1)
+for _,line in ipairs(f.reports) do assert(line~='FLAG_STAND_LIFT_LATE|from=away|to=home',line) end
+''')
+
+    def test_a_new_size_rescales_the_lift_and_keeps_the_offset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = (Path(folder) / 'flag-marker-size.json').as_posix()
+            Path(path).write_text('{"sizePercent": 50}', encoding='ascii')
+            self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+local file=assert(io.open(@@PATH@@,'wb'));file:write('{"sizePercent": 100}');file:close()
+tick(3)
+assert(drawn(widget)==1)
+assert(near(lift(widget).Y,-(8+BOTTOM)),'the lift did not follow the size')
+assert(near(widget.VectorOffset.Z,200))
+offset_write(widget);assert(clears(widget,{X=2000,Y=0,Z=0},1))
+'''.replace('@@PATH@@', json.dumps(path)), size_file=path)
+
+    def test_at_the_screen_edge_the_icon_is_not_lifted(self):
+        # #491: next to your own flag the flag top is above the screen and the game holds the icon at the edge.
+        self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+rawset(widget,'bIsOffScreen',true);edge({get=function() return widget end})
+assert(lift(widget).Y==0,'lifted off the screen at the edge')
+rawset(widget,'bIsOffScreen',false);edge({get=function() return widget end})
+assert(lift(widget).Y<0,'not lifted again back on screen')
+local other=placed_widget('UI_Game_Overlay_Generator',world_flag({X=900,Y=0,Z=0}))
+edge({get=function() return other end}) -- other overlay icons are left alone
+''')
+
+    def test_guard_the_offset_is_confirmed_once_a_match(self):
+        self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+tick(2);offset_write(widget);tick(3);tick(4)
+assert(reported('FLAG_STAND_OFFSET|used')==1)
+assert(not f.hooks[root..'UpdatePosition_Vector'])
+''')
+
+    def test_guard_a_game_that_ignores_the_offset_gets_the_placement_hook(self):
+        self.lift(r'''
+local widget,flag=stand_icon({X=2000,Y=0,Z=-200})
+tick(2);offset_write(widget,true);tick(3)
+assert(reported('FLAG_STAND_OFFSET|unused|placement=hook')==1)
+assert(widget.VectorOffset.Z==150 and widget.VectorOffset.X==0,'own offset not put back')
+assert(reported('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size=0.5')==1)
+local target={X=2000,Y=0,Z=-50}
+update(widget,target)
+assert(near(position(widget).Y+BOTTOM*0.5,ui({X=2000,Y=0,Z=0}).Y-8),'the hook does not lift the icon')
+held({get=function() return widget.CachedTopFlagStandActor end});tick(5)
+update(widget,target)
+assert(near(position(widget).Y+BOTTOM*0.5,ui({X=2000,Y=0,Z=0}).Y-8),'the state path undid the hook lift')
+''')
+
+    def test_a_stand_too_close_to_tell_gets_no_verdict(self):
+        self.lift(r'''
+local widget=stand_icon({X=40000,Y=0,Z=-200}) -- offset and own target under 16 px apart
+for second=2,40 do offset_write(widget,true);tick(second) end
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_OFFSET|',1,true),'a verdict: '..line) end
+''')
+
+    def test_an_icon_at_neither_point_is_reported_unchecked_after_30_tries(self):
+        self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+for second=2,40 do widget.Container.Slot.position={X=5,Y=5};tick(second) end
+local n,line=0
+for _,l in ipairs(f.reports) do if l:find('FLAG_STAND_OFFSET|',1,true) then n=n+1;line=l end end
+assert(n==1 and line:find('^FLAG_STAND_OFFSET|unchecked|fromTop=%d+|fromOwn=%d+$'),tostring(line))
+assert(lift(widget).Y<0,'the lift stays when no verdict')
+''')
+
+    def test_one_pair_of_state_hooks_per_runtime(self):
+        self.lift(r'''
+local second=flag_marker_policy(policy_env())
+second(pc,ps,gs)
+assert(f.registrations==2,'a later match service added more native hooks: '..f.registrations)
+local widget,flag,stand=stand_icon({X=2000,Y=0,Z=-200})
+second(pc,ps,gs)
+flag.heldBy={bReturned=false};held({get=function() return stand end})
+assert(lift(widget).Y==0,'the current service does not handle the held call')
+''')

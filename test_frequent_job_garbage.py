@@ -134,7 +134,7 @@ class FlagMarkerHookGarbageTest(unittest.TestCase):
         case = r'''
 local errors={}
 f.reports={}
-local observe=flag_marker_policy({enabled=true,scope=function() end,valid=valid,signature=function() end,
+local observe=flag_marker_policy({enabled=true,placement='hook',scope=function() end,valid=valid,signature=function() end,
     flag_holder=flag_hud_holder,register=function(path,pre,post) f.hooks[path]=post end,
     report=function(line) f.reports[#f.reports+1]=line end})
 f.now=1;observe(pc,ps,gs)
@@ -165,6 +165,68 @@ return standBytes,flagBytes,standNames+flagNames
         self.assertLess(stand, 3000, 'home stand placement')
         self.assertLess(flag, 800, 'moving flag placement')
         self.assertEqual(names, 0, 'the class name is read on every placement')
+
+
+class FlagStandLiftGarbageTest(unittest.TestCase):
+    """flag-stand-lift-on-state (#1072): no flag marker code runs per frame; bytes of the once-a-second pass and of
+    one held-state call. The placement hook it replaces ran two to three times a frame (FlagMarkerHookGarbageTest)."""
+
+    CASE = r'''
+local errors={}
+f.reports={}
+local observe=flag_marker_policy({enabled=true,placement=@@MODE@@,scope=function() end,valid=valid,
+    signature=function() end,flag_holder=flag_hud_holder,register=function(path,pre,post) f.hooks[path]=post end,
+    report=function(line) f.reports[#f.reports+1]=line end})
+f.overlay()
+f.now=1;observe(pc,ps,gs)
+f.view,f.dpi={W=2560,H=1440},1.0
+local overlay=f.overlays[1]
+local stands={}
+for team,at in ipairs({{X=2000,Y=300,Z=-150},{X=30000,Y=-900,Z=100}}) do
+    local flag=world_flag(at)
+    local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+    local stand={at=at,K2_GetActorLocation=function(self) return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end}
+    rawset(widget,'CachedTopFlagStandActor',stand)
+    overlay.FlagStands.items[#overlay.FlagStands.items+1]=widget
+    overlay.Flags.items[#overlay.Flags.items+1]=placed_widget('UI_Game_Overlay_FlagObjective',flag)
+    stands[team]=stand
+end
+for second=2,4 do f.now=second;observe(pc,ps,gs) end
+local function bytes(n,call)
+    collectgarbage('collect');collectgarbage('stop')
+    local before=collectgarbage('count')
+    for _=1,n do call() end
+    local b=(collectgarbage('count')-before)*1024/n
+    collectgarbage('restart')
+    return b
+end
+local pass=bytes(@@CALLS@@,function() observe(pc,ps,gs) end)
+local held=f.hooks['/Script/Topaz.TopFlagStand:OnFlagHeldByChanged']
+local heldBytes=held and bytes(@@CALLS@@,function() held({get=function() return stands[1] end}) end) or 0
+assert(#errors==0)
+return pass,heldBytes,f.hooks[root..'UpdatePosition_Vector']~=nil
+'''
+
+    def run_case(self, mode):
+        source = client_source()
+        adapter = between(source, 'local function flag_hud_holder(flag,info,previousAttachment)', '\nlocal ')
+        adapter += '\n' + between(source, 'local function flag_marker_placement(env)', 'local shockLanceVisualFailed')
+        case = self.CASE.replace('@@CALLS@@', str(CALLS)).replace('@@MODE@@', mode)
+        return LuaRuntime(unpack_returned_tuples=True).execute(markers.FIXTURE + adapter + markers.PLACEMENT + case)
+
+    def test_guard_no_flag_marker_code_runs_per_frame(self):
+        pass_bytes, held_bytes, placement_hook = self.run_case('nil')
+        self.assertFalse(placement_hook, 'a hook runs on every native placement')
+        # The whole marker tick once a second, lift pass included: about 2,870 bytes with the fixture's fakes, against
+        # about 2,650 for the same tick with the placement hook instead, which also ran about 2,130 bytes per stand
+        # placement, two to three times a frame. A held-state call: about 1,180 bytes.
+        self.assertLess(pass_bytes, 4000, 'the once-a-second marker tick')
+        self.assertLess(held_bytes, 2000, 'one held-state call')
+
+    def test_the_hook_mode_tick_for_comparison(self):
+        pass_bytes, _, placement_hook = self.run_case("'hook'")
+        self.assertTrue(placement_hook)
+        self.assertLess(pass_bytes, 4000)
 
 
 class MinimapFollowGarbageTest(unittest.TestCase):
