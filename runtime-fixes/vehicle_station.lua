@@ -340,17 +340,20 @@ return function(env)
       -- the body's class (its base mesh offset) and whether it passes the checks: worked out once per class, the
       -- way the host works it out for the body it seats (vehicle_seat.lua seatOffset()).
       if place.rider then
-       local byClass={}
+       local byClass,said={},{}
        result[name][#result[name]+1]={place=place,role=choice.spec.role,rider=true,capsule=function(body)
         local class=body:GetClass():GetFullName()
-        if byClass[class]==nil then
-         local capsule,why=model.riderCapsule(name=='passenger',body)
-         byClass[class]=capsule or false
-         if not capsule and why~='no_rider' and env.report then
-          env.report('VEHICLE_RIDER_POSE|fallback|'..seat.name..'|'..tostring(why))
-         end
+        if byClass[class]~=nil then return byClass[class] or nil end
+        local capsule,why=model.riderCapsule(name=='passenger',body)
+        -- 'mesh' and 'unread' say how this body is now (its 3P mesh, a part not ready yet), not its class: read again
+        -- on the next scan. Each reason is said once per class.
+        if capsule or (why~='mesh' and why~='unread') then byClass[class]=capsule or false end
+        local line=class..'|'..tostring(why)
+        if not capsule and why~='no_rider' and env.report and not said[line] then
+         said[line]=true
+         env.report('VEHICLE_RIDER_POSE|fallback|'..seat.name..'|'..tostring(why))
         end
-        return byClass[class] or nil
+        return capsule or nil
        end}
       end
      end

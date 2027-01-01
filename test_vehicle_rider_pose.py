@@ -324,6 +324,33 @@ class StarterRiderTests(unittest.TestCase):
             assert(mesh.mode==0 and not mesh.anim and n==1)
         """)
 
+    def test_guard_a_body_not_ready_at_its_first_read_is_posed_once_it_is(self):
+        """FIX(vehicle-rider-pose) #1452: a 3P mesh that isn't the body's Mesh yet, or a part not ready to read, is how
+        the body is now, not its class: no pose that scan, the pose on the next one, one line for it."""
+        for why, early in {'mesh': "local m3=walker.GetMesh3P;local other=component(walker,true)\n"
+                                    "function walker:GetMesh3P() if not ready then return other end;return m3(self) end",
+                           'unread': "local r=walker.GetBaseRotationOffsetRotator\n"
+                                     "function walker:GetBaseRotationOffsetRotator(...) if not ready then error('busy') end"
+                                     ";return r(self,...) end"}.items():
+            with self.subTest(why):
+                self.load()("ready=false\n" + early + """
+                    seated();scan()
+                    assert(mesh.mode==0,'posed on a body that was not ready')
+                    ready=true;scan();scan()
+                    assert(mesh.mode==1,'one early read kept the rider unposed')
+                """)
+
+    def test_undo_proof_the_not_ready_guard_fails_when_every_read_is_kept(self):
+        source = STATION.read_text('utf-8')
+        undone = source.replace("        if capsule or (why~='mesh' and why~='unread') then byClass[class]=capsule or false end\n",
+                                "        byClass[class]=capsule or false\n", 1)
+        self.assertNotEqual(source, undone)
+        with self.assertRaises(Exception):
+            self.load(undone)("ready=false\nlocal r=walker.GetBaseRotationOffsetRotator\n"
+                              "function walker:GetBaseRotationOffsetRotator(...) if not ready then error('busy') end"
+                              ";return r(self,...) end\nseated();scan();ready=true;scan();scan()\n"
+                              "assert(mesh.mode==1,'unposed')")
+
     def test_guard_a_seated_rider_never_runs_at_any_hull_speed(self):
         """FIX(vehicle-rider-pose) #1452: the hull's speed only picks between the pack's held clips. The body's own
         anim blueprint, which plays the run from speed, stays off for the whole ride."""
