@@ -673,11 +673,12 @@ return function(pingMs, carrierSpeed, remote, planes, traceMode)
         report = function(line) api.logs[#api.logs + 1] = line end,
         arcTrace = arcModule and arcModule({valid = valid})})
     local context = {get = function() return flag end}
-    function api.detach(hands, location, velocity)
+    function api.detach(hands, location, velocity, native)
         api.position = hands
         root.parent = parent
         attachment(context)
         root.parent = nil
+        if native then api.position = location end
         movement.Location, movement.LinearVelocity = location, velocity
         movementUpdate(context)
     end
@@ -944,6 +945,38 @@ class FlagThrowLeadTests(unittest.TestCase):
 
     def fly(self, *args, **kwargs):
         return simulate(self.lua, self.factory, *args, **kwargs)[:3]
+
+    def test_native_placement_preserves_the_throwers_first_frame_and_lead(self):
+        # At 50 m/s a side throw can already be over 12 m away when movement
+        # arrives. Compare both orders, including a lost first 20 Hz sample.
+        def vec(v):
+            return self.lua.table_from(dict(zip('XYZ', v)))
+
+        for ping, delay, first in ((20, .020, 0), (250, .250, 0), (250, .225, .05), (250, .275, .05)):
+            for name, aim in DIRECTIONS.items():
+                with self.subTest(delay=delay, first=first, direction=name):
+                    start = tuple(a * 80 for a in aim)
+                    speed = (5000 + aim[0] * THROW_SPEED, aim[1] * THROW_SPEED, aim[2] * THROW_SPEED)
+                    hands = (5000 * (delay + first), 0, 0)
+                    paths = []
+                    for native in (False, True):
+                        api = self.factory(ping, 5000, False, self.lua.table(), None)
+                        p, v, _ = ballistic(start, speed, first, None)
+                        api.detach(vec(hands), vec(p), vec(v), native)
+                        self.assertEqual(api.writes, int(not native))
+                        self.assertLess(math.dist(api.shown(), hands), .01)
+                        self.assertIn('mode=blend', api.logs[1])
+                        shown = []
+                        for frame in range(1, 43):
+                            p, v, _ = ballistic(start, speed, first + frame / 60, None)
+                            api.step(1 / 60, vec(p), vec(v), frame % 3 == 0)
+                            shown.append(api.shown())
+                        paths.append(shown)
+                        self.assertGreater(shown[-1][0], p[0])
+                        self.assertTrue(api.service.retire())
+                        self.assertLess(math.dist(api.shown(), p), .01)
+                        self.assertEqual(api.writes, int(not native))
+                    self.assertEqual(*paths)
 
     def test_lead_keeps_every_throw_on_the_perfect_path(self):
         for name, aim in DIRECTIONS.items():
@@ -1537,6 +1570,7 @@ local function flag(x,own)
     function mesh:K2_SetRelativeLocation(v) self.RelativeLocation=v end
     function f.offset() return mesh.RelativeLocation.X-5 end
     function f.reattach() root.parent=parent;hooks[attach][2](ref) end
+    function f.movement() hooks[move][2](ref) end
     function f.throw(gap,delay,velocity,native)
         local target=f.x
         f.x=target-gap
@@ -1561,6 +1595,66 @@ local function step(dt,...)
     for _,fn in ipairs(ready) do fn() end
 end
 ''' + checks, module, ping, speed)
+
+    def test_catch_or_return_before_owner_cancels_pending_release(self):
+        for own in (True, False):
+            for change in ('catch', 'return'):
+                with self.subTest(own=own, change=change):
+                    self.run_overlap(f"local own,change={str(own).lower()},'{change}'\n" + r'''
+local a=flag(0,own)
+local held={bReturned=false,Holder=a.carrier}
+function a:GetHeldBy() return held end
+function a.detached()
+    held.bReturned=change=='return'
+    held.Holder=object()
+end
+a.throw(182,.04)
+assert(a.writes==0 and a.x==-182 and a.offset()==0 and #queue==0)
+assert(logs[#logs]:find('reason='..(change=='return' and 'returned' or 'picked_up'),1,true))
+held.bReturned,held.Holder=false,nil
+a.movement()
+assert(a.writes==0 and #queue==0)
+assert(service.retire())
+''')
+
+    def test_catch_or_return_before_owner_ends_active_offset(self):
+        for own in (True, False):
+            for change in ('catch', 'return', 'recatch'):
+                for update in ('movement', 'frame'):
+                    with self.subTest(own=own, change=change, update=update):
+                        self.run_overlap(f"local own,change,update={str(own).lower()},'{change}','{update}'\n" + r'''
+local a=flag(0,own)
+local held={bReturned=false}
+function a:GetHeldBy() return held end
+a.throw(182,.04)
+assert(a.writes==1 and a.offset()==-182)
+held.bReturned=change=='return'
+held.Holder=change=='recatch' and a.carrier or change=='catch' and object() or nil
+if update=='movement' then a.movement() else step(.016,a) end
+assert(a.offset()==0 and a.writes==1)
+step(.016,a)
+assert(#queue==0 and a.offset()==0 and a.writes==1)
+assert(service.retire())
+''')
+
+    def test_old_holder_or_missing_read_keeps_the_current_release(self):
+        self.run_overlap(r'''
+for _,kind in ipairs({'attached','replicated','error','unknown'}) do
+    local a=flag(0)
+    a.r_HeldBy=object() -- Attachment and replicated holder can differ on release.
+    function a:GetHeldBy()
+        if kind=='error' then error('unavailable') end
+        if kind~='unknown' then return {bReturned=false,Holder=kind=='attached' and self.carrier or self.r_HeldBy} end
+    end
+    a.throw(182,.04)
+    assert(a.writes==1 and a.offset()==-182)
+    step(.016,a)
+    assert(a.offset()<0)
+    step(.2,a)
+    assert(#queue==0 and a.offset()==0)
+end
+assert(service.retire())
+''')
 
     def test_death_drop_skips_local_lead_and_watcher_ease(self):
         self.run_overlap(r'''
@@ -1651,6 +1745,42 @@ step(.6,a)
 assert(a.offset()==0 and #queue==0 and a.writes==1)
 assert(service.retire())
 ''', speed=speed)
+
+    def test_native_placement_ends_the_local_offset_on_transfer(self):
+        self.run_overlap(r'''
+for _,change in ipairs({'catch','return','reattach','retire'}) do
+    local a=flag(0,true)
+    local held={bReturned=false}
+    function a:GetHeldBy() return held end
+    a.throw(1250,.05,7000,true)
+    assert(a.offset()==-1250 and a.writes==0)
+    step(.03,a)
+    assert(a.offset()<0)
+    if change=='catch' then held.Holder=object();a.movement()
+    elseif change=='return' then held.bReturned=true
+    elseif change=='reattach' then a.reattach()
+    else assert(service.retire()) end
+    step(.016,a)
+    assert(a.offset()==0 and a.writes==0 and #queue==0)
+end
+''', ping=250, speed=5000)
+
+    def test_unreadable_attachment_preserves_ordinary_seeding_and_the_next_throw(self):
+        self.run_overlap(r'''
+local a=flag(0,true)
+local location=a.K2_GetActorLocation
+function a:K2_GetActorLocation()
+    self.K2_GetActorLocation=location
+    return setmetatable({}, {__index=function() error('unreadable coordinate') end})
+end
+a.throw(182,.04)
+assert(a.writes==1 and a.offset()==-182)
+a.reattach()
+a.throw(300,.04,2000,true)
+step(.02,a)
+assert(a.writes==1 and a.offset()<0 and #queue==1)
+assert(service.retire())
+''')
 
     def test_watcher_uses_last_attached_pose_when_native_movement_arrives_first(self):
         self.run_overlap(r'''

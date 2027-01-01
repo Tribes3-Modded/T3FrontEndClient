@@ -2,6 +2,48 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "flag-release-transfer",
+      "issues": [
+        1113
+      ],
+      "summary": "Stop a pending release or active visual offset when a catch or return reaches Starter ahead of owner and attachment updates (T3BackEndServer#1539 and T3BackEndServer#1569).",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "TopPickup_Flag:GetHeldBy() supplies bReturned and Holder to the existing movement and visual callbacks.",
+        "The previous carrier or replicated holder can linger until the first loose sample. A later catch can name the same carrier."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_catch_or_return_before_owner_cancels_pending_release",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_catch_or_return_before_owner_ends_active_offset"
+      ],
+      "in_game": "Pending two remote players on a Linux host comparing pose, location and pickup after throws, deaths and drops."
+    },
+    {
+      "id": "flag-local-native-placement",
+      "issues": [
+        1113,
+        "T3BackEndServer#1174"
+      ],
+      "summary": "Blend the local thrower's flag art from the last attached position when native movement has already placed the root. Keep collision at the host position.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-release-handoff captures a readable attached pose before detach and uses the existing distance and age limits.",
+        "flag-release-transfer ends the offset on a catch or return, including when the root needed no placement."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagThrowLeadTests.test_native_placement_preserves_the_throwers_first_frame_and_lead",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_native_placement_ends_the_local_offset_on_transfer",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_unreadable_attachment_preserves_ordinary_seeding_and_the_next_throw"
+      ],
+      "in_game": "Pending near and far throws at speed on retail and converted maps, including a catch during the blend."
+    },
+    {
       "id": "station-class-off-notice",
       "issues": [
         1116

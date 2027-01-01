@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-31
+- Updated: 2027-01-01
 - Target: not set
 - Repos: client, backend
 
@@ -150,3 +150,5 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-29: #1002 turret state animation reads its mesh from the model component, not the poseable copy (wip/833-leave-stop, own commit). Guard test passes; in-game state poses not checked.
 - 2026-12-31: #1069. Skip visual throw prediction on confirmed deaths, preserve the world direction of a live release and check the moving marker action against the local team. Offline replay covers both viewers, late repaints and rotating roots. Two-player checks remain pending.
 - 2026-12-31: #1094 and T3BackEndServer#1171 on dev/t24085. Hold the flag art at the last clear point on an unreadable hit and limit descent prediction when the trace fails. Use matched height and speed samples for the arc when updates arrive unevenly. Wait for distinct slide samples before leading the flag along the ground. Offline landing, wall, bounce and delayed packet checks passed. Near and far player checks remain pending.
+- 2027-01-01: #1113, T3BackEndServer#1539 and T3BackEndServer#1569 on dev/t24085. Stop release placement and clear the old visual offset when a catch or return arrives before owner and attachment updates. Offline thrower and observer checks include a same-player recatch. Two-player pose and pickup checks on Linux remain pending.
+- 2027-01-01: #1113 and T3BackEndServer#1174. Blend the thrower's flag art from the attached pose even when native movement places the flag first. Simulated 20 and 250 ms throws covered loss of the first sample, timing variation, both update orders and interrupted blends. The thrower's view before the first packet and play on retail and converted maps still need verification.
