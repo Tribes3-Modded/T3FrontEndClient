@@ -657,10 +657,14 @@ def _confirmed_map_files(prior,installed):
 def _kept_map_files(existing,wanted,prior,installed):
  """({name: [sha256, identity]}, {reason: count}): the prepared map files a non-additive start may leave in the kept
  game, and why each other map file goes (unknown: no record; outdated: not in the newest installed version of its
- map that the record confirms; changed: not the file the record names; limit: over MAP_KEEP_LIMIT)."""
+ map that the record confirms; versions: another installed version has other bytes at that path, so a match prepared
+ while one runs could not replace it; changed: not the file the record names; limit: over MAP_KEEP_LIMIT)."""
  kept,size={},0
  confirmed=_confirmed_map_files(prior,installed)
- dropped=dict.fromkeys(('unknown','outdated','changed','limit'),0)
+ at_path={}
+ for _,_,files in installed:
+  for name,sha in files.items():at_path.setdefault(name,set()).add(sha)
+ dropped=dict.fromkeys(('unknown','outdated','versions','changed','limit'),0)
  for name in sorted(existing):
   path=existing[name]
   if os.path.normcase(str(path)) in wanted or not name.startswith(STALE_REPLACEABLE):continue
@@ -669,6 +673,8 @@ def _kept_map_files(existing,wanted,prior,installed):
    dropped['unknown']+=1;continue
   if confirmed.get(name)!=record[0]:
    dropped['outdated']+=1;continue
+  if at_path.get(name)!={record[0]}:
+   dropped['versions']+=1;continue
   try:
    current=list(identity(path))
   except (OSError,ValueError):
@@ -679,6 +685,7 @@ def _kept_map_files(existing,wanted,prior,installed):
    dropped['limit']+=1;continue
   size+=current[2]
   kept[name]=record
+ dropped['bytes']=size
  return kept,dropped
 
 

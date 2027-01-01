@@ -308,3 +308,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1121 (dev/aoakeley, local, PR into test after PR 1122): a menu start keeps prepared map files whose record still matches and whose map version is still installed, up to 16 GiB; unknown, changed and outdated files are removed. Not yet run: no unit tests, no Linux check.
 - 2027-01-01: #1121 follow-up (dev/aoakeley, local): the kept-maps log line counts files not kept by reason (unknown, outdated, changed, limit); guard for a join cut off midway. Not yet run.
 - 2027-01-01: #1121 PR 1132 review fix: per map, only files of the newest installed version the record confirms are kept, so a file an older version had and a newer one dropped is removed. Not yet run locally.
+- 2027-01-01: #1121 PR 1132: a file is not kept when another installed version has other bytes at its path (a match prepared during another would refuse it); the log line adds kept bytes. Not yet run locally.

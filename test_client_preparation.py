@@ -1072,6 +1072,7 @@ class OneKeptGame(unittest.TestCase):
         lines = []
         self.restart(lines)  # the inventory check accepts the kept file
         self.assertEqual(self.kept_maps(lines), '1')
+        self.assertEqual(self.kept_maps(lines, 'bytes'), str(len(b'arena')))
         self.assertEqual(identity(game / self.ARENA), stamp, 'the played map was removed or linked again')
         from client_preparation import open_menu_game
         with lock_stable_game(self.package, self.source, self.workspace):
@@ -1133,6 +1134,14 @@ class OneKeptGame(unittest.TestCase):
                          'a file only the older version had stayed beside the newer one')
         self.assertEqual(self.kept_maps(lines, 'outdated'), '1')
         self.assertEqual(identity(game / self.ARENA), stamp, 'the newer version\'s files were not kept')
+
+    def test_a_path_another_installed_version_changes_is_prepared_fresh(self):
+        game = self.played()
+        self.install({'content/Community/Maps/Arena.umap': b'arena v2'})  # a newer version, not joined yet
+        lines = []
+        self.restart(lines)
+        self.assertEqual(self.kept_maps(lines, 'versions'), '1')
+        self.assertFalse((game / self.ARENA).exists(), 'a match prepared during another would meet this file')
 
     def test_an_unknown_file_is_removed(self):
         game = self.played()
