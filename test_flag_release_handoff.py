@@ -582,6 +582,8 @@ return function(pingMs, carrierSpeed, remote, planes, traceMode)
     local library = {GetWorldSettings = function(_, context)
         assert(context == world)
         if not api.worldGravity then error('settings unreadable') end
+        settings.bGlobalGravitySet = api.globalGravity ~= nil
+        settings.GlobalGravityZ = api.globalGravity
         return settings
     end}
     StaticFindObject = function(path)
@@ -1045,6 +1047,42 @@ class FlagThrowLeadTests(unittest.TestCase):
                         self.assertGreaterEqual(min(r['shown'][2] for r in settled), FLOOR - 0.01)
                         self.assertEqual(log_fields(logs[-1])[1]['reason'], 'rest')
                         self.assertLess(rows[-1]['trail'], 0.01)
+
+    def test_late_falling_updates_keep_the_same_arc(self):
+        # Same 250 ms throw and 20 Hz packets, but a different arrival phase.
+        # Packet 11 is missing. Frames 32 and 37 span 100 ms of flight in
+        # 83 ms of wall time, which used to pull the lead back by 54 cm.
+        offsets = (0, -1, 0, 2, -2, 1)
+        arrivals = {3 * n + offsets[(n - 1) % 6]: 3 * n for n in range(1, 45) if n % 10 != 1}
+        rows, logs, _ = self.fly(50, 0.25, DIRECTIONS['forward'], deliveries=arrivals)
+        self.assertLess(largest_backward_step(rows, 0.6), BACKWARD_TOLERANCE)
+        self.assertEqual(log_fields(logs[-1])[1]['reason'], 'rest')
+
+    def test_arc_gravity_uses_paired_samples_and_rejects_unstable_estimates(self):
+        # Infer the actual sweep curvature from its endpoint on an open map.
+        def vec(x, z):
+            return self.lua.table_from({'X': x, 'Y': 0, 'Z': z})
+
+        def gravity(z0, vz0, z1, vz1, override):
+            api = self.factory(250, 3000, False, self.lua.table_from([]), None)
+            api.globalGravity = override
+            api.detach(vec(750, 0), vec(0, 0), vec(3000, vz0))
+            api.step(0.1, vec(300, z0), vec(3000, vz0), True)
+            api.step(0.05, vec(600, z1), vec(3000, vz1), True)
+            end = api.segments[len(api.segments)].b
+            t = (end.X - 600) / 3000
+            api.service.retire()
+            self.assertGreater(t, 0)
+            return 2 * (end.Z - z1 - vz1 * t) / (t * t)
+
+        # 100 ms of fall, delivered after only 50 ms. The flag's own
+        # acceleration supersedes the weaker world setting.
+        self.assertAlmostEqual(gravity(0, -100, -14.9, -198, -490), -980)
+        self.assertAlmostEqual(gravity(0, 100, 10, 100, 0), 0)
+        for dz, before, after in ((0.1, 20, 10), (0, -100, -149), (8, 120, -20),
+                                  (-10, -200, 250), (-5, -100, -500), (-20, -100, -104)):
+            with self.subTest(dz=dz, before=before, after=after):
+                self.assertAlmostEqual(gravity(0, before, dz, after, -490), -490)
 
     def test_repeated_ground_samples_wait_for_real_slide_motion(self):
         packets = {frame: frame for frame in range(3, 132, 3)}

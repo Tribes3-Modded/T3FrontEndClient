@@ -57,6 +57,8 @@
       ],
       "guards": [
         "test_flag_release_handoff.FlagThrowLeadTests.test_missing_first_hit_never_projects_through_landing",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_late_falling_updates_keep_the_same_arc",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_arc_gravity_uses_paired_samples_and_rejects_unstable_estimates",
         "test_flag_release_handoff.FlagThrowLeadTests.test_slide_does_not_run_ahead_between_delayed_packets",
         "test_flag_release_handoff.FlagThrowLeadTests.test_repeated_ground_samples_wait_for_real_slide_motion",
         "test_flag_release_handoff.FlagThrowLeadTests.test_refused_sweep_eases_through_apex_and_midflight_loss",

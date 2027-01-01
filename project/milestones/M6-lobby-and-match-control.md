@@ -19,7 +19,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #1095 Show the last match result when the lobby returns to setup
 - [ ] #1084 Starter's classic window has no Exit button
 - [ ] #1085 Local Play: one page and one Start button for a match with bots on your own PC (host + client)
-- [ ] #1090 Refresh the identity of retained match objects during client updates
+- [x] #1090 Refresh the identity of retained match objects during client updates
 - [ ] #1054 Lobby: make another player the leader, and show when a match is starting or ending (host + client)
 - [ ] #1032 Ranked queue roles, assignments and loading progress
 - [ ] #351 Keep lobby and match visible through one game capture

@@ -147,12 +147,28 @@ return function(env)
  local function sample_lead(state,flag)
   local now,v=statics:GetTimeSeconds(world),flight_velocity(flag)
   local horizontal=math.sqrt(v.X^2+v.Y^2)
+  local ok,z=pcall(function() return flag.ReplicatedMovement.Location.Z end)
+  if not ok or type(z)~='number' or not (math.abs(z)<1e8) then z=nil end
   if state.sampleTime and now>state.sampleTime then
    local dt=now-state.sampleTime
    local decel=(state.sampleH-horizontal)/dt
    state.decel=decel>0 and decel or nil
    local az=(v.Z-state.sampleVZ)/dt
-   if az<-50 and az>-5000 then state.gravity=az end
+   -- FIX(flag-landing-fallback) #1094: packet arrival time includes jitter.
+   -- Depends on: paired replicated height and velocity on the same arc.
+   -- Avoid dividing by a tiny height change near the apex, crossing a
+   -- reversal, or carrying a bounced packet into the gravity estimate.
+   if az<-50 then
+    if z and state.sampleZ then
+     local dz=z-state.sampleZ
+     if math.abs(dz)>=5 and v.Z*state.sampleVZ>=0 then
+      local g=(v.Z^2-state.sampleVZ^2)/(2*dz)
+      if g<-50 and g>-5000 then state.gravity=g end
+     end
+    elseif az>-5000 then
+     state.gravity=az
+    end
+   end
    local grounded=math.abs(v.Z)<GROUND_VZ and az>-50
    -- A cap read on one arc never outlives it: landing or lifting off clears it.
    if (state.grounded~=nil and grounded~=state.grounded) or (v.Z>0 and state.sampleVZ<0) then
@@ -161,6 +177,7 @@ return function(env)
    state.touchdown=grounded and (state.touchdown or (not state.grounded and state.sampleVZ<0))
    state.grounded=grounded
   end
+  state.sampleZ=z
   state.sampleH,state.sampleVZ,state.sampleTime=horizontal,v.Z,now
  end
  local ZERO={X=0,Y=0,Z=0}

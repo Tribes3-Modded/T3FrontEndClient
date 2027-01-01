@@ -26,7 +26,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1060 Placed map sounds update once a second, not every frame
 - [ ] #776 Asset packs: draw each object's unpowered and destroyed look (model.states)
 - [ ] #1053 Linux: joining takes very long, map import from the ZIP takes about 10 minutes per map
-- [ ] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
+- [x] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
 - [ ] #1057 Record verified map files that have no download record
 - [ ] #1081 Ubuntu Starter with Snap Steam: two game-files folders (unverified)
 
