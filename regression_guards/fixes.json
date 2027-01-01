@@ -497,7 +497,7 @@
       "issues": [
         1118
       ],
-      "summary": "The Maps list checks each cache file with one lstat and the process digest cache (same file identity, not written within its clock tick), not a per-file resolve and a fresh read; the folder gets its private-folder check once and missing files come from one folder listing. The progress line shows only for a check that takes over a second. Before, one finished download made the list go over every installed map again. The check before a match still hashes every file.",
+      "summary": "The Maps list checks each cache file with one lstat and the process digest cache, without a path resolve per file: the folder gets its private-folder check once and missing files come from one folder listing. Before, session_path and _matches resolved every file of every installed map on each list check; unchanged files were already served from the same digest cache, so this saves the per-file resolve and stat calls, not hashing. The progress line shows only for a check that takes over a second. The check before a match is unchanged.",
       "code": [
         "map_sync.py",
         "desktop_launcher.py"
@@ -506,7 +506,7 @@
         "verified_file_cache.digest keeping a hash only while the file's identity is the same and the file isn't racy (#1348); session_path refusing a linked or shared cache folder; sync_map keeping its own full check."
       ],
       "guards": [
-        "test_map_sync.MapSyncTest.test_the_maps_list_hashes_only_files_that_changed"
+        "test_map_sync.MapSyncTest.test_the_maps_list_never_resolves_each_cache_file"
       ],
       "in_game": "pending: after one download on Linux, the Maps page shows it as Downloaded within a second or two."
     },

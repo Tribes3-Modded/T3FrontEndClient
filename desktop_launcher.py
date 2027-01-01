@@ -5079,9 +5079,9 @@ class Desktop:
         checked = 0
         progress = f'Checking local map files ({checked}/{len(index)})…'
         error_prefix = 'Could not check downloaded maps. '
-        # FIX(map-list-no-rehash) #1118: unchanged files are no longer hashed, so the list usually updates within a
-        # second; the progress line shows only for a check that takes longer (a first start, changed files).
-        # Depends on: MapSync.local_maps skipping files whose identity matches their verified record.
+        # FIX(map-list-no-rehash) #1118: the list check no longer resolves each file, so it should usually finish
+        # within a second; the progress line shows only for a check that takes longer (a first start, changed files).
+        # Depends on: MapSync.local_maps checking cache files by lstat and the process digest cache.
         started = time.monotonic()
         notice = self.maps_notice.get()
         show_progress = bool(index) and (not notice or notice.startswith(error_prefix))

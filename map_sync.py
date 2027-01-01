@@ -1988,9 +1988,9 @@ class MapSync:
         bundled_groups = None
         result = []
         # FIX(map-list-no-rehash) #1118: the Maps list checks a cache file with one lstat and the process digest
-        # cache (verified_file_cache: same file identity, not written within its clock tick), not a per-file resolve
-        # and a fresh read. The folder gets session_path's private-folder check once; lstat refuses a link in it;
-        # missing files come from one folder listing (#1053). The check before a match (sync_map) is unchanged.
+        # cache (verified_file_cache, used before too), without a path resolve per file (session_path and _matches
+        # each resolved every file). The folder gets session_path's private-folder check once; lstat refuses a
+        # link in it; missing files come from one folder listing (#1053). The check before a match is unchanged.
         # Depends on: verified_file_cache.digest keeping a hash only while the file's identity is the same and the
         # file isn't racy (#1348); session_path refusing a linked or shared cache folder.
         folder = self.session_path('store-downloads.sqlite3').parent

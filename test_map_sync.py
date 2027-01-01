@@ -1110,8 +1110,8 @@ class MapSyncTest(unittest.TestCase):
         paths = {key: self.sync.session_path(item['sha256'] + '.asset') for key, item in zip(payload, files)}
         return revision, paths
 
-    def test_the_maps_list_hashes_only_files_that_changed(self):
-        """Guard for map-list-no-rehash (T3FrontEndClient#1118): one finished download doesn't rehash every map."""
+    def test_the_maps_list_never_resolves_each_cache_file(self):
+        """Guard for map-list-no-rehash (T3FrontEndClient#1118): no path resolve per cache file, no second read."""
         import verified_file_cache
 
         name = 'Outpost'
@@ -1119,20 +1119,26 @@ class MapSyncTest(unittest.TestCase):
         index = [dict(id=name, manifestHash='a'*64, contentHash='c'*64, hasObjectives=False)]
         cache = verified_file_cache._PROCESS_CACHE
         later = time.time_ns() + 60 * 10**9  # past the racy window of files written just now (#1348)
-        package = self.sync.package  # the fixture's bundled level files are not on disk; check only the cache
-        with (patch.object(cache, 'wall', return_value=later),
-              patch.object(self.sync, '_matches', side_effect=lambda path, *args: package in path.parents)):
+        package, real_matches = self.sync.package, self.sync._matches
+
+        def matches(path, *args):  # the fixture's bundled level files are not on disk; cache files go the real way
+            return True if package in path.parents else real_matches(path, *args)
+
+        with patch.object(cache, 'wall', return_value=later), patch.object(self.sync, '_matches', matches):
             self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
-            opened, real_open = [], Path.open
+            asked, real_open, real_resolve = [], Path.open, Path.resolve
 
-            def watched(path, *args, **kwargs):
-                if path.name.endswith('.asset'):
-                    opened.append(path.name)
-                return real_open(path, *args, **kwargs)
+            def watch(real, kind):
+                def call(path, *args, **kwargs):
+                    if path.name.endswith('.asset'):
+                        asked.append((kind, path.name))
+                    return real(path, *args, **kwargs)
+                return call
 
-            with patch.object(Path, 'open', watched):
+            with patch.object(Path, 'open', watch(real_open, 'open')), \
+                    patch.object(Path, 'resolve', watch(real_resolve, 'resolve')):
                 self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
-            self.assertEqual(opened, [], 'unchanged files are not read again')
+            self.assertEqual(asked, [], 'unchanged cache files are neither resolved nor read again')
             paths['two'].write_bytes(b'second fil!')  # same size, other bytes
             os.utime(paths['two'], ns=(later, later))
             self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Not downloaded')
