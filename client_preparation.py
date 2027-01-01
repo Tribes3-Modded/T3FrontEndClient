@@ -636,19 +636,30 @@ def _too_long(paths,path_limit):
 
 # FIX(menu-keeps-played-maps) T3FrontEndClient#1121: a menu start keeps the prepared files of maps played before, so
 # the first join after a Starter start doesn't link every file of its map again (minutes on Linux). A file is kept
-# only when its last preparation record (hash and identity) still matches, its map version is still installed, and
-# the kept files stay under MAP_KEEP_LIMIT bytes. Everything else outside this start's inventory is removed: unknown,
+# only when its last preparation record (hash and identity) still matches, it belongs to the newest installed version of
+# its map that the record confirms (every file of that version recorded with its hash), so a file an older version had
+# and a newer one dropped never stays beside it, and the kept files stay under MAP_KEEP_LIMIT bytes. Everything else outside this start's inventory is removed: unknown,
 # changed and outdated files, sound and model packs, and every per-run file.
 # Depends on: map_sync.installed_map_files; the ready record's bulk listing [sha256, identity] for every staged file;
 # a join adding a map between matches replacing an older kept file (replace_stale, menu-stale-community-files).
 MAP_KEEP_LIMIT=16*1024**3  # the map download cache's own cap: with hard links a kept file takes no extra space
 
 
+def _confirmed_map_files(prior,installed):
+ """{name: sha256} of the newest installed version of each map whose every file the record lists with that hash."""
+ newest={}
+ for map_id,written,files in installed:
+  if files and all(isinstance(prior.get(name),list) and prior[name][:1]==[sha] for name,sha in files.items()):
+   if map_id not in newest or written>newest[map_id][0]:newest[map_id]=(written,files)
+ return {name:sha for _,files in newest.values() for name,sha in files.items()}
+
+
 def _kept_map_files(existing,wanted,prior,installed):
  """({name: [sha256, identity]}, {reason: count}): the prepared map files a non-additive start may leave in the kept
- game, and why each other map file goes (unknown: no record; outdated: no installed version has it; changed: not the
- file the record names; limit: over MAP_KEEP_LIMIT)."""
+ game, and why each other map file goes (unknown: no record; outdated: not in the newest installed version of its
+ map that the record confirms; changed: not the file the record names; limit: over MAP_KEEP_LIMIT)."""
  kept,size={},0
+ confirmed=_confirmed_map_files(prior,installed)
  dropped=dict.fromkeys(('unknown','outdated','changed','limit'),0)
  for name in sorted(existing):
   path=existing[name]
@@ -656,7 +667,7 @@ def _kept_map_files(existing,wanted,prior,installed):
   record=prior.get(name)
   if not isinstance(record,list) or len(record)!=2:
    dropped['unknown']+=1;continue
-  if record[0] not in installed.get(name,()):
+  if confirmed.get(name)!=record[0]:
    dropped['outdated']+=1;continue
   try:
    current=list(identity(path))
@@ -891,7 +902,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
     from map_sync import installed_map_files
     installed=installed_map_files(workspace)
    except (OSError,ValueError):
-    installed={}  # nothing known to be installed: nothing is kept
+    installed=[]  # nothing known to be installed: nothing is kept
    kept_maps,dropped=_kept_map_files(existing,wanted,prior,installed)
    emit('CLIENT_PREPARATION_KEPT_MAPS|'+str(len(kept_maps))+''.join('|'+reason+'='+str(count)
                                                                     for reason,count in dropped.items()))

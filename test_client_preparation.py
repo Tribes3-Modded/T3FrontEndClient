@@ -1040,14 +1040,17 @@ class OneKeptGame(unittest.TestCase):
             self.install({'content/Community/Maps/Arena.umap': b'arena'})
         return game
 
-    def install(self, files):
-        """A cached map version listing these files, as the map store leaves it."""
-        raw = json.dumps({'format': 1, 'files': [
+    def install(self, files, map_id='Arena'):
+        """A cached map version listing these files, as the map store leaves it; each one newer than the last."""
+        raw = json.dumps({'format': 1, 'maps': {map_id: 'x'}, 'files': [
             {'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
             for name, data in files.items()]}).encode()
         folder = self.workspace / 'map-downloads'
         folder.mkdir(exist_ok=True)
-        (folder / (hashlib.sha256(raw).hexdigest() + '.json')).write_bytes(raw)
+        manifest = folder / (hashlib.sha256(raw).hexdigest() + '.json')
+        manifest.write_bytes(raw)
+        self.installed = getattr(self, 'installed', 0) + 1
+        os.utime(manifest, ns=(self.installed * 10**9, self.installed * 10**9))
         for data in files.values():
             asset = folder / (hashlib.sha256(data).hexdigest() + '.asset')
             if not asset.exists():  # a download already there may be linked into the game: never rewrite it
@@ -1101,11 +1104,41 @@ class OneKeptGame(unittest.TestCase):
         self.assertEqual(self.kept_maps(lines, 'outdated'), '1')
         self.assertFalse((game / self.ARENA).exists())
 
+    def overlay(self, files):
+        rows = []
+        for name, data in files.items():
+            download = self.workspace / 'map-downloads' / (hashlib.sha256(data).hexdigest() + '.asset')
+            download.parent.mkdir(exist_ok=True)
+            if not download.exists():
+                download.write_bytes(data)
+            rows.append(({'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}, None, download))
+        return rows
+
+    def test_a_file_an_older_version_had_is_removed_beside_the_newer_one(self):
+        from client_preparation import open_menu_game
+        v1 = {'content/Community/Maps/Arena.umap': b'arena', 'content/Community/Maps/Dropped.uasset': b'dropped'}
+        v2 = {'content/Community/Maps/Arena.umap': b'arena'}  # the newer version dropped a file, kept the rest
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            self.stage(shared, additive=True, map_overlay=self.overlay(v1))
+            self.install(v1)
+            self.stage(shared, additive=True, map_overlay=self.overlay(v2))
+            self.install(v2)
+            game = kept.game
+        stamp = identity(game / self.ARENA)
+        lines = []
+        self.restart(lines)
+        self.assertFalse((game / 'Topaz/Content/Community/Maps/Dropped.uasset').exists(),
+                         'a file only the older version had stayed beside the newer one')
+        self.assertEqual(self.kept_maps(lines, 'outdated'), '1')
+        self.assertEqual(identity(game / self.ARENA), stamp, 'the newer version\'s files were not kept')
+
     def test_an_unknown_file_is_removed(self):
         game = self.played()
         stray = game / 'Topaz/Content/Community/Maps/Stray.umap'
         stray.write_bytes(b'stray')
-        self.install({'content/Community/Maps/Stray.umap': b'stray'})  # installed, but never prepared here
+        self.install({'content/Community/Maps/Stray.umap': b'stray'}, 'Stray')  # installed, but never prepared here
         lines = []
         self.restart(lines)
         self.assertEqual(self.kept_maps(lines), '1')
@@ -1132,7 +1165,7 @@ class OneKeptGame(unittest.TestCase):
         raw = b'half of a map'
         download = self.workspace / 'map-downloads' / (hashlib.sha256(raw).hexdigest() + '.asset')
         download.write_bytes(raw)
-        self.install({'content/Community/Maps/Half.umap': raw})  # its version is installed: only the record decides
+        self.install({'content/Community/Maps/Half.umap': raw}, 'Half')  # its version is installed: only the record decides
         row = {'path': 'content/Community/Maps/Half.umap', 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
 
         def cut_off(cache, source, destination, **_):

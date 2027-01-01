@@ -100,10 +100,12 @@ def folder_names(folder):
 # Depends on: cached map manifests named <sha256 of their bytes>.json beside their <sha>.asset files, and their
 # 'files' rows naming content/<path> (cooked_rows); client_preparation mapping content/ to Topaz/Content/.
 def installed_map_files(workspace):
-    """{game-relative path: {sha256, ...}} of every cached map version whose file is still in the cache.
+    """[(map id, manifest time ns, {game-relative path: sha256})]: one row per cached single-map version whose files
+    are all still in the cache.
 
-    An unreadable manifest counts as not installed: its files are then prepared again, never kept unchecked."""
-    result = {}
+    An unreadable manifest, or one naming several maps, counts as not installed: its files are then prepared again,
+    never kept unchecked."""
+    result = []
     for session in (True, False):
         try:
             folder = cache_path(workspace, 'x', session=session).parent
@@ -117,15 +119,17 @@ def installed_map_files(workspace):
             try:
                 with (folder / name).open('rb') as stream:
                     raw = bounded_read(stream)
+                    written = os.fstat(stream.fileno()).st_mtime_ns
                 if hashlib.sha256(raw).hexdigest() != stem:
                     continue
-                rows = json.loads(raw)['files']
-                rows = cooked_rows(rows) if rows else {}
+                doc = json.loads(raw)
+                map_id, = doc['maps']
+                rows = cooked_rows(doc['files']) if doc['files'] else {}
             except (OSError, ValueError, KeyError, TypeError, RecursionError):
                 continue
-            for path, row in rows.items():
-                if path.startswith('content/') and row['sha256'] + '.asset' in names:
-                    result.setdefault('Topaz/Content/' + path[len('content/'):], set()).add(row['sha256'])
+            if all(row['sha256'] + '.asset' in names for row in rows.values()):
+                result.append((map_id, written, {'Topaz/Content/' + path[len('content/'):]: row['sha256']
+                                                 for path, row in rows.items()}))
     return result
 
 class ImportPaused(CommunityError):
