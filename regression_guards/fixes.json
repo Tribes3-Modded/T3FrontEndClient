@@ -2897,6 +2897,30 @@
       "in_game": "Pending spectator check in both views, including reset, respawn and leaving the match."
     },
     {
+      "id": "linux-window-keeps-answering",
+      "issues": [
+        1125
+      ],
+      "summary": "The Classic Linux Starter's window keeps answering while a join, a view or the end of a view waits for the lobby. GameHandoff no longer holds the game lock, which the window takes several times a second, during a lobby wait or a request. Starts and stopped views take turns in a lock of their own. A stop during that wait ends the start, and a watching place no game uses is given back.",
+      "code": [
+        "ubuntu_starter.py"
+      ],
+      "depends_on": [
+        "The launcher calling GameHandoff's start methods and stop_spectating from background threads only.",
+        "The order turn, then lobby.lock or the game lock, and never lobby.lock inside the game lock.",
+        "GameHandoff.stop counting every stop, and _send comparing the count just before Steam is asked."
+      ],
+      "guards": [
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_while_a_start_waits_for_the_lobby",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_a_stop_during_that_wait_ends_the_start",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_after_a_watched_match_ended",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_while_a_watching_place_is_given_back",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_while_a_failed_view_gives_its_place_back",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_a_new_view_waits_until_the_last_one_is_given_back"
+      ],
+      "in_game": "pending (#1125): on Linux with the Classic window, join and watch matches while the server answers slowly; the window keeps responding. This is not the fix for the freeze reported in #1125: that was the in-game menu, which doesn't use this code."
+    },
+    {
       "id": "ubuntu-public-round",
       "issues": [
         981
