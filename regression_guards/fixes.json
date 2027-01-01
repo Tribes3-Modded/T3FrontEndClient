@@ -113,16 +113,18 @@
     {
       "id": "linux-selected-base-fallback",
       "issues": [1150],
-      "summary": "When a saved Linux base release is damaged and has no same-tag repair, use the newest intact earlier copy on its channel.",
+      "summary": "When a saved Linux release and its repair are unusable, use the newest intact earlier copy on its channel without selecting a staged update.",
       "code": ["linux_release.py"],
       "in_game": "Pending a packaged Linux cold start and restart with an earlier Stable copy and a damaged selected base.",
       "depends_on": [
-        "The saved tag identifies the base, and stage keeps other releases in separate tag folders.",
+        "The saved tag identifies the selected release, and stage keeps other releases in separate tag folders.",
         "The local package inventory verifies the base and any earlier copy before fallback."
       ],
       "guards": [
         "test_linux_release.LinuxReleaseTests.test_damaged_selected_base_uses_newest_intact_earlier_copy_without_repair",
         "test_linux_release.LinuxReleaseTests.test_missing_base_file_only_falls_back_to_a_complete_same_channel_copy",
+        "test_linux_release.LinuxReleaseTests.test_incomplete_same_tag_repair_cannot_select_a_staged_update",
+        "test_linux_release.LinuxReleaseTests.test_empty_repair_folder_or_missing_base_metadata_cannot_promote_a_newer_tag",
         "test_linux_release.LinuxReleaseTests.test_ordinary_base_launch_skips_inventory_without_a_usable_earlier_candidate"
       ]
     },

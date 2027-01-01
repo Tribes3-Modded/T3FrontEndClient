@@ -229,6 +229,35 @@ class LinuxReleaseTests(unittest.TestCase):
         (earlier / 'client.py').unlink()
         self.assertEqual(linux.active_folder(self.base), self.base)  # No intact alternative.
 
+    def test_incomplete_same_tag_repair_cannot_select_a_staged_update(self):
+        earlier = self.install('v2026.12.02.009')
+        beta = self.install(self.beta)
+        self.install('v2026.12.02.012')
+        linux.select(self.base, self.base)
+        saved = linux.store(self.base) / linux.SELECTION
+        selection = saved.read_bytes()
+        (self.base / 'client.py').unlink()
+        repair = self.install(self.stable)
+        self.assertEqual(linux.active_folder(self.base), repair)
+        (repair / 'client.py').unlink()
+        self.assertEqual(linux.active_folder(self.base), earlier)
+        self.assertEqual(linux.active_folder(beta), earlier)
+        (earlier / 'client.py').unlink()
+        self.assertEqual(linux.active_folder(self.base), self.base)
+        self.assertEqual(saved.read_bytes(), selection)
+
+    def test_empty_repair_folder_or_missing_base_metadata_cannot_promote_a_newer_tag(self):
+        earlier = self.install('v2026.12.02.009')
+        self.install('v2026.12.02.012')
+        linux.select(self.base, self.base)
+        repair = linux.store(self.base) / linux.RELEASES / self.stable
+        repair.mkdir()
+        self.assertEqual(linux.active_folder(self.base), self.base)
+        (self.base / 'client.py').unlink()
+        self.assertEqual(linux.active_folder(self.base), earlier)
+        (self.base / 'Linux Python.sha256').unlink()
+        self.assertEqual(linux.active_folder(self.base), earlier)
+
     def test_ordinary_base_launch_skips_inventory_without_a_usable_earlier_candidate(self):
         linux.select(self.base, self.base)
         with patch.object(linux, '_installed_release_is_intact', side_effect=AssertionError('unexpected hash')):

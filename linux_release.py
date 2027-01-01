@@ -101,8 +101,10 @@ def _candidates(base, top, channel):
             yield version_key(parsed[1]), tag, path
 
 
-def _newest_local(base, top, channel):
-    for _, tag, path in sorted(_candidates(base, top, channel), reverse=True):
+def _newest_local(base, top, channel, *, before=None):
+    for version, tag, path in sorted(_candidates(base, top, channel), reverse=True):
+        if before is not None and version >= before:
+            continue
         if _ready(path, tag):
             return tag, path
     return None, None
@@ -150,7 +152,9 @@ def active_folder(root):
             return base
     if _ready(target, tag):
         return target
-    _, fallback = _newest_local(base, top, parse_tag(tag)[0])
+    # A broken repair or missing base metadata must not promote a staged update.
+    channel, version = parse_tag(tag)
+    _, fallback = _newest_local(base, top, channel, before=version_key(version))
     return fallback if fallback is not None else base
 
 
