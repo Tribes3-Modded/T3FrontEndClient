@@ -249,7 +249,13 @@ return function(env,choices,factory)
   if not ok then pilot=nil;reason='probe_error' end
   for _,r in ipairs(found) do
    local k=r.pawn:GetAddress()
-   if ids[r.id]==1 and pawns[k]==1 and (not records[r.id] or records[r.id]==r) then
+   -- FIX(vehicle-takeover) T3BackEndServer#1033 [MUST STAY ACTIVE]: a new marker cannot substitute another pawn or role.
+   -- Depends on: inspect validating the full attachment and collect quarantining duplicate ids and pawns.
+   local old=records[r.id]
+    local changed=old and (env.player==false or (env.vehicle_rules or {}).takeover=='on')
+       and packId=='TA-VEH' and old.team~=r.team
+      and old.role==r.role and same(old.actor,r.actor) and same(old.pawn,r.pawn)
+   if ids[r.id]==1 and pawns[k]==1 and (not old or old==r or changed) then
     local ok,c=pcall(function()
      r.model.prepare(world)
      return r.model.find(r.pawn,r.actor)
@@ -360,6 +366,11 @@ return function(env,choices,factory)
  local function observer(role,id)
   if byRole[role] then return make(byRole[role],id) end
  end
- return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,passenger=passenger,observer=observer,why=why,
+ -- A replica stays visible when empty. Field permissions belong only to our acknowledged driver seat.
+ local function driven(r)
+  return valid(env.pc) and valid(r.pawn) and byPawn[r.pawn:GetAddress()]==r
+     and owns({pawn=r.pawn,state=env.pc.PlayerState,team=r.team})
+ end
+ return {prepare=prepare,refresh=refresh,lookup=lookup,driven=driven,pilot=pilot,passenger=passenger,observer=observer,why=why,
          close=function() receipt=nil;discard();visible,byPawn={},{} end}
 end

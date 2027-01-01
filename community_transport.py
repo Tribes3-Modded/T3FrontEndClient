@@ -276,6 +276,9 @@ CLIENT_RULES = {
     # Depends on: gameplay_settings.py marking vehicle_seat_switch 'always'; vehicle_client.lua sending seat words
     # on 'on' only.
     'vehicle.seat_switch': ('on', 'off'),
+    # FIX(vehicle-takeover) T3BackEndServer#1033 [MUST STAY ACTIVE]: require paired support only when enabled.
+    # Depends on: gameplay_settings.client_rules listing vehicle.takeover in the match requirements when on.
+    'vehicle.takeover': ('off', 'on'),
     # FIX(player-movement-limits) T3BackEndServer#1494: the Starter sets the same jet and fall limits on its own pawn.
     # Depends on: gameplay_settings.PLAYER_MOVEMENT_SETTINGS; client.lua starting movement_limits.lua with these.
     'player.jet_speed_limit_kmh': (), 'player.fall_speed_limit_kmh': (), 'player.jet_brake': ('on', 'off'),

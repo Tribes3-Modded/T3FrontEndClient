@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-31
+- Updated: 2027-01-01
 - Target: not set
 - Repos: client, backend
 
@@ -34,6 +34,8 @@ Client changes reach players only through reviewed, explained commits and verifi
 - [ ] #867 Add an affected-tests tool to the client
 
 ## Progress log
+
+- 2027-01-01 T3BackEndServer#800 item 5. Detect map ID slice membership and grouped comparisons in the paired source checks. Keep ordinary catalog lookups and asset names allowed. Run `python tools/check_map_id_gates.py` to check tracked scripts and report each matching file and line. The tests use the same scanner.
 
 - 2026-12-30: #1042 on dev/t24085. Document Starter release discovery and verified installation. Checked source and document links. No release or deployment.
 

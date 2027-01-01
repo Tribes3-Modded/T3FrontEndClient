@@ -853,6 +853,68 @@ class VehicleCrowdExitGuardTests(unittest.TestCase):
             assert(second.Y>280,'still out on its own side')
         """)
 
+    def test_guard_a_corner_keeps_the_far_side_clear_at_either_end(self):
+        # The hull extends 465 cm forward and back, 280 cm to either side.
+        self.lua.execute("""
+            for _,endSign in ipairs({-1,1}) do
+             for _,side in ipairs({-1,1}) do
+              planes={}
+              plane(0,side,340,1,field)
+              plane(endSign,0,540,1,wall)
+              rider.at=vec(endSign*200,side,200)
+              local spot=evict(car,rider,boxes)
+              assert(spot and -side*spot.Y>=280+55+24,'use the open side')
+              plane(0,-side,340,1,wall)
+              plane(-endSign,0,540,1,wall)
+              assert(evict(car,rider,boxes)==false,'no room on any side')
+             end
+            end
+        """)
+
+    def test_guard_two_players_fit_beyond_a_tilted_nose(self):
+        # Only the nose is open. The second body must fit beside the first, before the wall.
+        self.lua.execute("""
+            local function check(yaw,offset)
+             planes={}
+             local a=math.rad(yaw)
+             local fx,fy=math.cos(a),math.sin(a)
+             local function point(x,y,z) return vec(offset+fx*x-fy*y,offset+fy*x+fx*y,z) end
+             car.yaw=yaw
+             car.at=point(0,0,200)
+             boxes={shape(point(0,0,250),vec(250,180,110),rot(yaw)),
+                    shape(point(320,-20,200),vec(130,80,60),rot(yaw,30))}
+             local nose=320+130*math.cos(math.rad(30))+60*math.sin(math.rad(30))
+             plane(-fy,fx,offset*(fx-fy)+240,1,wall)
+             plane(fy,-fx,offset*(fy-fx)+240,1,field)
+             plane(fx,fy,offset*(fx+fy)+nose+145,1,door)
+             rider.at=point(200,0,200)
+             local first=evict(car,rider,boxes)
+             rider.at=point(60,0,200)
+             local second=evict(car,rider,boxes,{first})
+             assert(first and second,'room for two beyond the nose')
+             for _,spot in ipairs({first,second}) do
+              local distance=(spot.X-offset)*fx+(spot.Y-offset)*fy
+              assert(distance>=nose+55+24-.01 and distance+55<nose+144,'between the nose and the wall')
+             end
+             assert((first.X-second.X)^2+(first.Y-second.Y)^2>=(2*55+8)^2,'separate spots')
+            end
+            check(90,0)
+            check(142,0)
+            check(310,917285)
+        """)
+
+    def test_guard_corner_checks_need_the_selected_direction(self):
+        # Using the vehicle's forward direction at the nose or tail loses the required clearance.
+        old = GROUND.replace('local stepX,stepY=axis.Y*along,-axis.X*along',
+                             'local stepX,stepY=right.Y*apart,-right.X*apart').replace(
+                                 'outward>=reach-.01 and free(pos)', 'free(pos)')
+        self.assertNotEqual(old, GROUND)
+        for check in (self.test_guard_a_corner_keeps_the_far_side_clear_at_either_end,
+                      self.test_guard_two_players_fit_beyond_a_tilted_nose):
+            self.setUp(old)
+            with self.assertRaises(LuaError):
+                check()
+
     def test_a_body_is_put_out_on_its_own_side(self):
         self.lua.execute("""
             rider.at=vec(100,-150,200)

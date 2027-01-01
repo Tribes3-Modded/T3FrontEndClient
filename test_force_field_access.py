@@ -233,6 +233,103 @@ class ForceFieldAccessTest(unittest.TestCase):
         self.assertEqual([s for s in self.lines() if s.startswith('type ')], ['type next 0'])
         self.assertIn('ignore teammate next true', self.lines())
 
+    def test_upright_access_waits_for_the_team_on_join_and_repair(self):
+        for team in (1, 2):
+            with self.subTest(team=team):
+                self.setUp()
+                row, actor = self.tilted(team, roll=0)
+                original = actor.GetTeamId
+                actor.GetTeamId = self.lua.eval('function()return 0 end')
+                self.fakes.respawn(team, 'home')
+                step = self.start([row], [actor])
+                for _ in range(8):
+                    step()
+                self.assertEqual(self.lines(), [])
+                actor.GetTeamId = original
+                step()
+                self.fakes.respawn(3 - team, 'away')
+                step()
+                self.fakes.actors[1] = None
+                step()
+                repaired = self.tilted(team, roll=0)[1]
+                restored = repaired.GetTeamId
+                self.fakes.actors[1] = repaired
+                repaired.GetTeamId = self.lua.eval('function()return 255 end')
+                step()
+                repaired.GetTeamId = restored
+                step()
+                self.fakes.respawn(team, 'back')
+                step()
+                step()
+                self.assertEqual([s for s in self.lines() if s.startswith('ignore ')],
+                                 ['ignore home field true', 'ignore back field true'])
+                self.assertEqual(self.lines().count('collision field 3'), 2)
+
+    def test_waiting_upright_field_rechecks_position_without_repeated_searches(self):
+        pending = self.field(0, 0, 1, {'name': 'pending'})
+        other = self.field(2000, 0, 0, {'name': 'other'})
+        ready = self.field(1000, 0, 1, {'name': 'ready'})
+        self.lua.execute("""
+          local p,o=...
+          p.GetTeamId=function()return p.team end
+          p.x=0
+          for _,actor in ipairs({p,o}) do
+           local location=actor.K2_GetActorLocation
+           actor.reads=0
+           actor.K2_GetActorLocation=function()
+            actor.reads=actor.reads+1
+            return actor.x and {X=actor.x,Y=0,Z=0} or location()
+           end
+          end
+        """, pending, other)
+        step = self.start([gate('A', 1, 'team', 0), gate('B', 1, 'team', 1000)], [pending, other, ready])
+        for _ in range(50):
+            step()
+        self.assertEqual((pending.reads, other.reads), (1, 1))
+        pending.team, pending.x = 1, 3000
+        for _ in range(50):
+            step()
+        self.assertEqual((pending.reads, other.reads), (2, 1))
+        self.assertEqual([s for s in self.lines() if s.startswith('ignore ')], ['ignore c1 ready true'])
+
+    def test_waiting_upright_field_forgets_a_removed_actor_and_rechecks_ownership(self):
+        row = gate('A', 1, 'team', 0)
+        step = self.start([row], [self.field(0, 0, 0, {'name': 'f'})])
+        step()
+        self.fakes.actors[1] = None
+        step()
+        # Same name and address. An incomplete new actor must be located independently.
+        actor = self.field(0, 0, 0, {'name': 'f'})
+        self.fakes.actors[1] = actor
+        self.lua.execute("""
+          local a=...
+          local location=a.K2_GetActorLocation
+          a.reads=0
+          a.K2_GetActorLocation=function()
+           a.reads=a.reads+1
+           if a.reads==2 then a.GetOwner=function()return a end end
+           return location()
+          end
+        """, actor)
+        step()
+        self.assertEqual(actor.reads, 1)
+        actor.GetTeamId = self.lua.eval('function()return 1 end')
+        step()
+        self.assertEqual(actor.reads, 2)
+        self.assertEqual(self.lines(), [])
+
+    def test_an_unreadable_upright_team_does_not_stop_the_next_field(self):
+        row, actor = self.tilted(roll=0)
+        original = actor.GetTeamId
+        actor.GetTeamId = self.lua.eval('function()error("team pending")end')
+        step = self.start([row, gate('B', 1, 'team', 1000)],
+                          [actor, self.field(1000, 0, 1, {'name': 'other'})])
+        step()
+        self.assertIn('ignore c1 other true', self.lines())
+        actor.GetTeamId = original
+        step()
+        self.assertIn('ignore c1 field true', self.lines())
+
     def test_neutral_field_depth_applied_once(self):
         step = self.start([gate('Lava', 0, 'none', 0, depth=268.406), gate('Team', 1, 'team', 1000, depth=31)],
                           [self.field(0, 0, 0, {'name': 'lava'}), self.field(1000, 0, 1, {'name': 'team'})])
