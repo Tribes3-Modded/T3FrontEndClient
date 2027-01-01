@@ -660,11 +660,11 @@ return function(env)
       or not same(flag.RootComponent,root) or not same(root:GetOwner(),flag)
       or not valid(release.carrier) or carrier_dead(release.carrier) or not valid(env.controller)
       or same(env.controller.Pawn,release.carrier)~=release.localThrow then return false end
-   local now=statics:GetTimeSeconds(world)-release.at
-   if now<age or now>=SAMPLE then return false end
    local ok,reason=pcall(transfer,release)
    if not ok or reason or valid(root:GetAttachParent()) or valid(flag:GetOwner()) then return false end
-   -- The native reads above can hand the flag off or change the picture's collision.
+   -- Recheck the release after the native owner calls, before moving any picture.
+   local now=statics:GetTimeSeconds(world)-release.at
+   if now<age or now>=SAMPLE or not valid(release.carrier) or carrier_dead(release.carrier) then return false end
    if row and not owned(row) then return false end
    local holder=flag.r_HeldBy
    if valid(holder) and holder:GetAddress()~=release.holder and not same(holder,release.carrier) then return false end

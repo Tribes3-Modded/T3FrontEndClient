@@ -985,7 +985,8 @@ class FlagThrowLeadTests(unittest.TestCase):
         # A final owner read can invalidate the mesh or the identity checked at detach.
         for change in ('api.mesh.GetCollisionEnabled=function() return 1 end',
                        'api.controller.Pawn=nil', 'api.flag.RootComponent=nil',
-                       'api.flag.r_HeldBy=api.mesh', 'api.service.retire()'):
+                       'api.flag.r_HeldBy=api.mesh', 'api.service.retire()', 'api.time=.06',
+                       'api.carrier.PlayerState={r_bDead=true}'):
             with self.subTest(during_owner_read=change):
                 api = self.backward_sample(native=False)
                 api.position = api.movement.Location
