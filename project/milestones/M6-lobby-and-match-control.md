@@ -122,6 +122,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #1131 Play list: refresh every 3 seconds, also while the Starter does other work (host + client)
 - [ ] #1148 Verify movement settings on the local player after applying them
 - [ ] #1127 Join a match that started while game files were being prepared (host + client)
+- [ ] #1133 Team names: Phoenix and Diamond Sword instead of Blue and Red everywhere
 
 ## Progress log
 
@@ -405,3 +406,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1159 for dev/t24085. Object notices keep the running callback's record. The menu reports a key watch error or a missing frame once per interruption. Offline Lua tests and undo checks passed for nested calls, scheduler errors, late frames, hitches and travel. Player checks are pending.
 - 2027-01-01: #1174 on dev/t24085. Recheck the display and its world during a panel notice. After a destroyed model is repaired, clear retained damage only on the same live component and mesh, with the usual restore rate.
 - 2027-01-01: #1159 on dev/t24085. Stop the outgoing key loop when the match changes during an active check, a key read or a press. Thirteen simulated transitions include a rejoin during a world lookup. The old loop leaves the new one running.
+- 2027-01-01: Refs #1133. Every team text in the Starter says Phoenix or Diamond Sword; the values sent stay the same. Tests and undo proofs passed; not checked on screen.

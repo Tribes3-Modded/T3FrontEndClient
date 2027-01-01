@@ -574,6 +574,8 @@ class GameplayDialog:
         self.window.destroy()
 
 
+# FIX(team-names-everywhere) #1133: 'Phoenix team side' below. Depends on: blueSide being the side of Phoenix.
+
 # What a player chose for their lobbies (#826). Every choice is kept until the player changes it, whatever this server, map or
 # mode takes, and is put back wherever it works. A window names only a choice the server refused, didn't confirm or doesn't have.
 # FIX(lobby-choices-kept) #826
@@ -584,7 +586,7 @@ CHOICE_LABELS = {
     'weather': 'Weather', 'boundary': 'Boundary', 'matchLimits': 'Score and time limit',
     'teamBalanceLimit': 'Max team size difference', 'waitForAllPlayers': 'Wait for all players to load',
     'speedCaps': 'Speed caps', 'stationVehicles': 'Vehicle stations', 'allowSpectators': 'Allow spectators',
-    'blueSide': 'Blue team side'}
+    'blueSide': 'Phoenix team side'}
 # FIX(lobby-notice-real-problems) #1034: a map or mode without one of these is no news to the player.
 # Depends on: lobby_values omitting a switch the map or mode doesn't have, including ones that normally default to On.
 MAP_SWITCHES = ('flagIndicators', 'retailCapturePoint', 'stationVehicles')

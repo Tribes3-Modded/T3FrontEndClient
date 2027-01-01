@@ -45,7 +45,7 @@ class FinishedMatchErrorTests(unittest.TestCase):
         result = {'matchId': '1' * 32, 'map': 'Katabatic', 'scores': {'blue': 5, 'red': 2}, 'players': []}
         state = room('setup', match=None, lastResult=result, preparation={'status': 'waiting'})
         app = SimpleNamespace(last_game_state=None, join_failure=None, start_refusal=None)
-        expected = 'Match: setup — Last score   Blue 5 – 2 Red — Waiting for a server slot…'
+        expected = 'Match: setup — Last score   Phoenix 5 – 2 Diamond Sword — Waiting for a server slot…'
         self.assertEqual(Desktop.lobby_bar_text(app, state), expected)
         self.assertEqual(match_phase_text(state), expected)
         self.assertNotIn('Last score', match_phase_text(dict(state, lastResult=dict(result, players=None))))

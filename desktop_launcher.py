@@ -238,6 +238,20 @@ CLIENT_PACKAGE = ROOT if (ROOT / 'connection-policy.json').is_file() else ROOT /
 APP_TITLE = 'Tribes 3 Mod Community Edition: Phoenix Rising'
 NOTICE_MS = 10000
 TEAM_NAMES = {'blue': 'Children of The Phoenix', 'red': 'Diamond Sword'}
+
+
+# FIX(team-names-everywhere) #1133: a player never reads Blue or Red for a team; the values sent stay blue and red.
+# Depends on: every text that names a team using this or TEAM_NAMES, and the Join match list keeping the order
+# Auto Balance, blue, red, because the choice is read by position.
+def team_name(team):
+    """The short name, as on the lobby's buttons."""
+    return {'blue': 'Phoenix', 'red': 'Diamond Sword'}[team]
+
+
+def score_line(scores):
+    return f"{team_name('blue')} {scores['blue']} – {scores['red']} {team_name('red')}"
+
+
 BG, PANEL, TEXT, MUTED, ACCENT = '#0a111b', '#132335', '#eff7ff', '#9fb3c6', '#4be4c1'
 # The approved credits statement (#273); the same text opens CREDITS.md (tools/credits_statement.md).
 CREDITS_STATEMENT = (
@@ -293,7 +307,7 @@ def map_credit_directory(archive, catalog, caps):
 
 SCOREBOARD_COLUMNS = (
     ('name', 'Player', 165),
-    ('team', 'Team', 64),
+    ('team', 'Team', 110),
     ('kills', 'Kills', 55),
     ('deaths', 'Deaths', 60),
     ('assists', 'Assists', 61),
@@ -785,7 +799,7 @@ def match_phase_text(room):
     match = room.get('match')
     if result and isinstance(match, dict) and match.get('id') == result['matchId']:
         scores = result['scores']
-        return f"Final score   Blue {scores['blue']} – {scores['red']} Red"
+        return f'Final score   {score_line(scores)}'
     text = 'Match: ' + room['phase']
     # FIX(lobby-finished-match-error) #1095, T3BackEndServer#1600: after automatic cleanup, the
     # most recent failure takes precedence over an older score. Keep preparation progress too.
@@ -796,7 +810,7 @@ def match_phase_text(room):
             text += ' — ' + error.strip()
         elif room['phase'] == 'setup' and match is None and result:
             scores = result['scores']
-            text += f" — Last score   Blue {scores['blue']} – {scores['red']} Red"
+            text += f' — Last score   {score_line(scores)}'
     if room['phase']=='setup':
         start_wait = match_start_wait_message(room)
         if start_wait:
@@ -3254,7 +3268,7 @@ class Desktop:
         label = self.lobby.map_label(map_id) or map_id
         self.label(content, label, 20, True).pack(anchor='w')
         scores = result['scores']
-        self.label(content, f"Blue {scores['blue']} – {scores['red']} Red", 15, True).pack(anchor='w', pady=(2, 14))
+        self.label(content, score_line(scores), 15, True).pack(anchor='w', pady=(2, 14))
         if result['players']:
             body = tk.Frame(content, bg=PANEL)
             body.pack(fill='both', expand=True)
@@ -3274,7 +3288,7 @@ class Desktop:
                 team = player['team']
                 stats = player['stats']
                 minutes, seconds = divmod(int(stats['flagHeldSeconds']), 60)
-                values = (player['name'], team.title(), *[stats[key] for key in keys[2:-1]],
+                values = (player['name'], team_name(team), *[stats[key] for key in keys[2:-1]],
                           f'{minutes}:{seconds:02d}')
                 board.insert('', 'end', values=values, tags=(team,))
         self.button(content, 'Close', window.destroy, False).pack(anchor='e', pady=(12, 0))
@@ -6208,7 +6222,7 @@ class Desktop:
         self.live_actions = actions = tk.Frame(panel, bg=PANEL)
         actions.pack(fill='x', pady=(8, 0))
         self.live_join_row = tk.Frame(actions, bg=PANEL)
-        self.live_team = ttk.Combobox(self.live_join_row, width=12, state='disabled')
+        self.live_team = ttk.Combobox(self.live_join_row, width=len(f"{team_name('red')} (12)"), state='disabled')
         self.live_team.pack(side='left', padx=(0, 5))
         self.live_team.bind('<<ComboboxSelected>>', lambda _: self.render_live_controls(), add='+')
         self.live_join_button = self.button(self.live_join_row, 'Join match', self.join_live_selected)
@@ -6344,7 +6358,7 @@ class Desktop:
         if not self.live_join_reason.get():
             self.hide_live_join_tip()
         counts = target.get('teamCounts', {}) if target else {}
-        values = ('Auto Balance', *(f'{side.title()} ({counts[side]})' if side in counts else side.title()
+        values = ('Auto Balance', *(f'{team_name(side)} ({counts[side]})' if side in counts else team_name(side)
                                     for side in ('blue', 'red')))
         if tuple(self.live_team['values']) != values:
             selected_team = self.live_team.current()

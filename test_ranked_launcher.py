@@ -468,7 +468,7 @@ class RankedLauncherTests(unittest.TestCase):
                     blueRoles=roles, redRoles=roles[::-1], myRole='LD')
         panel.state = dict(room=room, queuedRole='Flex')
         panel.render()
-        self.assertIn('Red · Light Defense', panel.status.get())
+        self.assertIn('Diamond Sword · Light Defense', panel.status.get())
         for label in panel.teams.values():
             self.assertEqual(label.cget('text').count('Capper · Twin'), 2)
             self.assertIn('Heavy on Flag · Twin', label.cget('text'))
@@ -476,11 +476,11 @@ class RankedLauncherTests(unittest.TestCase):
         panel.render()
         self.assertIn('Waiting for all 14 players', panel.status.get())
         self.assertIn('13/14 ready', panel.status.get())
-        self.assertIn('Red · Light Defense', panel.status.get())
+        self.assertIn('Diamond Sword · Light Defense', panel.status.get())
         room.update(phase='playing', myRole='HO', team='blue')
         panel.render()
         self.assertNotIn('Waiting', panel.status.get())
-        self.assertIn('Blue · Heavy Offense', panel.status.get())
+        self.assertIn('Phoenix · Heavy Offense', panel.status.get())
 
     def test_count_only_and_invalid_queue_snapshots_clear_previous_names(self):
         panel = self.queue_panel()

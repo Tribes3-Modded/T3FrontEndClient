@@ -3362,7 +3362,7 @@ class RankedPugPanel:
 
     def __init__(self, tk, desktop, lobby):
         from tkinter import ttk
-        from desktop_launcher import BG, MUTED, PANEL
+        from desktop_launcher import BG, MUTED, PANEL, team_name
 
         self.ui, self.lobby = desktop, lobby
         self.state, self.ranked_rows = {}, {}
@@ -3433,8 +3433,10 @@ class RankedPugPanel:
         self.roster.pack(fill='both', expand=True)
         self.roster.rowconfigure(0, weight=1)
         self.teams = {}
-        for column, (side, label, color) in enumerate((('blue', 'Blue team', '#80c8ff'),
-                                                       ('red', 'Red team', '#ff9a9a'))):
+        # FIX(team-names-everywhere) #1133: the ranked teams, a bot's team and the score column use the shared names.
+        # Depends on: desktop_launcher.team_name.
+        for column, (side, label, color) in enumerate((('blue', team_name('blue'), '#80c8ff'),
+                                                       ('red', team_name('red'), '#ff9a9a'))):
             self.roster.columnconfigure(column, weight=1, uniform='teams')
             card = tk.Frame(self.roster, bg=PANEL)
             card.grid(row=0, column=column, sticky='nsew')
@@ -3692,7 +3694,7 @@ class RankedPugPanel:
         view.message = tk.StringVar()
         ttk.Label(view, textvariable=view.message, wraplength=650).pack(anchor='w', pady=6)
         view.table = self.career_tree(tk, ttk, view, background, (
-            ('name', 'Bot', 140), ('map', 'Map', 150), ('region', 'Region', 90), ('team', 'Team', 68),
+            ('name', 'Bot', 140), ('map', 'Map', 150), ('region', 'Region', 90), ('team', 'Team', 110),
             ('kills', 'Kills', 60), ('deaths', 'Deaths', 70), ('assists', 'Assists', 70),
             ('captures', 'Caps', 60), ('returns', 'Returns', 74)), expand=True)
 
@@ -3707,6 +3709,7 @@ class RankedPugPanel:
         self.submit(key, lambda: self.lobby.career(pool=pool, sort='bots', offset=0, **period))
 
     def render_bots(self, pool, response):
+        from desktop_launcher import team_name
         view = self.stats_views['bots-' + pool]
         view.table.delete(*view.table.get_children())
         try:
@@ -3722,7 +3725,7 @@ class RankedPugPanel:
                         or bot['team'] not in ('blue', 'red')
                         or not all(isinstance(bot[k], str) and bot[k].isprintable() for k in ('name', 'region', 'map'))):
                     raise ValueError
-                rows.append((bot['name'], self.lobby.map_label(bot['map']), bot['region'], bot['team'].title(), *counts))
+                rows.append((bot['name'], self.lobby.map_label(bot['map']), bot['region'], team_name(bot['team']), *counts))
         except (KeyError, TypeError, ValueError):
             view.message.set('Invalid bot scores. Refresh to try again.')
             return
@@ -3733,6 +3736,7 @@ class RankedPugPanel:
             view.table.insert('', 'end', values=row)
 
     def build_bests(self, tk, ttk, parent, background, pool):
+        from desktop_launcher import team_name
         view = self.stats_views['bests-' + pool] = tk.Frame(parent, bg=background)
         header = tk.Frame(view, bg=background)
         header.pack(fill='x', pady=6)
@@ -3748,7 +3752,7 @@ class RankedPugPanel:
         self.ui.label(view, 'Recent games · newest first', 13, True).pack(anchor='w', pady=4)
         columns = (
             ('map', 'Map', 145), ('region', 'Region', 90), ('mode', 'Mode', 70), ('kind', 'Lobby', 80),
-            ('score', 'Blue–Red', 85), ('kills', 'Kills', 60), ('deaths', 'Deaths', 66),
+            ('score', f"{team_name('blue')} – {team_name('red')}", 170), ('kills', 'Kills', 60), ('deaths', 'Deaths', 66),
             ('assists', 'Assists', 66), ('caps', 'Caps', 60), ('returns', 'Returns', 74),
             ('grabs', 'Grabs', 65), ('carry', 'Carry', 75))
         if getattr(self.lobby, 'career_speed', False):
@@ -4367,6 +4371,7 @@ class RankedPugPanel:
                 label.master.grid()
 
     def render(self):
+        from desktop_launcher import team_name
         state = self.state
         room = state.get('room')
         queued = state.get('queued') is True
@@ -4401,7 +4406,7 @@ class RankedPugPanel:
         if room:
             phase = room['phase']
             assignment = ranked_role(room.get('myRole'))
-            team = room['team'].title() + (f' · {assignment}' if assignment else '')
+            team = team_name(room['team']) + (f' · {assignment}' if assignment else '')
             self.roster.pack(fill='both', expand=True)
             for side, label in self.teams.items():
                 names = room[side]

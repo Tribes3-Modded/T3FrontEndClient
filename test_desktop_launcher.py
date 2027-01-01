@@ -1436,12 +1436,12 @@ class DesktopTest(unittest.TestCase):
             result = {'matchId': match_id, 'map': 'Katabatic', 'scores': {'blue': 3, 'red': 2},
                       'players': [{'name': 'One', 'team': 'blue', 'stats': stats}]}
             app.render(dict(lobby.room, phase='ended', match={'id': match_id}, lastResult=result))
-            self.assertIn('Blue 3', app.phase.get())
+            self.assertIn('Phoenix 3 – 2 Diamond Sword', app.phase.get())
             app.result_button.invoke()
             panel = app.result_window.winfo_children()[0]
             board = next(w for w in panel.winfo_children()[2].winfo_children() if w.winfo_class() == 'Treeview')
             self.assertEqual(board.item(board.get_children()[0], 'values'),
-                             ('One', 'Blue', '4', '2', '1', '3', '5', '7', '1:05'))
+                             ('One', 'Phoenix', '4', '2', '1', '3', '5', '7', '1:05'))
             app.render(dict(lobby.room, lastResult=result))
             self.assertEqual(app.result_button.winfo_manager(), 'grid')
             app.render(dict(lobby.room, lastResult=dict(result, players=None)))
@@ -1601,6 +1601,7 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(str(app.live_team.cget('state')), 'disabled')
             app.render_live_matches([dict(locked, locked=False, canJoin=True, joinReason='')])
             self.assertEqual(str(app.live_team.cget('state')), 'readonly')
+            self.assertEqual(app.live_team['values'], ('Auto Balance', 'Phoenix (1)', 'Diamond Sword (1)'))
             blocked = dict(locked, locked=False, canJoin=True, joinReason='', teamBlocks={'red': 'Wait 10s'})
             app.render_live_matches([blocked])
             app.live_team.current(2)
@@ -1613,11 +1614,12 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(app.live_join_button.cget('state'), 'normal')
             self.assertEqual(app.live_join_reason.get(), '')
             app.render_live_matches([dict(locked, locked=False, canJoin=True, joinReason='')])
-            app.live_team.current(2)
-            with patch.object(app, 'run_async') as enter, patch.object(lobby, 'join_match', create=True) as join:
-                app.join_live_selected()
-                enter.call_args.args[0]()
-                join.assert_called_once_with(match_id, 'Player', team='red')
+            for choice, team in (('Auto Balance', 'auto'), ('Phoenix (1)', 'blue'), ('Diamond Sword (1)', 'red')):
+                app.live_team.current(app.live_team['values'].index(choice))
+                with patch.object(app, 'run_async') as enter, patch.object(lobby, 'join_match', create=True) as join:
+                    app.join_live_selected()
+                    enter.call_args.args[0]()
+                    join.assert_called_once_with(match_id, 'Player', team=team)
         finally:
             app.close()
             app.close_worker.join(2)

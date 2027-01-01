@@ -12627,6 +12627,28 @@
       "in_game": "pending: with the host half, the lobby stays in the list while the server installs a map."
     },
     {
+      "id": "team-names-everywhere",
+      "issues": [
+        1133
+      ],
+      "summary": "The Starter calls the teams Phoenix and Diamond Sword everywhere: the team list next to Join match, the final and last score, Match results, ranked teams, bot scores and refused lobby choices. The values sent stay blue and red, and each name joins its own team.",
+      "code": [
+        "desktop_launcher.py",
+        "boundary_controls.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "Every text that names a team using team_name or TEAM_NAMES.",
+        "The Join match list keeping the order Auto Balance, blue, red; the choice is read by position."
+      ],
+      "guards": [
+        "test_team_names_1133.TeamNamesTest.test_guard_one_name_per_team",
+        "test_team_names_1133.TeamNamesTest.test_guard_no_text_calls_a_team_blue_or_red",
+        "test_desktop_launcher.DesktopTest.test_private_match_browser_displays_lock_and_rejoin"
+      ],
+      "in_game": "pending: in the Classic and the in-game window the whole name and number fit in the list next to Join match, and each name joins its team."
+    },
+    {
       "id": "lobby-browser-state",
       "issues": [
         1054
