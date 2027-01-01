@@ -325,13 +325,20 @@ class StarterRiderTests(unittest.TestCase):
         """)
 
     def test_guard_a_body_not_ready_at_its_first_read_is_posed_once_it_is(self):
-        """FIX(vehicle-rider-pose) #1452: a 3P mesh that isn't the body's Mesh yet, or a part not ready to read, is how
-        the body is now, not its class: no pose that scan, the pose on the next one, one line for it."""
+        """FIX(vehicle-rider-pose) #1452: a 3P mesh that isn't the body's Mesh yet, a skeleton whose seat bone is
+        missing or moved, or a part not ready to read can be how the body is now, not its class: no pose that scan;
+        matched to its rider seat and posed on the next one."""
         for why, early in {'mesh': "local m3=walker.GetMesh3P;local other=component(walker,true)\n"
                                     "function walker:GetMesh3P() if not ready then return other end;return m3(self) end",
                            'unread': "local r=walker.GetBaseRotationOffsetRotator\n"
                                      "function walker:GetBaseRotationOffsetRotator(...) if not ready then error('busy') end"
-                                     ";return r(self,...) end"}.items():
+                                     ";return r(self,...) end",
+                           'bone_moved': "local get=mesh.GetRefPoseTransform\n"
+                                         "function mesh:GetRefPoseTransform(i) local t=get(self,i)\n"
+                                         " if not ready and i==2 then t.Translation.Z=55 end;return t end",
+                           'bone_missing': "local gb=mesh.GetBoneIndex\n"
+                                           "function mesh:GetBoneIndex(n) if not ready and n:ToString()=='head' then"
+                                           " return -1 end;return gb(self,n) end"}.items():
             with self.subTest(why):
                 self.load()("ready=false\n" + early + """
                     seated();scan()
@@ -342,10 +349,18 @@ class StarterRiderTests(unittest.TestCase):
 
     def test_undo_proof_the_not_ready_guard_fails_when_every_read_is_kept(self):
         source = STATION.read_text('utf-8')
-        undone = source.replace("        if capsule or (why~='mesh' and why~='unread') then byClass[class]=capsule or false end\n",
-                                "        byClass[class]=capsule or false\n", 1)
+        kept = "        if capsule or why=='scale' then byClass[class]=capsule or false end\n"
+        # af34acb9's rule: a moved bone kept for the match.
+        narrower = source.replace(kept, "        if capsule or (why~='mesh' and why~='unread') then byClass[class]=capsule or false end\n", 1)
+        self.assertNotEqual(source, narrower)
+        with self.assertRaisesRegex(Exception, 'unposed'):
+            self.load(narrower)("ready=false\nlocal get=mesh.GetRefPoseTransform\n"
+                                "function mesh:GetRefPoseTransform(i) local t=get(self,i)\n"
+                                " if not ready and i==2 then t.Translation.Z=55 end;return t end\n"
+                                "seated();scan();ready=true;scan();scan();assert(mesh.mode==1,'unposed')")
+        undone = source.replace(kept, "        byClass[class]=capsule or false\n", 1)
         self.assertNotEqual(source, undone)
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(Exception, 'unposed'):
             self.load(undone)("ready=false\nlocal r=walker.GetBaseRotationOffsetRotator\n"
                               "function walker:GetBaseRotationOffsetRotator(...) if not ready then error('busy') end"
                               ";return r(self,...) end\nseated();scan();ready=true;scan();scan()\n"
