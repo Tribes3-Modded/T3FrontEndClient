@@ -7799,7 +7799,8 @@ return function(env)
   if not minimapCenterFile then return false end
   local now=os.clock()
   if now>=nextCenterRead then
-   nextCenterRead=now+0.25
+   -- #1072: one read a second; the service tick and a running follow loop both ask.
+   nextCenterRead=now+1
    local file=io.open(minimapCenterFile,'rb')
    if file then
     fixedCenter=file:read(16)=='playfield'
@@ -7831,47 +7832,17 @@ return function(env)
    end
   end
  end
- -- Both modes use the same projection. Only the moving mode needs edge clamping.
- local function follow_pawn(widget,record,initialize)
-  local scale,center=widget.MapScale,state.capture_center
-  if not center or not finite(scale) or scale<=0 then return false end
-  local x,y=center.X,center.Y
-  local fixed=playfield_centered()
-  if not fixed then
-   local pawn=state.pc.Pawn
-   local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
-   if not (at and finite(at.X) and finite(at.Y)) then return false end
-   local art=record.terrain_failed and record.background_image and minimap and minimap.image_bounds
-   local extent=minimap and minimap.extent
-   x=follow_axis(at.X,x,extent,record.half_x and record.half_x/scale,art,1)
-   y=follow_axis(at.Y,y,extent,record.half_y and record.half_y/scale,art,2)
-  end
-  pin_static_layers(widget,record)
-  -- FIX(minimap-follow-garbage) T3FrontEndClient#1059: the follow runs every frame, so it builds a table only to
-  -- write one, and pins the icons a second time only after it moved the view (the same frame's second pass did the
-  -- same work again). The kept icon set is reused while the canvas holds the same children.
-  -- Depends on: the per-frame follow loop (#560), minimap-sensor-icons-follow (#569), radar-follow-footprint (#586).
-  local tx,ty=-x*scale,-y*scale
-  local target,default=widget.TargetTranslation,widget.DefaultMapTranslation
-  local moved=initialize or not (target and near(target.X,tx) and near(target.Y,ty))
-     or not (default and near(default.X,tx) and near(default.Y,ty))
-  if moved then
-   local translation={X=tx,Y=ty}
-   widget.DefaultMapTranslation=translation
-   widget.TargetTranslation=translation
-   widget:UpdateTranslation(0,false)
-  end
-  -- FIX(minimap-fixed-background) #1037: native translation can restore the loading
-  -- layer or capture between service ticks. Keep the gap filler for moving views.
-  -- Depends on: hud-minimap-center, radar-frame-coverage and a working map image.
-  if fixed and record.background_image then bind_map_image(widget,record,state.texture,widget.MapTexture,true) end
-  if valid(record.terrain) and record.terrain_fixed~=fixed then
-   record.terrain:SetVisibility(fixed and 1 or 3)
-   record.terrain_fixed=fixed
-  end
-  local applied=record.applied_center
-  if not (applied and applied.X==tx and applied.Y==ty) then record.applied_center={X=tx,Y=ty} end
-  if moved then pin_static_layers(widget,record) end
+ -- FIX(minimap-fixed-picture-check) T3FrontEndClient#1072: a view fixed on the playfield has nothing to follow, but the
+ -- game can put its own texture and loading layer back at any moment (#1037). Where it does that is a Blueprint
+ -- function (UI_Game_Map_C:UpdateTexture), and the runtime we ship never calls a hook on one. So a step 15 times a second
+ -- only looks at what the map shows: the picture bound and the map image visible, the loading layer not. It binds the
+ -- picture again only when that changed; nothing is written while it holds. No setting read, no translation read.
+ -- Depends on: minimap-fixed-background (#1037) and bind_map_image; hud-minimap-center (#592) read by the service tick.
+ local function fixed_picture(widget,record)
+  if not record.background_image or record.png_failed then return false end
+  local background=widget.MapTexture
+  if same(background.Brush.ResourceObject,state.texture) and background_visible(widget) then return true end
+  bind_map_image(widget,record,state.texture,background,true)
   return true
  end
  local function terrain_failure(record,why)
@@ -7893,31 +7864,100 @@ return function(env)
   local ok,why=pcall(align,widget,record)
   if not ok then terrain_failure(record,why) end
  end
- -- #560: the client tick runs once a second, so a moving view jumped. Follow every
- -- frame until the widget, world or pawn goes; an error is reported once and
- -- leaves the 1 s follow in place.
+ -- Both modes use the same projection. Only the moving mode needs edge clamping.
+ -- FIX(minimap-follow-on-change) T3FrontEndClient#1072: the follow acts only when the view moved. It compares the
+ -- translation it works out with the one it last wrote (numbers, no widget read); only then does it write it, shift
+ -- the pinned icon layers and align the terrain, once each. Standing still it reads the player's position and nothing
+ -- else. The once-a-second service tick passes verify: it also compares the widget's own translations, so a native
+ -- reset is put right within a second, and picks up an icon set the game bound while the view stood still.
+ -- Depends on: this runtime being the only writer of the HUD minimap's translation between native resets;
+ -- minimap-sensor-icons-follow (#569) pinning from the translation the game placed a set at; radar-follow-footprint
+ -- and radar-frame-coverage (#586) for the clamp and the terrain.
+ local function follow_pawn(widget,record,initialize,verify)
+  local scale,center=widget.MapScale,state.capture_center
+  if not center or not finite(scale) or scale<=0 then return false end
+  local x,y=center.X,center.Y
+  local fixed=playfield_centered()
+  if not fixed then
+   local pawn=state.pc.Pawn
+   local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
+   if not (at and finite(at.X) and finite(at.Y)) then return false end
+   local art=record.terrain_failed and record.background_image and minimap and minimap.image_bounds
+   local extent=minimap and minimap.extent
+   x=follow_axis(at.X,x,extent,record.half_x and record.half_x/scale,art,1)
+   y=follow_axis(at.Y,y,extent,record.half_y and record.half_y/scale,art,2)
+  end
+  -- FIX(minimap-follow-garbage) T3FrontEndClient#1059: it builds a table only to write one, and the kept icon set is
+  -- reused while the canvas holds the same children.
+  -- Depends on: the follow loop (#560), minimap-sensor-icons-follow (#569), radar-follow-footprint (#586).
+  local tx,ty=-x*scale,-y*scale
+  local written=record.written
+  local moved=initialize or not (written and near(written.X,tx) and near(written.Y,ty))
+  if not moved and verify then
+   local target,default=widget.TargetTranslation,widget.DefaultMapTranslation
+   moved=not (target and near(target.X,tx) and near(target.Y,ty))
+      or not (default and near(default.X,tx) and near(default.Y,ty))
+  end
+  if moved or verify then
+   -- A set the game bound since the last look was placed at the translation still on the widget.
+   pin_static_layers(widget,record)
+  end
+  if moved then
+   local translation={X=tx,Y=ty}
+   widget.DefaultMapTranslation=translation
+   widget.TargetTranslation=translation
+   widget:UpdateTranslation(0,false)
+   record.written=translation
+  end
+  -- FIX(minimap-fixed-background) #1037: the game can restore its loading layer or capture. A fixed view binds the
+  -- map picture here (service tick, or the step that finds the switch); minimap-fixed-picture-check finds the game's
+  -- own reset within a step. Keep the gap filler for moving views.
+  -- Depends on: hud-minimap-center, radar-frame-coverage and a working map image.
+  if fixed and record.background_image then bind_map_image(widget,record,state.texture,widget.MapTexture,true) end
+  if valid(record.terrain) and record.terrain_fixed~=fixed then
+   record.terrain:SetVisibility(fixed and 1 or 3)
+   record.terrain_fixed=fixed
+  end
+  local applied=record.applied_center
+  if not (applied and applied.X==tx and applied.Y==ty) then record.applied_center={X=tx,Y=ty} end
+  if moved then
+   pin_static_layers(widget,record)
+   align_terrain(widget,record)
+  end
+  return true,fixed
+ end
+ -- #560: the client tick runs once a second, so a moving view jumped. Follow between
+ -- ticks until the widget, world or pawn goes; an error is reported once and
+ -- leaves the 1 s follow in place. #1072: 15 times a second at most (FOLLOW_MS), not
+ -- every frame; minimap-follow-on-change does the work only when the view moved.
+ local FOLLOW_MS=66
  local function start_follow(widget,record)
   if record.follow_loop or record.follow_failed then return end
   local owner,loop=state,{}
   record.follow_loop=loop
   local function step()
    if retired or state~=owner or not same(widget,record.widget) then return false end
-   if not widget.DefaultRadar then
-    -- Zoom and rotation can change between service ticks. Cached geometry
-    -- can be one paint behind, so sample again on the following frame.
-    local changed=record.zoom~=widget.CachedZoom or record.angle~=widget.CachedMapRotationAngle
-    if changed or record.remeasure then measure_hud(widget,record) end
-    record.remeasure=changed
+   if widget.DefaultRadar then
+    -- The full-screen map: the player's pan moves MapTexture, and the terrain goes with it.
+    align_terrain(widget,record)
+    return valid(record.terrain)
    end
-   local following=not widget.DefaultRadar and follow_pawn(widget,record,false)
-   align_terrain(widget,record)
-   return following or (widget.DefaultRadar and valid(record.terrain))
+   -- minimap-fixed-picture-check: a fixed view only checks its picture; the service tick places it and switches modes.
+   -- Player and flag icons are the game's own and move without us.
+   if fixedCenter then return fixed_picture(widget,record) end
+   -- Zoom and rotation can change between service ticks. Cached geometry
+   -- can be one paint behind, so sample again on the following step.
+   local changed=record.zoom~=widget.CachedZoom or record.angle~=widget.CachedMapRotationAngle
+   if changed or record.remeasure then measure_hud(widget,record) end
+   record.remeasure=changed
+   -- A view switched to the playfield keeps its steps only for a picture to check.
+   return follow_pawn(widget,record,false) and (not fixedCenter or record.background_image)
   end
   local function frame()
    if record.follow_loop~=loop then return end
    local ok,keep=pcall(step)
    if ok and keep then
-    ok,keep=pcall(ExecuteInGameThreadAfterFrames,1,frame)
+    ok,keep=pcall(ExecuteInGameThreadWithDelay,FOLLOW_MS,frame)
     if ok then return end
    end
    record.follow_loop=nil
@@ -7926,7 +7966,7 @@ return function(env)
     report('MINIMAP_FOLLOW_ERROR|'..tostring(keep):sub(1,200))
    end
   end
-  local ok,why=pcall(ExecuteInGameThreadAfterFrames,1,frame)
+  local ok,why=pcall(ExecuteInGameThreadWithDelay,FOLLOW_MS,frame)
   if not ok then
    record.follow_loop=nil;record.follow_failed=true
    report('MINIMAP_FOLLOW_ERROR|'..tostring(why):sub(1,200))
@@ -7963,7 +8003,8 @@ return function(env)
    state.capture_center,state.capture_width=center,width
   end
   measure_hud(widget,record)
-  if follow_pawn(widget,record,false) then start_follow(widget,record) end
+  local following,fixed=follow_pawn(widget,record,false,true)
+  if following and (not fixed or record.background_image) then start_follow(widget,record) end
  end
  -- FIX(minimap-framing-recovery) #531, #532: a native minimap reset gets the authored center and frame back
  -- without undoing a player pan, and a placeholder left over a bound brush is cleared (background_visible).
@@ -8002,7 +8043,7 @@ return function(env)
   end
   -- #556: the HUD follows the pawn by default. The full-screen map
   -- keeps its authored centre and the player's pan. #560: the 1 s tick only
-  -- starts a per-frame loop; it also keeps following if that loop has failed.
+  -- starts the follow loop; it also keeps following if that loop has failed.
   local hud=is_hud_minimap(widget)
   if hud and not widget.DefaultRadar then
    measure_hud(widget,record)
@@ -8010,8 +8051,9 @@ return function(env)
   end
   if widget.DefaultRadar then
    record.applied_center=nil
-  elseif hud and follow_pawn(widget,record,initialize) then
-   start_follow(widget,record)
+  elseif hud and follow_pawn(widget,record,initialize,true) then
+   -- A fixed view without its own picture has nothing to check between ticks.
+   if not fixedCenter or record.background_image then start_follow(widget,record) end
   elseif minimap.center then
    local translation={X=-minimap.center[1]*widget.MapScale,Y=-minimap.center[2]*widget.MapScale}
    local prior,target=widget.DefaultMapTranslation,widget.TargetTranslation
