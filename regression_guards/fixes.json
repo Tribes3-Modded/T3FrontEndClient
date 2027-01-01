@@ -13273,6 +13273,32 @@
         "test_game_board_1391.GameSideTests.test_guard_the_menu_forgets_the_board_with_its_world"
       ],
       "in_game": "Pending one public round on Windows with an OBS game capture: vote on the results screen, the way home, vote again on the home menu, Close, and Escape on the results screen. Pending the same on Linux."
+    },
+    {
+      "id": "game-drawn-results",
+      "issues": [
+        1179
+      ],
+      "summary": "In the in-game menu the game draws the match results: map, score and every player's line, twelve to a page, closed with its button or Escape. The separate results window opens only when the game never drew them; the Classic Starter keeps it.",
+      "code": [
+        "lua/phoenix_retail_board.lua",
+        "phoenix_menu_panels.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "game-drawn-board: the board files, the tokens and PanelWindow hiding the panel while the game draws.",
+        "The same columns and number of rows on every page, so turning a page changes text only.",
+        "Escape read through GetAsyncKeyState only while the results are drawn and the game or a panel is in front; the vote never asks for it."
+      ],
+      "guards": [
+        "test_game_board_1391.ResultTests.test_guard_every_line_is_drawn_in_the_game_page_by_page",
+        "test_game_board_1391.ResultTests.test_guard_escape_closes_the_results_once_it_is_pressed_anew",
+        "test_game_board_1391.ResultTests.test_guard_the_vote_comes_first_and_never_reads_escape",
+        "test_game_board_1391.ResultTests.test_guard_the_window_opens_only_when_the_game_never_drew_them",
+        "test_game_board_1391.ResultTests.test_guard_another_page_or_a_match_closes_them",
+        "test_game_board_1391.ResultTests.test_guard_the_classic_starter_keeps_its_window"
+      ],
+      "in_game": "Pending on Windows with an OBS game capture and on Linux: open the results after a match, turn pages with more than 12 players, close with the button and with Escape, and have a vote come up while they are open."
     }
   ],
   "replaced": [

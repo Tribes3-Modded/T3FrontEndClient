@@ -321,6 +321,133 @@ class VoteTests(Case):
         self.assertEqual(self.texts(), [])
 
 
+class ResultTests(Case):
+    """FIX(game-drawn-results) guards (#1179)."""
+
+    def setUp(self):
+        super().setUp()
+        import desktop_launcher
+        from community_transport import RESULT_STATS
+
+        self.key = 0
+        self.board.escape = lambda: self.key
+        (self.root / 'panel-page.txt').write_bytes(b'play\n')
+        app = self.app = desktop_launcher.Desktop.__new__(desktop_launcher.Desktop)
+        app.embedded = SimpleNamespace(board=self.board, request=self.root / 'panel-page.txt')
+        app.lobby = SimpleNamespace(map_label=lambda _: 'Katabatic')
+        app.drawn_result, app.open_result_window = None, Mock()
+        self.later = []
+        app.schedule_ui = lambda delay, work: self.later.append(work)
+        stats = dict.fromkeys(RESULT_STATS, 0) | dict(kills=4, flagHeldSeconds=65.9)
+        self.result = {'matchId': '1' * 32, 'map': 'K', 'scores': {'blue': 3, 'red': 2}, 'players': [
+            {'name': f'Player {n:02}', 'team': 'blue' if n < 8 else 'red', 'stats': stats} for n in range(14)]}
+
+    def tick(self):
+        work, self.later = self.later, []
+        for item in work:
+            item()
+        self.frame()
+        self.board.poll()
+
+    def test_guard_every_line_is_drawn_in_the_game_page_by_page(self):
+        self.app.show_match_result(self.result)
+        self.tick()
+        shown = self.texts()
+        self.assertEqual(shown[0], 'Katabatic')
+        self.assertIn('Phoenix 3 – 2 Diamond Sword', shown[1])  # the names of #1133, never Blue and Red
+        self.assertIn('Phoenix', shown[2:])
+        self.assertFalse({'Blue', 'Red'} & set(shown))
+        self.assertIn('Page 1 of 2', shown[1])
+        self.assertIn('1:05', shown)
+        self.assertEqual(sum(text.startswith('Player ') for text in shown), 12)
+        self.assertNotIn('Player 12', shown)
+        self.press(2)
+        self.tick()
+        self.tick()
+        shown = self.texts()
+        self.assertIn('Player 13', shown)
+        self.assertEqual(sum(text.startswith('Player ') for text in shown), 2)
+        self.assertEqual(sum(event.startswith('BOARD_DRAWN') for event in self.events), 1)  # no rebuild to turn a page
+        self.assertTrue(self.board.drawn())  # so the panel doesn't flash up between two pages
+        self.press(3)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.texts(), [])
+        self.app.open_result_window.assert_not_called()
+
+    def test_guard_escape_closes_the_results_once_it_is_pressed_anew(self):
+        self.key = 0x8001  # still held from something before
+        self.app.show_match_result(self.result)
+        self.tick()
+        self.tick()
+        self.key = 0x8000
+        self.tick()
+        self.assertIn('Katabatic', self.texts())
+        self.key = 0
+        self.tick()
+        self.key = 1  # pressed and let go between two polls
+        self.tick()
+        self.tick()
+        self.assertEqual(self.texts(), [])
+
+    def test_guard_the_vote_comes_first_and_never_reads_escape(self):
+        self.app.show_match_result(self.result)
+        self.tick()
+        self.board.escape = Mock(side_effect=AssertionError('the vote leaves Escape to the game'))
+        self.board.show(('the vote', 1), 'Vote', '9 seconds left', [('Map', False, None)])
+        self.tick()
+        self.tick()
+        self.assertEqual(self.texts(), ['Vote', '9 seconds left', 'Map'])
+        self.board.escape = lambda: 0
+        self.board.close()
+        self.tick()
+        self.tick()
+        self.assertIn('Katabatic', self.texts())
+
+    def test_guard_the_window_opens_only_when_the_game_never_drew_them(self):
+        self.app.show_match_result(self.result)
+        self.now += self.board.WAIT + 1
+        self.later.pop()()
+        self.app.open_result_window.assert_called_once_with(self.result)
+        self.assertEqual(self.later, [])
+        self.app.open_result_window.reset_mock()
+        self.app.show_match_result(self.result)
+        self.tick()
+        self.now += self.board.LOST + 1
+        self.later.pop()()
+        self.app.open_result_window.assert_not_called()  # a busy game: no second window to wait for it
+        self.assertIsNone(self.board.key)
+
+    def test_guard_another_page_or_a_match_closes_them(self):
+        self.app.show_match_result(self.result)
+        self.tick()
+        self.app.embedded.request.write_bytes(b'armor\n')
+        self.tick()
+        self.tick()
+        self.assertEqual(self.texts(), [])
+        self.app.embedded.request.write_bytes(b'roster\n')
+        self.app.show_match_result(self.result)
+        self.app.open_result_window.assert_called_once_with(self.result)
+
+    def test_guard_the_classic_starter_keeps_its_window(self):
+        self.app.embedded = False
+        self.app.show_match_result(self.result)
+        self.app.open_result_window.assert_called_once_with(self.result)
+
+    def test_a_match_without_lines_shows_its_score(self):
+        self.app.show_match_result(dict(self.result, players=[]))
+        self.tick()
+        self.assertEqual(len(self.texts()), 3)
+
+    def test_a_table_that_does_not_add_up_is_not_drawn(self):
+        self.app.show_match_result(self.result)
+        good = self.board.state.read_bytes()
+        for bad in (good.replace(b'R|b|', b'R|x|'), good.replace(b'1:05\n', b'1:05\tmore\n', 1), good.replace(b'H|165', b'H|000')):
+            self.assertNotEqual(bad, good)
+            self.board.state.write_bytes(bad)
+            self.assertFalse(self.frame())
+
+
 class GameSideTests(Case):
     # FIX(game-drawn-board) guard: nothing is read in a match before its results, and nothing after them.
     def test_guard_a_match_polls_only_from_results_to_the_end_of_them(self):

@@ -1457,6 +1457,7 @@ class Desktop:
         self.lobby_start_messages = queue.Queue()
         self.stop_setup_match = None
         self.result_window = None
+        self.drawn_result = None
         self.pending_map = None
         self.map_inflight = None
         self.pending_mode_change = None
@@ -3252,9 +3253,84 @@ class Desktop:
             except Exception as exc:
                 self.preparation.set('Game preparation: '+str(exc))
 
+    def result_table(self, result):
+        """Every player's line, blue first: (team, values in the order of SCOREBOARD_COLUMNS)."""
+        rows = []
+        for player in sorted(result['players'], key=lambda row: (row['team'], row['name'].casefold())):
+            stats = player['stats']
+            minutes, seconds = divmod(int(stats['flagHeldSeconds']), 60)
+            rows.append((player['team'], (player['name'], team_name(player['team']),
+                                          *[stats[key] for key, _, _ in SCOREBOARD_COLUMNS[2:-1]],
+                                          f'{minutes}:{seconds:02d}')))
+        return rows
+
+    def result_heading(self, result):
+        return self.lobby.map_label(result['map']) or result['map'], score_line(result['scores'])
+
+    # FIX(game-drawn-results) #1179: in the in-game menu the game draws the results, so an OBS game capture records them
+    # and no second window of the Starter can wait for the game.
+    # Depends on: GameBoard.show() answering False once the game can't; the Classic Starter having no board.
     def show_match_result(self, result):
         if result is None:
             return
+        board = getattr(self.embedded, 'board', None)
+        if board is None or not self.draw_match_result(board, result):
+            self.open_result_window(result)
+
+    def draw_match_result(self, board, result):
+        from phoenix_menu_panels import requested_page
+
+        page = requested_page(self.embedded.request)
+        if page in ('match', 'roster'):
+            # During a match the game draws a board only on its results screen.
+            print('Match results open in a window: a match is running.', flush=True)
+            return False
+        title, score = self.result_heading(result)
+        rows, size = self.result_table(result), 12
+        pages = max(1, -(-len(rows) // size))
+        height = min(size, len(rows))
+        blank = None, (' ',) * len(SCOREBOARD_COLUMNS)
+        view = self.drawn_result = [0]  # the page shown
+        key = 'the match results', result['matchId']
+
+        def close():
+            if self.drawn_result is view:
+                self.drawn_result = None
+            if board.key == key:
+                board.close()
+
+        def turn(step):
+            view[0] = (view[0] + step) % pages
+            refresh(False)
+
+        def refresh(again=True):
+            if self.drawn_result is not view:
+                return
+            if requested_page(self.embedded.request) not in (page, None):
+                return close()  # the player chose another page or joined a match
+            # The vote comes first. The results return after it.
+            if board.key in (None, key):
+                part = rows[view[0] * size:(view[0] + 1) * size]
+                part += [blank] * (height - len(part))
+                turns = [('Previous', False, lambda: turn(-1)), ('Next', False, lambda: turn(1))] if pages > 1 else []
+                note = score + (f' · Page {view[0] + 1} of {pages}' if pages > 1 else '')
+                if not board.show(key, title, note, [*turns, ('Close', False, close)], on_escape=close, rows=part,
+                                  columns=[(heading, width) for _, heading, width in SCOREBOARD_COLUMNS] if rows else ()):
+                    drawn = board.answered
+                    close()
+                    # A game that drew them and then fell silent is busy, and a new window could wait for it (#1125).
+                    if not drawn:
+                        self.open_result_window(result)
+                    return
+            if again:
+                self.schedule_ui(200, refresh)
+
+        if board.key == key:
+            board.close()
+        refresh()
+        return True
+
+    def open_result_window(self, result):
         if self.result_window is not None and self.result_window.winfo_exists():
             self.result_window.destroy()
         window = self.result_window = tk.Toplevel(self.root)
@@ -3264,11 +3340,9 @@ class Desktop:
         window.bind('<Escape>', lambda _event: window.destroy())
         content = tk.Frame(window, bg=BG, padx=20, pady=18)
         content.pack(fill='both', expand=True)
-        map_id = result['map']
-        label = self.lobby.map_label(map_id) or map_id
-        self.label(content, label, 20, True).pack(anchor='w')
-        scores = result['scores']
-        self.label(content, score_line(scores), 15, True).pack(anchor='w', pady=(2, 14))
+        title, score = self.result_heading(result)
+        self.label(content, title, 20, True).pack(anchor='w')
+        self.label(content, score, 15, True).pack(anchor='w', pady=(2, 14))
         if result['players']:
             body = tk.Frame(content, bg=PANEL)
             body.pack(fill='both', expand=True)
@@ -3285,12 +3359,7 @@ class Desktop:
             board.configure(yscrollcommand=scroll.set)
             scroll.pack(side='right', fill='y')
             board.pack(side='left', fill='both', expand=True)
-            for player in sorted(result['players'], key=lambda row: (row['team'], row['name'].casefold())):
-                team = player['team']
-                stats = player['stats']
-                minutes, seconds = divmod(int(stats['flagHeldSeconds']), 60)
-                values = (player['name'], team_name(team), *[stats[key] for key in keys[2:-1]],
-                          f'{minutes}:{seconds:02d}')
+            for team, values in self.result_table(result):
                 board.insert('', 'end', values=values, tags=(team,))
         self.button(content, 'Close', window.destroy, False).pack(anchor='e', pady=(12, 0))
 

@@ -510,6 +510,10 @@ class StreamPlay:
         self.until, self.signature = now + 7, signature
 
 
+TAB = '\t'
+INKS = {'blue': 'b', 'red': 'r'}
+
+
 # FIX(game-drawn-board) T3BackEndServer#1391: what used to be a window of the Starter's own is drawn by the game, so one
 # OBS game capture records it. A caller shows its window only when show() says the game can't.
 # Depends on: phoenix_retail_board.lua reading board-v1.txt on the results screen and the home menu and answering within
@@ -522,7 +526,8 @@ class GameBoard:
     LOST = 12  # seconds a drawn board may go unanswered: the way home from a match takes several
     TEXT = 120
 
-    def __init__(self, request, *, clock=time.time, emit=None):
+    def __init__(self, request, *, clock=time.time, emit=None, escape=lambda: 0):
+        self.escape = escape  # GetAsyncKeyState for Escape while the game or a panel is in front, else 0
         self.state = request.with_name('board-v1.txt')
         self.shown = request.with_name('board-shown-v1.txt')
         self.click = request.with_name('board-click-v1.txt')
@@ -535,24 +540,29 @@ class GameBoard:
         self.token = self.body = self.written = self.refused = None
         self.until = self.asked = self.answered = 0
         self.actions = ()
+        self.on_escape = self.escape_down = None
 
-    def show(self, key, title, note, buttons):
-        """Draw or update the board. buttons: (text, chosen, action). False: the caller opens its own window."""
+    def show(self, key, title, note, buttons, *, columns=(), rows=(), on_escape=None):
+        """Draw or update the board. buttons: (text, chosen, action). False: the caller opens its own window.
+        columns: (heading, width). rows: (team or None, values), as many on every page of one table."""
         now = self.clock()
         if key != self.key:
             self.close()
             self.key, self.token, self.asked = key, secrets.token_hex(12), now
         self.actions = tuple(action for _, _, action in buttons)
-        lines = [f'T|{self.plain(title)}', f'S|{self.plain(note)}',
+        self.on_escape = on_escape
+        table = [f'H|{TAB.join(f"{width}:{self.plain(heading)}" for heading, width in columns)}'] if columns else []
+        table += [f'R|{INKS.get(team, "-")}|{TAB.join(self.plain(value, 24) for value in values)}' for team, values in rows]
+        lines = [f'T|{self.plain(title)}', f'S|{self.plain(note)}', *table,
                  *(f'B|{int(bool(chosen))}|{self.plain(text)}' for text, chosen, _ in buttons)]
         self.body = '\n'.join(lines)
         self.publish(now)
         return self.works(now)
 
     @classmethod
-    def plain(cls, text):
-        text = ' '.join(''.join(c if c.isprintable() else ' ' for c in str(text)).split()) or '-'
-        return text if len(text) <= cls.TEXT else text[:cls.TEXT - 1] + '…'
+    def plain(cls, text, limit=TEXT):
+        text = ' '.join(''.join(c if c.isprintable() else ' ' for c in str(text)).split()) or ' '
+        return text if len(text) <= limit else text[:limit - 1] + '…'
 
     def works(self, now):
         if self.token is None:
@@ -560,7 +570,7 @@ class GameBoard:
         last = self.answered + self.LOST if self.answered else self.asked + self.WAIT
         if not self.refused and now > last:
             self.refused = 'no answer from the game'
-            self.emit(f'The game did not draw "{self.key[0]}", so the Starter opens its window: {self.refused}.')
+            self.emit(f'The game does not show {self.key[0]}: {self.refused}.')
         return not self.refused
 
     def drawn(self):
@@ -604,8 +614,17 @@ class GameBoard:
                 self.answered, self.refused = now, None  # also when it comes late: the caller then drops its window
             elif answer[4] and not self.refused:
                 self.refused = answer[4]
-                self.emit(f'The game did not draw "{self.key[0]}", so the Starter opens its window: {self.refused}')
+                self.emit(f'The game does not show {self.key[0]}: {self.refused}')
         self.publish(now)
+        # FIX(game-drawn-results) #1179: Escape closes a board that asks for it. The key is read only while it is drawn.
+        # Depends on: on_escape never being set for the vote, so Escape on a match's results screen stays the game's.
+        if self.on_escape is not None and self.drawn():
+            state = self.escape()
+            was, self.escape_down = self.escape_down, bool(state & 0x8000)
+            # The first read only says how the key stands: an Escape from before this board doesn't count, held or not.
+            if was is False and state & 0x8001:
+                self.on_escape()
+                return
         click = re.fullmatch(r'([0-9a-f]{24})\|([1-9]\d?)\n', self.take(self.click, 64))
         if not click:
             return
@@ -1369,6 +1388,7 @@ class PanelWindow:
             'EnumWindows': (W.BOOL, self.enum_callback, W.LPARAM),
             'IsWindow': (W.BOOL, W.HWND),
             'IsIconic': (W.BOOL, W.HWND),
+            'GetAsyncKeyState': (C.c_short, C.c_int),
             'IsWindowVisible': (W.BOOL, W.HWND),
             'GetWindowThreadProcessId': (W.DWORD, W.HWND, C.POINTER(W.DWORD)),
             'GetClassNameW': (C.c_int, W.HWND, W.LPWSTR, C.c_int),
@@ -1663,6 +1683,9 @@ class PanelWindow:
         self.parent = parent
         return True
 
+    def escape_state(self):
+        return self.user.GetAsyncKeyState(0x1B) & 0xFFFF if self.in_foreground() else 0
+
     def start(self, desktop, navigate, parent):
         desktop.build_fullscreen_status()
         if not getattr(self, 'parent', None):
@@ -1671,7 +1694,7 @@ class PanelWindow:
         stream = None
         self.streaming = False
         if self.retail_session is not None:
-            self.board = GameBoard(self.request)
+            self.board = GameBoard(self.request, escape=self.escape_state)
 
         def update_page():
             nonlocal stream

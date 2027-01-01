@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1179 Match results: draw them in the game, so OBS records them
 - [ ] #1162 Show when inventory station ammo refill is unavailable
 - [ ] #1164 Preserve the last match events when the menu closes unexpectedly
 - [ ] #1159 Keep the running callback's record and report interruptions to watched keys
@@ -410,3 +411,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1133. Every team text in the Starter says Phoenix or Diamond Sword; the values sent stay the same. Tests and undo proofs passed; not checked on screen.
 - 2027-01-01: Refs #1134. Match roster on the Play page shows each team in its own half with a divider and team colours. Tests and undo proofs passed; the look waits for approval.
 - 2027-01-01: T3BackEndServer#1391: the game draws the end-of-round vote on the results screen and the home menu, through one shared board module; the Starter's window stays as the fallback (dev branch, not pushed). Checked with unit tests only; not seen in the game yet.
+- 2027-01-01: #1179: in the in-game menu the game draws the match results with every player's line, on the board of T3BackEndServer#1391; the Classic Starter keeps its window (dev branch, not pushed). Checked with unit tests only; not seen in the game yet.
