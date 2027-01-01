@@ -109,6 +109,7 @@ function answers()
  return row(a)
 end
 -- Every box built so far, as it answers now.
+_G.row=row
 function all() local got={};for i,a in ipairs(built) do got[i]=row(a) end;return table.concat(got,' ') end
 """
 
@@ -176,6 +177,30 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
                           '|meets=block:0,overlap:30,ignore:0'])
         self.assertEqual(self.vm.globals().capsuleChanges, 0)
 
+    def gone_and_foreign(self, source=None):
+        """Three hulls built while the disc class is not in memory. The first is unbound, then its hull and box read
+        valid again (addresses reused); the second's box now answers for another owner. Then the disc arrives."""
+        channels = self.every(channel=20)
+        channels[DISC] = None
+        self.boxes(channels, source, binds=3)
+        vm = self.vm
+        vm.execute('''
+         gone,foreign,kept=built[1],built[2],built[3]
+         assert(service.unbind_replica(gone))
+         gone.dead,gone.box.dead=nil,nil
+         local stranger={}
+         function foreign.box:GetOwner() return stranger end
+        ''')
+        vm.globals().channels[DISC] = 14
+        vm.execute('answers()')
+        return [vm.eval('row(%s)' % name) for name in ('gone', 'foreign', 'kept')]
+
+    def test_guard_a_late_channel_reaches_only_boxes_a_live_hull_still_owns(self):
+        gone, foreign, kept = self.gone_and_foreign()
+        self.assertEqual(kept, self.expected((14, 20)), 'a live hull missed the late channel')
+        self.assertEqual(gone, self.expected((20,)), 'a late channel reached a hull taken off its ledger')
+        self.assertEqual(foreign, self.expected((20,)), 'a late channel reached a box its hull no longer owns')
+
     def test_guard_without_the_character_mesh_channel_nothing_is_added_until_it_is_read(self):
         got, reports, _ = self.boxes(self.every(), mesh=None)
         self.assertEqual(got, [self.expected(())])
@@ -191,8 +216,8 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         source = SPAWN.read_text(encoding='utf-8')
         self.assertEqual(source.count('  for _,ch in ipairs(shotUpdate(kept)) do\n'), 1)
         self.assertNotIn('LoadAsset(', source)
-        self.assertEqual(source.count('build(pawn,record,shapes,{})'), 1)       # spawn(), the host
-        self.assertEqual(source.count('pcall(build,pawn,record,shapes,made)'), 1)  # bind_replica(), every Starter
+        self.assertEqual(source.count('build(pawn,record,shapes,{},owned[key])'), 1)       # spawn(), the host
+        self.assertEqual(source.count('pcall(build,pawn,record,shapes,made,replicas[key])'), 1)  # bind_replica(), every Starter
         self.assertNotIn('env.replica', source[source.index(' local function shotChannels()'):
                                                source.index(' local function prepare(')])
 
@@ -206,10 +231,21 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         self.assertEqual(source.count(keep), 1)
         got, _, _ = self.boxes(self.every(BP_Projectile_Topaz_NovaColt_C=18), source.replace(keep, 'if true then'))
         self.assertNotEqual(got[0][18], '1')
-        late = '    if valid(c) then pcall(function() for _,ch in ipairs(blocks) do c:SetCollisionResponseToChannel(ch,2) end end) end\n'
+        late = '         for _,ch in ipairs(blocks) do c:SetCollisionResponseToChannel(ch,2) end\n'
         self.assertEqual(source.count(late), 1)
         with self.assertRaises(AssertionError):
             self.boxes_late(source.replace(late, ''))
+
+    def test_undo_proof_the_ledger_and_owner_checks(self):
+        source = SPAWN.read_text(encoding='utf-8')
+        owner = 'if valid(c) and same(c:GetOwner(),p) then'
+        self.assertEqual(source.count(owner), 1)
+        gone, foreign, kept = self.gone_and_foreign(source.replace(owner, 'if valid(c) then'))
+        self.assertNotEqual(foreign, self.expected((20,)), 'the owner check was not what kept the box out')
+        ledger = '  replicas[key],bindings[pawn]=nil,nil\n  return true\n'
+        self.assertEqual(source.count(ledger), 1)
+        gone, foreign, kept = self.gone_and_foreign(source.replace(ledger, '  bindings[pawn]=nil\n  return true\n'))
+        self.assertNotEqual(gone, self.expected((20,)), 'leaving the ledger entry was not what kept the hull out')
 
     def boxes_late(self, source):
         channels = self.every(channel=20)

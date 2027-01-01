@@ -87,10 +87,12 @@ return function(env)
  end
  -- FIX(vehicle-box-shot-channel) T3BackEndServer#1645: the channels, read only from classes already in memory (never
  -- loaded here: that would stall the frame a hull first appears). A class not yet in memory, and the character mesh's
- -- channel if it could not be read, are read again at each later hull build; a channel found then is added to every
- -- box already built. Without the mesh's channel nothing is added, so no answer a player's body uses can change.
- -- Depends on: StaticFindObject (UE4SS) finding a loaded Blueprint class's defaults as Default__<class>.
- local shots={channels={},parts={},read={},boxes=setmetatable({},{__mode='k'})}
+ -- channel if it could not be read, are read again at each later hull build; a channel found then is added to the
+ -- boxes of every hull still on its ledger (owned on the host, replicas on a Starter), each box only while that same
+ -- hull still owns it. Without the mesh's channel nothing is added, so no answer a player's body uses can change.
+ -- Depends on: StaticFindObject (UE4SS) finding a loaded Blueprint class's defaults as Default__<class>; release(),
+ -- forget() and unbind_replica() taking a hull's entry off its ledger when the hull goes.
+ local shots={channels={},parts={},read={}}
  local function channel(n) return math.type(n)=='integer' and n>=0 and n<32 end
  local function present(path)
   local object=StaticFindObject((path:gsub('%.([%w_]+)$','.Default__%1')))
@@ -154,8 +156,20 @@ return function(env)
   shotChannels()
   local blocks=shotBlocks(kept)
   if #blocks>before then
-   for c in pairs(shots.boxes) do
-    if valid(c) then pcall(function() for _,ch in ipairs(blocks) do c:SetCollisionResponseToChannel(ch,2) end end) end
+   for _,ledger in ipairs({owned,replicas}) do
+    for key,ticket in pairs(ledger) do
+     local p=ticket.pawn
+     if ticket.boxes and valid(p) and not (env.destroyed and env.destroyed(p)) and p:GetAddress()==key
+        and p:GetFullName()==ticket.name then
+      for _,c in ipairs(ticket.boxes) do
+       pcall(function()
+        if valid(c) and same(c:GetOwner(),p) then
+         for _,ch in ipairs(blocks) do c:SetCollisionResponseToChannel(ch,2) end
+        end
+       end)
+      end
+     end
+    end
    end
   end
   if not shots.noted then
@@ -176,7 +190,7 @@ return function(env)
   assert(c:K2_AttachToComponent(parent,FName('None'),2,2,2,false),'vehicle attachment failed')
   return c
  end
- local function build(pawn,record,shapes,made)
+ local function build(pawn,record,shapes,made,ticket)
   local capsule=pawn.CapsuleComponent
   assert(same(capsule,pawn.RootComponent) and same(capsule:GetOwner(),pawn),'missing vehicle capsule')
   local body=attach(pawn,'SceneComponent',capsule,made)
@@ -200,7 +214,9 @@ return function(env)
    c:SetBoxExtent(shape.extent,false)
    c:SetCollisionObjectType(capsule:GetCollisionObjectType())
    for ch=0,31 do c:SetCollisionResponseToChannel(ch,responses[ch]) end
-   shots.boxes[c]=true -- vehicle-box-shot-channel: a channel found later reaches this box too
+   -- vehicle-box-shot-channel: kept with the hull's ledger entry, so a channel found later reaches this box too.
+   ticket.boxes=ticket.boxes or {}
+   ticket.boxes[#ticket.boxes+1]=c
    c:SetCollisionEnabled(1)
    assert(c:GetCollisionEnabled()==1,'vehicle box unavailable')
    -- FIX(vehicle-board-seat-line) T3BackEndServer#1266: the box's bone (the pack's Driver, Passenger ...), for the
@@ -286,7 +302,7 @@ return function(env)
   local made={}
   replicas[key]={pawn=pawn,name=pawn:GetFullName(),class=class,capsule=capsule,mode=mode,made=made}
   bindings[pawn]=key
-  local ok,why=pcall(build,pawn,record,shapes,made)
+  local ok,why=pcall(build,pawn,record,shapes,made,replicas[key])
   if ok then return record end
   unbind_replica(pawn)
   error(why)
@@ -351,7 +367,7 @@ return function(env)
    for _,axis in ipairs({'Pitch','Yaw','Roll'}) do
     assert(math.abs((angle[axis]-r[axis]+180)%360-180)<.1,'vehicle rotation shifted')
    end
-   build(pawn,record,shapes,{})
+   build(pawn,record,shapes,{},owned[key])
    if env.paired then
     -- Never choose another pad or add lift. Move only our new empty pawn
     -- after the capsule is off, then test its actual hull before publishing.
