@@ -418,20 +418,27 @@
     {
       "id": "upright-field-team",
       "issues": [
-        1143
+        1143,
+        1171
       ],
-      "summary": "Wait for a nearby upright field's team before caching a miss. Keep neutral matches and unrelated fields unchanged.",
+      "summary": "Apply upright field settings when the position and team are ready in either order. Keep neutral matches and unrelated fields unchanged.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "Upright actors and gate rows share X and Y. The field poll forgets actors when power drops and reads ownership again on return."
+        "Upright actors and gate rows share X and Y. The field poll tracks unresolved values by actor identity, repeats the gate search only for changed values and checks ownership before applying settings."
       ],
       "guards": [
         "test_force_field_access.ForceFieldAccessTest.test_upright_access_waits_for_the_team_on_join_and_repair",
         "test_force_field_access.ForceFieldAccessTest.test_waiting_upright_field_rechecks_position_without_repeated_searches",
         "test_force_field_access.ForceFieldAccessTest.test_waiting_upright_field_forgets_a_removed_actor_and_rechecks_ownership",
-        "test_force_field_access.ForceFieldAccessTest.test_an_unreadable_upright_team_does_not_stop_the_next_field"
+        "test_force_field_access.ForceFieldAccessTest.test_an_unreadable_upright_team_does_not_stop_the_next_field",
+        "test_force_field_access.UprightPositionTest.test_four_panels_on_join_repair_and_repossession",
+        "test_force_field_access.UprightPositionTest.test_team_and_position_can_finish_in_either_order",
+        "test_force_field_access.UprightPositionTest.test_unchanged_positions_skip_gate_searches_across_fresh_wrappers",
+        "test_force_field_access.UprightPositionTest.test_position_retry_applies_only_to_the_current_unowned_field",
+        "test_force_field_access.UprightPositionTest.test_leaving_and_returning_checks_the_new_position_at_once",
+        "test_force_field_access.UprightPositionTest.test_a_new_layout_uses_the_tilted_box_even_for_the_same_identity"
       ],
       "in_game": "Pending both teams at both Bella Omega base fields after late join, generator loss, repair and rejoin."
     },
