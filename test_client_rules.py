@@ -56,6 +56,17 @@ class ClientRulesTests(unittest.TestCase):
         old = {'vehicle': {'handling': 'full'}}
         self.assertEqual(self.target(clientRules=old)['clientRules'], old)
 
+    def test_guard_beowulf_boost_threshold_is_advertised_and_optional(self):
+        client = object.__new__(CommunityClient)
+        client.authority, client.starter_release = 'host', None
+        known = read_client_rules_header([client.request_headers()[CLIENT_RULES_HEADER]])
+        self.assertEqual(known['vehicle.assault_tank_boost_minimum'], ())
+        for value in (None, 0, 5, 90):
+            vehicle = {'handling': 'full', 'assault_tank_engine_torque': 7000}
+            if value is not None:
+                vehicle['assault_tank_boost_minimum'] = value
+            self.assertEqual(self.target(clientRules={'vehicle': vehicle})['clientRules']['vehicle'], vehicle)
+
     def test_the_starter_says_which_rules_it_knows(self):
         client = object.__new__(CommunityClient)
         client.authority, client.starter_release = 'host', None

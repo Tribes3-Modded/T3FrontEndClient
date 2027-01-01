@@ -2,6 +2,44 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-boost-absolute-receipt",
+      "issues": [
+        1166
+      ],
+      "summary": "Keep the host's first or history-free energy reading exact so a press at the boost threshold can start.",
+      "code": [
+        "runtime-fixes/vehicle_flight.lua"
+      ],
+      "depends_on": [
+        "The host sends energy in tenths. A matching report preserves history. Later corrections keep energy spent or regained since the matching sample."
+      ],
+      "guards": [
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_guard_a_first_boost_receipt_preserves_the_exact_threshold",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_guard_a_matching_receipt_keeps_history_and_later_corrections_are_relative",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_guard_one_tenth_from_the_host_starts_a_ten_percent_tank"
+      ],
+      "in_game": "Pending paired driving with a one-unit energy pool, one unit per second cost and a 10% starting threshold."
+    },
+    {
+      "id": "beowulf-boost-threshold",
+      "issues": [
+        1166
+      ],
+      "summary": "Use the Beowulf's own 15% boost start threshold. Require a compatible Starter only for an active override.",
+      "code": [
+        "community_transport.py",
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "Full handling with vehicle stations. Both drives default to 15% and use flight.pool to apply the chosen percentage to capacity on boost start."
+      ],
+      "guards": [
+        "test_client_rules.ClientRulesTests.test_guard_beowulf_boost_threshold_is_advertised_and_optional",
+        "test_vehicle_beowulf_drive.BeowulfDriveTests.test_guard_beowulf_boost_uses_its_own_start_percentage"
+      ],
+      "in_game": "Pending paired driving at the default and a custom threshold, including an older Starter join at the default."
+    },
+    {
       "id": "menu-match-events",
       "issues": [
         1164

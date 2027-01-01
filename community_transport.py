@@ -260,6 +260,9 @@ CLIENT_RULES = {
         'boost_multiplier', 'max_speed', 'energy_pool', 'boost_use', 'energy_recharge', 'dive_multiplier',
         'mass', 'half_track', 'physics_step', 'solver_iterations',
     )},
+    # FIX(beowulf-boost-threshold) T3BackEndServer#1221 T3FrontEndClient#1166: support a custom starting reserve.
+    # Depends on: both drives using 15% if the host omits the rule. A different value requires this capability.
+    'vehicle.assault_tank_boost_minimum': (),
     'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
     # FIX(vehicle-station-permission) T3BackEndServer#991, T3FrontEndClient#751: advertise the host menu.
     # Depends on: client_rules sending this even at the default and never requiring it from older clients.
