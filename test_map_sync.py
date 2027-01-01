@@ -1844,6 +1844,7 @@ class MapSyncTest(unittest.TestCase):
             self.assertFalse(self.sync.session_path(asset['sha256'] + '.asset').exists())
             with ZipFile(archive, 'w') as output:  # the server's version has a file the ZIP doesn't (#1110)
                 output.writestr('map-catalog.json', encode({'maps': {name: fingerprint}}))
+                output.writestr(MAP_ARCHIVE_ASSETS + other['sha256'] + '.asset', b'move')
             log = StringIO()
             with redirect_stdout(log):
                 self.assertEqual(self.sync.import_map_archive(archive)['other version'],
