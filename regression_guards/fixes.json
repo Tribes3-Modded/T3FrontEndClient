@@ -9729,6 +9729,7 @@
         "test_effect_assets_held.EffectAssetsHeld.test_guard_a_close_during_the_warm_load_adds_nothing",
         "test_effect_assets_held.EffectAssetsHeld.test_guard_a_holder_whose_owner_changed_is_not_kept_or_destroyed",
         "test_effect_assets_held.EffectAssetsHeld.test_guard_close_lets_the_assets_go",
+        "test_vehicle_weapon_layers.WeaponLayers.test_gunner_beam_then_single_hit",
         "test_effect_assets_held.EffectAssetsHeld.test_guard_warm_holds_one_file_per_tick_and_play_then_loads_nothing",
         "test_effect_assets_held.EffectAssetsHeld.test_guard_warm_skips_a_gone_owner_and_a_failed_file",
         "test_turret_cue_effects.TurretCues.test_guard_shots_and_hits_hang_on_the_one_match_effect_actor",
