@@ -4,6 +4,7 @@ PHASES = {
     'checking_match': 'Checking the selected match…',
     'waiting_public_seat': 'Waiting for the public server to open your seat…',
     'preparing_client': 'Finishing game file preparation…',
+    'waiting_match_place': 'Your files are ready. Waiting for the match to let you in…',
     'checking_prepared': 'Checking prepared game files…',
     'verifying_maps': 'Checking map files…',
     'verifying_package': 'Checking client files…',

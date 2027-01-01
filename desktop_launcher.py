@@ -23,7 +23,7 @@ from tkinter import filedialog, ttk
 from urllib.parse import parse_qs, urlsplit
 
 from client_support import save as save_json
-from community_game import CommunityGame
+from community_game import CommunityGame, MatchOver
 from vehicle_actions import StationToggle, lobby_station_vehicles
 from startup_paths import installation_options, local_directory
 from player_names import display_name
@@ -3875,7 +3875,12 @@ class Desktop:
                 return self.game.start(expected_map=selected_map)
             except Exception as exc:
                 # #934: the lobby bar says your own join failed and what to do (one tuple, assigned whole).
-                self.join_failure = (match_id, str(exc))
+                # FIX(join-keeps-place-while-preparing) T3BackEndServer#1618: a match that ended meanwhile isn't a
+                # failed join, there is nothing to retry.
+                # Depends on: community_game raising MatchOver only while the player is still in the lobby, and leaving
+                # the lobby opening Play, where poll() shows the reason.
+                if not isinstance(exc, MatchOver):
+                    self.join_failure = (match_id, str(exc))
                 raise
             finally:
                 self.joining_match = None

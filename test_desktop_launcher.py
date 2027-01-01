@@ -3370,6 +3370,41 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
 
+    def test_guard_a_join_says_why_it_ended_while_files_were_prepared(self):
+        # join-keeps-place-while-preparing (T3BackEndServer#1618)
+        from community_game import PLACE_LOST, MatchOver
+        for error, stays in ((CommunityError(PLACE_LOST, 'session_invalid'), False),
+                             (MatchOver("This match ended. You're still in the lobby."), True)):
+            with self.subTest(stays=stays):
+                root = tk.Tk()
+                root.attributes('-alpha', 0)
+                lobby = FakeLobby()
+                game = FakeGame()
+                app = Desktop(root, lobby, lambda _: game)
+                try:
+                    deadline = time.monotonic() + 5
+                    while app.busy and time.monotonic() < deadline:
+                        root.update()
+                        time.sleep(.02)
+                    root.after_cancel(app.poll_handle)
+                    app.caps.update(spectateEnabled=True, privateLobbyAdmission=True)
+                    room = dict(lobby.room, phase='ready', match={'id': 'm' * 32, 'status': 'ready'})
+                    app.render(room)
+                    with patch.object(app, 'refresh_live_matches'), patch.object(game, 'start', side_effect=error):
+                        app.join_game()
+                        app.current_panel = 'armor'  # the player looks at another page meanwhile
+                        while app.messages.empty() and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        app.poll()
+                    self.assertEqual(app.room is not None, stays)
+                    self.assertEqual(app.status.get(), str(error))
+                    self.assertEqual(app.join_failure is None, stays)
+                    if not stays:
+                        self.assertTrue(app.browsing_live_matches())
+                        self.assertEqual(app.live_status.get(), PLACE_LOST)
+                finally:
+                    app.close()
+
     def test_owner_kick_requires_another_player_and_confirmation(self):
         root = tk.Tk()
         root.attributes('-alpha', 0)

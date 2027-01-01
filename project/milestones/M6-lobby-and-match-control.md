@@ -117,6 +117,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #1045 Speed caps: T3, a number or No limit per armor
 - [ ] #1131 Play list: refresh every 3 seconds, also while the Starter does other work (host + client)
 - [ ] #1148 Verify movement settings on the local player after applying them
+- [ ] #1127 Join a match that started while game files were being prepared (host + client)
 
 ## Progress log
 
@@ -391,3 +392,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1155 on dev/t24085. The menu waits for a local controller in the current level before loading the next match. Offline Lua tests covered both controller orders, delayed arrival, callback cleanup and return to the menu. In-game rotation remains unverified.
 - 2027-01-01: #1155 on dev/t24085. If the viewport disappears during travel, the Starter ignores the departing controller and checks the viewport again when it returns. Offline tests covered both orders, a reused address and a return to the previous level. In-game travel remains unverified.
 - 2027-01-01: #1145 Recheck the world after reading the light owner. An unavailable light reports once and no longer stops its neighbors. Six simulated normal, alarm and blink transitions cover ownership errors and travel. A live lighting check is pending.
+- 2027-01-01: #1127: while the Starter prepares files for a private match it checks its lobby, says that the match has started, waits for the match once the files are ready, and says why when the match is over. Tests and undo proofs passed. Not checked on a server or in the game.
+- 2027-01-01: #1127 (follow-up): when the match never lets a prepared player in, the message also gives the server's last answer, and a late lobby answer no longer says anything about the next join. Tests and undo proofs passed; not checked on a server.
