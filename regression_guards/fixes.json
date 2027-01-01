@@ -125,6 +125,26 @@
       "in_game": "pending: fresh install, open Local Play, see bots, maps and the limit, Start into a match with those bots."
     },
     {
+      "id": "shortcut-asked-once",
+      "issues": [
+        1100
+      ],
+      "summary": "The desktop shortcut question comes once per player: any answer saved in the player's profile, from any install folder or an earlier Starter, stops it, so a test kit, a new folder or an update never asks again. A start that leads into a match (Local Play start options, a lobby to reopen, a ranked match link) never shows it. Replaces the pair being offered once more after a base update.",
+      "code": [
+        "starter_shortcut.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "remember() writing to the player's profile folder (LOCALAPPDATA); offer_desktop_shortcut calling should_offer; local_request, action and ranked_invite being what the start carries."
+      ],
+      "guards": [
+        "test_starter_shortcut.StarterShortcut.test_an_answer_from_any_folder_counts",
+        "test_starter_shortcut.StarterShortcut.test_answers_saved_before_the_change_are_kept",
+        "test_starter_shortcut.QuestionAtStartTest.test_a_start_into_a_match_is_never_asked"
+      ],
+      "in_game": "pending: a test kit in a new folder, and a Local Play start with --start, open without the question."
+    },
+    {
       "id": "local-play-start-wait",
       "issues": [
         1085

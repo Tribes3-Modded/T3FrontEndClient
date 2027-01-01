@@ -140,14 +140,18 @@ def _key(root):
     return str(base).lower() + '|channels' if base is not None else str(Path(root).resolve()).lower()
 
 
+# FIX(shortcut-asked-once) T3FrontEndClient#1100: the question comes once per player. Any answer saved in the player's
+# profile, from any install folder or an earlier Starter, counts, so a test kit, a new folder or an update never asks
+# again; Settings keeps the shortcut buttons for later. Depends on: remember() writing to the player's profile folder
+# (LOCALAPPDATA, one per Windows user); offer_desktop_shortcut calling should_offer first.
 def should_offer(root, profile, desktop):
-    """Offer once per install, from a Starter installed from a release, when a shortcut is missing.
+    """Offer once per player, from a Starter installed from a release, when a shortcut is missing.
 
     With a base Starter that understands --channel the offer is the Stable and Test pair, made from the base or
     any of its releases. An older base gets the single shortcut, offered only from the base itself."""
     from release_installs import built_as_release, is_release_copy
     root = Path(root).resolve()
-    if os.name != 'nt' or not built_as_release(root):
+    if os.name != 'nt' or not built_as_release(root) or _answers(profile):
         return False
     if _base_with_channels(root) is not None:
         names = SHORTCUTS.values()
@@ -157,7 +161,7 @@ def should_offer(root, profile, desktop):
         names = (NAME,)
     if all((Path(desktop) / name).exists() for name in names):
         return False
-    return _key(root) not in _answers(profile)
+    return True
 
 
 def remember(root, profile, answer):

@@ -5984,6 +5984,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
     window_state = {} if window_state is None else window_state
     embedded = window_state.get('embedded')
     local_request = window_state.pop('local_play', None)  # the start options' Local Play request (#1085)
+    ranked_invite = bool(os.environ.get('PHOENIX_RANKED_INVITE'))  # a ranked match link; RankedPugPanel takes it
     window = window_state.get('window')
     chooser = window
     if chooser is None:
@@ -6526,8 +6527,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             if os.name == 'nt':
                 gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
             gui.schedule_ui(None, gui.follow_launch_channel)
-            gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         action = window_state.pop('open_lobby_action', None)
+        if embedded is None and local_request is None and action is None and not ranked_invite:
+            # FIX(shortcut-asked-once) #1100: a start that leads into a match (Local Play start options, a lobby to
+            # reopen, a ranked match link) never waits behind the shortcut question.
+            # Depends on: local_request, action and ranked_invite being what this start carries.
+            gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         if action is not None:
             gui.schedule_ui(None, gui.resume_open_lobby_action, action)
         window.mainloop()
