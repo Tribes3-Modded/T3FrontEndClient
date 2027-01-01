@@ -60,7 +60,10 @@ class LobbyWatch:
     def __init__(self, game, match_id):
         self.game, self.match_id = game, match_id
         self.ended = None
-        self.waiting = False  # the lobby is fine, but the match has not let this player in yet
+        # The lobby is fine, but the match has not let this player in yet. The host shows a running match as starting
+        # to a player it has not taken back, so this also covers a match that the others already play.
+        self.waiting = False
+        self.reason = None  # what the server says this player waits for
         self.done = threading.Event()
         self.thread = threading.Thread(target=self._run, name='lobby-while-preparing', daemon=True)
         self.thread.start()
@@ -85,13 +88,17 @@ class LobbyWatch:
         match = room.get('match')
         self.waiting = not (isinstance(match, dict) and room.get('phase') == match.get('status') == 'ready')
         loading = match.get('loading') if isinstance(match, dict) else None
+        progress = match.get('progress') if isinstance(match, dict) else None
+        self.reason = progress.strip() if isinstance(progress, str) and progress.strip() else None
         if not isinstance(match, dict) or match.get('id') != self.match_id or room.get('phase') not in ('starting', 'ready'):
             reason = room.get('error')
             reason = reason.strip() + ' ' if isinstance(reason, str) and reason.strip() else ''
             self.ended = MatchOver(reason + 'This match ended while your files were being prepared. '
                                    "You're still in the lobby.")
         elif isinstance(loading, dict) and loading.get('state') == 'playing':
-            self.game.join_notice = MATCH_STARTED
+            with self.game.lock:
+                if not self.done.is_set():  # an answer that arrives after this join says nothing about the next one
+                    self.game.join_notice = MATCH_STARTED
 
     @staticmethod
     def lost(exc):
@@ -121,7 +128,8 @@ class LobbyWatch:
                     raise
                 retried = not self.waiting
                 if time.monotonic() >= until:
-                    raise CommunityError('The match did not let you in. You are still in the lobby.') from exc
+                    raise CommunityError('The match did not let you in within a minute. You are still in the lobby. '
+                                         f'The server says: {self.reason or exc}') from exc
                 with self.game.lock:
                     self.game.startup_phase = 'waiting_match_place'
             self.done.wait(1)

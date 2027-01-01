@@ -23,8 +23,8 @@ class Lobby:
         self.refused = None  # an error for every request for the match's target
 
     @staticmethod
-    def room(match_id='fixture', phase='ready', status='ready', state='playing', **more):
-        return dict({'phase': phase, 'match': match_id and {'id': match_id, 'status': status,
+    def room(match_id='fixture', phase='ready', status='ready', state='playing', progress=None, **more):
+        return dict({'phase': phase, 'match': match_id and {'id': match_id, 'status': status, 'progress': progress,
                                                             'loading': {'state': state}}}, **more)
 
     def action(self, operation):
@@ -133,12 +133,66 @@ class JoinPlaceTest(unittest.TestCase):
 
     def test_guard_a_place_that_never_comes_ends_with_a_reason(self):
         community_game.MATCH_PLACE_SECONDS = 0
+        for progress, shown in (('Registering your place in this match.', 'Registering your place in this match.'),
+                                (None, 'The match is not ready yet.')):
+            with self.subTest(progress=progress):
+                self.failures.clear()
+                self.lobby.answer = self.lobby.room()
+                self.entered.clear()
+                self.gate.clear()
+                self.join()
+                self.lobby.answer = self.lobby.room(status='starting', progress=progress)
+                self.gate.set()
+                self.finish()
+                self.assertEqual(self.joined, [])
+                self.assertIn('did not let you in', str(self.failures[0]))
+                self.assertTrue(str(self.failures[0]).endswith('The server says: ' + shown), self.failures[0])
+
+    def running_without_this_player(self):
+        """The files are ready while the others already play; the host has not taken this player back yet."""
         self.join()
-        self.lobby.answer = self.lobby.room(status='starting')
+        self.lobby.answer = self.lobby.room(phase='ready', status='starting', state='playing')
         self.gate.set()
+        asked = self.lobby.targets
+        self.until(lambda: self.lobby.targets >= asked + 4)  # well past one more try
+        self.assertTrue(self.joiner.is_alive(), 'the join gave up while the match was taking the player back')
+        self.assertEqual(self.game.snapshot()['progress'],
+                         'Your files are ready. Waiting for the match to let you in…')
+
+    def test_guard_a_running_match_is_waited_for_until_it_takes_the_player_back(self):
+        community_game.MATCH_PLACE_SECONDS = 60
+        self.running_without_this_player()
+        self.lobby.answer = self.lobby.room()
         self.finish()
-        self.assertEqual(self.joined, [])
-        self.assertIn('did not let you in', str(self.failures[0]))
+        self.assertEqual((self.failures, len(self.joined)), ([], 1))
+
+    def test_guard_cancel_ends_the_wait_for_a_running_match(self):
+        community_game.MATCH_PLACE_SECONDS = 60
+        self.running_without_this_player()
+        self.game.stop()
+        self.joiner.join(3)
+        self.assertFalse(self.joiner.is_alive(), 'Cancel did not end the wait')
+        self.assertEqual((self.game.status, self.joined, self.failures), ('stopped', [], []))
+
+    def test_guard_a_late_answer_says_nothing_about_the_next_join(self):
+        asked, answer = threading.Event(), threading.Event()
+        self.addCleanup(answer.set)
+        check = self.lobby.action
+
+        def slow(operation):
+            asked.set()
+            answer.wait(5)
+            return check(operation)
+
+        self.lobby.action = slow
+        watch = community_game.LobbyWatch(self.game, 'fixture')
+        self.assertTrue(asked.wait(5))
+        watch.close()
+        self.game.join_notice = None  # as the next join does
+        answer.set()
+        watch.thread.join(5)
+        self.assertFalse(watch.thread.is_alive())
+        self.assertIsNone(self.game.join_notice)
 
     def test_guard_an_older_host_that_gave_the_place_away_stops_the_preparation_with_a_reason(self):
         self.join()

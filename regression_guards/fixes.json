@@ -10670,6 +10670,7 @@
       "depends_on": [
         "The host keeping the place of a Starter that checked its lobby in the last 90 seconds (T3BackEndServer#1618); an older host answers session_invalid once the place is gone.",
         "Only a private match as a player starting the check; ranked, public and spectator joins stay as they are.",
+        "The host showing a running match as starting to a player it has not taken back yet.",
         "The preparation stopping when it is cancelled, and the join then reporting the reason the check found."
       ],
       "guards": [
@@ -10681,6 +10682,9 @@
         "test_join_place_1618.JoinPlaceTest.test_guard_a_match_that_is_over_stops_the_preparation_and_leaves_the_player_in_the_lobby",
         "test_join_place_1618.JoinPlaceTest.test_guard_a_lost_connection_does_not_stop_the_preparation",
         "test_join_place_1618.JoinPlaceTest.test_guard_a_real_error_is_not_waited_for",
+        "test_join_place_1618.JoinPlaceTest.test_guard_a_late_answer_says_nothing_about_the_next_join",
+        "test_join_place_1618.JoinPlaceTest.test_guard_a_running_match_is_waited_for_until_it_takes_the_player_back",
+        "test_join_place_1618.JoinPlaceTest.test_guard_cancel_ends_the_wait_for_a_running_match",
         "test_join_place_1618.JoinPlaceTest.test_guard_ranked_public_and_spectator_joins_make_no_lobby_check",
         "test_desktop_launcher.DesktopTest.test_guard_a_join_says_why_it_ended_while_files_were_prepared"
       ],
