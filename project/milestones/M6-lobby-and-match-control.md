@@ -16,6 +16,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1123 Show when a player can use the inventory station again
+
 - [ ] #1112 Refresh match references during animation and the return to the menu
 - [ ] #1095 Show the last match result when the lobby returns to setup
 - [ ] #1101 Local Play start options are dropped while the Starter finishes its first job
@@ -364,3 +366,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: Refs #1112 for dev/t24085. Refuse unidentified references, recheck animation and vote targets before writes and record each return stage without blocking cleanup. Offline slot reuse, world stop, menu return and script reserve checks passed. Native cause and match behavior remain unverified.
 - 2027-01-01: #1116, paired with T3BackEndServer#1230. Disable the station swap controls in rounds modes and show a six-second notice when a failed swap ends class changes for the match. Offline lobby and HUD checks only.
 - 2027-01-01: Refs #1045 on dev/t24085. Updated the private lobby guide for T3, numeric armor caps and No limit. Offline checks covered legacy Off, both numeric boundaries and the host's jet brake choices. Match verification remains open.
+- 2027-01-01: #1123 (dev/t24085). Show the remaining seconds on a refused inventory station visit. Verified deadline rounding, separate HUD labels and old host compatibility offline. Player check pending.

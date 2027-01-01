@@ -31,6 +31,9 @@ class TeamSwitchNoticeTest(unittest.TestCase):
           return pc
          end
          local pc,remote=player(world),player(world)
+         local function inventoryClock(owner,map)
+          if owner==pc and map=='Map_A' then return now end
+         end
          local path='/Script/Engine.PlayerController:ClientMessage'
          local fn=object('Function '..path)
          function fn:ForEachProperty(visit)
@@ -92,7 +95,7 @@ class TeamSwitchNoticeTest(unittest.TestCase):
          local function start(enabled,crewHealth,stationReply,vehicleShape,visualsOnly,vehicleSpawn,vehicleWreck,vehiclePad,vehicleShot)
           local service=factory({valid=function(o)return o~=nil end,scope=function()end,
             now=function()return now end,boundary_warnings=enabled,crewHealth=crewHealth,stationReply=stationReply,vehicleShape=vehicleShape,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,
-            vehiclePad=vehiclePad,vehicleShot=vehicleShot,
+            inventoryClock=inventoryClock,vehiclePad=vehiclePad,vehicleShot=vehicleShot,
             report=function(event)reports[#reports+1]=event end})
           service(pc,pc.PlayerState,visualsOnly)
           return service
@@ -212,6 +215,70 @@ class TeamSwitchNoticeTest(unittest.TestCase):
          assert(not shown[0.62] and news()==first.text)
          now=17;tick()
          assert(not timer and not news())
+        """)
+
+    def test_guard_station_wait_counts_up_to_the_next_second_and_expires(self):
+        self.exercise(r"""
+         start(false)
+         local tag='T3InventoryLockV1'
+         receive('Map_A|10000|12250',tag)
+         tick()
+         assert(shown[0.54].text=='Inventory station ready in 3 s')
+         now=10.25;tick()
+         assert(shown[0.54].text=='Inventory station ready in 2 s')
+         now=11.5
+         receive('Map_A|10000|30000',tag)
+         tick()
+         assert(shown[0.54].text=='Inventory station ready in 1 s')
+         now=12.25;tick()
+         assert(not timer and not shown[0.54])
+         receive({ToString=function()return 'Map_A|12250|27250'end},tag)
+         receive('off','T3StationClassOffV1')
+         receive(first.payload)
+         tick()
+         assert(shown[0.54].text=='Inventory station ready in 15 s' and shown[0.62] and news()==first.text)
+         now=16.25;tick()
+         assert(not shown[0.54] and shown[0.62] and not news())
+        """)
+
+    def test_guard_station_wait_clock_and_body_faults_do_not_hide_team_news(self):
+        self.exercise(r"""
+         start(false)
+         local tag='T3InventoryLockV1'
+         receive('Map_A|10000|130000',tag)
+         for i=1,41 do tick() end
+         assert(not timer and not shown[0.54])
+         now=12
+         receive('Map_A|12000|15000',tag)
+         receive(first.payload);tick()
+         assert(shown[0.54] and news()==first.text)
+         function pc.Pawn:GetWorld() error('lost') end
+         tick()
+         assert(not shown[0.54] and news()==first.text)
+        """)
+
+    def test_guard_station_wait_ignores_stale_and_unrelated_messages(self):
+        self.exercise(r"""
+         local service=start(false,nil,nil,nil,true)
+         local tag='T3InventoryLockV1'
+         local good='Map_A|10000|12000'
+         receive(good,tag)
+         assert(not timer)
+         service(pc,pc.PlayerState)
+         receive(good,tag,remote)
+         receive(good,'T3InventoryLockV2')
+         for _,bad in ipairs({'1','arbitrary text','Map_B|10000|12000','Map_A|7000|12000',
+              'Map_A|10000|130001','Map_A|10000|10000','Map_A|11000|13000','Map_A|9999|10000',
+              'Map_A|10000|10001|more'}) do receive(bad,tag) end
+         assert(not timer)
+         receive(good,tag);tick();assert(shown[0.54])
+         pc.PlayerState.r_bDead=true;tick()
+         assert(not timer and not shown[0.54])
+         pc.PlayerState.r_bDead=false;now=11
+         receive('Map_A|11000|12000',tag);tick();assert(shown[0.54])
+         pc.GetWorld=function()return other end
+         tick()
+         assert(not timer and not shown[0.54])
         """)
 
     def test_guard_station_notice_stops_on_travel_and_skips_spectators(self):

@@ -2,6 +2,27 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "station-lock-notice",
+      "issues": [
+        1123
+      ],
+      "summary": "Show the local player a short inventory station countdown rounded up from the verified host deadline. Keep the team and station class notices separate.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/mission_boundary_warning.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer#1103 sends T3InventoryLockV1 privately on a refused visit. The current pack viewer supplies the map clock to the existing HUD timer."
+      ],
+      "guards": [
+        "test_inventory_visit.InventoryAnimationTests.test_guard_station_wait_uses_only_the_checked_pack_clock",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_wait_counts_up_to_the_next_second_and_expires",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_wait_ignores_stale_and_unrelated_messages",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_wait_clock_and_body_faults_do_not_hide_team_news"
+      ],
+      "in_game": "Pending. Check the countdown and another player at the same station. Try a second visit and a map transition. Check with the prior host and prior Starter."
+    },
+    {
       "id": "vehicle-level-side",
       "issues": [
         1117

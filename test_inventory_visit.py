@@ -90,6 +90,18 @@ class InventoryAnimationTests(unittest.TestCase):
                               ticks=1, after_first=setup + command, pose=pose)
         self.assertFalse([s for s in log.values() if s.startswith(('RUNTIME_ERROR', 'ASSET_PACK_INVENTORY_VISIT_'))])
 
+    def test_guard_station_wait_uses_only_the_checked_pack_clock(self):
+        self.scene("""
+         assert(runtime.inventoryClock(pc,'B')==10)
+         assert(not runtime.inventoryClock(pc,'Other'))
+         local saved=pc.PlayerState
+         pc.PlayerState=identify({},77)
+         assert(not runtime.inventoryClock(pc,'B'))
+         pc.PlayerState=saved
+         runtime.reset()
+         assert(not runtime.inventoryClock(pc,'B'))
+        """)
+
     def test_plays_once_for_the_matching_station(self):
         self.scene("""
          send();send()
