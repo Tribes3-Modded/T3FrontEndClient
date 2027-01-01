@@ -36,6 +36,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1121 Joining on Linux takes minutes: measure and shorten preparing the game files
 - [ ] #1110 Map ZIP import: outdated maps waste hours, and a running import blocks joining a match
 - [ ] #1118 Maps page reads every installed map again after each download
+- [ ] #1153 Keep the busy sound store test independent of worker startup
 - [ ] #1120 TA sound packs are read and hashed in full at every map download and every join
 - [x] #1052 Join stays on checking map files: no progress shown or logged, and a restart begins the download again
 - [ ] #1057 Record verified map files that have no download record
@@ -321,3 +322,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1110 The Outpost test now puts the shared file in the partial ZIP. Its count no longer depends on which worker finishes first during the preceding failed import. Both worker orders passed offline on NTFS and exFAT.
 - 2027-01-01: T3BackEndServer#1424 (dev/t24085) counts UTF-16 units in Windows game folders and replacement paths. Offline tests cover a cached sound pack, a requested map already in place and the unlimited path setting. A Windows join remains pending.
 - 2027-01-01: #1151 and T3BackEndServer#1424 (dev/t24085) check both folders on a menu fallback, including a failed slot probe. Offline checks cover Windows path limits for map files and whole sound and model packs. A packaged Windows menu join remains pending.
+- 2027-01-01: #1153 The busy sound store test skips only the simulated retry delay. Both download workers ran normally. All 37 offline sound pack tests passed, including cancellation during the wait and full checks of the installed packs. The runtime is unchanged.

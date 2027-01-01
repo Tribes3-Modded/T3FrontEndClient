@@ -9,7 +9,7 @@ import tempfile
 import os
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import urllib.error
 from zipfile import ZipFile
 
@@ -268,8 +268,30 @@ class SyncTest(unittest.TestCase):
 
     def test_a_busy_store_is_waited_out(self):
         self.store.busy['index/test.json'] = 2
-        with patch.object(sound_packs.threading.Event, 'wait', return_value=False):
-            self.assertEqual(len(self.sync()), 2)
+        # Only skip the store delay. Worker threads use their own events to signal startup (#1153).
+        cancelled = sound_packs.threading.Event()
+        with patch.object(cancelled, 'wait', return_value=False) as wait:
+            installed = self.sync(cancelled=cancelled)
+        self.assertEqual(wait.call_args_list, [call(1), call(1)])
+        self.assertEqual(self.store.requests.count('index/test.json'), 3)
+        self.assertEqual(installed, {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+        for pack_id in installed:
+            self.assertIsNotNone(self.cache.installed(pack_id, full=True))
+
+    def test_cancelling_a_busy_store_wait_stops_before_retry(self):
+        self.store.busy['index/test.json'] = 2
+        cancelled = sound_packs.threading.Event()
+
+        def cancel(delay):
+            cancelled.set()
+            return True
+
+        with patch.object(cancelled, 'wait', side_effect=cancel) as wait:
+            with self.assertRaisesRegex(SoundPackError, 'cancelled'):
+                self.sync(cancelled=cancelled)
+        wait.assert_called_once_with(1)
+        self.assertEqual(self.store.requests, ['index/test.json'])
+        self.assertEqual(stage_rows(self.cache), ([], {}))
 
     def test_a_damaged_cached_file_is_downloaded_again(self):
         self.sync()
