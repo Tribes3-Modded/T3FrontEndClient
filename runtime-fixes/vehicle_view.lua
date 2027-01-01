@@ -123,7 +123,9 @@ return function(env,world,view,probe)
   -- vehicle-camera-pivot: the arm it was placed with, for a new attitude of the hull (adjust()).
   active.arm={boom.position.X,boom.position.Z}
   root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
-  camera.CameraComponent:SetFieldOfView(84)
+  -- FIX(vehicle-camera-fov) T3BackEndServer#1624: the vehicle's own field of view, TA's, for every seat in it.
+  -- Depends on: vehicle_runtime.lua's boomFor entry for the seat's role carrying it (fov).
+  camera.CameraComponent:SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) -- vehicle-camera-fov
   -- FIX(vehicle-camera-screen-shape) T3FrontEndClient#891: a ride's view keeps the screen's own shape, as on foot; the
   -- engine sets bConstrainAspectRatio on every CameraActor (CameraActor.cpp), which drew a 16:9 picture with bars at
   -- the sides of a wider screen and changed the picture size at each boarding and exit.

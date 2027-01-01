@@ -3602,6 +3602,57 @@ class VehicleClientTests(unittest.TestCase):
                 with self.assertRaises(LuaError):
                     self.seat_view(role, source.replace(old, new))
 
+    TA_FOV = {'grav_cycle': 90, 'assault_tank': 80, 'scout_flier': 90}
+
+    def seat_fov(self, runtime=None, view=None):
+        """Each seat's wrong field of view, as '<role> <driver|passenger>: <error>'; none when all are TA's."""
+        from lupa.lua54 import LuaError
+        saved = {name: RUNTIME_SOURCE_OVERRIDE.get(name) for name in ('vehicle_runtime.lua', 'vehicle_view.lua')}
+        for name, text in (('vehicle_runtime.lua', runtime), ('vehicle_view.lua', view)):
+            if text is not None:
+                RUNTIME_SOURCE_OVERRIDE[name] = text
+        wrong = []
+        try:
+            for role, want in self.TA_FOV.items():
+                for passenger in ((False, True) if role != 'scout_flier' else (False,)):
+                    run = self.start(WEAPON_FIXTURE)
+                    try:
+                        run(f"""
+                            mount(13,'{role}',{str(passenger).lower()})
+                            assert(camera and not camera.dead,'no ride camera')
+                            local fov=camera.CameraComponent.fov
+                            assert(fov=={want},'field of view '..tostring(fov))
+                            service.stop()
+                        """)
+                    except LuaError as error:
+                        wrong.append(f"{role} {'passenger' if passenger else 'driver'}: {error}")
+        finally:
+            for name, text in saved.items():
+                RUNTIME_SOURCE_OVERRIDE.pop(name, None)
+                if text is not None:
+                    RUNTIME_SOURCE_OVERRIDE[name] = text
+        return wrong
+
+    def test_guard_every_seat_has_its_vehicles_ta_field_of_view(self):
+        """FIX(vehicle-camera-fov) T3BackEndServer#1624: Grav Cycle 90, Beowulf 80, Shrike 90, driver and passenger."""
+        self.assertEqual(self.seat_fov(), [])
+
+    def test_undo_proof_the_field_of_view_guard_fails_without_its_fix(self):
+        source = (RUNTIME / 'vehicle_runtime.lua').read_text('utf8')
+        old = ' env.boomFor.grav_cycle.fov,env.boomFor.assault_tank.fov,env.boomFor.scout_flier.fov=90,80,90\n'
+        self.assertEqual(source.count(old), 1)
+        for values, seats in (('84,84,84', 5), ('90,90,90', 2)):
+            with self.subTest(undo=values):
+                wrong = self.seat_fov(source.replace(old, old.replace('90,80,90', values)))
+                self.assertEqual(len(wrong), seats, wrong)
+                self.assertTrue(all('field of view' in line for line in wrong), wrong)
+        view = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        line = "SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) -- vehicle-camera-fov"
+        self.assertEqual(view.count(line), 1)
+        with self.subTest(undo='SetFieldOfView(84)'):
+            wrong = self.seat_fov(view=view.replace(line, 'SetFieldOfView(84)'))
+            self.assertEqual(len(wrong), 5, wrong)
+
     def ride_shape(self, view=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
         if view is not None:
@@ -3650,7 +3701,7 @@ class VehicleClientTests(unittest.TestCase):
                      if '{state}'=='reset' and target==camera then constrained=true end
                     end
                     mount(13,'grav_cycle',false)
-                    assert(not constrained and camera.CameraComponent.fov==84 and pc.target==camera)
+                    assert(not constrained and camera.CameraComponent.fov==90 and pc.target==camera)
                     tick();tick();assert(count==('{state}'=='normal' and 1 or 2))
                     for _,line in ipairs(events) do assert(line~='VEHICLE_VIEW_SHAPE|kept_16_9') end
                     service.stop()
