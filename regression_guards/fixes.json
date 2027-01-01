@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "station-ammo-choice",
+      "issues": [
+        1162
+      ],
+      "summary": "Show why ammo refill is unavailable and keep the saved choice while its control is disabled.",
+      "code": [
+        "boundary_controls.py"
+      ],
+      "depends_on": [
+        "The host describes the stationAmmo condition and its explanation in the list of gameplay settings."
+      ],
+      "guards": [
+        "test_gameplay_controls.UnusedTests.test_guard_station_ammo_follows_the_room_and_keeps_the_preference",
+        "test_gameplay_controls.UnusedTests.test_guard_station_ammo_resumes_and_accepts_older_descriptions",
+        "test_gameplay_controls.LauncherTests.test_guard_station_ammo_explained_to_leader_and_guest_after_rejoining"
+      ],
+      "in_game": "Pending a leader and guest check on a map with inventory stations, including leaving and rejoining."
+    },
+    {
       "id": "ta-lava-splash-audio",
       "issues": [
         1160

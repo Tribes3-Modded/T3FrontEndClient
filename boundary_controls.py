@@ -340,12 +340,28 @@ def _short_list(items):
     return items[:4] + [f'and {len(items) - 4} more'] if len(items) > 4 else items
 
 
+def _station_ammo_row(row):
+    return row['key'] == 'inventory_station_ammo' and any(field == 'stationAmmo' for field, _, _ in row.get('applies', ()))
+
+
+def _station_ammo_off(row, room):
+    return _station_ammo_row(row) and (room or {}).get('stationAmmo') is not True
+
+
 def gameplay_summary(choices, rows, room=None):
     """What the leader changed, e.g. 'Changed: Empty vehicle stays: 15 s', and which settings do nothing here."""
     rows = _offered(rows, room)
-    changed = [f"{row['label']}: {gameplay_text(row, choices[row['key']])}" for row in rows if row['key'] in choices]
+    changed = []
+    for row in rows:
+        if row['key'] in choices:
+            value = gameplay_text(row, choices[row['key']])
+            if _station_ammo_off(row, room) and choices[row['key']] is True:
+                value = f"{gameplay_text(row, False)} (saved {value})"
+            changed.append(f"{row['label']}: {value}")
     text = 'Changed: ' + ' · '.join(_short_list(changed)) if changed else 'Every setting is on its default.'
-    unused = [f"{row['label']} ({reason})" for row in rows if (reason := gameplay_unused(row, room, choices, rows))]
+    # Guests see the short summary, so keep the refill explanation in its first four entries.
+    unused = [f"{row['label']} ({reason})" for row in sorted(rows, key=_station_ammo_row, reverse=True)
+              if (reason := gameplay_unused(row, room, choices, rows))]
     return text + ('\nNot used in this lobby: ' + ' · '.join(_short_list(unused)) if unused else '')
 
 
@@ -486,6 +502,18 @@ class GameplayDialog:
                 if any(rule[0] == 'stationClassChange' for rule in row['applies']):
                     disabled = (self.room or {}).get('stationClassChange') is not True
                     self.fields[row['key']].state(['disabled' if disabled else '!disabled'])
+                # FIX(station-ammo-choice) #1162: show Off until the lobby supports the saved choice.
+                # Depends on: the host including the stationAmmo condition on this setting.
+                if _station_ammo_row(row):
+                    key = row['key']
+                    box = self.fields[key]
+                    if _station_ammo_off(row, self.room):
+                        box.set(gameplay_text(row, False))
+                        box.state(['disabled'])
+                    elif box.instate(['disabled']):
+                        saved = {} if self.reset_all else self.confirmed
+                        box.set(gameplay_text(row, saved[key]) if key in saved else gameplay_default(row))
+                        box.state(['!disabled'])
                 note.configure(text=f'Not used in this lobby: {reason}.' if reason else '')
                 hidden = row.get('advanced') is True and not self.advanced.get()
                 note.grid() if reason and not hidden else note.grid_remove()
@@ -517,6 +545,12 @@ class GameplayDialog:
         """The changes in the fields. Text that is no valid value raises ValueError, or is skipped when not strict."""
         result = {}
         for row in self.rows:
+            # Ignore a late selection from a list opened before the room lost refill support.
+            if _station_ammo_off(row, self.room):
+                key = row['key']
+                if not self.reset_all and key in self.confirmed:
+                    result[key] = self.confirmed[key]
+                continue
             try:
                 value = parse_gameplay(row, self.fields[row['key']].get())
             except ValueError:

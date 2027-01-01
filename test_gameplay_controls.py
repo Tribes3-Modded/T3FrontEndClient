@@ -119,9 +119,67 @@ class LogicTests(unittest.TestCase):
 
 STATIONS = dict(EMPTY, applies=[['stationVehicles', [True], 'vehicle stations are off']])
 DEEP = dict(DRAG, applies=[['stationVehicles', [True], 'vehicle stations are off'], ['gameplay.sample_rule', ['on'], 'only with Sample rule on']])
+AMMO = dict(key='inventory_station_ammo', label='Inventory station refills ammo', section='Stations',
+            default=False, choices=[[True, 'On'], [False, 'Off']], offered=[['inventoryStations', [True]]],
+            applies=[['inventoryStations', [True], 'no inventory stations'],
+                     ['stationAmmo', [True], 'refill is unavailable']])
 
 
 class UnusedTests(unittest.TestCase):
+    def test_guard_station_ammo_follows_the_room_and_keeps_the_preference(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        key, room = AMMO['key'], {'inventoryStations': True}
+        enabled = dict(room, stationAmmo=True)
+        for saved in ({}, {key: True}, {key: False}):
+            with self.subTest(saved=saved):
+                sent = []
+                dialog = GameplayDialog(root, [AMMO, SAMPLE], saved, sent.append, enabled)
+                box = dialog.fields[key]
+                self.assertTrue(box.instate(['readonly', '!disabled']))
+                box.set('Off' if saved.get(key) else 'On')
+                dialog.fields['sample_rule'].set('On')
+                for state in (room, dict(room, stationAmmo=False), dict(room, stationAmmo=1)):
+                    dialog.refresh(state, saved)
+                    self.assertTrue(box.instate(['disabled']))
+                    self.assertEqual(box.get(), 'Off')
+                    self.assertTrue(box.winfo_manager())
+                    self.assertIn('refill is unavailable', dialog.notes[key]['text'])
+                    self.assertTrue(dialog.notes[key].winfo_manager())
+                    self.assertFalse(dialog.fields['sample_rule'].instate(['disabled']))
+                dialog.refresh({}, saved)
+                self.assertNotIn(key, dialog.fields)
+                dialog.refresh(room, saved)
+                # A list opened while enabled can still send a late selection.
+                dialog.fields[key].set('Off' if saved.get(key) else 'On')
+                dialog.submit()
+                self.assertEqual(sent, [{**saved, 'sample_rule': 'on'}])
+                reset = GameplayDialog(root, [AMMO], saved, sent.append, room)
+                reset.reset()
+                reset.submit()
+                self.assertEqual(sent[-1], {})
+
+    def test_guard_station_ammo_resumes_and_accepts_older_descriptions(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        key, room = AMMO['key'], {'inventoryStations': True}
+        for row in (AMMO, dict(AMMO, applies=AMMO['applies'][:1])):
+            with self.subTest(applies=row['applies']):
+                sent = []
+                dialog = GameplayDialog(root, [row], {key: True}, sent.append, room)
+                self.assertEqual(dialog.fields[key].instate(['disabled']), row is AMMO)
+                if row is AMMO:
+                    self.assertEqual(dialog.fields[key].get(), 'Off')
+                    dialog.refresh(dict(room, stationAmmo=True), {key: True})
+                self.assertTrue(dialog.fields[key].instate(['readonly', '!disabled']))
+                self.assertFalse(dialog.notes[key].winfo_manager())
+                self.assertEqual(dialog.fields[key].get(), 'On')
+                dialog.fields[key].set('Off')
+                dialog.submit()
+                self.assertEqual(sent, [{key: False}])
+
     def test_guard_arena_locks_the_swap_without_erasing_the_saved_choice(self):
         root = tk.Tk()
         root.withdraw()
@@ -373,6 +431,36 @@ class LauncherTests(unittest.TestCase):
             send.assert_not_called()
             dialog.submit()
             send.assert_called_once_with('rules', gameplay={key: 'off', 'vehicle_empty_seconds': 15})
+
+    def test_guard_station_ammo_explained_to_leader_and_guest_after_rejoining(self):
+        others = [dict(STATIONS, key=f'other_{n}') for n in range(5)]
+        lobby = GameplayLobby(gameplaySettings=[*others, AMMO, SAMPLE])
+        app = self.new_mutator_starter(lobby)
+        app.root.deiconify()
+        self.wait_for_mutator_response(app, lambda: not app.busy)
+        key = AMMO['key']
+        room = dict(lobby.create('One'), inventoryStations=True, gameplay={key: True})
+        dialog = self.open_editor(app, room)
+        self.assertTrue(dialog.fields[key].instate(['disabled']))
+        self.assertEqual(dialog.fields[key].get(), 'Off')
+        self.assertIn('Off (saved On)', app.gameplay_text.get())
+        self.assertIn('refill is unavailable', app.gameplay_text.get())
+        with patch.object(app, 'call_action') as send:
+            app.render(None)
+            self.assertFalse(dialog.window.winfo_exists())
+            guest = dict(room, players=[dict(room['players'][0], leader=False)])
+            app.render(guest)
+            self.assertTrue(app.gameplay_button.instate(['disabled']))
+            self.assertIn('Off (saved On)', app.gameplay_text.get())
+            self.assertIn('refill is unavailable', app.gameplay_text.get())
+            app.open_gameplay_settings()
+            self.assertIsNone(app.gameplay_dialog)
+            app.render(None)
+            dialog = self.open_editor(app, dict(room, stationAmmo=True))
+            self.assertFalse(dialog.fields[key].instate(['disabled']))
+            self.assertEqual(dialog.fields[key].get(), 'On')
+            self.assertNotIn('refill is unavailable', app.gameplay_text.get())
+            send.assert_not_called()
 
     def test_open_dialog_waits_for_confirmation(self):
         app, room = self.editing_room()
