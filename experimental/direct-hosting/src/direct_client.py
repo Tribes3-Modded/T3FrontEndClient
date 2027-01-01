@@ -32,7 +32,7 @@ from armor_viewport import ArmorViewport, decode_model, read_model
 # FIX(vehicle-pad-fleet) #258, #785
 # Depends on: the verified Direct announcement naming the full station and vehicle pair.
 from asset_pack_contract import vehicle_session
-from community_game import CommunityGame
+from community_game import CommunityGame, PublicJoinCancelled
 from player_names import display_name
 from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
                             available_thumper_weapon_skins,
@@ -599,10 +599,10 @@ class DirectClient(CommunityClient):
         deadline = time.monotonic() + 180
         while True:
             if cancelled is not None and cancelled():
-                raise CommunityError('Public lobby join cancelled.')
+                raise PublicJoinCancelled('Public lobby join cancelled.')
             state = self.public_state()
             if cancelled is not None and cancelled():
-                raise CommunityError('Public lobby join cancelled.')
+                raise PublicJoinCancelled('Public lobby join cancelled.')
             if state.get('target'):
                 with self.lock:
                     target = self._validated_target(state['target'], state.get('map'), public=True)
@@ -2480,7 +2480,6 @@ class DirectGame(CommunityGame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.public_name = None
-        self.round_change = None
         self.retiring_public_session = None
 
     def start_public(self, name, *, cancel=None, team='auto'):
@@ -2495,23 +2494,35 @@ class DirectGame(CommunityGame):
             self.release_public()
         return status
 
-    def continue_public(self, next_round):
+    def continue_public(self, next_round, *, on_stopping=None, cancel=None):
         with self.lock:
             current = self.public_round
             if (self.role != 'public' or self.status not in ('starting', 'playing') or self.thread is None
                     or self.round_change is not None or current is None
                     or current[0] != next_round[0] or current[1] >= next_round[1]):
                 return None
-            cancel = self.round_change = threading.Event()
+            if cancel is None:
+                cancel = threading.Event()
+            self.round_change = cancel
             self.retiring_public_session = self.current_artifacts
             old_thread = self.thread
         try:
-            super().stop()
+            # FIX(public-round-notice) #1144: let the Proton worker explain the wait before it blocks.
+            # Depends on: CommunityGame distinguishing the old session from its successor under this lock.
+            with self.lock:
+                super().stop()
+                notice = self._round_close_notice()
+            if notice and on_stopping:
+                on_stopping(notice)
             old_thread.join(45)
             with self.lock:
                 if old_thread.is_alive() or self.status == 'quarantined':
                     raise CommunityError('The previous round is still closing. Wait for it to close before rejoining.')
                 self.retiring_public_session = None
+            # The retiring session kept the seat. On Leave there is no successor to release it.
+            if cancel.is_set():
+                self.release_public()
+                return 'stopped'
             return self.start_public(self.public_name, cancel=cancel)
         finally:
             with self.lock:
@@ -4569,6 +4580,10 @@ class RankedPugPanel:
                     else:
                         self.render_shared_ranked(*value)
                 else:
+                    # FIX(public-round-notice) #1144: a departed private lobby muted the player role.
+                    # Depends on: Windows and Ubuntu returning starting for a newly accepted ranked player.
+                    if kind == 'launch' and not error and value == 'starting':
+                        self.ui.ignore_departed_game_notices = False
                     if kind == 'poll':
                         self.finish_invite_poll(error)
                     if kind == 'poll' and self.poll_revision != self.queue_revision:

@@ -101,11 +101,35 @@ def _candidates(base, top, channel):
             yield version_key(parsed[1]), tag, path
 
 
-def _newest_local(base, top, channel):
-    for _, tag, path in sorted(_candidates(base, top, channel), reverse=True):
+def _newest_local(base, top, channel, *, before=None):
+    for version, tag, path in sorted(_candidates(base, top, channel), reverse=True):
+        if before is not None and version >= before:
+            continue
         if _ready(path, tag):
             return tag, path
     return None, None
+
+
+# FIX(linux-selected-base-fallback) T3FrontEndClient#1150: Don't start a damaged base over a working earlier copy.
+# Depends on: stage keeping separate tag folders and _ready verifying a release against its local inventory.
+def _earlier_copies(top, tag):
+    """Look for a possible fallback without hashing payloads or promoting a staged update."""
+    channel, version = parse_tag(tag)
+    cutoff = version_key(version)
+    try:
+        folders = list((top / RELEASES).iterdir())
+    except OSError:
+        return
+    for folder in folders:
+        other = parse_tag(folder.name)
+        if not other or other[0] != channel or version_key(other[1]) >= cutoff:
+            continue
+        try:
+            if (not folder.is_symlink() and (folder / 'package-manifest.json').is_file()
+                    and installed_tag(folder) == folder.name):
+                yield version_key(other[1]), folder
+        except OSError:
+            continue
 
 
 def active_folder(root):
@@ -118,11 +142,19 @@ def active_folder(root):
     target = top / RELEASES / tag
     # FIX(linux-base-release-repair) T3FrontEndClient#991: A verified repair can share the bootstrap's release tag.
     # Depends on: stage keeping the repair in releases/<tag> and _ready checking the inventory.
-    if tag == installed_tag(base) and (not target.is_dir() or _ready(base, tag)):
-        return base
+    if tag == installed_tag(base):
+        if not target.is_dir():
+            earlier = sorted(_earlier_copies(top, tag), reverse=True)
+            if not earlier or _ready(base, tag):
+                return base
+            return next((path for _, path in earlier if _ready(path, path.name)), base)
+        if _ready(base, tag):
+            return base
     if _ready(target, tag):
         return target
-    _, fallback = _newest_local(base, top, parse_tag(tag)[0])
+    # A broken repair or missing base metadata must not promote a staged update.
+    channel, version = parse_tag(tag)
+    _, fallback = _newest_local(base, top, channel, before=version_key(version))
     return fallback if fallback is not None else base
 
 

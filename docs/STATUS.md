@@ -288,6 +288,12 @@ and sets jet braking to zero. Separate gameplay overrides still apply.
 Flag-carrier air drag has its own setting. **Reset to defaults** restores
 **T3** for all three classes.
 
+The host and Starter confirm each movement setting by reading it back from
+the same player. A number rounded to the game's 32-bit precision counts as
+a match. If the field stays unchanged, they retry once after four 25 ms
+polls. When the match ends, they restore only settings that still match
+the values they applied.
+
 Only supported private hosts show the controls. The host enforces the cap
 and the Starter predicts it on the local player. Public and ranked matches
 keep their usual settings.

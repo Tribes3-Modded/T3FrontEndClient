@@ -64,7 +64,13 @@ return function(env)
   if not valid(mesh) or not same(mesh:GetOwner(),row.flag) or not same(row.flag:GetWorld(),world)
      or not same(mesh:GetAttachParent(),row.root) or mesh:GetCollisionEnabled()~=0 then return false end
   -- A native pose change supersedes the offset we own.
-  local v,last=mesh.RelativeLocation,row.last
+  local v,last
+  if row.interrupted then
+   -- No trustworthy relative readback. Only the exact world target is ours.
+   v,last=mesh:K2_GetComponentLocation(),row.interrupted
+  else
+   v,last=mesh.RelativeLocation,row.last
+  end
   return math.abs(v.X-last.X)<.001 and math.abs(v.Y-last.Y)<.001 and math.abs(v.Z-last.Z)<.001
  end
  local function note(line)
@@ -109,6 +115,29 @@ return function(env)
   return math.max(EASE_MIN,math.min(EASE_MAX,distance/EASE_RATE))
  end
  local function length(v)return math.sqrt(v.X^2+v.Y^2+v.Z^2)end
+ -- FIX(flag-release-restore) #1149: retry a failed cleanup once, before the next drop can inherit the offset.
+ -- Depends on: owned checking the kept mesh, its attachment, collision and last relative location.
+ local function restore_picture(id,row)
+  local running,hadOwner,owner=active
+  local function restore()
+   if not valid(row.flag) then return end
+   if row.interrupted then
+    hadOwner=false -- A loose flag had no owner when its picture started moving.
+   elseif hadOwner==nil then
+    local initial=row.flag:GetOwner()
+    hadOwner=valid(initial)
+    if hadOwner then owner=keep(initial) end
+   end
+   if not owned(row) or not same(row.root:GetOwner(),row.flag) then return end
+   local current=row.flag:GetOwner()
+   if (hadOwner and not same(owner,current)) or (not hadOwner and valid(current)) then return end
+   if not same(row.flag.RootComponent,row.root) then return end
+   if active~=running or pending[id] or blends[id] then return end
+   row.mesh:K2_SetRelativeLocation(row.home,false,{},true)
+  end
+  -- A changed pose belongs to the game. Only an exception gets a second check, never a scheduled callback.
+  if not pcall(restore) then restore() end
+ end
  local function finish(id,reason)
   local blend=blends[id]
   if not blend then return end
@@ -120,10 +149,24 @@ return function(env)
     lead.unreadable,lead.refused,traceOff and 1 or 0,reason or 'ended'))
   end
   for _,row in ipairs(blend) do
-   pcall(function()
-    if owned(row) then row.mesh:K2_SetRelativeLocation(row.home,false,{},true) end
-   end)
+   if not row.writing then pcall(restore_picture,id,row) end
   end
+ end
+ -- FIX(flag-release-write) #1149: a catch or attachment can end the blend inside a world position write.
+ -- Depends on: restore_picture checking the kept mesh, root, owner and pose again after the setter returns.
+ local function write_picture(mesh,target)
+  mesh:K2_SetWorldLocation(target,false,{},true)
+  return vector(mesh.RelativeLocation)
+ end
+ local function place_picture(id,blend,row,target)
+  row.writing=true
+  local ok,last=pcall(write_picture,row.mesh,target)
+  row.writing=nil
+  if ok and bounded_vector(last) and blends[id]==blend then row.last=last;return true end
+  -- A failed setter can already have moved the picture. Never finish a newer release.
+  row.interrupted=target
+  if blends[id]==blend then finish(id,'error') else pcall(restore_picture,id,row) end
+  return false
  end
  local function prepare_visuals()
   signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})
@@ -412,9 +455,9 @@ return function(env)
       -- Depends on: keep rejecting unnamed wrappers and owned rechecking attachment after the name read.
       local row={flag=flag,root=root,mesh=keep(mesh),home=home,last=home}
       if owned(row) and blends[id]==blend then
-       row.mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
-       row.last=vector(row.mesh.RelativeLocation)
        blend[#blend+1]=row
+       local target={X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z}
+       if not place_picture(id,blend,row,target) then return false end
       end
     end
    end
@@ -470,13 +513,14 @@ return function(env)
      if weight>0 or size*k>0.01 then
       local w=row.mesh:K2_GetComponentLocation()
       if not bounded_vector(w) or not owned(row) or blends[id]~=blend then return 'native_pose' end
-      row.mesh:K2_SetWorldLocation({X=w.X+delta.X*weight+lead.X*k,
-       Y=w.Y+delta.Y*weight+lead.Y*k,Z=w.Z+delta.Z*weight+lead.Z*k},false,{},true)
-      row.last=vector(row.mesh.RelativeLocation)
+      local target={X=w.X+delta.X*weight+lead.X*k,Y=w.Y+delta.Y*weight+lead.Y*k,Z=w.Z+delta.Z*weight+lead.Z*k}
+      if not place_picture(id,blend,row,target) then return end
      end
     end
     ExecuteInGameThreadAfterFrames(1,frame)
    end)
+   -- A pickup and a new throw can replace this blend during a mesh update.
+   if blends[id]~=blend then return end
    if not ok then
     finish(id,'error')
     if leadOK and blend.lead then

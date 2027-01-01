@@ -215,15 +215,16 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         failure = []
         offer_stopped = threading.Event()
 
-        class OfferCancellation:
+        class PublicCancellation(threading.Event):
             def is_set(self):
-                return (directory/'cancel').exists()
+                # During a rotation the worker cannot poll Leave until the old game has closed.
+                return super().is_set() or (directory/'cancel').exists()
 
         def join():
             try:
                 if public:
                     if queued_offer:
-                        if game.start_public(request['name'], team=team, cancel=OfferCancellation()) == 'stopped':
+                        if game.start_public(request['name'], team=team, cancel=PublicCancellation()) == 'stopped':
                             offer_stopped.set()
                     elif team == 'auto':
                         game.start_public(request['name'])
@@ -237,6 +238,12 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
                     game.start(expected_map=request['map'], expected_match_id=request['match'])
             except Exception as exc:
                 failure.append(str(exc))
+        # FIX(public-round-notice) #1144: the desktop cannot poll this worker during cleanup.
+        # Depends on: DirectGame announcing only an accepted rotation before waiting for the old Job.
+        def on_stopping(notice):
+            with suppress(OSError):  # A busy status file must not cancel the handoff.
+                status(directory, 'stopping', progress=notice)
+
         launch = threading.Thread(target=join,name='ubuntu-owned-game')
         launch.start()
         next_poll = 0
@@ -259,8 +266,11 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
                     state = lobby.public_state(renew=True)
                     if (current and state.get('id') == current[0] and state.get('phase') == 'playing'
                             and type(state.get('round')) is int and state['round'] > current[1]):
-                        game.continue_public((current[0],state['round']))
-                        # Travel can move the game back to starting. Take a fresh snapshot before publishing.
+                        # A failed handoff also changes status. Never publish the old playing snapshot over it.
+                        with suppress(RuntimeError, OSError):
+                            game.continue_public((current[0],state['round']), on_stopping=on_stopping,
+                                                 cancel=PublicCancellation())
+                        last = None
                         continue
             if offer_stopped.is_set() and not launch.is_alive() and phase == 'idle':
                 status(directory, 'stopped')

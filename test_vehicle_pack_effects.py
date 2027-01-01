@@ -131,6 +131,132 @@ class VehicleEffectsTest(unittest.TestCase):
         end
     """
 
+    def test_first_order_during_binding_keeps_both_clocks(self):
+        # FIX(vehicle-opening-ready) #1157
+        for ticks in range(4):
+            with self.subTest(ticks=ticks):
+                self.run_lua("""
+                    env.sceneryMeshes.st1,env.sceneryMeshes.pad1=stationMesh,padMesh
+                    for i=1,ticks do step(.125) end
+                    local at=now
+                    service.pad('pad1',1,false,at)
+                    for i=ticks+1,3 do step(.125) end
+                    assert(padMesh.plays[2]=='A_STN_VehicleSpawner_Deploy' and padMesh.time==now-at)
+                    assert(stationMesh.plays[2]=='A_STN_Vehicle_Collapse' and stationMesh.time==now-at)
+                    service.pad('pad1',1,false,now)
+                    step(at+1.49-now);assert(#fx==0)
+                    step(.02);assert(#fx==2)
+                    step(.5);assert(#fx==2 and #padMesh.plays==2 and #stationMesh.plays==2)
+                    step(at+15-now);assert(padMesh.plays[3]=='A_STN_VehicleSpawner_Collapse')
+                """, self.SETUP + f"ticks={ticks}")
+
+    def test_opening_waits_for_each_model_and_ignores_older_orders(self):
+        self.run_lua("""
+            service.pad('pad1',1,false,now)
+            env.sceneryMeshes.st1=stationMesh
+            step();step();step()
+            assert(#stationMesh.plays==2 and #padMesh.plays==0)
+            local at=now
+            service.pad('pad1',2,false,at)
+            step(.25)
+            service.pad('pad1',1,true,now);service.board('pad1',1,now)
+            env.sceneryMeshes.pad1=padMesh
+            step(.125);step(.125);step(.125)
+            assert(#padMesh.plays==2 and math.abs(padMesh.time-(now-at))<1e-6)
+            step(at+1.49-now);assert(#fx==0)
+            step(.02);step(.5);assert(#fx==2 and #stationMesh.plays==3)
+        """, self.SETUP)
+
+    def test_late_opening_skips_past_cues_and_expired_clips(self):
+        for age in (1.625, 2, 15):
+            with self.subTest(age=age):
+                self.run_lua("""
+                    service.pad('pad1',1,false,now)
+                    env.sceneryMeshes.st1,env.sceneryMeshes.pad1=stationMesh,padMesh
+                    step(.125);step(.125);step(age-.25)
+                    assert(#stationMesh.plays==1)
+                    if age<2 then
+                     assert(#padMesh.plays==2 and padMesh.time==age)
+                     step(.125);assert(#fx==0)
+                     step(.125);assert(#fx==2)
+                    else
+                     step(16);assert(#padMesh.plays==1 and #fx==0)
+                    end
+                """, self.SETUP + """
+                    pad.sequences[2].effects={note,{time=1.875,socket=note.socket,effect=row}}
+                """ + f"age={age}")
+
+    def test_opening_retains_trigger_delay(self):
+        for delay in (.125, .5):
+            with self.subTest(delay=delay):
+                self.run_lua("""
+                    service.pad('pad1',1,false,now)
+                    env.sceneryMeshes.pad1=padMesh
+                    step(.125);step(.125);step(.125)
+                    if now<delay then assert(#padMesh.plays==1);step(delay-now+.125) end
+                    assert(#padMesh.plays==2 and padMesh.time==now-delay)
+                    step(delay+1.49-now);assert(#fx==0)
+                    step(.02);assert(#fx==2)
+                """, self.SETUP + f"delay={delay};pad.triggers[1].delay=delay")
+
+    def test_pending_opening_cannot_survive_end_or_changed_model(self):
+        for action, station_plays in (("service.pad('pad1',1,true,now)", 1), ("service.board('pad1',1,now)", 1),
+                                      ("service.close()", 1), ("now=-1", 1),
+                                      ("env.sceneryMeshes.pad1=mesh(padActor)", 2),
+                                      ("function padMesh:GetOwner() return enemyPad end", 2)):
+            with self.subTest(action=action):
+                self.run_lua("""
+                    env.sceneryMeshes.st1,env.sceneryMeshes.pad1=stationMesh,padMesh
+                    step();service.pad('pad1',1,false,now);step()
+                    endOrder()
+                    step();step();step(1.6)
+                    assert(#padMesh.plays==1 and #fx==0)
+                    assert(#stationMesh.plays==expected)
+                """, self.SETUP + f"function endOrder() {action} end;expected={station_plays}")
+
+    def test_superseded_order_during_ready_callback(self):
+        self.run_lua("""
+            service.pad('pad1',1,false,now)
+            ready()
+            assert(#stationMesh.plays==2 and #padMesh.plays==2 and padMesh.time==0)
+            step(1.4);assert(#fx==0)
+            step(.2);assert(#fx==2)
+        """, self.SETUP + """
+            local report=env.report
+            function env.report(event)
+             report(event)
+             if event:find('ANIM_READY|id=st1',1,true) then service.pad('pad1',2,false,now) end
+            end
+        """)
+
+    def test_legacy_order_keeps_its_unnumbered_opening(self):
+        self.run_lua("""
+            service.pad('pad1',nil,false,now)
+            ready()
+            assert(#stationMesh.plays==2 and #padMesh.plays==2 and padMesh.time==now)
+            service.pad('pad1',nil,false,now)
+            assert(#stationMesh.plays==3 and #padMesh.plays==3 and padMesh.time==0)
+            step(1.4);assert(#fx==0)
+            step(.2);assert(#fx==2)
+        """, self.SETUP)
+
+    def test_opening_expires_at_the_existing_order_limit(self):
+        self.run_lua("""
+            service.pad('pad1',1,false,now)
+            step(15);ready();step(1.5);step(2)
+            assert(#stationMesh.plays==1 and #padMesh.plays==1 and #fx==0)
+            service.pad('pad1',2,false,now)
+            step(16);assert(#padMesh.plays==3)
+        """, self.SETUP + """
+            pad.triggers[1].delay=16
+        """)
+
+    def test_first_order_starts_the_spin_after_pose_verification(self):
+        self.run_lua("""
+            service.pad('pad1',1,false,now);ready()
+            step();step();assert(padActor.added[1].set.Rotation.Z~=0)
+        """)
+
     def test_pad_notify_material_clock_follow_and_expiry(self):
         # FIX(vehicle-pack-notifies) guard
         self.run_lua("""

@@ -59,6 +59,40 @@ class UbuntuPublicRoundTests(unittest.TestCase):
         self.assertEqual(observed, [(self.server, 1), (self.server, 2), None])
         game.continue_public.assert_not_called()
 
+    def test_public_rotation_publishes_before_waiting_and_preserves_failure(self):
+        for final, error in (('finished', None), ('failed', 'Next map unavailable')):
+            with self.subTest(final=final):
+                (self.path / 'claimed.json').write_text(json.dumps(dict(role='public', name='Pilot', connection={},
+                                                                       code='test', token='test', player='test')))
+                old = (self.server, 1)
+                worker.status(self.path, 'playing', public_round=old)
+                game = SimpleNamespace(thread=None, start_public=Mock(), stop=Mock(), public_round=old)
+                stages = iter([dict(status='playing')])
+                game.snapshot = lambda: next(stages, dict(status=final, error=error))
+                closing = 'Round ended. The Starter is closing TRIBES 3 to start the next round.'
+
+                def advance(next_round, *, on_stopping=None, cancel=None):
+                    self.assertEqual(next_round, (self.server, 2))
+                    self.assertFalse(cancel.is_set())
+                    if on_stopping:
+                        on_stopping(closing)
+                    seen = self.handoff.snapshot()
+                    self.assertEqual((seen['status'], seen['progress']), ('stopping', closing))
+                    self.assertIsNone(self.handoff.public_round)
+                    if error:
+                        raise RuntimeError(error)  # The next snapshot carries the same failure.
+
+                game.continue_public = advance
+                poll = Mock(return_value=dict(id=self.server, phase='playing', round=2))
+                lobby = SimpleNamespace(public_state=poll, capabilities=lambda: {}, close=Mock())
+                direct = SimpleNamespace(DirectClient=Mock(return_value=lobby), DirectGame=Mock(return_value=game))
+                with (patch.dict(sys.modules, direct_client=direct, map_sync=SimpleNamespace(MapSync=Mock())),
+                      patch.object(worker, 'status', wraps=worker.status) as publish):
+                    self.assertEqual(worker.serve(self.path, self.path, self.path, self.path, None), int(bool(error)))
+                self.assertEqual([call.args[1] for call in publish.call_args_list], ['stopping', final])
+                seen = self.handoff.snapshot()
+                self.assertEqual((seen['status'], seen['error'], seen['progress']), (final, error, None))
+
     def test_player_return_keeps_the_final_notice_even_if_the_gui_misses_stopping(self):
         self.handoff.role = 'player'
         request = dict(role='player', map='Katabatic', match='fixture', connection={},

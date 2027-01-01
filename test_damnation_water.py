@@ -59,6 +59,19 @@ class DamnationWaterContactTests(unittest.TestCase):
             with self.subTest(binding=binding):
                 self.check_authored_water_splashes('TA', binding)
 
+    def test_guard_ta_lava_uses_only_the_bound_cue_for_each_crossing(self):
+        prefix = '/Game/Community/Water/Audio/'
+        override = prefix + 'Override.Override'
+        for binding, entry, leave in ((None, None, None), ('missing', None, None),
+                                      ('entry_only', override, None), ('exit_only', None, override),
+                                      ('override', override, override)):
+            with self.subTest(binding=binding):
+                self.assertEqual(self.check_authored_water_splashes('TA', binding, 'lava'), (entry, leave))
+        for sound_set in (None, 'T2'):
+            with self.subTest(sound_set=sound_set):
+                self.assertEqual(self.check_authored_water_splashes(sound_set, None, 'lava'),
+                                 (prefix + 'S.S', prefix + 'E.E'))
+
     def test_authored_water_uses_combined_speed_only_for_t2_audio(self):
         for sound_set in ("T2", "TA"):
             with self.subTest(sound_set=sound_set):
@@ -85,17 +98,23 @@ class DamnationWaterContactTests(unittest.TestCase):
                 self.check_authored_water_splashes('T2', 'reused')
         self.assertIn('a reused splash slot was called', str(caught.exception))
 
-    def check_authored_water_splashes(self, sound_set, binding):
-        self.lua.execute('''
-            local sound_set,binding=...
+    def check_authored_water_splashes(self, sound_set, binding, liquid_type='river_water'):
+        return self.lua.execute('''
+            local sound_set,binding,liquid_type=...
             local factory,contact,surface,profiles,tier=assert(loadfile(liquid_runtime))()
             local prefix='/Game/Community/Water/Audio/'
-            local packs={{format=1,profiles={river_water={minimum=500,medium=800,hard=2000,vfx={scale={medium=1.2}},
+            local lava=liquid_type=='lava'
+            local packs={{format=1,profiles={[liquid_type]={minimum=500,medium=800,hard=2000,vfx={scale={medium=1.2}},
                    sounds={medium=prefix..'S.S',exit=prefix..'E.E'},attenuation=prefix..'A.A'}}},
-                   {format=2,profiles={river_water={minimum=2000}}}}
-            local liquid={id='TestPool',liquid_type='river_water',splash_pool_tag='CwSplash',
+                   {format=2,profiles={[liquid_type]={minimum=2000}}}}
+            local liquid={id='TestPool',liquid_type=liquid_type,splash_pool_tag='CwSplash',
                           box_min_cm={-1000,-1000,-100},box_max_cm={1000,1000,0},surface_z_cm=0,
                           overrides={minimum=600,vfx={scale={exit=.45}}},tint={.2,.3,.4}}
+            if lava then
+                -- The old entry sound can only load from the map. The exit sound comes from the profile.
+                packs[1].profiles.lava.sounds.medium=prefix..'Missing.Missing'
+                liquid.proposed_global_assets={sounds={medium=prefix..'S.S'}}
+            end
             local row=surface(liquid,profiles(packs,function()end))
             local clean={}
             for k,v in pairs(liquid) do clean[k]=v end
@@ -145,7 +164,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             function statics:SpawnSoundAtLocation(context,asset,p,rotation,gain,pitch,start,attenuation,concurrency,automatic)
                 assert(context==gs and automatic and start==0 and math.abs(pitch-1.06)<.00001)
                 local cue=cues[#cues]
-                local exit=cue=='liquid.water.exit' or not binding and #sounds==1
+                local exit=cue=='liquid.water.exit' or cue=='liquid.lava.exit' or not binding and #sounds==1
                 local base_gain=exit and .42 or cue=='liquid.water.enter.hard' and .89 or .71
                 assert(math.abs(gain-base_gain*1.10)<.00001 and asset and attenuation and p.Z==0)
                 sounds[#sounds+1]=asset.path
@@ -158,7 +177,7 @@ class DamnationWaterContactTests(unittest.TestCase):
                 if path=='/Script/Valhalla.ValCharacter' then return {} end
             end
             function LoadAsset(path)
-                if path==prefix..'S.S' or path==prefix..'Missing.Missing' then return nil end
+                if (not lava and path==prefix..'S.S') or path==prefix..'Missing.Missing' then return nil end
                 local kind=path==prefix..'A.A' and attenuation_class or sound_class
                 return {path=path,IsA=function(_,class)return class==kind end}
             end
@@ -170,6 +189,8 @@ class DamnationWaterContactTests(unittest.TestCase):
                 descriptor.resolve_sound=function(event)
                     if (binding=='diagonal' or binding=='rapid') and event:sub(1,6)=='armor.' then return end
                     cues[#cues+1]=event
+                    if binding=='entry_only' and event=='liquid.lava.exit' then return end
+                    if binding=='exit_only' and event=='liquid.lava.enter.medium' then return end
                     return {{asset=cue,volume=1,pitch=1,volume_jitter=.10,pitch_jitter=.06}}
                 end
             end
@@ -181,6 +202,15 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(material.color.G==.3 and material.color.A==1)
             assert(actor.size==((binding=='diagonal' and sound_set=='T2') and 1.4 or 1.2))
             assert(actor.impact.Z==23 and actor.hidden==false, 'splash FX still shows')
+            if lava then
+                local entry,prior=sounds[1],#sounds
+                t=.20;nextTick()
+                z=35;t=.26;nextTick()
+                assert(actor.size==.45 and prior<=1 and #sounds<=prior+1)
+                if binding then assert(cues[1]=='liquid.lava.enter.medium' and cues[2]=='liquid.lava.exit') end
+                for _,line in ipairs(events) do assert(not line:find('LIQUID_AUDIO_ERROR',1,true),line) end
+                return entry,sounds[prior+1]
+            end
             if binding=='reused' then
                 -- #922: the splash actor's and material's slots come back as other objects; the world loop never
                 -- calls them again, and ends once its world is another object at the same address.
@@ -253,7 +283,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             local joined=table.concat(events,string.char(10))
             assert(joined:find('LIQUID_READY|map=TestMap',1,true) and joined:find('LIQUID_ENTRY_SKIPPED',1,true))
             assert(not joined:find('LIQUID_ERROR',1,true) and not joined:find('LIQUID_AUDIO_ERROR',1,true))
-        ''', sound_set, binding)
+        ''', sound_set, binding, liquid_type)
 
     def run_tagged_layout(self, level, case=None):
         # #738. Both versions of a portable map have identical tags and no authored liquids.
