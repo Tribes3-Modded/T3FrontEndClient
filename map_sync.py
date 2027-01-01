@@ -403,7 +403,9 @@ class MapSync:
             yield
             outcome = 'ok'
         except CommunityError:
-            outcome = 'cancelled' if self.cancelled.is_set() else 'failed'
+            importing = self.importing  # the import's own Cancel counts too, never for a join's map (#1106)
+            stopped = importing is not None and importing.cancel.is_set() and self._import_work()
+            outcome = 'cancelled' if self.cancelled.is_set() or stopped else 'failed'
             raise
         finally:
             self._step_times.value = None

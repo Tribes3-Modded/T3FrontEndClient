@@ -1399,6 +1399,17 @@ class MapSyncTest(unittest.TestCase):
         self.sync._import_thread = threading.get_ident()
         with self.assertRaisesRegex(map_sync.CommunityError, 'Map import cancelled'):
             self.sync._check_cancelled()
+        log = StringIO()
+        with redirect_stdout(log), self.assertRaises(map_sync.CommunityError):
+            with self.sync._map_times('Outpost', 'zip'):
+                self.sync._check_cancelled()
+        self.assertIn('MAP_TIME|Outpost|zip|cancelled|', log.getvalue())
+        self.sync._import_thread = -1
+        log = StringIO()
+        with redirect_stdout(log), self.assertRaises(map_sync.CommunityError):
+            with self.sync._map_times('Outpost', 'join'):
+                raise map_sync.CommunityError('Map update failed.')
+        self.assertIn('MAP_TIME|Outpost|join|failed|', log.getvalue())
 
     def test_step_times_count_worker_threads_and_say_cancelled(self):
         from map_sync import StepTimes
