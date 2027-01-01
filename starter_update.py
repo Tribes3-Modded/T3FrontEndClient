@@ -28,7 +28,7 @@ VEHICLE_FILES = (
     'vehicle_assets.py', 'vehicle_actions.py',
     *(f'runtime-fixes/vehicle_{name}.lua' for name in (
         'audio', 'client', 'controls', 'debris', 'driver', 'fleet', 'flight', 'ground', 'hold', 'hover', 'hud', 'picker', 'lights', 'anim', 'model', 'motion', 'mounts', 'nozzles',
-        'runtime', 'scenery', 'shot', 'spawn', 'station', 'view')),
+        'runtime', 'scenery', 'shot', 'shot_log', 'spawn', 'station', 'view')),
     *(f'runtime-fixes/vehicle_picker_{name}.png' for name in ('deck', 'focus', 'cycle', 'tank', 'shrike')),
 )
 ASSET_PACK_FILES = ('asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua')
