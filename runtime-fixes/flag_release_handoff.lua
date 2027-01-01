@@ -7,8 +7,8 @@ return function(env)
  local attach='/Script/Engine.Actor:OnRep_AttachmentReplication'
  local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
  -- FIX(flag-stand-lift-on-state) T3FrontEndClient#1072: a stand flag's replication, passed on by address (stand
- -- flag address -> handler), sets its stand icon in that frame. One table lookup a call; the handler guards itself,
- -- so it never stops this service.
+ -- flag address -> handler), sets its stand icon in that frame. One table lookup a call; called under pcall, so a
+ -- failing handler never stops this service.
  -- Depends on: the flag marker service filling env.flag_events (client.lua flagStandEvents) once a second.
  local standEvents=env.flag_events or {}
  local flagClass='BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
@@ -452,7 +452,7 @@ return function(env)
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
   local event=standEvents[id]
-  if event then event(id) end
+  if event then pcall(event,id) end
   local blend=blends[id]
   if blend and blend.lead then sample_lead(blend.lead,flag) end
   local release=pending[id]
@@ -528,7 +528,7 @@ return function(env)
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
   local event=standEvents[id]
-  if event then event(id) end
+  if event then pcall(event,id) end
   if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id,'reattached') end
  end
  local pre,post=RegisterHook(attach,guarded(before_attach),guarded(after_attach))

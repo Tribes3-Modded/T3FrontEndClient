@@ -5664,11 +5664,20 @@ local function flag_marker_policy(env)
     local standByFlag={} -- stand flag address -> its stand widget, refreshed by the pass
     local stepping=false -- os.clock when the queued step was asked for; false when none is queued
     local step
+    -- Only the newest queued step runs: a step taken as lost may only be late (a frame over a second), and two
+    -- running would each queue again, two chains for the rest of the match. A new callback is made only then.
+    local stepGen=0
+    local function step_for(gen) return function() if gen==stepGen then step() end end end
+    local queuedStep=step_for(0)
     local function schedule()
         -- A step queued over a second ago and never run is taken as lost (a failed queue, a torn-down frame).
         if stepping and clock()-stepping<1 then return end
+        if stepping then
+            stepGen=stepGen+1
+            queuedStep=step_for(stepGen)
+        end
         local after=env.after_frames or ExecuteInGameThreadAfterFrames
-        after(1,step)
+        after(1,queuedStep)
         stepping=clock()
     end
     local function frame_step()
@@ -8995,8 +9004,8 @@ return function(env)
  local attach='/Script/Engine.Actor:OnRep_AttachmentReplication'
  local move='/Script/Engine.Actor:OnRep_ReplicatedMovement'
  -- FIX(flag-stand-lift-on-state) T3FrontEndClient#1072: a stand flag's replication, passed on by address (stand
- -- flag address -> handler), sets its stand icon in that frame. One table lookup a call; the handler guards itself,
- -- so it never stops this service.
+ -- flag address -> handler), sets its stand icon in that frame. One table lookup a call; called under pcall, so a
+ -- failing handler never stops this service.
  -- Depends on: the flag marker service filling env.flag_events (client.lua flagStandEvents) once a second.
  local standEvents=env.flag_events or {}
  local flagClass='BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
@@ -9440,7 +9449,7 @@ return function(env)
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
   local event=standEvents[id]
-  if event then event(id) end
+  if event then pcall(event,id) end
   local blend=blends[id]
   if blend and blend.lead then sample_lead(blend.lead,flag) end
   local release=pending[id]
@@ -9516,7 +9525,7 @@ return function(env)
   if not active or not valid(flag) then return end
   local id=flag:GetAddress()
   local event=standEvents[id]
-  if event then event(id) end
+  if event then pcall(event,id) end
   if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id,'reattached') end
  end
  local pre,post=RegisterHook(attach,guarded(before_attach),guarded(after_attach))

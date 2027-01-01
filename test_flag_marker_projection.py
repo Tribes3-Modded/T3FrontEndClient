@@ -1958,6 +1958,33 @@ rawset(widget,'bIsOffScreen',true);f.clock=0.3;frame()
 assert(lift(widget).Y==0,'the frame step after the error did not set the edge')
 ''')
 
+    # Review of d7feada: a step taken as lost after a frame over a second may only be late. Only the newest queued
+    # step runs, so a hitch never leaves two chains queuing every frame.
+    def test_guard_a_late_step_and_its_replacement_run_as_one_chain(self):
+        self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+assert(#f.frameQueue==1)
+f.clock=2;tick(3) -- a frame over a second: the pass takes the queued step as lost and queues another
+assert(#f.frameQueue==2)
+frame()
+assert(#f.frameQueue==1,'two frame step chains after a long frame: '..#f.frameQueue)
+f.clock=2.1;frame()
+assert(#f.frameQueue==1)
+rawset(widget,'bIsOffScreen',true);f.clock=2.2;frame()
+assert(lift(widget).Y==0,'the chain that was kept does not read the edge')
+''')
+
+    def test_undo_proof_both_steps_run_without_the_generation(self):
+        with self.assertRaises(Exception):
+            self.lift(r'''
+local widget=stand_icon({X=2000,Y=0,Z=-200})
+tick(2)
+f.clock=2;tick(3)
+frame()
+assert(#f.frameQueue==1,'two frame step chains after a long frame: '..#f.frameQueue)
+''', mutate=lambda source: source.replace('if gen==stepGen then step() end', 'step()', 1))
+
     def test_guard_a_step_failing_every_frame_stops_and_the_pass_starts_it_again(self):
         self.lift(r'''
 local widget=stand_icon({X=2000,Y=0,Z=-200})

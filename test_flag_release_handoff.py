@@ -412,7 +412,7 @@ class FlagStandEventTests(unittest.TestCase):
     """flag-stand-lift-on-state (#1072): the handoff's replication hooks pass each stand flag's address on."""
 
     HARNESS = r"""
-local src = ...
+local src, fail = ...
 local hooks, seen, logs = {}, {}, {}
 RegisterHook = function(path, pre, post) hooks[path] = {pre = pre, post = post}; return 1, 2 end
 UnregisterHook = function() end
@@ -434,7 +434,7 @@ local function actor(class)
     return a
 end
 local flag, other = actor(FLAG), actor('BlueprintGeneratedClass /Game/Other.Other_C')
-local events = {[flag] = function(id) seen[#seen + 1] = id end}
+local events = {[flag] = function(id) seen[#seen + 1] = id; if fail then error('handler failed') end end}
 local service = load(src, 'handoff', 't', _ENV)()({world = world, controller = {Pawn = object()},
     valid = function(v) return v ~= nil end, scope = function() end, signature = function() end,
     report = function(line) logs[#logs + 1] = line end, flag_events = events})
@@ -450,18 +450,28 @@ for _, id in ipairs(seen) do if id == flag then same = same + 1 end end
 return #seen, same, #logs
 """
 
-    def events(self, source):
-        return LuaRuntime(unpack_returned_tuples=True).execute(self.HARNESS, source)
+    def events(self, source, fail=False):
+        return LuaRuntime(unpack_returned_tuples=True).execute(self.HARNESS, source, fail)
 
     def test_guard_the_attachment_and_the_move_of_a_stand_flag_reach_its_handler(self):
         count, same, logs = self.events(HANDOFF_SOURCE)
         self.assertEqual((count, same, logs), (2, 2, 0), 'one call for the attachment and one for the move, no error')
 
     def test_undo_proof_without_the_lookup_no_event_reaches_the_stand(self):
-        source = HANDOFF_SOURCE.replace('  local event=standEvents[id]\n  if event then event(id) end\n', '')
+        source = HANDOFF_SOURCE.replace('  local event=standEvents[id]\n  if event then pcall(event,id) end\n', '')
         self.assertNotEqual(source, HANDOFF_SOURCE)
         count, _, _ = self.events(source)
         self.assertEqual(count, 0)
+
+    def test_guard_a_failing_handler_does_not_stop_the_handoff(self):
+        count, same, logs = self.events(HANDOFF_SOURCE, fail=True)
+        self.assertEqual((count, same, logs), (2, 2, 0), 'a failing stand handler switched the handoff off')
+
+    def test_undo_proof_without_pcall_a_failing_handler_stops_the_handoff(self):
+        source = HANDOFF_SOURCE.replace('if event then pcall(event,id) end', 'if event then event(id) end')
+        self.assertNotEqual(source, HANDOFF_SOURCE)
+        _, _, logs = self.events(source, fail=True)
+        self.assertEqual(logs, 1)
 
 
 class FlagReleaseLimitsTests(unittest.TestCase):
