@@ -69,6 +69,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #1117 Keep straight driving alongside a teammate on level ground
 - [ ] #1119 Vehicles: show Grav Cycle lean to the driver and observers (T3BackEndServer#1588)
 - [ ] #1115 Offer empty TA vehicles to either team when the host allows it (T3BackEndServer#1033)
+- [ ] #1140 Vehicles: keep players clear of the hull in a tight corner
 
 ## Progress log
 
@@ -272,3 +273,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2027-01-01: #1117 on dev/t24085. Keep the drive straight alongside a teammate on a single level hull. Both sides and three frame rates passed offline. Match check pending.
 - 2027-01-01: #1119 paired with T3BackEndServer#1588. On compatible rides A and D bank the Grav Cycle picture by ten degrees. Driver, passenger and late observer checks passed offline, including handoff, lost replies, older peers, a rejected visual copy and recovery from a failed restore on release or shutdown. The original hull, seats, steering and shots stay unchanged. Check the picture and camera in a match.
 - 2027-01-01: #1115 paired with T3BackEndServer#1033 on dev/t24085. Show the boarding prompt for recent matching host offers on TA vehicles. Follow the team on the same marker and check the current driver before predicting field access. Offline tests cover replicas, pose-only vehicles and legacy rules. Paired match checks pending.
+- 2027-01-01: #1140 on dev/t24085, paired with T3BackEndServer#1036. Predict the same clearance as the host at the nose and tail. Offline tests covered both flanks, closed corners and two players beside a tilted hull. Match check pending.

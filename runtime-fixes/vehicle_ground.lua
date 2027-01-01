@@ -668,7 +668,6 @@ return function(env,rangeOnly)
     if open(start,{X=start.X,Y=start.Y,Z=start.Z+.5}) then lifts[#lifts+1]=start end
    end
    if #lifts==0 then return nil end
-   local forward={X=math.cos(math.rad(yaw)),Y=math.sin(math.rad(yaw))}
    local apart=2*radius+8
    local function free(pos)
     for _,s in ipairs(taken or {}) do
@@ -683,11 +682,19 @@ return function(env,rangeOnly)
     -- Straight out along the axis from where the body is, keeping its place along the hull.
     local out=reach-((from.X-at.X)*axis.X+(from.Y-at.Y)*axis.Y)
     if reach<=800 and out>0 then
+     -- FIX(vehicle-crowd-corner) #1036 (host), #1140 (Starter) [MUST STAY ACTIVE]
+     -- Depends on: hull() projecting every rotated box onto this unit axis.
+     -- Search along the clearance line, even at the nose or tail. Keep the forward choice first on either flank.
+     local step=apart+.01  -- A tenth of a millimetre for rounding, keeping free()'s full separation.
+     local along=axis.X*right.X+axis.Y*right.Y<0 and -step or step
+     local stepX,stepY=axis.Y*along,-axis.X*along
      for _,start in ipairs(lifts) do
       local base={X=from.X+axis.X*out,Y=from.Y+axis.Y*out,Z=start.Z}
       for _,k in ipairs({0,1,-1,2,-2}) do
-       local pos={X=base.X+forward.X*apart*k,Y=base.Y+forward.Y*apart*k,Z=base.Z}
-       if free(pos) and open(start,pos) and open(pos,{X=pos.X,Y=pos.Y,Z=pos.Z+20}) then return pos end
+       local pos={X=base.X+stepX*k,Y=base.Y+stepY*k,Z=base.Z}
+       local outward=(pos.X-at.X)*axis.X+(pos.Y-at.Y)*axis.Y
+       if outward>=reach-.01 and free(pos) and open(start,pos)
+          and open(pos,{X=pos.X,Y=pos.Y,Z=pos.Z+20}) then return pos end
       end
      end
     end
