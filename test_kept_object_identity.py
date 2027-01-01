@@ -91,6 +91,96 @@ def reused_slot(source=CLIENT):
 
 
 class SharedCheckTests(unittest.TestCase):
+    def base_lights(self, mode):
+        lua = LuaRuntime()
+        start = CLIENT.index('local configure_base_lighting=(function()')
+        lighting = CLIENT[start:CLIENT.index('local configure_water=', start)]
+        lua.globals().mode = mode
+        lua.execute(ENGINE + shared_check() + lighting + r'''
+            mapDefinitions={}
+            function report() end
+            function Obj:GetAddress() return self.addr end
+            local world=make(1,'World /Game/Test')
+            function Obj:GetWorld() return world end
+            gen=make(2,'Generator /Game/Test:PersistentLevel.Gen')
+            gen.r_TeamId,gen.online=1,mode~='blink'
+            function gen:IsOnline() return self.online end
+            local gs=make(3,'State /Game/Test:PersistentLevel.GS')
+            gs.r_Generators={{Get=function() return gen end},GetArrayNum=function() return 1 end}
+            function gs:GetServerWorldTimeSeconds() return now end
+            writes,scans={},0
+            function light(addr)
+                local actor=make(addr,'PointLight /Game/Test:PersistentLevel.Light_'..addr)
+                function actor:ActorHasTag(tag)
+                    return tag==(mode=='normal' and 'CwPwr_T1_Normal' or 'CwPwr_T1_Alarm')
+                        or mode=='blink' and tag=='CwBlink'
+                end
+                function actor:SetActorHiddenInGame(v) slots[self.addr].hidden=v end
+                actor.LightComponent=make(addr+1,'LightComponent /Game/Test:PersistentLevel.Bulb_'..addr)
+                function actor.LightComponent:GetOwner() return actor end
+                function actor.LightComponent:SetVisibility(v)
+                    writes[self.addr]=(writes[self.addr] or 0)+1
+                    slots[self.addr].visible=v
+                end
+                return actor
+            end
+            lamp,other=light(4),light(6)
+            function FindAllOf() scans=scans+1;return {lamp,other} end
+            function tick() configure_base_lighting(gs) end
+            tick()
+            assert(slots[4].hidden~=nil and slots[5].visible~=nil)
+            now=3
+            gen.online=false
+        ''')
+        return lua
+
+    def test_guard_base_lights_skip_reused_slots_between_ticks(self):
+        for mode in ('normal', 'alarm', 'blink'):
+            with self.subTest(mode=mode):
+                self.base_lights(mode).execute(r'''
+                    local before=slots[6].hidden
+                    mark();purge({4,5})
+                    make(4,'Actor /Game/Test:PersistentLevel.Other')
+                    make(5,'LightComponent /Game/Test:PersistentLevel.Other.Bulb')
+                    now=3.5;tick()
+                    assert(slots[6].hidden~=before and slots[7].visible==before)
+                    assert(slots[4].hidden==nil and slots[5].visible==nil)
+                ''')
+
+    def test_guard_base_lights_recheck_membership_and_owner(self):
+        for action in ('slots[4]=nil', "make(4,'OtherActor')", 'slots[5]=nil', "make(5,'OtherComponent')",
+                       'lamp.LightComponent=nil', 'lamp.LightComponent=other.LightComponent',
+                       'function lamp.LightComponent:GetOwner() return other end',
+                       'function lamp:GetWorld() return make(9,"Other world") end'):
+            with self.subTest(action=action):
+                self.base_lights('normal').execute('mark();purge();' + action + r'''
+                    now=19; tick()
+                    assert((not slots[4] or not slots[4].hidden) and (not slots[5] or slots[5].visible~=false))
+                    assert(slots[6].hidden and slots[7].visible==false)
+                ''')
+
+    def test_guard_base_lights_skip_unchanged_ticks_and_recheck_after_hiding(self):
+        lua = self.base_lights('normal')
+        lua.execute(r'''
+            local nameReads=reads[4]+reads[5]
+            local calls=0
+            function lamp.LightComponent:GetOwner() calls=calls+1; return lamp end
+            gen.online=true
+            for i=1,30 do now=now+1; tick() end
+            assert(reads[4]+reads[5]==nameReads and calls==0 and scans==1)
+            function lamp:SetActorHiddenInGame() self.LightComponent=other.LightComponent end
+            gen.online=false; tick()
+            assert(slots[5].visible and slots[7].visible==false and writes[7]==2)
+            assert(calls<=2 and scans==1)
+        ''')
+
+    def test_guard_base_light_removed_by_visibility_change_stops_before_component(self):
+        self.base_lights('normal').execute(r'''
+            function lamp:SetActorHiddenInGame() slots[self.addr]=nil end
+            now=3.5;tick()
+            assert(slots[5].visible==true and slots[7].visible==false)
+        ''')
+
     def test_guard_a_failed_first_keep_retires_only_that_wrapper(self):
         for fault in ('nil', 'error', 'blank', 'spaces', 'number', 'gone'):
             with self.subTest(fault=fault):
@@ -388,6 +478,8 @@ KEPT_STORES = {
     'lua/client.lua': [
         'state.texture=keep(texture_from_png(pc))',
         'record.terrain=keep(terrain)',
+        'local held=group and keep(actor)',
+        'local light=hasLight and keep(component)',
         'texture=keep(',
         'watchState.pawn,watchState.gun,watchState.mesh=keep(pawn),keep(gun),keep(mesh)',
         'stationHealth[station.id]=keep(radar)',

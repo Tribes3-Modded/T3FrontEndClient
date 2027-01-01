@@ -2,6 +2,29 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "base-light-identity",
+      "issues": [
+        1145
+      ],
+      "summary": "Change a tagged light on a power or blink transition only while the original actor and its bound component still belong together.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "kept-object-identity records the actor and its optional light component during the map scan.",
+        "The component still belongs to the actor after its visibility changes."
+      ],
+      "guards": [
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_skip_reused_slots_between_ticks",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_recheck_membership_and_owner",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_lights_skip_unchanged_ticks_and_recheck_after_hiding",
+        "test_kept_object_identity.SharedCheckTests.test_guard_base_light_removed_by_visibility_change_stops_before_component",
+        "test_base_lighting.BaseLightingTests.test_tagged_lights_follow_replicated_team_power",
+        "test_base_lighting.BaseLightingTests.test_tagged_mesh_steady_light_and_blink_follow_team_power"
+      ],
+      "in_game": "pending: check both teams' regular lights and alarms through power loss and restoration."
+    },
+    {
       "id": "upright-field-team",
       "issues": [
         1143

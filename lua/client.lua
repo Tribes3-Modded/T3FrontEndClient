@@ -2125,16 +2125,20 @@ local configure_base_lighting=(function()
       group=match
      end
     end
-    if group then
-     local team=teams[group[2]]
-     local half=group[3]=='alarm' and blink_interval(actor)
-     if half then
-      team.blinking[#team.blinking+1]={actor=actor,half=half}
-     else
-      local set=team[group[3]]
-      set[#set+1]=actor
+    -- FIX(base-light-identity) #1145: a power change or blink can follow an object collection.
+    -- Depends on: keep and valid checking both cached objects, including after the actor changes visibility.
+    local held=group and keep(actor)
+    if held then
+     local component=held.LightComponent
+     local hasLight=valid(component)
+     local light=hasLight and keep(component)
+     if not hasLight or light then
+      local team=teams[group[2]]
+      local half=group[3]=='alarm' and blink_interval(held)
+      local set=half and team.blinking or team[group[3]]
+      set[#set+1]={actor=held,light=light,half=half}
+      any=true
      end
-     any=true
     end
    end
   end
@@ -2163,14 +2167,23 @@ local configure_base_lighting=(function()
   end
   return {totals[1]==0 or online[1],totals[2]==0 or online[2]}
  end
- local function set_visible(actor,world,visible)
-  if not same_world(actor,world) then return end
-  actor:SetActorHiddenInGame(not visible)
-  local light=actor.LightComponent
-  if valid(light) then light:SetVisibility(visible,true) end
+ local function still_owned(row,world)
+  local actor,light=row.actor,row.light
+  if not same_world(actor,world) then return false end
+  if not light then return not valid(actor.LightComponent) end
+  if not valid(light) then return false end
+  local owner=light:GetOwner()
+  if not valid(owner) or not valid(actor) or owner:GetAddress()~=actor:GetAddress() then return false end
+  local current=actor.LightComponent
+  return valid(current) and valid(light) and current:GetAddress()==light:GetAddress()
+ end
+ local function set_visible(row,world,visible)
+  if not still_owned(row,world) then return end
+  row.actor:SetActorHiddenInGame(not visible)
+  if row.light and still_owned(row,world) then row.light:SetVisibility(visible,true) end
  end
  local function show(set,world,visible)
-  for _,actor in ipairs(set) do set_visible(actor,world,visible) end
+  for _,row in ipairs(set) do set_visible(row,world,visible) end
  end
  return function(gs)
   local world=gs:GetWorld()
@@ -2193,7 +2206,7 @@ local configure_base_lighting=(function()
      lights.blink_started=not powered and gs:GetServerWorldTimeSeconds() or nil
      for _,alarm in ipairs(lights.blinking) do
       alarm.visible=not powered
-      set_visible(alarm.actor,world,alarm.visible)
+      set_visible(alarm,world,alarm.visible)
      end
     end
     report('BASE_LIGHTING|team='..team..'|powered='..tostring(powered))
@@ -2203,7 +2216,7 @@ local configure_base_lighting=(function()
     for _,alarm in ipairs(lights.blinking) do
      local visible=math.floor(elapsed/alarm.half)%2==0
      if alarm.visible~=visible then
-      set_visible(alarm.actor,world,visible)
+      set_visible(alarm,world,visible)
       alarm.visible=visible
      end
     end
