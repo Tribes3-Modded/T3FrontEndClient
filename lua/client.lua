@@ -902,15 +902,22 @@ local asset_pack_runtime=function(env)
   local mesh=visual_mesh(item)
   return valid(mesh) and mesh:GetAddress()==(address or item.meshAddress) and mesh:GetFullName()==(name or item.meshName)
  end
+ local function follows_state(item,base)
+  return base.states or base.destroyed_effects or item.model.turret_effects
+ end
  local function capture_visual(item)
   local look=team_look(item.model,item.team)
   local base=look and look.mesh and look or item.model
-  if not base.states and not base.destroyed_effects and not item.model.turret_effects then return end
+  if not follows_state(item,base) and not item.model.loop then return end
   item.base=base
   -- Keep values, not a second wrapper that can resolve to a replacement at the same address.
   local ok=pcall(function()
    local c=item.component
    item.address,item.name=c:GetAddress(),c:GetFullName()
+   if item.model.loop then
+    item.ownerAddress,item.ownerName=item.owner:GetAddress(),item.owner:GetFullName()
+    assert(item.ownerAddress and item.ownerName)
+   end
    item.meshName=mesh_name(item,base.mesh)
    item.meshAddress=visual_mesh(item):GetAddress()
    assert(item.address and item.name and item.meshAddress and current_mesh(item))
@@ -939,7 +946,7 @@ local asset_pack_runtime=function(env)
    end
   end
   item.retail,item.gameplay,item.placement=nil,nil,nil
-  changing[#changing+1]=item
+  if follows_state(item,base) then changing[#changing+1]=item end
  end
  local function state_of(item)
   local actor=item.owner
@@ -960,12 +967,22 @@ local asset_pack_runtime=function(env)
  end
  local function current_visual(item,address,name)
   local c=item.component
-  if not valid(c) or not valid(item.owner) then return false end
+  if not valid(item.owner) or not visual_identity(item) then return false end
   local actor=c:GetOwner()
+  if not valid(actor) or actor:GetAddress()~=item.owner:GetAddress() then return false end
+  if item.ownerAddress and (actor:GetAddress()~=item.ownerAddress or actor:GetFullName()~=item.ownerName
+      or item.owner:GetFullName()~=item.ownerName) then return false end
   local w,drawWorld=item.owner:GetWorld(),c:GetWorld()
-  return valid(actor) and actor:GetAddress()==item.owner:GetAddress() and valid(w) and tostring(w:GetAddress())==world
+  return valid(w) and tostring(w:GetAddress())==world
          and valid(drawWorld) and tostring(drawWorld:GetAddress())==world
          and visual_identity(item) and current_mesh(item,address,name)
+ end
+ -- FIX(objective-loop-visual) #1174 [MUST STAY ACTIVE]
+ -- Depends on: capture_visual checking loop-only models too. Pin this loop to its own mesh
+ -- even when a later state change updates item.meshAddress. Repair binds the live mesh again.
+ local function bind_loop(item,address,name)
+  local function displayed() return current_visual(item,address,name) end
+  objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner),displayed)
  end
  local function switch_mesh(item,want)
   local c=item.component
@@ -999,7 +1016,7 @@ local asset_pack_runtime=function(env)
    assert(current_visual(item,expectedAddress,expectedName),'state_mesh_changed')
    if not skeletal then return end
    if path==item.base.mesh and item.model.loop then
-    objective_loop().bind(item.id,c,item.model.loop,objective_holds(item.owner))
+    bind_loop(item,expectedAddress,expectedName)
    end
    assert(current_visual(item,expectedAddress,expectedName),'stale_owner')
    local handled=item.model.turret and turrets and turrets.set_alternate
@@ -1473,7 +1490,7 @@ local asset_pack_runtime=function(env)
      end
      if item.scenery then sceneryMeshes[item.id]=item.component end
      if type(item.model.loop)=='table' then
-      objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner))
+      bind_loop(item,item.meshAddress,item.meshName)
      end
      watch_state(item)
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)

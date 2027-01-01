@@ -22,8 +22,19 @@ return function(env)
  -- even for the same objective and component. Only a completed bind is visible to tick.
  -- Depends on: keep/valid tracking component identity and stop retiring pending binds too.
  local items,bindings={},{}
+ -- FIX(objective-loop-visual) #1174 [MUST STAY ACTIVE]
+ -- Depends on: client.lua checking the original component, owner, world and mesh on each use.
+ -- Retire a changed display without calling Stop or resetting its replacement's pose.
  local function current(id,item)
-  return bindings[id]==item.binding and valid(item.component) and bindings[id]==item.binding
+  if bindings[id]~=item.binding or not valid(item.component) or bindings[id]~=item.binding then return false end
+  if item.displayed then
+   local ok,shown=pcall(item.displayed)
+   if not ok or not shown then
+    if bindings[id]==item.binding then bindings[id],items[id]=nil,nil end
+    return false
+   end
+  end
+  return bindings[id]==item.binding
  end
  local M={}
  local function clamp(value,low,high) return math.max(low,math.min(high,value)) end
@@ -82,6 +93,8 @@ return function(env)
  end
  local function panels(id,item,snapshot,dt)
   local c,state=item.component,item.panels
+  -- A notice can precede the next tick. Check the saved component before querying its owner.
+  if not current(id,item) or not matches(c,state.component) then return end
   local actor=c:GetOwner()
   assert(matches(actor,state.owner),'panel_owner')
   local hp,maximum=actor:GetHealth(),actor:GetHealthMax()
@@ -98,6 +111,7 @@ return function(env)
   if weight==state.weight and not state.failed or (state.failed and weight==1) then return end
   if weight==0 and not state.dirty then return end
   local function check()
+   assert(items[id]==item and matches(c,state.component) and matches(actor,state.owner),'stale_panel')
    if snapshot then assert(snapshot.owned() and actor.r_TeamId==snapshot.team,'panel_viewer') end
    assert(matches(actor:GetWorld(),state.world) and matches(c:GetSkeletalMeshAsset(),state.mesh)
           and matches(c:GetOwner(),state.owner) and matches(c,state.component) and items[id]==item,'stale_panel')
@@ -167,10 +181,10 @@ return function(env)
   if not ok and not state.warned then panelFailure(id,why);state.warned=true end
  end
  -- Start the loop on a checked skeletal component. holds(name) is read every tick.
- function M.bind(id,component,loop,holds)
+ function M.bind(id,component,loop,holds,displayed)
   local binding={}
   bindings[id],items[id]=binding,nil
-  local item={component=keep(component),loop=loop,holds=holds,scale=START,binding=binding}
+  local item={component=keep(component),loop=loop,holds=holds,scale=START,binding=binding,displayed=displayed}
   if not item.component then
    still(id,item,'loop_component_unidentified')
    return false

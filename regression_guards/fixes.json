@@ -2,6 +2,31 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "objective-loop-visual",
+      "issues": [
+        1174
+      ],
+      "must_stay_active": true,
+      "summary": "Keep an objective loop and its panel notices on the checked model. Bind a fresh loop when a repair restores the live mesh.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/objective_anim.lua"
+      ],
+      "depends_on": [
+        "The pose check records the owner, component and mesh for models with or without state art.",
+        "Each binding checks that model and world before animation, cleanup and generator panel updates."
+      ],
+      "guards": [
+        "test_generator_panels.GeneratorPanelTest.test_guard_panel_notice_checks_the_bound_component_before_reading_its_owner",
+        "test_generator_panels.GeneratorPanelTest.test_undo_panel_notice_guard_reaches_the_owner_after_a_display_change",
+        "test_pack_model_states.ModelStatesTest.test_guard_loop_only_updates_the_original_displayed_model",
+        "test_pack_model_states.ModelStatesTest.test_guard_loop_without_state_art_leaves_a_new_mesh_alone_on_cleanup",
+        "test_pack_model_states.ModelStatesTest.test_guard_rate_stays_off_the_down_mesh_and_resumes_after_repair",
+        "test_pack_model_states.ModelStatesTest.test_loop_guard_distinguishes_a_new_wrapper_from_a_new_owner"
+      ],
+      "in_game": "Pending generator damage and repair, sensor power changes and map rotation with an installed pack."
+    },
+    {
       "id": "flag-placement-catch",
       "issues": [
         1173
