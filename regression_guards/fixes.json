@@ -11642,6 +11642,23 @@
       "in_game": "pending: on a test server a second player sees a new lobby within about 3 seconds without Refresh matches, right after the Starter opens, after leaving a lobby and while maps are cleaned up, in the Classic and the in-game window."
     },
     {
+      "id": "lobby-always-listed",
+      "issues": [
+        1131
+      ],
+      "summary": "When the server says that a match's details are out of date, the Play list shows Updating for it, unless a state is known. Without that the rows look as before.",
+      "code": [
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The server's optional matchDetailsStale beside the lists (T3BackEndServer#1534)."
+      ],
+      "guards": [
+        "test_desktop_recovery.DesktopRecoveryTests.test_guard_the_list_shows_when_the_match_details_are_out_of_date"
+      ],
+      "in_game": "pending: with the host half, the lobby stays in the list while the server installs a map."
+    },
+    {
       "id": "lobby-browser-state",
       "issues": [
         1054
@@ -11727,6 +11744,58 @@
         "test_kept_object_identity.KeptMatchEventsTests.test_guard_a_game_that_ends_with_an_error_keeps_them"
       ],
       "in_game": "pending (#1538): the next crash report names the part."
+    },
+    {
+      "id": "match-callback-trail-outer",
+      "issues": [
+        1130
+      ],
+      "summary": "T3FrontEndClient issue. The callback record (match-callback-trail) names the outermost recorded part that is running, not the last one that started. A game-thread part (hook, game-thread timer, frame chain) that starts inside another one, such as a trace hook fired by a call the vehicle timer makes, writes nothing, so the record keeps the outer part and driving writes no more than one record per part change (it wrote two per vehicle tick before). A part that raises still ends its turn, and the error goes on unchanged. New-object callbacks write as before and never count as running; watched keys run on the game thread and nest like the others (game-thread-only-callbacks). The menu's own 80 ms timer is a part too ('menu tick'), so a crash in its reads names it; inside it, the pause check writes 'menu pause_roster' only while the cursor shows, and the hint step 'menu mode_hint' only when it has a hint to draw or a label to clear.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "owned() starting hook, timer, frame, game_thread and key callbacks through run_part; every watched key running on the game thread (game-thread-only-callbacks).",
+        "schedule() running the menu tick through run_part with menuPart set; the pause and hint steps naming themselves through menu_step; the cursor showing while a pause screen is open."
+      ],
+      "guards": [
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_a_nested_hook_keeps_the_outer_part",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_driving_writes_no_more_than_one_record_per_part_change",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_a_part_that_fails_leaves_a_correct_state",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_the_pause_check_writes_only_while_the_cursor_shows",
+        "test_kept_object_identity.OutermostPartTrailTests.test_guard_the_menu_timer_has_its_own_record"
+      ],
+      "in_game": "pending (#1130): the next crash report names the outermost running part."
+    },
+    {
+      "id": "game-thread-only-callbacks",
+      "issues": [
+        1130,
+        "T3BackEndServer#1537"
+      ],
+      "must_stay_active": true,
+      "summary": "T3FrontEndClient issue. UE4SS 3.0.1 (1ba38db4) runs RegisterKeyBind callbacks on its own update thread and LoopAsync, ExecuteAsync and ExecuteWithDelay on its async thread, on the Lua state whose hook thread every game-thread hook, timer and ExecuteInGameThread callback uses; the game-thread side takes no lock while it runs. Every Escape press ran our Lua there, so a press during a game-thread call could change that call's Lua stack and close the game (any Escape, any player, at random). No shipped Lua calls them now: match code is refused them, and the menu's WatchKey reads keys on the game thread with PlayerController:IsInputKeyDown from one frame chain that runs only while a key is watched. Escape on the results screen is watched from the results phase until it ends; the spectator keys while spectating. A key already down when its watch starts is no press.",
+      "code": [
+        "lua/phoenix_retail_menu.lua",
+        "lua/client.lua",
+        "lua/spectator_client.lua",
+        "runtime-fixes/spectator_client.lua"
+      ],
+      "depends_on": [
+        "Match code resolving RegisterKeyBind, RegisterKeyBindAsync, LoopAsync, ExecuteAsync and ExecuteWithDelay through the match env, which refuses them.",
+        "PlayerController:IsInputKeyDown seeing the key while the results screen or the spectator view has the cursor; WatchKey's chain closing with the match the way owned() does."
+      ],
+      "guards": [
+        "test_game_thread_only_callbacks.GameThreadOnlyCallbackTests.test_guard_no_shipped_lua_calls_a_callback_that_runs_off_the_game_thread",
+        "test_game_thread_only_callbacks.GameThreadOnlyCallbackTests.test_guard_match_code_is_refused_every_off_thread_callback",
+        "test_game_thread_only_callbacks.GameThreadOnlyCallbackTests.test_guard_a_watched_key_calls_back_from_one_game_thread_frame_chain",
+        "test_game_thread_only_callbacks.GameThreadOnlyCallbackTests.test_guard_the_key_watch_stops_with_the_match",
+        "test_game_thread_only_callbacks.GameThreadOnlyCallbackTests.test_guard_a_key_callback_that_watches_another_key_keeps_one_chain",
+        "test_post_match_escape.PostMatchEscapeTests.test_original_result_menu_and_ownership",
+        "test_spectator_camera.SpectatorCameraTests.test_starts_in_chase_view_and_uses_mouse_controls",
+        "test_game_thread_only_callbacks.GameThreadOnlyCallbackTests.test_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (#1130): Escape on foot and in a vehicle many times in a match without a crash; Escape on the results screen still opens the menu; spectator clicks and F7/F8 still work."
     },
     {
       "id": "map-sound-assets-kept",

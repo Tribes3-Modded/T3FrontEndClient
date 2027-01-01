@@ -4,6 +4,7 @@ return function(env)
  local valid,scope,signature,report=assert(env.valid),assert(env.scope),assert(env.signature),assert(env.report)
  local passive=env.passive==true
  local pc,ps,world,rig,nextHandle;local stopped=false;local started=false;local primed=false
+ local keyGeneration
  local ready=false;local lastTarget=nil
  local match,watched,checkedAt,missingSince
  local nativeStepAt,nativeSource
@@ -924,11 +925,16 @@ return function(env)
    select_perspective()
    started=true;pc:ServerViewSelf({BlendTime=0,BlendFunction=0,BlendExp=2,bLockOutgoing=false})
    pc:ServerRequestStartSpectating()
-   RegisterKeyBind(Key.LEFT_MOUSE_BUTTON,key_action('next',true))
-   RegisterKeyBind(Key.RIGHT_MOUSE_BUTTON,key_action('previous',true))
-   RegisterKeyBind(Key.MIDDLE_MOUSE_BUTTON,key_action('toggle',true))
-   RegisterKeyBind(Key.F7,key_action('first'))
-   RegisterKeyBind(Key.F8,key_action('third'))
+   -- FIX(game-thread-only-callbacks) T3FrontEndClient#1130 [MUST STAY ACTIVE]: spectator keys are read on the game
+   -- thread (WatchKey) while this view spectates; a UE4SS key bind would run this Lua on another thread.
+   -- Depends on: the menu's WatchKey ending each watch when active() turns false or the match ends.
+   local generation={};keyGeneration=generation
+   local function spectating()return started and not stopped and keyGeneration==generation end
+   WatchKey(pc,Key.LEFT_MOUSE_BUTTON,key_action('next',true),spectating)
+   WatchKey(pc,Key.RIGHT_MOUSE_BUTTON,key_action('previous',true),spectating)
+   WatchKey(pc,Key.MIDDLE_MOUSE_BUTTON,key_action('toggle',true),spectating)
+   WatchKey(pc,Key.F7,key_action('first'),spectating)
+   WatchKey(pc,Key.F8,key_action('third'),spectating)
    report('SPECTATOR_CONTROLS|left_click=next_player|right_click=previous_player|middle_click=toggle_camera|F7=first_person|F8=third_person')
    report('SPECTATOR_IDLE_POLICY|scope=local_observer_only')
    schedule()

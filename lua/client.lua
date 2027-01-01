@@ -9038,7 +9038,12 @@ end)()
 
 local postMatchEscapeBound=false
 local observe_post_match_result,postMatchEscapeActive
-local function bind_post_match_escape(gs)
+-- FIX(game-thread-only-callbacks) T3FrontEndClient#1130 [MUST STAY ACTIVE]: Escape on the results screen is read on the
+-- game thread (WatchKey), only from the results phase on; a UE4SS key bind would run this Lua on another thread.
+-- Depends on: the menu's WatchKey; the watch ending when the results phase, the controller or the match ends.
+local watch_post_match_escape=function() end
+local escapeWatch
+local function bind_post_match_escape(gs,pc)
  -- Escape belongs to the retail pause menu until results. On a later match
  -- the callbacks may still be registered, but must not enqueue or inspect UI.
  postMatchEscapeActive=false
@@ -9046,7 +9051,7 @@ local function bind_post_match_escape(gs)
  local info=gs.r_GameplayPhaseInfo
  if not info or info.Phase.TagName:ToString()~='GamePhase.GameplayEndedPhase' then return end
  postMatchEscapeActive=true
- if postMatchEscapeBound then return end
+ if postMatchEscapeBound then watch_post_match_escape(pc) return end
  local path='/Game/UI/RallyHereUpdates/UI_Scene_Result_Frontier_RH_v2.UI_Scene_Result_Frontier_RH_v2_C'
  local menuClass='WidgetBlueprintGeneratedClass /Game/UI/RallyHereUpdates/Shared/Scenes/UI_Scene_Menu_RH_v2.UI_Scene_Menu_RH_v2_C'
  local menuHide='/Script/RallyHereStart.RHWidget:OnHide'
@@ -9144,7 +9149,24 @@ local function bind_post_match_escape(gs)
    end)
    if not observed then fail(err) end
   end)
-  RegisterKeyBind(Key.ESCAPE,on_escape)
+  watch_post_match_escape=function(controller)
+   if not valid(controller) or same_object(escapeWatch,controller) then return end
+   local watched=controller
+   escapeWatch=watched
+   -- One line when the watch starts and one when it first sees Escape, each once per results phase, so a log tells
+   -- a missed key from the game handling Escape itself. UE has no getter for the input mode; the cursor is the nearest.
+   local seen=false
+   report('POST_MATCH_ESCAPE_WATCH|started|cursor='..tostring(watched.bShowMouseCursor))
+   WatchKey(watched,Key.ESCAPE,function()
+    if not seen then seen=true;report('POST_MATCH_ESCAPE_WATCH|escape_seen') end
+    on_escape()
+   end,function()
+    if postMatchEscapeActive and not stopped and escapeWatch==watched then return true end
+    if escapeWatch==watched then escapeWatch=nil end
+    return false
+   end)
+  end
+  watch_post_match_escape(pc)
   report('POST_MATCH_ESCAPE_READY')
  end)
  if not ok then fail(why) end
@@ -11943,7 +11965,7 @@ local function client_tick(sys)
         if r then inheritanceSetting(pc,r) end
     end
     ensure_projectile_launch_visual(gs,pc)
-    if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
+    if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs,pc) end
     if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not r or not valid(plc) then return end
     if starterWeaponLoadout and not r.starterWeaponAttempted and (team==1 or team==2) then
