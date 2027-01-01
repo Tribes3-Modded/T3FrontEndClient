@@ -75,6 +75,15 @@ class PrivateCaptureTests(unittest.TestCase):
         self.assertIsNone(self.app.room)
         self.assertIn('Create lobby', self.actions())
 
+    # FIX(lobby-unassigned-when-used) guard (#1086).
+    def test_guard_waiting_is_named_only_while_somebody_has_no_team(self):
+        self.app.room = self.lobby.room
+        first, second = self.lobby.room['players']
+        first['team'], second['team'] = 'blue', 'red'
+        self.assertIn('Phoenix 1 / Diamond Sword 1', self.actions())
+        second['team'] = None
+        self.assertIn('Phoenix 1 / Diamond Sword 0 / Waiting 1', self.actions())
+
     def test_create_and_guest_controls(self):
         self.actions()['Create lobby']()
         self.wait()

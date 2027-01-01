@@ -264,12 +264,15 @@ end
 -- FIX(capture-lobby-controls) #351
 -- Depends on: the per-launch panel folder and a fresh Starter view. Only the Starter resolves a row into an action.
 local streamView
+-- FIX(lobby-unassigned-when-used) #1086: the team line is listed with and without Waiting.
+-- Depends on: phoenix_menu_panels.py writing one of those two forms; an unlisted row hides the whole menu.
 local streamLabels = {}
 for label in ([[
 Public|Public vote|Lobbies|Private|Servers|Working|Connecting to server|Lobby unavailable|No matches available
 Next matches|Previous matches|Join by code|Create lobby|Cancel creation|Cancel start|Cancelling
 Lock after start - On|Lock after start - Off|Join Phoenix|Join Diamond Sword|Start match|Join game
 Your team - Phoenix|Your team - Diamond Sword|Phoenix # / Diamond Sword # / Waiting #
+Phoenix # / Diamond Sword #
 Copy lobby code|Code copied|New setup|Stop match|Exit lobby
 Server selection unavailable|No listed servers|Finish current activity to switch|Refreshing servers
 Refresh servers|Next servers|Previous servers|Public lobby unavailable|Checking public lobby|Public lobby

@@ -9926,6 +9926,29 @@
       "in_game": "Not heard yet: no published pack carries the table; T2-ENV and TA-ENV are republished only after DeadManWalking's yes."
     },
     {
+      "id": "lobby-unassigned-when-used",
+      "issues": [
+        1086
+      ],
+      "summary": "The lobby page shows the Unassigned list, and the in-game menu names Waiting, only while a player has no team. Hosts that put everyone on a team leave the space to the two teams; on an older host nobody disappears.",
+      "code": [
+        "desktop_launcher.py",
+        "phoenix_menu_panels.py",
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "The host sending team None for a player without a team.",
+        "The list's own frame holding nothing but its heading, box and scrollbar.",
+        "streamLabels in phoenix_retail_menu.lua listing the team line with and without Waiting; an unlisted row hides the whole menu."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_guard_unassigned_shows_only_while_somebody_has_no_team",
+        "test_capture_private_351.PrivateCaptureTests.test_guard_waiting_is_named_only_while_somebody_has_no_team",
+        "test_capture_stream_351.StreamPlaybackTests.test_guard_the_menu_accepts_the_team_line_with_and_without_waiting"
+      ],
+      "in_game": "pending: on a test server with the new host the lobby page shows only the two teams and the in-game menu shows the team line; on an older host a player without a team is still listed."
+    },
+    {
       "id": "lobby-start-line",
       "issues": [
         934,
