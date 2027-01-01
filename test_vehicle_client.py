@@ -572,6 +572,34 @@ class VehicleClientTests(unittest.TestCase):
         self.assertTrue(self.lua.eval('crowdSeen==myCrowd and evictSeen==myEvict'))
         self.assertFalse([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_HOLD_UNAVAILABLE')])
 
+    RIDE = """car=vehicle(13,'grav_cycle');possess(car);tick()
+        local steer,steered=pc.SetControlRotation,0
+        function pc:SetControlRotation(r,...) steered=steered+1;return steer(self,r,...) end
+        for i=1,10 do tick({W=true},.04) end
+        local r=pc.rotation or {}
+        assert(steered>=10,'the driver did not run each frame: '..steered)
+        ride=('%s|%s|%s|%d|%d'):format(tostring(r.Pitch),tostring(r.Yaw),tostring(r.Roll),#actions,steered)"""
+
+    def ride(self, setup=''):
+        run = self.start(setup)
+        self.lua.globals().modules.hold = self.lua.execute((RUNTIME / 'vehicle_hold.lua').read_text('utf-8'))
+        run(self.RIDE)
+        return self.lua.eval('ride')
+
+    def test_guard_a_starter_without_the_shot_log_rides_on(self):
+        """FIX(vehicle-shot-log) T3BackEndServer#1535: the shot log ships in full kits only (RELEASE_ONLY), so a Starter
+        updated through the index may not have it. Without it the ride is the same; only the one unavailable line says
+        so."""
+        full = self.ride()
+        self.assertFalse([e for e in self.lua.globals().events.values() if 'SHOT_LOG' in e])
+        without = self.ride('modules.shot_log=nil')
+        events = list(self.lua.globals().events.values())
+        self.assertEqual(len([e for e in events if e.startswith('VEHICLE_SHOT_LOG_UNAVAILABLE|')]), 1)
+        self.assertEqual(without, full)
+        # Everything else stays healthy (assert_healthy, at cleanup); the expected line is taken out first.
+        self.lua.execute("local kept={};for _,e in ipairs(events) do "
+                         "if not e:find('^VEHICLE_SHOT_LOG_UNAVAILABLE|') then kept[#kept+1]=e end end;events=kept")
+
     DRIVEN_BOXES = """car=vehicle(13,'grav_cycle');other=vehicle(14,'grav_cycle');possess(car);tick()
         -- Both drawn 25 degrees nose down (a driver's look): the host's model, as replicated here.
         visible[13].actor.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=-25}

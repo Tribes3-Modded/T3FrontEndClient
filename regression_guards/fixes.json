@@ -10927,6 +10927,8 @@
         "The station's rows carrying the hull boxes (r.hull.boxes) from vehicle_spawn.lua's bind_replica."
       ],
       "guards": [
+        "test_match_runtime_files.PackagedRuntimeTest.test_the_vehicle_shot_log_ships_only_in_full_kits",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_starter_without_the_shot_log_rides_on",
         "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts",
         "test_vehicle_shot_log.VehicleShotSeenTests.test_guard_the_lines_are_capped",
         "test_vehicle_shot_log.VehicleShotSeenTests.test_guard_only_the_test_channel_loads_it",

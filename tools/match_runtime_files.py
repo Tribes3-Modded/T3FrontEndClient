@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE_ONLY = ('runtime-fixes/turret_anim.lua', 'runtime-fixes/objective_anim.lua',
                 'runtime-fixes/objective_bars.lua', 'runtime-fixes/lightning_client.lua',
                 'runtime-fixes/vehicle_blast.lua', 'runtime-fixes/vehicle_blast.png', 'runtime-fixes/vehicle_plume.png',
-                *(f'runtime-fixes/vehicle_blast_{i}.wav' for i in (1, 2, 3)))
+                *(f'runtime-fixes/vehicle_blast_{i}.wav' for i in (1, 2, 3)),
+                # Test-channel shot lines (T3BackEndServer#1535): optional, so never a new path in the update index.
+                'runtime-fixes/vehicle_shot_log.lua')
 DIRECT = re.compile(r"(?:directory\(\)|env\.directory)\.\.'([A-Za-z0-9_]+\.lua)'")
 DYNAMIC = re.compile(r"env\.directory\.\.'([a-z]+_)'\.\.name\.\.'\.lua'")
 ENTRY = re.compile(r"'runtime-fixes/([A-Za-z0-9_]+\.lua)'")
