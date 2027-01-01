@@ -1502,6 +1502,79 @@ class OneKeptGame(unittest.TestCase):
                          'a map played longer ago was kept while a later one went')
         self.assertIn('CLIENT_PREPARATION_MAPS_NOT_KEPT|limit|Arena,Charlie', lines)
 
+    # Guards for join-record-bounded (T3FrontEndClient#1135).
+    CHARLIE_FILES = {'content/Community/Charlie/Charlie.umap': b'charlie'}
+
+    def three_joins(self, lines):
+        """Arena, Bravo, then Charlie joined from one menu session; returns the ready record's bulk rows."""
+        from client_preparation import open_menu_game
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            for map_id, files in (('Arena', self.ARENA_FILES), ('Bravo', self.BRAVO_FILES),
+                                  ('Charlie', self.CHARLIE_FILES)):
+                self.install(files, map_id)
+                descriptor = self.stage(shared, lines if map_id == 'Charlie' else None, additive=True,
+                                        map_overlay=self.overlay(files), catalog={map_id: 'x'})
+                time.sleep(0.05)
+            consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                    stable=shared, additive=True)  # the join goes on
+            game = kept.game
+            record = json.loads(kept.ready.read_text())
+        return game, record
+
+    @staticmethod
+    def game_names(files):
+        return {'Topaz/Content/' + name[len('content/'):] for name in files}
+
+    def test_over_the_record_bound_the_oldest_map_goes_never_the_running_ones(self):
+        import client_preparation
+        lines = []
+        with patch.object(client_preparation, 'RECORD_TARGET', 1):  # every row that may go, goes
+            game, record = self.three_joins(lines)
+        rows = set(record['bulk'])
+        self.assertFalse(rows & self.game_names(self.ARENA_FILES), 'the map played longest ago kept its rows')
+        self.assertLessEqual(self.game_names(self.BRAVO_FILES), rows, 'the map prepared last before the join lost rows')
+        self.assertLessEqual(self.game_names(self.CHARLIE_FILES), rows, "this join's own rows went")
+        self.assertIn('Topaz/Content/Paks/original.pak', rows)  # the game's own rows never go
+        self.assertIn('CLIENT_PREPARATION_RECORD_TRIMMED|Arena', lines)
+        self.assertNotIn('Arena', record['played'])
+        self.assertTrue(all((game / name).exists() for name in self.game_names(self.ARENA_FILES)),
+                        'trimming the record removed files under the running game')
+
+    def test_the_record_drops_the_oldest_map_first_and_never_this_joins_rows(self):
+        import client_preparation
+        from client_preparation import open_menu_game
+        zulu = {'content/Community/Zulu/Zulu.umap': b'zulu'}
+        lines = []
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            for map_id, files in (('Zulu', zulu), ('Arena', self.ARENA_FILES), ('Bravo', self.BRAVO_FILES),
+                                  ('Charlie', self.CHARLIE_FILES)):
+                if map_id != 'Charlie':  # this join's rows belong to no installed map, as a sound pack's don't
+                    self.install(files, map_id)
+                # Each map row costs 1 MB; 6 map rows go over a 5.5 MB record, so exactly one row has to go.
+                with patch.object(client_preparation, '_row_cost',
+                                  lambda name, row: 10**6 if name.startswith('Topaz/Content/Community/') else 0), \
+                        patch.object(client_preparation, 'RECORD_TARGET', 55 * 10**5):
+                    self.stage(shared, lines if map_id == 'Charlie' else None, additive=True,
+                               map_overlay=self.overlay(files), catalog={map_id: 'x'})
+                time.sleep(0.05)
+            rows = set(json.loads(kept.ready.read_text())['bulk'])
+        self.assertIn('CLIENT_PREPARATION_RECORD_TRIMMED|Zulu', lines)
+        self.assertFalse(rows & self.game_names(zulu), 'the map played longest ago kept its rows')
+        self.assertLessEqual(self.game_names(self.ARENA_FILES), rows, 'a later map went before the oldest one')
+        self.assertLessEqual(self.game_names(self.CHARLIE_FILES), rows, "this join's own rows went")
+
+    def test_under_the_record_bound_nothing_is_trimmed(self):
+        lines = []
+        _, record = self.three_joins(lines)
+        rows = set(record['bulk'])
+        for files in (self.ARENA_FILES, self.BRAVO_FILES, self.CHARLIE_FILES):
+            self.assertLessEqual(self.game_names(files), rows)
+        self.assertFalse(any(line.startswith('CLIENT_PREPARATION_RECORD_TRIMMED') for line in lines))
+
     def test_a_join_cut_off_midway_keeps_only_what_the_record_confirms(self):
         from client_preparation import open_menu_game
         from bulk_asset_cache import BulkStageCache

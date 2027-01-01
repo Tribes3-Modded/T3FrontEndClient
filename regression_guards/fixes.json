@@ -1146,6 +1146,27 @@
       "in_game": "pending: on Linux, the first join after a Starter restart on a map played before prepares only changed files."
     },
     {
+      "id": "join-record-bounded",
+      "issues": [
+        1135
+      ],
+      "summary": "When a join from the in-game menu would take the kept game's record over its bound, the rows of the maps played longest ago go, whole maps at a time, first those of no installed map; the join's own rows, the map prepared last before it and the game's own rows stay. Files are never removed for this.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "map_sync.installed_map_files naming each installed map's files.",
+        "The played field written by every stable stage (menu-keeps-played-maps).",
+        "A file without a row being checked again on its next join and removed at the next start."
+      ],
+      "guards": [
+        "test_client_preparation.OneKeptGame.test_over_the_record_bound_the_oldest_map_goes_never_the_running_ones",
+        "test_client_preparation.OneKeptGame.test_under_the_record_bound_nothing_is_trimmed",
+        "test_client_preparation.OneKeptGame.test_the_record_drops_the_oldest_map_first_and_never_this_joins_rows"
+      ],
+      "in_game": "pending: many large maps joined in one Starter session on Linux, no fallback to a folder of its own."
+    },
+    {
       "id": "local-play-page",
       "issues": [
         1085
