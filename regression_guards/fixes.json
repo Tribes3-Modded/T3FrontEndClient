@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "windows-content-path-units",
+      "issues": [
+        "T3BackEndServer#1424"
+      ],
+      "summary": "Count the longer of the final path and the temporary replacement path in Windows UTF-16 code units.",
+      "code": [
+        "content_paths.py"
+      ],
+      "depends_on": [
+        "Host and Starter share the same limits and count the 41-unit staging name in the destination folder."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_windows_path_limit_counts_both_names_in_utf16_units",
+        "test_client_preparation.ClientPreparationTest.test_optional_pack_in_supplementary_folder_falls_back_at_staging_limit",
+        "test_client_preparation.ClientPreparationTest.test_requested_map_already_in_place_still_checks_the_windows_temporary_name"
+      ],
+      "in_game": "Pending a Windows join with a supplementary character in the user folder."
+    },
+    {
       "id": "vehicle-crowd-corner",
       "issues": [
         1140
