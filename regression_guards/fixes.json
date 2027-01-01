@@ -2,6 +2,24 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-turn-parameters",
+      "issues": [
+        1114,
+        "T3BackEndServer#1037"
+      ],
+      "summary": "Ignore invalid wheel coefficients and fall back to the original limit and damping together if their computed turn rate is not positive and finite.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "vehicle-view-steering uses the same steering profile for the host turn rate and Starter wheel."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_invalid_turn_parameters_keep_mouse_and_key_steering"
+      ],
+      "in_game": "Pending paired driving at 20 and 144 FPS with view steering and Both."
+    },
+    {
       "id": "slow-field-crossing",
       "issues": [
         1089

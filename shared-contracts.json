@@ -37,7 +37,7 @@
     "runtime-fixes/vehicle_flight.lua": "a29455403c7388da320e48c764e73b818fb3ad8cbe91feb4e55b285342543de7",
     "runtime-fixes/vehicle_ground.lua": "774439e6a47de7542106d32e5c7c8e7b910e56563275799619aea5af52ee12aa",
     "runtime-fixes/vehicle_hold.lua": "e0b86bc343f950939099cfb88952c8696ce2b1ff44c1008b3712a4dcfd0c76a6",
-    "runtime-fixes/vehicle_hover.lua": "84eb558a5ea71399bb51cb5f8d9c5421fe6313341f585312cff83b5e7a988384",
+    "runtime-fixes/vehicle_hover.lua": "0dc67d4efffab8b4d4febb5000e2588370ca32a579f354ae26529f54df629802",
     "runtime-fixes/vehicle_motion.lua": "776f0cfd78b8281dc8b4ddf7d13926ac64e6807e9694d2b8e7f7428e5e2f59a3",
     "runtime-fixes/vehicle_model.lua": "6f8f5a269b960b344e9cf51b69b0bf7bd38530cc30de80cac32026dc924f7e74",
     "runtime-fixes/vehicle_runtime.lua": "ed6ff46be7c684113b52c4c1aca39d1be6fb1d8175ea2e717b4e01eabc0ab4f4",
