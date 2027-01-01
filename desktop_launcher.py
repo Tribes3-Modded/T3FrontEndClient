@@ -1242,6 +1242,131 @@ def team_banner(parent, name, team, color, emblem):
 
 GAME_DEFAULT_READOUT = 'Game default (not set)'
 UNSAVED_PROJECTILE_STATUS = 'Not saved yet. Press "Save weapon setting" to use it in your next match.'
+MAP_IMPORT_ETA_AFTER_MAPS = 2  # time left shows once this many maps had work to do
+MAP_IMPORT_REASONS_SHOWN = 8  # more go to launcher.log
+
+
+# FIX(map-import-progress) #1106: map n of m, the step, files done, one bar weighted by map size, time left.
+# Depends on: MapSync calling plan, begin_map, end_map and defer for every map of the ZIP.
+class MapImportProgress:
+    """What a map ZIP import is doing, written by the import thread and read by Tk twice a second (#1106).
+
+    MapSync.import_map_archive only calls its methods. Only names and numbers."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.began = clock()
+        self.cancel = threading.Event()
+        self.lock = threading.Lock()
+        self.total = 0
+        self.index = 0
+        self.map_id = None
+        self.label = ''
+        self.step = 'reading the ZIP'
+        self.weights = {}
+        self.weight_done = 0
+        self.worked_weight = 0
+        self.worked_maps = 0
+        self.ended = 0  # maps done with, whatever the outcome
+        self.map_began = None
+        self.finished = []  # maps installed for this server, in order, for the Maps page
+
+    def plan(self, maps, weights):
+        """maps: ids in import order; weights: bytes per map where the server index knows them."""
+        with self.lock:
+            self.total = len(maps)
+            known = [value for value in weights.values() if value > 0]
+            average = sum(known) // len(known) if known else 1
+            self.weights = {name: max(1, weights.get(name) or average) for name in maps}
+
+    def set_step(self, step):
+        with self.lock:
+            self.step = step
+
+    def begin_map(self, map_id, label):
+        with self.lock:
+            self.index += 1
+            self.map_id, self.label = map_id, label
+            self.step = 'checking files'
+            self.map_began = self.clock()
+
+    def defer(self):
+        """The map is taken again later in the import (a Store map after the server's), so it isn't counted yet."""
+        with self.lock:
+            self.index -= 1
+            self.map_id, self.label, self.map_began = None, '', None
+
+    def end_map(self, *, installed=False, worked=True):
+        with self.lock:
+            weight = self.weights.get(self.map_id, 1)
+            self.weight_done += weight
+            self.ended += 1
+            if worked:
+                self.worked_weight += weight
+                self.worked_maps += 1
+            if installed and self.map_id is not None:
+                self.finished.append(self.map_id)
+            self.map_id, self.label, self.map_began = None, '', None
+            self.step = 'starting the next map'
+
+    def snapshot(self, files=None):
+        """files: (done, total) of the current step, or None. Returns text, fraction 0..1, seconds left or None."""
+        with self.lock:
+            total_weight = sum(self.weights.values()) or 1
+            part = 0.0
+            if self.map_id is not None and files and files[1]:
+                part = self.weights.get(self.map_id, 1) * min(1.0, files[0] / files[1])
+            fraction = min(1.0, (self.weight_done + part) / total_weight)
+            left = None
+            elapsed = self.clock() - self.began
+            if self.worked_maps >= MAP_IMPORT_ETA_AFTER_MAPS and self.worked_weight and fraction < 1:
+                rate = self.worked_weight / elapsed if elapsed > 0 else 0
+                if rate:
+                    left = (total_weight - self.weight_done - part) / rate
+            if self.map_id is None:
+                text = self.step[:1].upper() + self.step[1:]
+            else:
+                text = f'{self.label}, map {self.index} of {self.total}: {self.step}'
+            if files and files[1]:
+                text += f' ({files[0]:,} of {files[1]:,})'
+            if self.cancel.is_set():
+                text = 'Cancelling after the current file… ' + text
+            return {'text': text, 'fraction': fraction, 'left': left, 'map': self.map_id,
+                    'finished': tuple(self.finished)}
+
+
+def time_left(seconds):
+    if seconds is None:
+        return ''
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return 'less than a minute left'
+    if minutes < 90:
+        return f'about {minutes} min left'
+    return f'about {minutes / 60:.1f} h left'
+
+
+def map_import_summary(result):
+    """Installed, already there and not installed with the reason, for the end of a map ZIP import (#1106)."""
+    summary = []
+    if result.get('cancelled'):
+        summary.append(f"Import cancelled: {result['cancelled'][0]} not imported. The maps already finished stay.")
+    for category, entries in result.items():
+        if category in ('cancelled', 'rejected'):
+            continue
+        label = {'preloaded': 'Cached until the server updates', 'restored': 'Restored cached map files',
+                 'skipped': 'Already there'}.get(category, category.capitalize())
+        names = ', '.join(entries[:3])
+        more = f' and {len(entries) - 3} more' if len(entries) > 3 else ''
+        summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
+    rejected = result.get('rejected') or []
+    if rejected:
+        summary.append(f'Not installed ({len(rejected)}):')
+        summary.extend(f'  {entry}' for entry in rejected[:MAP_IMPORT_REASONS_SHOWN])
+        if len(rejected) > MAP_IMPORT_REASONS_SHOWN:
+            summary.append(f'  and {len(rejected) - MAP_IMPORT_REASONS_SHOWN} more, listed in launcher.log')
+    return '\n'.join(summary)
+
 
 class Desktop:
     exit_label = 'Exit Starter'  # the left menu's last entry; a Local Play window names its own (#1084)
@@ -1287,6 +1412,10 @@ class Desktop:
         self.steam_retry_handle = None
         self.map_sync = map_sync
         self.map_archive_busy = False
+        self.map_import = None  # the running or last map ZIP import (#1106)
+        self.map_import_current = None
+        self.map_import_shown = 0
+        self.map_import_summary = ''
         self.maps_panel = None
         self.map_selection_help_path = name_settings / 'map-selection-help.json'
         self.map_selection_help_seen = self.map_selection_help_path.is_file()
@@ -2542,6 +2671,14 @@ class Desktop:
             current = not isinstance(target, tuple) or target == self.lobby_map_target
             notice = self.map_sync.status if current else ''
             progress = self.map_sync.progress if current else None
+            # FIX(map-import-progress) #1106: one bar and line for the whole ZIP import, not the current map's step.
+            # Depends on: map_archive_busy staying True until the import's complete() runs.
+            if self.map_archive_busy and self.map_import is not None:
+                snapshot = self.map_import.snapshot(self.map_sync.progress)
+                left = time_left(snapshot['left'])
+                notice = snapshot['text'] + (f' · {left}' if left else '')
+                progress = (round(snapshot['fraction'] * 1000), 1000)
+                self.render_map_import(snapshot)
             self.visible_map_progress = progress
             if (target, notice) != self.last_map_notice or progress is not None:
                 self.last_map_notice = (target, notice)
@@ -4750,7 +4887,24 @@ class Desktop:
                 summary += '\n' + self.map_queue_errors[-1]
             self.map_queue_notice.set(summary)
 
+    def render_map_import(self, snapshot):
+        """Mark the map being imported on the Maps page, and each map the import installed as Downloaded (#1106)."""
+        current = snapshot['map']
+        if current != self.map_import_current:
+            previous, self.map_import_current = self.map_import_current, current
+            for identity in (previous, current):
+                if identity is not None:
+                    self.update_map_local_status(identity)
+        finished = set(snapshot['finished'][self.map_import_shown:])
+        if finished:
+            self.map_import_shown = len(snapshot['finished'])
+            if finished.intersection(self.map_rows):
+                self.render_map_rows([dict(item, state='Downloaded', removable=True) if identity in finished
+                                      else item for identity, item in self.map_rows.items()])
+
     def map_local_status(self, row):
+        if self.map_archive_busy and self.map_import_current is not None and row['id'] == self.map_import_current:
+            return 'Importing…'
         if self.map_active is not None:
             active, cancelled = self.map_active
             if (active['id'], active.get('manifestHash')) == (row['id'], row.get('manifestHash')):
@@ -5404,34 +5558,68 @@ class Desktop:
                                               filetypes=[('ZIP archives', '*.zip')])
             if not file:
                 return
+            progress = MapImportProgress()
             self.map_archive_busy = True
+            self.map_import, self.map_import_current, self.map_import_shown = progress, None, 0
+            self.map_import_summary = ''
             button.configure(state='disabled')
-            status.set('Checking the ZIP against the server and Store catalogs…')
-            self.fetch_map_rows(lambda: self.map_sync.import_map_archive(file), complete)
+            status.set('Importing maps from the ZIP. You can close Settings, the import keeps going.')
+            self.fetch_map_rows(lambda: self.map_sync.import_map_archive(file, progress), complete)
+            show_progress()
+
+        def cancel_import():
+            if self.map_archive_busy and self.map_import is not None:
+                self.map_import.cancel.set()
+                cancel.configure(state='disabled')
+                show_progress(again=False)
+
+        def show_progress(again=True):
+            """The import's line, bar and Cancel button under the button while it runs (#1106)."""
+            if not box.winfo_exists():
+                return
+            progress = self.map_import
+            if not self.map_archive_busy or progress is None:
+                box.pack_forget()
+                return
+            snapshot = progress.snapshot(self.map_sync.progress)
+            left = time_left(snapshot['left'])
+            line.set(snapshot['text'] + (f' · {left}' if left else ''))
+            bar.configure(value=round(snapshot['fraction'] * 1000))
+            cancel.configure(state='disabled' if progress.cancel.is_set() else 'normal')
+            if not box.winfo_manager():
+                box.pack(after=button, anchor='w', fill='x', pady=(6, 0))
+            if again:
+                panel.after(500, show_progress)
 
         def complete(result, error):
             self.map_archive_busy = False
+            self.map_import_current = None
             if self.closing:
                 return
             self.map_state_version = None
             self.refresh_map_states()
+            self.map_import_summary = error or map_import_summary(result)
             if not button.winfo_exists():
                 return
+            box.pack_forget()
             button.configure(state='normal')
-            if error:
-                status.set(error)
-                return
-            summary = []
-            for category, entries in result.items():
-                label = {'preloaded': 'Cached until the server updates',
-                         'restored': 'Restored cached map files'}.get(category, category.capitalize())
-                names = ', '.join(entries[:3])
-                more = f' and {len(entries) - 3} more' if len(entries) > 3 else ''
-                summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
-            status.set('\n'.join(summary))
+            status.set(self.map_import_summary)
 
         button = self.button(panel, 'Install maps and sound packs from ZIP', choose_archive, False)
         button.pack(anchor='w', pady=(8, 0))
+        box = tk.Frame(panel, bg=BG)
+        line = tk.StringVar(box)
+        tk.Label(box, textvariable=line, bg=BG, fg=TEXT, font=('Segoe UI', 10), justify='left',
+                 wraplength=420, anchor='w').pack(fill='x')
+        bar = ttk.Progressbar(box, mode='determinate', maximum=1000)
+        bar.pack(fill='x', pady=(4, 0))
+        cancel = self.button(box, 'Cancel import', cancel_import, False)
+        cancel.pack(anchor='w', pady=(4, 0))
+        if self.map_archive_busy:  # Settings opened again while an import runs
+            button.configure(state='disabled')
+            show_progress()
+        elif self.map_import_summary:
+            status.set(self.map_import_summary)
 
     def add_player_key_setting(self, panel, folder):
         from player_key_backup import REQUEST

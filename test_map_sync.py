@@ -1325,6 +1325,80 @@ class MapSyncTest(unittest.TestCase):
             self.assertIn(step, values)
             float(values[step])
         self.assertRegex(log.getvalue(), r'(?m)^MAP_IMPORT\|maps=1\|seconds=[0-9.]+\|installed=1\|')
+        self.assertIn('lookup', dict(field.split('=', 1) for field in fields[4:]))
+
+    def _progress_import(self, progress, *, zip_name='Progress.zip'):
+        """Import Outpost (in the server index) and Unknown (not in it) with a MapImportProgress (#1106)."""
+        name = 'Outpost'
+        self.sync.start(2, session_version=3)
+        fingerprint = self.remote['maps'][name]
+        remote = dict(self.remote, format=3, community_maps=[name], map_definitions={}, objectives=[], runtime=[])
+        index = [{'id': name, 'label': 'Outpost Label', 'contentHash': fingerprint, 'manifestHash': 'b'*64,
+                  'hasObjectives': False, 'bytes': 3}]
+        archive = self.root / zip_name
+        with ZipFile(archive, 'w') as output:
+            output.writestr('map-catalog.json', encode({'maps': {name: fingerprint, 'Unknown': 'c'*64}}))
+            output.writestr(MAP_ARCHIVE_ASSETS + sha256_bytes(b'new') + '.asset', b'new')
+        with (patch.object(self.sync, 'map_index', return_value=index),
+              patch.object(self.sync, '_session_document', return_value=remote),
+              patch.object(self.sync, '_download', side_effect=AssertionError('Unexpected download')),
+              redirect_stdout(StringIO())):
+            return self.sync.import_map_archive(archive, progress)
+
+    def test_zip_import_names_map_step_and_files_and_marks_finished_maps(self):
+        """Guard for map-import-progress (T3FrontEndClient#1106): map n of m, the step, files, finished maps."""
+        from desktop_launcher import MapImportProgress
+
+        seen = []
+
+        class Recording(MapImportProgress):
+            def set_step(self, step):
+                super().set_step(step)
+                seen.append(self.snapshot(sync.progress)['text'])
+
+        sync = self.sync
+        progress = Recording()
+        result = self._progress_import(progress)
+        self.assertEqual(result['installed'], ['Outpost Label'])
+        self.assertEqual(progress.finished, ['Outpost'])
+        self.assertEqual((progress.total, progress.ended), (2, 2))
+        self.assertIn('Checking maps already installed', seen)
+        for step in ('getting the file list from the server', 'checking files', 'unpacking files'):
+            self.assertIn(f'Outpost Label, map 1 of 2: {step}', [text.split(' (')[0] for text in seen])
+        self.assertEqual(progress.snapshot()['fraction'], 1.0)
+        self.assertIsNone(self.sync.importing)
+
+    def test_zip_import_cancel_stops_after_the_current_map_and_keeps_it(self):
+        """Guard for map-import-progress (T3FrontEndClient#1106): Cancel keeps finished maps and reports the rest."""
+        from desktop_launcher import MapImportProgress
+
+        class CancelAfterFirst(MapImportProgress):
+            def end_map(self, **kwargs):
+                super().end_map(**kwargs)
+                self.cancel.set()
+
+        result = self._progress_import(CancelAfterFirst())
+        self.assertEqual(result['installed'], ['Outpost Label'])
+        self.assertEqual(result['cancelled'], ['1 of 2 maps'])
+        self.assertTrue(self.sync.session_path('map-Outpost-' + 'b'*64 + '.json').is_file())
+        self.assertIsNone(self.sync.importing)
+
+    def test_import_cancel_never_stops_a_join_sync(self):
+        """Guard for map-import-progress (T3FrontEndClient#1106): only the import's own threads see its cancel."""
+        from desktop_launcher import MapImportProgress
+        from map_sync import StepTimes
+
+        progress = MapImportProgress()
+        progress.cancel.set()
+        self.sync.importing, self.sync._import_thread = progress, -1
+        self.sync._check_cancelled()  # a join or refresh in another thread carries on
+        with self.sync._working_for(StepTimes('Outpost', 'join')):
+            self.sync._check_cancelled()
+        with self.sync._working_for(StepTimes('Outpost', 'zip')), self.assertRaises(map_sync.CommunityError):
+            self.sync._check_cancelled()
+        self.sync._import_thread = threading.get_ident()
+        with self.assertRaisesRegex(map_sync.CommunityError, 'Map import cancelled'):
+            self.sync._check_cancelled()
 
     def test_step_times_count_worker_threads_and_say_cancelled(self):
         from map_sync import StepTimes
