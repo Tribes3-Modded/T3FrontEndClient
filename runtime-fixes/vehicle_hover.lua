@@ -299,8 +299,9 @@ local tank={
  mass=200.9,half_track=141.3,gravity=1040,gravity_scale=2,max_speed=1800,dive_multiplier=1.1,
  energy_pool=100,energy_recharge=10,boost_use=25,boost_multiplier=1.5,
  physics_step=.02,solver_iterations=8,
- -- Shared booster policy. The tank's own start threshold hasn't been measured.
- boost_minimum=full.grav_cycle.boost_minimum,boost_fade=0,
+ -- FIX(beowulf-boost-threshold) T3BackEndServer#1221 T3FrontEndClient#1166: TA's Beowulf starts at 15%.
+ -- Depends on: driveOf reading assault_tank_boost_minimum only for Full and flight.pool using percent of capacity.
+ boost_minimum=15,boost_fade=0,
  wheel_radius=55,linear_damping=.01,yaw_inertia=1908,max_spin=7.19,grip_reduction=.97,grip_rate=1,
  long_stiffness=200,side_stiffness=20000
 }

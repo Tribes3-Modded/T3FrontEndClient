@@ -673,11 +673,14 @@ return function(pingMs, carrierSpeed, remote, planes, traceMode)
         report = function(line) api.logs[#api.logs + 1] = line end,
         arcTrace = arcModule and arcModule({valid = valid})})
     local context = {get = function() return flag end}
-    function api.detach(hands, location, velocity, native)
+    api.carrier, api.flag, api.controller = carrier, flag, controller
+    api.root, api.mesh, api.movement = root, mesh, movement
+    function api.detach(hands, location, velocity, native, age)
         api.position = hands
         root.parent = parent
         attachment(context)
         root.parent = nil
+        api.time = api.time + (age or 0)
         if native then api.position = location end
         movement.Location, movement.LinearVelocity = location, velocity
         movementUpdate(context)
@@ -945,6 +948,175 @@ class FlagThrowLeadTests(unittest.TestCase):
 
     def fly(self, *args, **kwargs):
         return simulate(self.lua, self.factory, *args, **kwargs)[:3]
+
+    def backward_sample(self, *, native=True, remote=False, age=0, ping=270, carrier=5000,
+                        velocity=(2850, 0, -49), hands=(1850, 0, 152), prepare=None):
+        # #1165. 320 ms transit, 270 ms measured RTT, first 20 Hz packet lost.
+        # Both host drivers release at (-83,0,152) with velocity (2850,0,0).
+        def vec(v):
+            return self.lua.table_from(dict(zip('XYZ', v)))
+        api = self.factory(ping, carrier, remote, self.lua.table(), None)
+        if prepare:
+            self.lua.execute('local api=...; ' + prepare, api)
+        api.detach(vec(hands), vec((59.5, 0, 150.775)), vec(velocity) if velocity else None, native, age)
+        return api
+
+    def test_backward_sample_moves_only_native_art_on_both_views(self):
+        for remote in (False, True):
+            for native in (False, True):
+                with self.subTest(remote=remote, native=native):
+                    api = self.backward_sample(remote=remote, native=native)
+                    if not native:
+                        self.assertEqual(api.writes, 0)
+                        self.assertIsNone(api.logs[1])
+                        api.position = api.movement.Location
+                        api.step(.016, None, None, False)
+                    mode = 'watch' if remote else 'blend'
+                    self.assertEqual(api.logs[1], 'FLAG_RELEASE_HANDOFF|distanceCm=1790.5|ageMs=0|pingMs=270|'
+                                     f'speed=5000|allowedCm=1858|easeMs=600|nativeBackCmPerS=2150.0|mode={mode}')
+                    self.assertEqual(api.position.X, 59.5)
+                    self.assertLess(math.dist(api.shown(), (1850, 0, 152)), .01)
+                    api.pickup()
+                    self.assertFalse(api.step(.016, None, None, False))
+                    self.assertLess(math.dist(api.shown(), (59.5, 0, 150.775)), .01)
+                    self.assertEqual(api.writes, 0)
+
+    def test_backward_sample_cannot_seed_or_survive_a_changed_release(self):
+        # A final owner read can invalidate the mesh or the identity checked at detach.
+        for change in ('api.mesh.GetCollisionEnabled=function() return 1 end',
+                       'api.controller.Pawn=nil', 'api.flag.RootComponent=nil',
+                       'api.flag.r_HeldBy=api.mesh', 'api.service.retire()', 'api.time=.06',
+                       'api.carrier.PlayerState={r_bDead=true}'):
+            with self.subTest(during_owner_read=change):
+                api = self.backward_sample(native=False)
+                api.position = api.movement.Location
+                self.lua.execute('local api=...; local n=0; api.flag.GetOwner=function() '
+                                 'n=n+1; if n==2 then ' + change + ' end; return nil end', api)
+                self.assertFalse(api.step(.016, None, None, False))
+                self.assertEqual(api.writes, 0)
+                self.assertEqual(api.shown()[0], api.position.X)
+                self.assertNotIn('mode=', api.logs[1] or '')
+        for event in ('', 'api.pickup()', 'api.reattach()', 'api.service.retire()',
+                      'api.controller.Pawn=nil', 'api.carrier.PlayerState={r_bDead=true}',
+                      'api.flag.GetHeldBy=function() return {bReturned=true} end', 'api.flag.r_HeldBy=api.mesh',
+                      'api.flag.GetHeldBy=function() return {bReturned=false,Holder={GetAddress=function()return 7 end}} end',
+                      'api.flag.RootComponent=nil', 'api.root.GetOwner=function() return nil end',
+                      'api.movement.Location={X=12,Y=0,Z=0}', 'api.movement.LinearVelocity.Z=99',
+                      'api.movement.LinearVelocity.X=5000', 'api.flag.HasAuthority=function()return true end',
+                      'api.flag.GetHeldBy=function() error("unreadable") end',
+                      'api.mesh.GetCollisionEnabled=function() return 1 end', 'api.time=.05', 'api.time=-.02'):
+            with self.subTest(event=event):
+                api = self.backward_sample(native=False)
+                if event:
+                    api.position = api.movement.Location
+                    self.lua.execute('local api=...; ' + event, api)
+                self.assertFalse(api.step(.016, None, None, False))
+                self.assertEqual(api.writes, 0)
+                self.assertEqual(api.shown()[0], api.position.X)
+                self.assertNotIn('mode=', api.logs[1] or '')
+
+    def test_backward_sample_duplicate_and_adjacent_limits(self):
+        for same in (False, True):
+            api = self.backward_sample(native=False)
+            point = api.movement.Location
+            if not same:
+                point = self.lua.table(X=62.5, Y=0, Z=150.775)
+            api.step(.016, point, api.movement.LinearVelocity, True)
+            self.assertEqual(api.writes, 0)
+            self.assertEqual(api.blending(), same)
+            self.assertEqual(api.shown()[0], 1850 if same else 62.5)
+        # 311.89 vs 311.90 ms transit. Identical rounded offsets straddle the exact cap.
+        for transit, exceptional in ((311.89, False), (311.90, True)):
+            api = self.backward_sample(hands=(5 * (transit + 50), 0, 152))
+            self.assertIn('distanceCm=1750.0', api.logs[1])
+            self.assertEqual('nativeBackCmPerS=' in api.logs[1], exceptional)
+            self.assertEqual(api.writes, 0)
+
+    def test_backward_sample_accepts_both_five_degree_edges_only(self):
+        for yaw, expected in ((175, True), (185, True), (174.99, False), (185.01, False)):
+            with self.subTest(yaw=yaw):
+                angle = math.radians(yaw)
+                v = (5000 + 2150 * math.cos(angle), 2150 * math.sin(angle), -49)
+                api = self.backward_sample(velocity=v)
+                self.assertEqual('nativeBackCmPerS=2141.8' in api.logs[1], expected)
+                self.assertEqual(api.blending(), expected)
+                self.assertEqual(api.writes, 0)
+
+    def test_backward_sample_handles_a_late_tail_without_loosening_near_or_weak_motion(self):
+        # 240.883 ms median RTT, first delivery at 361.006 ms including a lost 50 ms step.
+        for remote in (False, True):
+            for native in (False, True):
+                with self.subTest(remote=remote, native=native):
+                    api = self.backward_sample(ping=240.883, hands=(1805.03, 0, 152), remote=remote, native=native)
+                    if not native:
+                        self.assertIsNone(api.logs[1])
+                        api.position = api.movement.Location
+                        api.step(.016, None, None, False)
+                    mode = 'watch' if remote else 'blend'
+                    self.assertEqual(api.logs[1], 'FLAG_RELEASE_HANDOFF|distanceCm=1745.5|ageMs=0|pingMs=241|'
+                                     f'speed=5000|allowedCm=1962|easeMs=600|nativeBackCmPerS=2150.0|mode={mode}')
+                    self.assertLess(math.dist(api.shown(), (1805.03, 0, 152)), .01)
+                    self.assertEqual(api.position.X, 59.5)
+                    self.assertEqual(api.writes, 0)
+        late = self.backward_sample(native=False, hands=(1918, 0, 152))
+        late.position = late.movement.Location
+        late.pickup()
+        self.assertFalse(late.step(.016, None, None, False))
+        self.assertEqual(late.shown()[0], 59.5)
+        self.assertEqual(late.writes, 0)
+        # The former 1918 cm hands case is just beyond the single relative-motion sample.
+        # Mixed motion must still stop there. Clear level travel may extend only to 2107.5 cm.
+        for x in (1918, 2166.99):
+            api = self.backward_sample(hands=(x, 0, 152))
+            self.assertTrue(api.blending())
+            self.assertIn('allowedCm=2108', api.logs[1])
+            self.assertEqual(api.writes, 0)
+        for args in (dict(ping=20, hands=(710, 0, 152)), dict(hands=(2167, 0, 152)),
+                     dict(hands=(1918, 0, 152), velocity=(2850, 0, -200)),
+                     dict(hands=(1918, 0, 152), velocity=(4800, 0, 0)),
+                     dict(hands=(1918, 0, 340)), dict(hands=(1918, 180, 152)),
+                     dict(hands=(1940, 0, 152), velocity=(2850, 0, 451),
+                          prepare='api.carrier.GetVelocity=function()return {X=5000,Y=0,Z=500}end'),
+                     dict(hands=(2160, 0, 152), age=.01),
+                     dict(hands=(2620, 0, 152), carrier=6500, velocity=(4350, 0, -49))):
+            with self.subTest(args=args):
+                api = self.backward_sample(**args)
+                self.assertIn('reason=too_far', api.logs[1])
+                self.assertFalse(api.blending())
+                self.assertEqual(api.writes, 0)
+
+    def test_backward_sample_bounds_and_ordinary_handoffs(self):
+        # The evidence format rounds age to whole milliseconds. The additional
+        # allowance must never produce a handoff reported at or past 50 ms.
+        for age, x, accepted in ((.04949, 2057.9, True), (.04951, 2057.9, False),
+                                 (.04960, 2057.9, False), (.04990, 2059.1, False)):
+            with self.subTest(age=age):
+                api = self.backward_sample(age=age, hands=(x, 0, 152))
+                self.assertEqual(api.blending(), accepted)
+                self.assertEqual('nativeBackCmPerS=' in api.logs[1], accepted)
+                self.assertIn('ageMs=49|' if accepted else 'ageMs=50|', api.logs[1])
+                self.assertEqual(api.writes, 0)
+        ordinary = self.backward_sample(age=.0496)
+        self.assertTrue(ordinary.blending())
+        self.assertNotIn('nativeBackCmPerS=', ordinary.logs[1])
+        for args in (dict(ping=None), dict(velocity=None), dict(velocity=(0, 0, 0)),
+                     dict(velocity=(7150, 0, 0)), dict(velocity=(2850, 500, 0)), dict(velocity=(-20, 0, 0)),
+                     dict(hands=(-1731, 0, 152)), dict(hands=(59.5, 1790, 152)),
+                     dict(hands=(1910, 0, 152), age=.001, velocity=(4800, 0, 0)),
+                     dict(carrier=12000, ping=200, hands=(3260, 0, 152)),
+                     dict(carrier=8000, ping=300, hands=(3312, 0, 152), age=.04),
+                     dict(carrier=12000, ping=280, hands=(4070, 0, 152)),
+                     dict(age=.05, hands=(2080, 0, 152))):
+            with self.subTest(args=args):
+                api = self.backward_sample(**args)
+                self.assertIn('SKIPPED', api.logs[1])
+                self.assertEqual(api.writes, 0)
+                self.assertFalse(api.blending())
+        for native in (False, True):
+            api = self.backward_sample(native=native, age=.009)
+            self.assertEqual(api.logs[1], 'FLAG_RELEASE_HANDOFF|distanceCm=1790.5|ageMs=9|pingMs=270|'
+                             'speed=5000|allowedCm=1795|easeMs=600|mode=blend')
+            self.assertEqual(api.writes, int(not native))
 
     def test_native_placement_preserves_the_throwers_first_frame_and_lead(self):
         # At 50 m/s a side throw can already be over 12 m away when movement

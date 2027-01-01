@@ -223,13 +223,30 @@ def installed_releases(root):
 
 def versions_text(root):
     """Both channels for Settings, for example 'Stable v2026.12.02.002 (current) / Beta not installed'."""
-    have, mine = installed_releases(root), current(root)
+    from code_sets import running_release
+
+    # FIX(settings-running-release) #1167
+    # Depends on: the running folder's RELEASE.json identifying its exact tag independently of the saved choice.
+    running = running_release(root)
+    return format_versions(installed_releases(root), running['client'] if running else None)
+
+
+def format_versions(installed, running_tag):
+    """Show the running tag and each channel's newest installed copy. Split long summaries by channel."""
+    running = parse_tag(running_tag)
     parts = []
+    separator = ' / '
     for channel in CHANNELS:
-        tag = have.get(channel, (None,))[0]
-        text = f'{label(channel)} {tag}' if tag else f'{label(channel)} not installed'
-        parts.append(text + (' (current)' if channel == mine else ''))
-    return ' / '.join(parts)
+        tag, _ = installed.get(channel, (None, None))
+        if running and running[0] == channel:
+            text = f'{running_tag} (current)'
+            if tag and tag != running_tag:
+                text += f' · {tag} installed'
+                separator = '\n'
+        else:
+            text = tag or 'not installed'
+        parts.append(f'{label(channel)} {text}')
+    return separator.join(parts)
 
 
 def _ready(root, tag, folder):

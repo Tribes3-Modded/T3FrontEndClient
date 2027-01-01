@@ -86,6 +86,91 @@ class BeowulfDriveTests(unittest.TestCase):
         self.assertAlmostEqual(vm.eval('H.fall'), 1996.8)
         self.assertTrue(900 < vm.globals().run(240, 1, 0, 1/60, 1)[0] <= 1056)
 
+    def test_guard_beowulf_boost_uses_its_own_start_percentage(self):
+        # A legacy host sends no threshold. Even a change to the bike's fallback must leave the tank at 15%.
+        vm = tank()
+        source = (FILES / 'vehicle_hover.lua').read_text('utf-8')
+        vm.globals().hover = vm.execute(source.replace('boost_minimum=15', 'boost_minimum=60', 1))
+        for role, expected in (('grav_cycle', 60), ('assault_tank', 15)):
+            self.assertEqual(vm.eval(f"hover('{role}',floor,1.92,nil,nil,rules,flight).drive.numbers.boost_minimum"),
+                             expected)
+        for value in (None, 0, 5, 90):
+            with self.subTest(value=value):
+                choice = '' if value is None else f',assault_tank_boost_minimum={value}'
+                vm = tank(RULES + ',assault_tank_energy_pool=200' + choice)
+                start = 2 * (15 if value is None else value)
+                self.assertEqual(vm.eval("hover('grav_cycle',floor,1.92,nil,nil,rules,flight).drive.numbers.boost_minimum"), 15)
+                vm.execute(f"""
+                    pool=D.pool()
+                    pool.told({start})
+                    assert(not pool.step(true,false,.01,.01)) -- forward throttle is still required
+                    pool=D.pool()
+                    pool.told({max(0, start - .01)})
+                    assert(not pool.step(true,true,.01,.01)) -- an empty pool cannot give free boost
+                    pool.step(false,true,.11,.1)
+                    assert(pool.step(true,true,.12,.01)) -- recharged and pressed again
+                    pool=D.pool()
+                    pool.told({start or 1})
+                    local on,m=pool.step(true,true,.01,.01)
+                    assert(on and m==1.5 and pool.energy=={start or 1}-.25)
+                    assert(pool.step(true,true,.02,.01)) -- no second threshold while boosting
+                """)
+
+    def test_guard_a_first_boost_receipt_preserves_the_exact_threshold(self):
+        for tenths in (1, 2):
+            with self.subTest(tenths=tenths):
+                vm = tank(RULES + ',assault_tank_energy_pool=1,assault_tank_boost_use=1'
+                          + f',assault_tank_boost_minimum={tenths * 10}')
+                vm.execute(f'''
+                    for _,first in ipairs({{true,false}}) do
+                        local p=D.pool()
+                        if first then p.step(false,false,.01,.01) else p.told(.9) end
+                        local amount={tenths}/10
+                        p.told(amount)
+                        assert(p.energy==amount)
+                        assert(p.step(true,true,.03,1/60))
+                    end
+                ''')
+
+    def test_guard_a_matching_receipt_keeps_history_and_later_corrections_are_relative(self):
+        tank().execute("""
+            local bike=hover('grav_cycle',floor,1.92,nil,nil,rules,flight).drive
+            for _,drive in ipairs({D,bike,flight.of('scout_flier',rules)}) do
+                local p=drive.pool()
+                p.step(false,false,.01,.01)
+                p.told(100)
+                p.told(99.5)
+                assert(p.energy==100) -- the first receipt matched, so that sample still explains the second
+                p=drive.pool()
+                p.told(100)
+                p.step(true,true,.11,.1)
+                local afterOne=p.energy
+                p.step(true,true,.21,.1)
+                p.told(100)
+                assert(p.energy==afterOne) -- keep the later frame's cost
+                p.told(20)
+                p.step(false,false,.31,.1)
+                local first=p.energy
+                p.step(false,false,.41,.1)
+                local recovery=p.energy-first
+                p.told(18)
+                assert(p.energy==18+recovery)
+            end
+        """)
+
+    def test_guard_one_tenth_from_the_host_starts_a_ten_percent_tank(self):
+        from test_vehicle_client import VehicleClientTests, WEAPON_FIXTURE
+        client = VehicleClientTests()
+        run = client.start(WEAPON_FIXTURE + ';env.vehicle_rules={' + RULES +
+                           ',assault_tank_energy_pool=1,assault_tank_boost_use=1,assault_tank_boost_minimum=10}')
+        run("""
+            mount(42,'assault_tank');tick();tick()
+            service.stationReply(pc,'boost|42|1')
+            tick({W=true,LeftShift=true},1/60)
+            assert(select(2,modules.flight.read(pc.rotation.Roll)))
+        """)
+        client.assert_healthy(client.lua)
+
     def test_airborne_fall_and_downhill_cap(self):
         vm = tank()
         vm.execute('air=true')

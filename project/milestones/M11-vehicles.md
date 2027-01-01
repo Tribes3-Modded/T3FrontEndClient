@@ -70,6 +70,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #1119 Vehicles: show Grav Cycle lean to the driver and observers (T3BackEndServer#1588)
 - [ ] #1115 Offer empty TA vehicles to either team when the host allows it (T3BackEndServer#1033)
 - [ ] #1140 Vehicles: keep players clear of the hull in a tight corner
+- [ ] #1166 Vehicles: support the Beowulf boost start percentage (T3BackEndServer#1221)
 
 ## Progress log
 
@@ -276,3 +277,5 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2027-01-01: #1140 on dev/t24085, paired with T3BackEndServer#1036. Predict the same clearance as the host at the nose and tail. Offline tests covered both flanks, closed corners and two players beside a tilted hull. Match check pending.
 - 2027-01-01: #1119 on dev/t24085. Check the drawn turret and shots against the complete drawing call, including the current ride and lean. Keep the aim and pose assertions. No gameplay change.
 - 2027-01-01: #1157 on dev/t24085. Keep the first vehicle order while the station and pad check their rest poses. Each model joins its clip at the elapsed time. Offline checks covered late loading, cancellation, boarding, replacement orders and effects. First-order playback in a match remains pending.
+- 2027-01-01: #1166 for dev/t24085, paired with T3BackEndServer#1221. Advertise the optional Beowulf boost start percentage and use 15% with an earlier host. Offline checks covered both host versions, energy boundaries and the independent Grav Cycle default. Driving in a match remains pending.
+- 2027-01-01: #1166 with T3BackEndServer#1221. Keep the first energy reading exact when starting boost. Replayed the one-tenth receipt at a 10% threshold with a one-unit pool and cost of one per second. Confirmed matching history and later relative corrections offline for all three vehicles. No live test.

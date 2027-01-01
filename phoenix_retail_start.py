@@ -454,7 +454,10 @@ class RetailSession:
         self.game, self.profile, self.exchange, self.expected = game, profile, exchange, expected
         self.native_receipt, self.native_command = native_receipt, tuple(native_command)
         self.vehicle_run = None
-        self.last_match = None  # the session folder of the newest match, for keep_match_events
+        self.last_match = None  # the event folder only while this trip owns it
+        self._event_folder = None
+        self._event_tail = None
+        self._event_lock = Lock()  # game supervision and match travel run on separate threads
         self.lock = Lock()
         self.stopped = Event()
         self.relaunch = Event()  # set when a stale community file is locked; the menu restarts its game (#663)
@@ -591,11 +594,19 @@ class RetailSession:
         started = time.monotonic()
         cancelling = None
         atomic_bytes(script, _roll_template(template, self.roll_files).encode('utf-8'))
-        atomic_bytes(request, f'{nonce}|{endpoint}|{int(spectate)}\n'.encode('ascii'))
-        self.travelling = True
-        self.vehicle_run = None if spectate else run
-        self.last_match = run
         try:
+            # FIX(menu-match-events) #1164: a fresh request owns a fresh event file, even on the same map.
+            # Depends on: stage clearing events.txt before travel and Lua appending only after the request.
+            with self._event_lock:
+                if self.stopped.is_set():
+                    return 'stopped'
+                folder = _fresh_event_folder(run)
+                atomic_bytes(request, f'{nonce}|{endpoint}|{int(spectate)}\n'.encode('ascii'))
+                self._event_tail = None
+                self._event_folder = folder
+                self.last_match = run if folder is not None else None
+                self.travelling = True
+                self.vehicle_run = None if spectate else run
             while not self.stopped.wait(.15):
                 try:
                     with state.open('rb') as stream:
@@ -620,6 +631,13 @@ class RetailSession:
                     raise RuntimeError('The retail game could not return home and was closed.')
             return 'stopped'
         finally:
+            # Preparation can replace the entire lobby as soon as we return home. Never look up that
+            # path again for a finished trip. A failed read also supersedes the previous trip.
+            with self._event_lock:
+                if self.last_match is not None and not self.stopped.is_set():
+                    self._event_tail = _match_tail(self.last_match, self._event_folder)
+                self.last_match = None
+                self._event_folder = None
             self.vehicle_run = None
             self.travelling = False
             for path in (request, cancel, script, state):
@@ -671,9 +689,24 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
                 except OSError:
                     continue
 
+    # FIX(match-callback-trail) T3BackEndServer#1537, #1538: keep events beside this run's Unreal.log.
+    # Depends on: the owned game's terminal result arriving before the panel host finishes closing.
+    def finished(result):
+        with session._event_lock:
+            session.stopped.set()
+            if result.get('status') == 'terminal' and result.get('exit_code') not in (None, 0):
+                if keep_match_events(artifact, session.last_match, folder=session._event_folder,
+                                     snapshot=session._event_tail):
+                    try:
+                        print(f'Match events kept for the error report: {artifact / MATCH_EVENTS}', flush=True)
+                    except OSError:
+                        pass  # The panel may already have closed its output pipe.
+
     def run(argv, cwd, env, receipts):
         try:
-            return run_owned_job(argv, cwd, env, receipts, budget=None, cancellation_path=cancel)
+            result = run_owned_job(argv, cwd, env, receipts, budget=None, cancellation_path=cancel)
+            finished(result)
+            return result
         finally:
             session.stopped.set()
 
@@ -685,35 +718,56 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
     finally:
         stopped.set()
         watcher.join()
-    # FIX(match-callback-trail) T3BackEndServer#1537, #1538: a game that ended with an error keeps the match's events
-    # beside the run's Unreal.log and the home's last-callback record, before the next match replaces them.
-    # Depends on: RetailSession.travel recording the match's session folder in last_match.
-    if result.get('status') == 'terminal' and result.get('exit_code') != 0:
-        if keep_match_events(artifact, session.last_match):
-            print(f'Match events kept for the error report: {artifact / MATCH_EVENTS}', flush=True)
+    if not session.stopped.is_set():  # a host that supplied its own result without invoking run
+        finished(result)
     return result, quit_requested.is_set()
 
 
 MATCH_EVENTS = 'match-events.txt'  # in the run folder: the last match's events when the game ended with an error
 
 
-def keep_match_events(artifact, run):
+def _fresh_event_folder(run):
+    """Only claim an empty slot. A previously existing event file may belong to another match."""
+    try:
+        folder = run.lstat()
+        try:
+            (run / 'events.txt').lstat()
+        except FileNotFoundError:
+            return folder
+    except OSError:
+        pass
+    return None
+
+
+def _match_tail(run, folder):
+    from client_preparation import _previous_events
+
+    try:
+        run = Path(run)
+        if run.is_symlink() or run.is_junction() or (folder is not None and not os.path.samestat(folder, run.lstat())):
+            return None
+        data = _previous_events(run)
+        if folder is None or os.path.samestat(folder, run.lstat()):
+            return data
+        return None
+    except OSError:
+        return None
+
+
+def keep_match_events(artifact, run, *, folder=None, snapshot=None):
     """Keep the newest match's client events in this start's run folder (the last 1 MiB, never through a link).
 
     The match folder is used again by the next match, which replaces its events (#538), so a game that ended with
     an error would otherwise lose the only record of what the match runtime last did."""
-    from client_preparation import _previous_events
-
-    if run is None:
+    data = _match_tail(run, folder) if run is not None else snapshot
+    if data is None:
         return False
     try:
-        data = _previous_events(Path(run))
-        if data is None:
-            return False
         target = Path(artifact) / MATCH_EVENTS
         if target.is_symlink() or target.is_junction():
             return False
-        target.write_bytes(data)
+        with target.open('xb') as stream:
+            stream.write(data)
         return True
     except OSError:
         return False

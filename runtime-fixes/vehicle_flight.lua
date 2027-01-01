@@ -350,11 +350,14 @@ function M.pool(n) return function()
    end
    local low,high=math.huge,-math.huge
    for _,p in ipairs(past) do low,high=math.min(low,p.energy),math.max(high,p.energy) end
-   local by=(not E.known or #past==0) and energy-E.energy or energy<low-1 and energy-low or energy>high+1 and energy-high or 0
+   -- FIX(vehicle-boost-absolute-receipt) T3BackEndServer#1221 T3FrontEndClient#1166: 1+(.1-1) falls below .1.
+   -- Depends on: only first or history-free readings being absolute. Keep matching history and later costs.
+   local absolute=not E.known or #past==0
+   local by=absolute and energy-E.energy or energy<low-1 and energy-low or energy>high+1 and energy-high or 0
    E.known=true
    if by==0 then return end
    -- Below nothing too: then it waits longer, as the host does.
-   E.energy=math.min(n.energy_pool,E.energy+by)
+   E.energy=math.min(n.energy_pool,absolute and energy or E.energy+by)
    past={}
   end
   return E

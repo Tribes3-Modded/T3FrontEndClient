@@ -16,6 +16,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1162 Show when inventory station ammo refill is unavailable
+- [ ] #1164 Preserve the last match events when the menu closes unexpectedly
 - [ ] #1155 Wait for the new level's local controller during map rotation
 - [ ] #1144 Explain the handoff between public rounds when the old session closes
 - [ ] #1129 Handle a temporary Windows rename failure when completing a skin catalog
@@ -395,3 +397,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1145 Recheck the world after reading the light owner. An unavailable light reports once and no longer stops its neighbors. Six simulated normal, alarm and blink transitions cover ownership errors and travel. A live lighting check is pending.
 - 2027-01-01: #1127: while the Starter prepares files for a private match it checks its lobby, says that the match has started, waits for the match once the files are ready, and says why when the match is over. Tests and undo proofs passed. Not checked on a server or in the game.
 - 2027-01-01: #1127 (follow-up): when the match never lets a prepared player in, the message also gives the server's last answer, and a late lobby answer no longer says anything about the next join. Tests and undo proofs passed; not checked on a server.
+- 2027-01-01: #1162 (dev/t24085). Leaders and guests can see why an inventory station cannot refill ammo. The disabled control keeps the saved choice for a lobby that supports it. Offline window checks covered rejoining, a late selection and older descriptions. Player verification remains open.
+- 2027-01-01: #1164 for dev/t24085. Keep the last match's event tail in memory when returning home. Save it in that run's local report on a game error before Windows or Proton panels close. Synthetic tests cover preparing again, repeated travel to one map, missing or unreadable events and clean exits. In-game checks are pending.
