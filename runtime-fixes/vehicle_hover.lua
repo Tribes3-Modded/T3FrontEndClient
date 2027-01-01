@@ -107,12 +107,22 @@ local function steeringOf(role,rules)
  local control=rules and rules[role..'_turn_control']
  if not base or not rules or rules.handling~='full' or control~='view' and control~='both' then return end
  local n={}
- for k,v in pairs(base) do n[k]=tonumber(rules[role..'_turn_'..k]) or v end
- local drag=1000*n.damping
+ -- FIX(vehicle-turn-parameters) T3BackEndServer#1037: ignore invalid steering coefficients before computing the turn rate.
+ -- Depends on: the host and driver both using this profile for the wheel and the maximum turn.
+ local function positive(x) return x and x>0 and x<math.huge end
+ for k,v in pairs(base) do
+  local value=tonumber(rules[role..'_turn_'..k])
+  n[k]=positive(value) and value or v
+ end
+ -- Even finite operands can overflow or underflow together. Restore the pair that defines the rate.
+ local drag=1000.0*n.damping
+ if not positive(math.deg(n.limit/drag)) then
+  n.limit,drag=base.limit,1000.0*base.damping
+ end
  local S={rate=math.deg(n.limit/drag)} -- degrees per second at most
  -- FIX(vehicle-key-steering) T3BackEndServer#1157: keys turn the view too, and the hull follows it as it follows the
  -- mouse: the arrow keys (TA binds them to turning), and with 'both' A and D as well. rate: <role>_turn_key_rate in
- -- degrees per second, 0 to 720. TA's own rate is not read. A host without the setting sends none: no key turns the
+ -- degrees per second, 0 to 720. TA uses 109.9 (#1172). A host without the setting sends none: no key turns the
  -- view then, as before.
  -- Depends on: vehicle_controls.lua reading the wheel's rate and ad; the host's hull turning no faster than S.rate.
  local keyRate=tonumber(rules[role..'_turn_key_rate'])

@@ -96,17 +96,20 @@ local function valid(o)
     k.ok,k.epoch=ok and name==k.name,epoch
     return k.ok
 end
--- Keep an engine object for a later callback: returns it (nil if it is not valid now). A new reference whose name cannot
--- be read is returned unrecorded, as before.
+-- Keep an engine object for a later callback only with a usable name. Retire a failed first
+-- reference too, so a caller holding the wrapper cannot promote a replacement in its slot.
 local function keep(o)
     local k=o and keptNames[o]
-    if not standing(o,k) then return nil end
-    local ok,name=pcall(full_name,o)
-    if k and (not ok or name~=k.name) then
-        k.ok=false
+    if not standing(o,k) then
+        if o and not k then keptNames[o]={ok=false} end
         return nil
     end
-    if ok and type(name)=='string' then keptNames[o]={name=name,ok=true,epoch=kept_epoch()} end
+    local ok,name=pcall(full_name,o)
+    if not ok or type(name)~='string' or not name:find('%S') or (k and name~=k.name) then
+        keptNames[o]={ok=false}
+        return nil
+    end
+    keptNames[o]={name=name,ok=true,epoch=kept_epoch()}
     return o
 end
 -- FIX(client-tick-shared-searches) T3FrontEndClient#1059: FindAllOf walks every engine object, and one round of the
@@ -136,8 +139,7 @@ FindAllOf=function(name,...)
         -- Depends on: keep recording names in keptNames and valid checking them after collection.
         for _,o in ipairs(engineFindAllOf(name) or {}) do
             local held=keep(o)
-            local identity=held and keptNames[held]
-            if identity and identity.name:find('%S') then found[#found+1]=held end
+            if held then found[#found+1]=held end
         end
         sharedSearches[name]=found
     end
@@ -609,12 +611,15 @@ local asset_pack_runtime=function(env)
  local function objective_holds(actor)
   -- A powered objective (the radar) answers from its own replicated TopPoweredComponent: alive while not downed
   -- (TA's BlownUp), powered while its generator powers it. The generator answers from IsOnline().
-  local comp=nil
-  pcall(function() comp=actor.PoweredComp end)
-  if not valid(comp) then comp=nil end
+  -- Remember only the kind of owner. A replacement component belongs to this tick,
+  -- while the previous component may already have been collected.
+  local powered=false
+  pcall(function() powered=valid(actor.PoweredComp) end)
   return function(name)
    if not valid(actor) then return false end
-   if comp then
+   if powered then
+    local comp=actor.PoweredComp
+    if not valid(comp) then return false end
     if name=='alive' then return comp.r_bOwnerDowned~=true end
     if name=='powered' then return comp.r_bGeneratorPowered~=false end
     return false
@@ -1250,6 +1255,19 @@ local asset_pack_runtime=function(env)
   if age>=-.25 and age<2 and owned() then
    objectives.snapshot(id,tonumber(team),tonumber(serial),tonumber(hp),pairs,gs:GetWorld(),owned)
   end
+ end
+ -- FIX(station-lock-notice) #1123: a lockout works even on a model without a use_enter clip.
+ -- Depends on: observe_stations remembering the current player and pack world.
+ local function inventoryClock(pc,map)
+  local current=viewer
+  if failed or stopped or not current or descriptors[map]~=current.row then return end
+  local gs=current.gs.o
+  if not matches(current.pc,pc) or not pc:IsLocalPlayerController() or pc:HasAuthority()
+     or not matches(current.ps,pc.PlayerState) or not matches(current.gs,gs) or gs:HasAuthority() then return end
+  for _,actor in ipairs({pc,pc.PlayerState,gs}) do
+   if not valid(actor:GetWorld()) or tostring(actor:GetWorld():GetAddress())~=world then return end
+  end
+  return gs:GetServerWorldTimeSeconds()
  end
  local function play_visit(pc,text)
   if failed or stopped or not viewer or type(text)~='string' or #text>240 then return end
@@ -1956,7 +1974,7 @@ local asset_pack_runtime=function(env)
  end
  return {check=check,tick=tick,reset=reset,vehicles=optIn,crewHull=crewHull,crewHealth=crewHealth,
          vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleBoard=vehicleBoard,vehicleShape=vehicleShape,stationReply=stationReply,
-         station_radar=station_radar,inventoryVisit=inventoryVisit,generatorPanels=generatorPanels,turretTarget=turretTarget,
+         station_radar=station_radar,inventoryClock=inventoryClock,inventoryVisit=inventoryVisit,generatorPanels=generatorPanels,turretTarget=turretTarget,
          inventoryMap=function(gs)
           local row=valid(gs) and map_row(gs)
           local roles=row and row.asset_pack_gameplay and row.asset_pack_gameplay.roles
@@ -6635,8 +6653,8 @@ local force_field_access=function(env)
    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
   end
  end
- -- The host spawns each field at its gate's position_cm (X, Y), on the gate's team.
- local function gate_for(gates,actor)
+ -- An upright field's actor and box share the gate's X and Y.
+ local function upright_gate(gates,actor)
   local location,team=actor:K2_GetActorLocation(),actor:GetTeamId()
   local best,nearest
   for _,gate in ipairs(gates) do
@@ -6888,6 +6906,43 @@ local force_field_access=function(env)
   end
   return out
  end
+ -- FIX(tilted-field-access) #1128: match one field by the live box in the gate's frame, including the
+ -- half-height stage with the same bottom. A field can arrive before its team or box is ready.
+ -- Depends on: powered_shields.create placing the box at the declared pose and client_entry keeping shield_access.
+ local SAME_TURN=math.cos(math.rad(1)*.5)
+ local function posed_gate(gates,actor)
+  local box,team=actor.Box,actor:GetTeamId()
+  local c,e,q=box:K2_GetComponentLocation(),box:GetScaledBoxExtent(),quaternion(box:K2_GetComponentRotation())
+  if not (e.Y>0 and e.Z>0) then return end
+  local matched
+  for _,gate in ipairs(gates) do
+   local p,h=gate.position_cm,gate.half_size_cm
+   if gate.team==team and math.abs(e.Y-h[1])<=3 then
+    local turn=quaternion({Pitch=gate.pitch_degrees or 0,Yaw=gate.yaw_degrees,Roll=gate.roll_degrees or 0})
+    local alignment=math.abs(turn.X*q.X+turn.Y*q.Y+turn.Z*q.Z+turn.W*q.W)
+    local offset=unrotate(turn,{c.X-p[1],c.Y-p[2],c.Z-p[3]})
+    if alignment>=SAME_TURN and math.abs(offset[1])<=3 and math.abs(offset[2])<=3
+       and ((math.abs(e.Z-h[2])<=3 and math.abs(offset[3])<=3)
+         or (gate.on_power_loss=='weaken' and math.abs(e.Z-h[2]*.5)<=3 and math.abs(offset[3]+h[2]*.5)<=3)) then
+     if matched then return end
+     matched=gate
+    end
+   end
+  end
+  if matched and valid(actor) and actor:GetTeamId()==team and not actor:HasAuthority()
+     and not valid(actor:GetOwner()) and not valid(actor:GetInstigator()) then return matched end
+ end
+ local function gate_for(gates,actor)
+  for _,gate in ipairs(gates) do
+   if (gate.pitch_degrees or 0)~=0 or (gate.roll_degrees or 0)~=0 then
+    -- Consider upright neighbours too. Only remember a positive match while the pose is arriving.
+    local ok,match=pcall(posed_gate,gates,actor)
+    if ok then return match end
+    return
+   end
+  end
+  return upright_gate(gates,actor) or false
+ end
  local function pass(entry,capsule,team)
   if entry.gate.passable=='all' or not valid(capsule) then return end
   local key=tostring(capsule:GetAddress())
@@ -6922,7 +6977,7 @@ local force_field_access=function(env)
      local entry=fields[key]
      if entry==nil then
       local gate=gate_for(gates,actor)
-      entry=gate and {actor=actor,base=gate,gate=effective(gate)} or false
+      entry=gate and {actor=actor,base=gate,gate=effective(gate)}
       fields[key]=entry
       if entry then configure(entry) end
      end
@@ -7279,7 +7334,7 @@ return function(env)
   local slot=panel:AddChildToCanvas(label)
   assert(valid(slot),'boundary_warning_canvas_slot_required')
   -- Keep safety warnings below the match-start announcement. Team news has its own lower label.
-  local anchor={X=0.5,Y=row.owner and 0.70 or 0.36}
+  local anchor={X=0.5,Y=row.anchor or (row.owner and 0.70 or 0.36)}
   slot:SetAnchors({Minimum=anchor,Maximum=anchor})
   slot:SetAlignment({X=0.5,Y=0.5})
   slot:SetAutoSize(true)
@@ -7306,21 +7361,69 @@ return function(env)
   row.team=team
   schedule(row)
  end
- local function clear_team(row)
-  if row and row.team then
-   pcall(detach,row.team)
-   row.team=nil
+ local function clear_news(row,key)
+  if row and row[key] then
+   pcall(detach,row[key])
+   row[key]=nil
   end
+ end
+ local function clear_all_news(row)
+  clear_news(row,'team')
+  clear_news(row,'station')
+  clear_news(row,'wait')
+ end
+ local function update_news(row,key,ps)
+  local item=row[key]
+  if item and (now()>=item.expires or not same(ps:GetWorld(),row.world)
+      or not pcall(show,item,item.line)) then clear_news(row,key) end
+ end
+ -- FIX(station-lock-notice) #1123, T3BackEndServer#1103: show a short countdown only to the
+ -- player whose own touch was refused. Never draw server text or start another timer.
+ -- Depends on: inventoryClock validating the local pack viewer and reading the host's match clock.
+ local function remaining(row,item,fresh)
+  if row.ps.r_bDead==true or not same(row.pc.Pawn,item.pawn) or not same(item.pawn:GetWorld(),row.world)
+     or not same(row.ps:GetWorld(),row.world) then return end
+  local clock=env.inventoryClock(row.pc,item.map)
+  if type(clock)~='number' then return end
+  local ms=clock*1000
+  if ms>=item.sent-250 and ms<item.deadline and (not fresh or ms<item.sent+2000) then
+   return math.ceil((item.deadline-math.max(ms,item.sent))/1000)
+  end
+ end
+ local function station_wait(row,message)
+  local text=message:get()
+  if type(text)~='string' then text=text:ToString() end
+  if type(text)~='string' or #text>154 then return end
+  local map,sent,deadline=text:match('^([%w_%-]+)|(%d+)|(%d+)$')
+  if not map or #map>128 or #sent>11 or #deadline>12 then return end
+  sent,deadline=tonumber(sent),tonumber(deadline)
+  if sent<=(row.waitSent or -1) or deadline<=sent or deadline-sent>120000 then return end
+  local item={world=row.world,owner=row.pc,anchor=0.54,pawn=row.pc.Pawn,map=map,sent=sent,deadline=deadline}
+  local ok,left=pcall(remaining,row,item,true)
+  if not ok or not left then return end
+  clear_news(row,'wait')
+  row.waitSent=sent
+  item.expires,item.ticks=now()+4,40
+  row.wait=item
+  schedule(row)
  end
  local function tick(row)
   local pc,ps,zone=row.pc,row.ps,row.zone
   if not valid(pc) or not valid(ps) or not pc:IsLocalPlayerController() or not same(pc.PlayerState,ps)
      or not same(pc:GetWorld(),row.world)then
-   clear_team(row);detach(row);return false
+   clear_all_news(row);detach(row);return false
   end
-  if row.team and (now()>=row.team.expires or not same(ps:GetWorld(),row.world)
-      or not pcall(show,row.team,row.team.line)) then clear_team(row) end
-  if not zone and not row.flag_notices then return row.team~=nil end
+  update_news(row,'team',ps)
+  update_news(row,'station',ps)
+  if row.wait then
+   local ok,left=pcall(remaining,row,row.wait)
+   if ok and left and row.wait.ticks>0 then
+    row.wait.ticks=row.wait.ticks-1
+    row.wait.line=('Inventory station ready in %d s'):format(left)
+    update_news(row,'wait',ps)
+   else clear_news(row,'wait') end
+  end
+  if not zone and not row.flag_notices then return row.team~=nil or row.station~=nil or row.wait~=nil end
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
    row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
@@ -7434,6 +7537,22 @@ return function(env)
        end
        return
       end
+      -- FIX(station-class-off-notice) #1116, T3BackEndServer#1230: display a fixed local message even
+      -- when the failed swap left this player dead. Never reuse the boundary or team switch label.
+      -- Depends on: the host sending the off token once and the existing local world and controller checks.
+      if tag=='t3stationclassoffv1' then
+       if row.stationTold or not same(row.ps:GetWorld(),row.world) then return end
+       local token=message:get()
+       if type(token)~='string' then token=token:ToString() end
+       if token=='off' then
+        row.stationTold=true
+        row.station={world=row.world,owner=pc,anchor=0.62,expires=now()+6,
+                     line='Station class change is off for the rest of this match.'}
+        schedule(row)
+       end
+       return
+      end
+      if tag=='t3inventorylockv1' then station_wait(row,message);return end
       if tag=='t3teamswitch' then
        if same(row.ps:GetWorld(),row.world) then team_switch(row,message) end
        return
@@ -7484,7 +7603,7 @@ return function(env)
     scope()
     if tick(row)then schedule(row)end
    end)
-   if not ok then clear_team(row);detach(row);report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(why):sub(1,300))end
+   if not ok then clear_all_news(row);detach(row);report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(why):sub(1,300))end
   end)
   assert(type(handle)=='number','boundary_warning_timer_required')
   row.scheduled=true
@@ -7495,7 +7614,7 @@ return function(env)
   if not valid(world)then return end
   if state and state.visualsOnly==visualsOnly and same(state.pc,pc) and same(state.ps,ps) and same(state.world,world)then return end
   local sequence=state and same(state.world,world) and state.sequence or 0
-  clear_team(state)
+  clear_all_news(state)
   detach(state)
   state={pc=pc,ps=ps,world=world,sequence=sequence,visualsOnly=visualsOnly}
   local ok,why=pcall(function()
@@ -7516,6 +7635,7 @@ end
 end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
  inheritanceReceipt=function(pc,text) receiveInheritance(pc,text) end,
  forceFieldRules=receive_force_field_rules,
+ inventoryClock=assetPacks.inventoryClock,
  lightningStrike=lightning_client.receive,inventoryVisit=assetPacks.inventoryVisit,generatorPanels=assetPacks.generatorPanels,turretTarget=assetPacks.turretTarget,
  crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
  vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,vehicleBoard=assetPacks.vehicleBoard,
@@ -9462,6 +9582,25 @@ return function(env)
   if late>0 then out=scaled(out,1-late/EXPIRE_FADE) end
   return out,length(out),speed<1 and b<1 and not state.turn
  end
+ -- FIX(flag-release-transfer) #1113, T3BackEndServer#1539 and T3BackEndServer#1569. A catch or return can reach the HUD
+ -- before owner and attachment replication. The previous holder may linger until the first loose sample.
+ -- Depends on: TopPickup_Flag:GetHeldBy() reporting bReturned and Holder, and the identities at detach.
+ local function transfer(release)
+  local info=release.flag.GetHeldBy and release.flag:GetHeldBy()
+  if not info then return end
+  if info.bReturned==true then return 'returned' end
+  if info.bReturned~=false then return end
+  local holder=info.Holder
+  if not valid(holder) then release.loose=true
+  elseif release.loose or (not same(holder,release.carrier) and holder:GetAddress()~=release.holder) then
+   return 'picked_up'
+  end
+ end
+ local function transferred(release)
+  -- A missing holder read leaves the ordinary owner and attachment checks in charge.
+  local ok,reason=pcall(transfer,release)
+  if ok then return reason end
+ end
  local function smooth(id,release,delta,duration)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
@@ -9474,7 +9613,7 @@ return function(env)
     if other~=id and prior.localThrow then finish(other,'superseded') end
    end
   end
-  local blend={localThrow=release.localThrow}
+  local blend={localThrow=release.localThrow,release=release}
   blends[id]=blend
   for _,component in ipairs(components) do
    local mesh=component:get()
@@ -9483,9 +9622,14 @@ return function(env)
     local pos=mesh:K2_GetComponentLocation()
     local home=vector(mesh.RelativeLocation)
     if bounded_vector(pos) and bounded_vector(home) then
-     mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
-     local start=vector(mesh.RelativeLocation)
-     blend[#blend+1]={flag=flag,root=root,mesh=keep(mesh),home=home,last=start}
+      -- FIX(flag-release-mesh-identity) #1112, #1113. Never move art we cannot restore on pickup.
+      -- Depends on: keep rejecting unnamed wrappers and owned rechecking attachment after the name read.
+      local row={flag=flag,root=root,mesh=keep(mesh),home=home,last=home}
+      if owned(row) and blends[id]==blend then
+       row.mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
+       row.last=vector(row.mesh.RelativeLocation)
+       blend[#blend+1]=row
+      end
     end
    end
   end
@@ -9502,6 +9646,8 @@ return function(env)
     -- The server's word ends the lead at once, with no blend.
     if valid(root:GetAttachParent()) then return 'reattached' end
     if valid(flag:GetOwner()) then return 'picked_up' end
+    local reason=transferred(release)
+    if reason then return reason end
     local now=statics:GetTimeSeconds(world)
     local t=(now-started)/duration
     if t<0 then return 'clock' end
@@ -9598,12 +9744,13 @@ return function(env)
   local carrier=root:GetAttachParent():GetOwner()
   local localThrow=valid(pc) and (same(holder,pc.Pawn) or same(holder,pc.PlayerState)
    or same(carrier,pc.Pawn))
-  local carried
-  if not localThrow then
-   local ok,p=pcall(function() return flag:K2_GetActorLocation() end)
-   if ok and p and bounded_vector(p) then carried=vector(p) end
-  end
-  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=carried,
+  -- FIX(flag-local-native-placement) #1113, T3BackEndServer#1174. Keep the attached picture for both viewers.
+  -- Depends on: the pre-detach hook running before native movement can place the root at the replicated target.
+  local ok,carried=pcall(function()
+   local p=flag:K2_GetActorLocation()
+   if p and bounded_vector(p) then return vector(p) end
+  end)
+  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=ok and carried or nil,
    carrier=valid(carrier) and keep(carrier) or nil,dead=carrier_dead(carrier),
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
@@ -9615,7 +9762,11 @@ return function(env)
   local event=standEvents[id]
   if event then pcall(event,id) end
   local blend=blends[id]
-  if blend and blend.lead then sample_lead(blend.lead,flag) end
+  if blend and same(flag,blend.release.flag) then
+   local reason=transferred(blend.release)
+   if reason then finish(id,reason)
+   elseif blend.lead then sample_lead(blend.lead,flag) end
+  end
   local release=pending[id]
   if not release then return end
   local age=statics:GetTimeSeconds(world)-release.at
@@ -9625,6 +9776,8 @@ return function(env)
   if age>MAX_AGE or (release.localThrow and age>maxAge) then pending[id]=nil;skipped('too_old',release,nil,age);return end
   release.dead=release.dead or carrier_dead(release.carrier)
   if valid(release.root:GetAttachParent()) then pending[id]=nil;skipped('reattached',release,nil,age);return end
+  local reason=transferred(release)
+  if reason then pending[id]=nil;skipped(reason,release,nil,age);return end
   local owner=flag:GetOwner()
   if valid(owner) then
    -- Owner and attachment notifications can land in separate packets.

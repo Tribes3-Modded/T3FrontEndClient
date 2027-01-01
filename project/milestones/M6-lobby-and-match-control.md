@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-31
+- Updated: 2027-01-01
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,11 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #1129 Handle a temporary Windows rename failure when completing a skin catalog
+- [ ] #1123 Show when a player can use the inventory station again
+
+- [ ] #1124 Explain when the game is closing to return to the lobby
+- [ ] #1112 Refresh match references during animation and the return to the menu
 - [ ] #1095 Show the last match result when the lobby returns to setup
 - [ ] #1101 Local Play start options are dropped while the Starter finishes its first job
 - [ ] #1084 Starter's classic window has no Exit button
@@ -104,6 +109,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #934 Starting a match: long waits with no sign of what is happening
 - [ ] #929 In-game menu does not start when the server lacks the menu's home map
 - [x] #1034 Lobby: don't open a window when a saved setting just doesn't apply to this map or mode
+- [ ] #1045 Speed caps: T3, a number or No limit per armor
 
 ## Progress log
 
@@ -359,3 +365,11 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-31: Dec 31, PR 1093 review fixes: cause of match 2's missing bots found by replaying the .901 path on that build's own LobbyController: bots 12 and the score were accepted, then the start was refused while the host closed its prepared match, so the path stopped. The path now waits for the close before starting (local-play-start-wait), and more bots than the host's team size play at that size with a message instead of stopping (lobby-team-size). Unit guards pass and fail without the fixes; not played in game.
 - 2026-12-31: Dec 31, dev/aoakeley (#1101, local only): Local Play start options run once the Starter is free, whatever its first job ended with (they were dropped while it was still busy; a kit patch that waited for the first job's success never ran, because a Local Play start's offline lobby always fails that job), every dropped start writes LOCAL_PLAY|not started, and the Local Play window finds the player name as the Starter does. Windowless guards plus a Tk test for CI covering success, failure and already finished. Not run yet (measuring matches); not tried in the real window order.
 - 2026-12-31: Refs #1086. The lobby page shows the Unassigned list, and the in-game menu names Waiting, only while a player has no team; older hosts look as before. Guards fail without each part; the 26 test files that read these files pass. Not checked in the game.
+- 2027-01-01: Refs #1112 for dev/t24085. Refuse unidentified references, recheck animation and vote targets before writes and record each return stage without blocking cleanup. Offline slot reuse, world stop, menu return and script reserve checks passed. Native cause and match behavior remain unverified.
+- 2027-01-01: #1112 on dev/t24085. Recheck the vote hint label after reading its parent and player, then confirm the match is still active. Offline tests stopped writes to replaced labels and during menu return. A normal update wrote once. Live verification remains pending.
+- 2027-01-01: #1116, paired with T3BackEndServer#1230. Disable the station swap controls in rounds modes and show a six-second notice when a failed swap ends class changes for the match. Offline lobby and HUD checks only.
+- 2027-01-01: Refs #1045 on dev/t24085. Updated the private lobby guide for T3, numeric armor caps and No limit. Offline checks covered legacy Off, both numeric boundaries and the host's jet brake choices. Match verification remains open.
+- 2027-01-01: #1123 (dev/t24085). Show the remaining seconds on a refused inventory station visit. Verified deadline rounding, separate HUD labels and old host compatibility offline. Player check pending.
+- 2027-01-01: #1112 on dev/t24085. Stop interrupted animation setup and cleanup from changing a replacement component or a new loop on the same mesh. Offline checks covered a stop during clip loading, slot reuse between writes, failed setters and normal rebinding. Match and menu transitions still need a player check.
+- 2027-01-01: Refs #1124 for dev/t24085. Explain automatic closure after results and retain the final notice through the Linux handoff. Simulated launcher, retail travel and unexpected exit checks passed. Packaged play remains unverified.
+- 2027-01-01: Refs #1129 on dev/t24085 for PR #1126. Retry a temporary Windows access denial on the final catalog folder move for up to 350 ms. Mocked denial, collision and cleanup tests and the synthetic world materials check passed. No live catalog or game run.

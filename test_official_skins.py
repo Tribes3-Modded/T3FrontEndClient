@@ -43,6 +43,90 @@ def envelope(index):
                           'signature': b64encode(hashlib.sha256(payload).digest()).decode()})
 
 
+class CatalogRenameTests(unittest.TestCase):
+    """Only the final folder move is under test. Use an empty temporary stage."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.output = self.root / 'result'
+        self.args = SimpleNamespace(output=self.output, unsigned=True, channel='test', revision=1)
+        self.release = self.enterContext(patch.object(publisher, '_release', return_value=(b'{}', 0, 0, 0)))
+        self.enterContext(patch.object(publisher.shutil, 'disk_usage', return_value=SimpleNamespace(free=10**12)))
+        self.enterContext(patch.object(publisher.sys, 'platform', 'win32'))
+        self.sleep = self.enterContext(patch.object(publisher.time, 'sleep'))
+        self.rename = self.enterContext(patch.object(Path, 'rename', autospec=True))
+
+    @staticmethod
+    def denied(code=5):
+        error = PermissionError('folder busy')
+        error.winerror = code
+        return error
+
+    def test_one_denial_retries_only_the_same_rename(self):
+        self.rename.side_effect = [self.denied(), None]
+        publisher.build(self.args)
+        self.release.assert_called_once()
+        self.assertEqual(self.rename.call_count, 2)
+        self.assertEqual(self.rename.call_args_list[0], self.rename.call_args_list[1])
+        self.sleep.assert_called_once()
+
+    def test_repeated_denials_raise_the_final_error(self):
+        errors = [self.denied() for _ in range(4)]
+        self.rename.side_effect = errors
+        with self.assertRaises(PermissionError) as caught:
+            publisher.build(self.args)
+        self.assertIs(caught.exception, errors[-1])
+        self.assertEqual(self.rename.call_count, 4)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [.05, .1, .2])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_destination_created_during_wait_is_never_replaced(self):
+        self.rename.side_effect = self.denied()
+        self.sleep.side_effect = lambda _: self.output.mkdir()
+        with self.assertRaises(FileExistsError):
+            publisher.build(self.args)
+        self.rename.assert_called_once()
+        self.assertTrue(self.output.is_dir())
+
+    def test_existing_destination_and_missing_stage_are_not_retried(self):
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                error = self.denied()
+
+                def refused(stage, output):
+                    if not missing:
+                        output.mkdir()
+                    raise error
+
+                self.rename.reset_mock()
+                self.rename.side_effect = refused
+                is_dir = Path.is_dir
+
+                def present(path):
+                    return not (missing and path.name == 'publish') and is_dir(path)
+
+                with patch.object(Path, 'is_dir', present), self.assertRaises(PermissionError) as caught:
+                    publisher.build(self.args)
+                self.assertIs(caught.exception, error)
+                self.rename.assert_called_once()
+                self.sleep.assert_not_called()
+
+    def test_fast_success_and_unrelated_failures_do_not_sleep(self):
+        for platform, error in (('win32', None), ('win32', self.denied(87)), ('win32', FileNotFoundError()),
+                                ('win32', PermissionError()), ('linux', self.denied())):
+            with self.subTest(platform=platform, error=error), patch.object(publisher.sys, 'platform', platform):
+                self.rename.reset_mock()
+                self.rename.side_effect = error
+                if error is None:
+                    publisher.build(self.args)
+                else:
+                    with self.assertRaises(type(error)) as caught:
+                        publisher.build(self.args)
+                    self.assertIs(caught.exception, error)
+                self.rename.assert_called_once()
+                self.sleep.assert_not_called()
+
+
 class OfficialSkins(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

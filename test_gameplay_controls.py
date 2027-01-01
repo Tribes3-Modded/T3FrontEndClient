@@ -122,6 +122,34 @@ DEEP = dict(DRAG, applies=[['stationVehicles', [True], 'vehicle stations are off
 
 
 class UnusedTests(unittest.TestCase):
+    def test_guard_arena_locks_the_swap_without_erasing_the_saved_choice(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        reason = 'station class changes are off in rounds modes'
+        swap = dict(key='inventory_station_class', label='Inventory station changes class', section='Stations',
+                    default=True, choices=[[True, 'On'], [False, 'Off']], offered=[['inventoryStations', [True]]],
+                    applies=[['inventoryStations', [True], 'no inventory stations'],
+                             ['stationClassChange', [True], reason]])
+        health = dict(swap, key='inventory_station_health', label='Health on class change', default='keep',
+                      choices=[['keep', 'Keep'], ['share', 'Share']])
+        other = dict(EMPTY, key='inventory_station_lockout_s')
+        old = dict(swap, key='legacy', applies=swap['applies'][:1])
+        arena = {'inventoryStations': True}
+        ctf = dict(arena, stationClassChange=True)
+        saved = {swap['key']: False, health['key']: 'share'}
+        sent = []
+        dialog = GameplayDialog(root, [swap, health, other, old], saved, sent.append, ctf)
+        for room, disabled in ((arena, True), (ctf, False), (arena, True)):
+            dialog.refresh(room, saved)
+            for key in saved:
+                self.assertEqual(dialog.fields[key].instate(['disabled']), disabled)
+                self.assertEqual(reason in dialog.notes[key].cget('text'), disabled)
+            self.assertFalse(dialog.fields[other['key']].instate(['disabled']))
+            self.assertFalse(dialog.fields['legacy'].instate(['disabled']))
+        dialog.submit()
+        self.assertEqual(sent, [saved])
+
     def test_a_setting_that_does_nothing_here_says_so(self):
         rows = [STATIONS, SAMPLE, DEEP]
         self.assertEqual(gameplay_rows({'gameplaySettings': rows}), rows)

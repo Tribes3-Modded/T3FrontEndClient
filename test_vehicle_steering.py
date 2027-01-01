@@ -25,6 +25,19 @@ class VehicleSteeringDriverTests(unittest.TestCase):
         vm.execute(MOUSE + ';run(.1,60)')
         return vm
 
+    def test_guard_invalid_turn_parameters_keep_mouse_and_key_steering(self):
+        # Exercise both inputs together without changing the chosen key rate.
+        def ride(extra):
+            vm = self.start("handling='full',grav_cycle_turn_control='both',grav_cycle_turn_key_rate=90" + extra)
+            vm.execute('mx=40;run(1/60,60,{D=true});mx=0;run(.25,60,{D=true})')
+            return vm.eval('yaw')
+        expected = ride('')
+        self.assertGreater(expected, 5)
+        for invalid in ('gain=0', 'limit=0/0', 'damping=0', 'inertia=-1', 'damping=math.huge',
+                        'limit=1200,grav_cycle_turn_damping=2e-307', 'limit=1e-323,grav_cycle_turn_damping=.8'):
+            with self.subTest(invalid=invalid):
+                self.assertAlmostEqual(ride(',grav_cycle_turn_' + invalid), expected, delta=.01)
+
     def test_guard_the_hull_turns_toward_the_view_at_every_frame_rate(self):
         for rate in (20, 60, 144):
             with self.subTest(rate=rate):

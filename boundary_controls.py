@@ -481,6 +481,11 @@ class GameplayDialog:
         for row in self.rows:
             if row['key'] in self.notes:
                 note, reason = self.notes[row['key']], gameplay_unused(row, self.room, choices, self.rows)
+                # FIX(station-class-rounds-grey) #1116: keep the saved value while a rounds mode forbids swaps.
+                # Depends on: the paired host's stationClassChange condition. Older hosts do not send that condition.
+                if any(rule[0] == 'stationClassChange' for rule in row['applies']):
+                    disabled = (self.room or {}).get('stationClassChange') is not True
+                    self.fields[row['key']].state(['disabled' if disabled else '!disabled'])
                 note.configure(text=f'Not used in this lobby: {reason}.' if reason else '')
                 hidden = row.get('advanced') is True and not self.advanced.get()
                 note.grid() if reason and not hidden else note.grid_remove()

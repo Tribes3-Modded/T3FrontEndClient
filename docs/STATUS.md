@@ -265,18 +265,25 @@ be verified or stops responding, VEHICLE_NOZZLES_STATIC reports the
 fallback. The seat anchor stays on the original model and the pawn keeps
 its own hull collision.
 
-# Private lobby speed caps (#599)
+# Private lobby speed caps (#599, #1045)
 
 During setup, the lobby leader can open **Lobby mutators → Gameplay** and
-choose a speed for Light, Medium and Heavy. Select a preset or type a whole
-number from 1 to 1,000 km/h, then press **Apply** or Enter. **Off** (zero)
-keeps the class's usual movement. All three start off. The settings follow
-the lobby's saved mutators and **Reset to defaults** clears them.
+choose a speed for each armor class, then press **Apply** or Enter.
 
-The cap applies to total movement, including vertical speed. It preserves
-direction and never speeds up a player. Only supported private hosts show
-the controls. A paired host enforces limits and the Starter predicts them
-on the local player. Public and ranked matches keep their usual settings.
+- **T3** keeps the usual movement settings. This is the default for Light,
+  Medium and Heavy. Older presets saved as **Off** still select **T3**.
+- A whole number from **1 to 999 km/h** lifts the native limits and caps
+  total speed, including vertical movement, at the chosen value.
+- **No limit** lifts the native limits without a total speed cap.
+
+A number or **No limit** raises the jet, fall, ski and flag-carrier limits
+and sets jet braking to zero. Separate gameplay overrides still apply.
+Flag-carrier air drag has its own setting. **Reset to defaults** restores
+**T3** for all three classes.
+
+Only supported private hosts show the controls. The host enforces the cap
+and the Starter predicts it on the local player. Public and ranked matches
+keep their usual settings.
 
 # Skin Studio candidate (#588)
 

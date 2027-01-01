@@ -18,7 +18,13 @@ return function(env)
  local SINGLE_NODE=1      -- EAnimationMode AnimationSingleNode (vehicle-anim-mode-arguments, #664)
  local SMALL_NUMBER=1e-8  -- UE3 FInterpTo returns the target once the squared distance is below this
  local START=1.0          -- AnimNodeScalePlayRate.ScaleByValue's default, where TA's scale starts
- local items={}
+ -- FIX(objective-loop-binding) #1112. A stop or another bind can run inside a native call,
+ -- even for the same objective and component. Only a completed bind is visible to tick.
+ -- Depends on: keep/valid tracking component identity and stop retiring pending binds too.
+ local items,bindings={},{}
+ local function current(id,item)
+  return bindings[id]==item.binding and valid(item.component) and bindings[id]==item.binding
+ end
  local M={}
  local function clamp(value,low,high) return math.max(low,math.min(high,value)) end
  -- UE3 Object.FInterpTo, then FClamp(..., 0, 1), as TrPowerGenerator.Tick and TrDeployable.Tick do.
@@ -41,14 +47,20 @@ return function(env)
   return loop.full
  end
  local function still(id,item,reason)
+  if bindings[id]~=item.binding then return end
   items[id]=nil
   pcall(function()
    local c=item.component
-   if not valid(c) then return end
+   if not current(id,item) then return end
    c:Stop()
+   if not current(id,item) then return end
    pcall(function() c.bForceRefpose=true end)
-   c:SetSkinnedAssetAndUpdate(c:GetSkeletalMeshAsset(),true)
+   if not current(id,item) then return end
+   local mesh=c:GetSkeletalMeshAsset()
+   if current(id,item) then c:SetSkinnedAssetAndUpdate(mesh,true) end
   end)
+  if bindings[id]~=item.binding then return end
+  bindings[id]=nil
   report('ASSET_PACK_LOOP_STATIC|id='..tostring(id)..'|reason='..tostring(reason):gsub('[\r\n|]',' '):sub(1,120))
  end
  -- FIX(generator-panel-endpoints) #641
@@ -156,41 +168,64 @@ return function(env)
  end
  -- Start the loop on a checked skeletal component. holds(name) is read every tick.
  function M.bind(id,component,loop,holds)
-  local ok,why=pcall(function()
-   local asset=env.load(loop.asset)
-   assert(valid(asset) and asset:GetFullName()=='AnimSequence '..loop.asset,'loop_asset='..tostring(loop.asset))
-   pcall(function() component.bForceRefpose=false end)
-   -- UE 5.3's SetAnimationMode needs every parameter through UE4SS (#664).
-   component:SetAnimationMode(SINGLE_NODE,true)
-   component:SetAnimation(asset)
-   component:SetPlayRate(START*loop.rate)
-   component:SetPosition(0,false)
-   component:Play(true)
-  end)
-  if not ok then
-   still(id,{component=component},why)
+  local binding={}
+  bindings[id],items[id]=binding,nil
+  local item={component=keep(component),loop=loop,holds=holds,scale=START,binding=binding}
+  if not item.component then
+   still(id,item,'loop_component_unidentified')
    return false
   end
-  items[id]={component=keep(component),loop=loop,holds=holds,scale=START}
-  if loop.panels then
-   local bound,state=pcall(panelState,component,loop)
-   if bound then items[id].panels=state else panelFailure(id,state) end
+  local function check() assert(current(id,item),'loop_component_gone') end
+  local ok,why=pcall(function()
+   check()
+   local asset=env.load(loop.asset)
+   check()
+   assert(valid(asset) and asset:GetFullName()=='AnimSequence '..loop.asset,'loop_asset='..tostring(loop.asset))
+   check()
+   pcall(function() component.bForceRefpose=false end)
+   -- UE 5.3's SetAnimationMode needs every parameter through UE4SS (#664).
+   check()
+   component:SetAnimationMode(SINGLE_NODE,true)
+   check()
+   component:SetAnimation(asset)
+   check()
+   component:SetPlayRate(START*loop.rate)
+   check()
+   component:SetPosition(0,false)
+   check()
+   component:Play(true)
+   check()
+   if loop.panels then
+    local bound,state=pcall(panelState,component,loop)
+    check()
+    if bound then item.panels=state else panelFailure(id,state) end
+    check()
+   end
+  end)
+  if not ok then
+   still(id,item,why)
+   return false
   end
+  items[id]=item
   report('ASSET_PACK_LOOP|id='..tostring(id)..'|full_when='..table.concat(loop.full_when,'+'))
-  return true
+  return items[id]==item
  end
  function M.tick(dt)
   for id,item in pairs(items) do
    local ok,why=pcall(function()
-    assert(valid(item.component),'loop_component_gone')
+    assert(current(id,item),'loop_component_gone')
     local scale=M.ease(item.scale,M.target(item.loop,item.holds),dt,item.loop.interp_speed)
     if scale~=item.scale then
+     -- A state callback can stop the loop, replace it or cross a collection.
+     if items[id]~=item then return end
+     assert(current(id,item),'loop_component_gone')
      item.scale=scale
      item.component:SetPlayRate(scale*item.loop.rate)
     end
    end)
-   if not ok then still(id,item,why)
-   elseif item.panels then
+   -- Leave a newer binding alone even if the previous callback failed.
+   if items[id]==item and not ok then still(id,item,why)
+   elseif items[id]==item and item.panels then
     local applied,problem=pcall(panels,id,item,nil,dt)
     if not applied then
      local state=item.panels
@@ -204,6 +239,6 @@ return function(env)
   end
  end
  function M.scale(id) return items[id] and items[id].scale end
- function M.stop() items={} end
+ function M.stop() items,bindings={},{} end
  return M
 end

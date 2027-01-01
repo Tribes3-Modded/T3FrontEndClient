@@ -368,6 +368,25 @@ return function(env)
   if late>0 then out=scaled(out,1-late/EXPIRE_FADE) end
   return out,length(out),speed<1 and b<1 and not state.turn
  end
+ -- FIX(flag-release-transfer) #1113, T3BackEndServer#1539 and T3BackEndServer#1569. A catch or return can reach the HUD
+ -- before owner and attachment replication. The previous holder may linger until the first loose sample.
+ -- Depends on: TopPickup_Flag:GetHeldBy() reporting bReturned and Holder, and the identities at detach.
+ local function transfer(release)
+  local info=release.flag.GetHeldBy and release.flag:GetHeldBy()
+  if not info then return end
+  if info.bReturned==true then return 'returned' end
+  if info.bReturned~=false then return end
+  local holder=info.Holder
+  if not valid(holder) then release.loose=true
+  elseif release.loose or (not same(holder,release.carrier) and holder:GetAddress()~=release.holder) then
+   return 'picked_up'
+  end
+ end
+ local function transferred(release)
+  -- A missing holder read leaves the ordinary owner and attachment checks in charge.
+  local ok,reason=pcall(transfer,release)
+  if ok then return reason end
+ end
  local function smooth(id,release,delta,duration)
   local flag,root=release.flag,release.root
   local components=flag:K2_GetComponentsByClass(meshClass)
@@ -380,7 +399,7 @@ return function(env)
     if other~=id and prior.localThrow then finish(other,'superseded') end
    end
   end
-  local blend={localThrow=release.localThrow}
+  local blend={localThrow=release.localThrow,release=release}
   blends[id]=blend
   for _,component in ipairs(components) do
    local mesh=component:get()
@@ -389,9 +408,14 @@ return function(env)
     local pos=mesh:K2_GetComponentLocation()
     local home=vector(mesh.RelativeLocation)
     if bounded_vector(pos) and bounded_vector(home) then
-     mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
-     local start=vector(mesh.RelativeLocation)
-     blend[#blend+1]={flag=flag,root=root,mesh=keep(mesh),home=home,last=start}
+      -- FIX(flag-release-mesh-identity) #1112, #1113. Never move art we cannot restore on pickup.
+      -- Depends on: keep rejecting unnamed wrappers and owned rechecking attachment after the name read.
+      local row={flag=flag,root=root,mesh=keep(mesh),home=home,last=home}
+      if owned(row) and blends[id]==blend then
+       row.mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
+       row.last=vector(row.mesh.RelativeLocation)
+       blend[#blend+1]=row
+      end
     end
    end
   end
@@ -408,6 +432,8 @@ return function(env)
     -- The server's word ends the lead at once, with no blend.
     if valid(root:GetAttachParent()) then return 'reattached' end
     if valid(flag:GetOwner()) then return 'picked_up' end
+    local reason=transferred(release)
+    if reason then return reason end
     local now=statics:GetTimeSeconds(world)
     local t=(now-started)/duration
     if t<0 then return 'clock' end
@@ -504,12 +530,13 @@ return function(env)
   local carrier=root:GetAttachParent():GetOwner()
   local localThrow=valid(pc) and (same(holder,pc.Pawn) or same(holder,pc.PlayerState)
    or same(carrier,pc.Pawn))
-  local carried
-  if not localThrow then
-   local ok,p=pcall(function() return flag:K2_GetActorLocation() end)
-   if ok and p and bounded_vector(p) then carried=vector(p) end
-  end
-  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=carried,
+  -- FIX(flag-local-native-placement) #1113, T3BackEndServer#1174. Keep the attached picture for both viewers.
+  -- Depends on: the pre-detach hook running before native movement can place the root at the replicated target.
+  local ok,carried=pcall(function()
+   local p=flag:K2_GetActorLocation()
+   if p and bounded_vector(p) then return vector(p) end
+  end)
+  pending[flag:GetAddress()]={flag=keep(flag),root=keep(root),holder=holder:GetAddress(),carried=ok and carried or nil,
    carrier=valid(carrier) and keep(carrier) or nil,dead=carrier_dead(carrier),
    localThrow=localThrow,at=statics:GetTimeSeconds(world),
    speed=valid(carrier) and carrier_speed(carrier) or 0,ping=valid(pc) and round_trip() or nil}
@@ -521,7 +548,11 @@ return function(env)
   local event=standEvents[id]
   if event then pcall(event,id) end
   local blend=blends[id]
-  if blend and blend.lead then sample_lead(blend.lead,flag) end
+  if blend and same(flag,blend.release.flag) then
+   local reason=transferred(blend.release)
+   if reason then finish(id,reason)
+   elseif blend.lead then sample_lead(blend.lead,flag) end
+  end
   local release=pending[id]
   if not release then return end
   local age=statics:GetTimeSeconds(world)-release.at
@@ -531,6 +562,8 @@ return function(env)
   if age>MAX_AGE or (release.localThrow and age>maxAge) then pending[id]=nil;skipped('too_old',release,nil,age);return end
   release.dead=release.dead or carrier_dead(release.carrier)
   if valid(release.root:GetAttachParent()) then pending[id]=nil;skipped('reattached',release,nil,age);return end
+  local reason=transferred(release)
+  if reason then pending[id]=nil;skipped(reason,release,nil,age);return end
   local owner=flag:GetOwner()
   if valid(owner) then
    -- Owner and attachment notifications can land in separate packets.

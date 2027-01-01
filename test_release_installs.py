@@ -11,7 +11,7 @@ import unittest
 from http.client import IncompleteRead
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import URLError
 
 import release_channel
@@ -145,6 +145,106 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual((folder / 'python' / 'pythonw.exe').read_bytes(), b'python runtime')
         self.assertEqual(ri.installed(self.base), {'v2026.11.29.001': folder})
         self.assertEqual(len(list((self.top / 'objects').iterdir())), 5)
+
+    def staging_move(self, tag, outcomes, *, platform='win32'):
+        # Only the final directory move fails. The object store and selection use real file moves.
+        target = self.top / ri.RELEASES / tag
+        rename, replace = os.rename, os.replace
+        moves = Mock(side_effect=outcomes)
+
+        def move(src, dst):
+            if Path(dst) == target:
+                moves(src, dst)
+            return rename(src, dst)
+
+        def replace_file(src, dst):
+            if Path(dst) == target:
+                moves(src, dst)
+                self.assertNotEqual(platform, 'win32', 'a Windows folder must never replace a competing install')
+            return replace(src, dst)
+
+        self.enterContext(patch('sys.platform', platform))
+        self.enterContext(patch.object(ri.os, 'rename', move))
+        self.enterContext(patch.object(ri.os, 'replace', replace_file))
+        sleep = self.enterContext(patch.object(ri.time, 'sleep'))
+        return target, moves, sleep
+
+    @staticmethod
+    def denied(code=5):
+        error = PermissionError('temporary folder denial')
+        error.winerror = code
+        return error
+
+    def test_temporary_windows_denial_retries_the_same_verified_release(self):
+        tag = 'test-v2026.11.30.006'
+        files = with_package_inventory(starter(tag))
+        self.store.publish(tag, files)
+        target, moves, sleep = self.staging_move(tag, [self.denied(), None])
+        self.assertEqual(self.switch(tag), target)
+        self.assertEqual(ri.selected(self.base), tag)
+        self.assertEqual(moves.call_count, 2)
+        self.assertEqual(moves.call_args_list[0], moves.call_args_list[1])
+        sleep.assert_called_once_with(.05)
+        self.assertEqual(len(self.store.fetched), len(files) + 1)
+        self.assertTrue(ri._installed_release_is_intact(target, tag))
+        self.assertEqual(list(target.parent.iterdir()), [target])
+
+    def test_competing_release_during_wait_must_match_every_file(self):
+        for index, complete in enumerate((True, False), 1):
+            with self.subTest(complete=complete):
+                before = ri.selected(self.base)
+                tag = f'test-v2026.11.30.00{index}'
+                files = with_package_inventory(starter(tag))
+                self.store.publish(tag, files)
+                target, moves, sleep = self.staging_move(tag, [self.denied()])
+
+                def finish_elsewhere(delay):
+                    for name, data in files.items():
+                        path = target / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(data)
+                    if not complete:
+                        (target / 'lua/client.lua').write_bytes(b'x' * len(files['lua/client.lua']))
+
+                sleep.side_effect = finish_elsewhere
+                if complete:
+                    self.assertEqual(self.switch(tag), target)
+                else:
+                    with self.assertRaises(OSError):
+                        self.switch(tag)
+                    self.assertEqual(ri.selected(self.base), before)
+                    self.assertEqual((target / 'lua/client.lua').read_bytes(), b'x' * len(files['lua/client.lua']))
+                self.assertEqual(moves.call_count, 1)
+                self.assertEqual(list(target.parent.glob('.staging-*')), [])
+
+    def test_lasting_denial_keeps_the_selection_and_removes_only_the_stage(self):
+        first, second = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        for tag in (first, second):
+            self.store.publish(tag, starter(tag))
+        previous = self.switch(first)
+        errors = [self.denied() for _ in range(4)]
+        target, moves, sleep = self.staging_move(second, errors)
+        with self.assertRaises(PermissionError) as caught:
+            self.switch(second)
+        self.assertIs(caught.exception, errors[-1])
+        self.assertEqual(moves.call_count, 4)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [.05, .1, .2])
+        self.assertEqual(ri.selected(self.base), first)
+        self.assertEqual(list(target.parent.iterdir()), [previous])
+
+    def test_other_move_errors_do_not_wait(self):
+        for index, (platform, code) in enumerate((('linux', 5), ('win32', 32)), 1):
+            with self.subTest(platform=platform):
+                tag = f'test-v2026.11.30.00{index}'
+                self.store.publish(tag, starter(tag))
+                error = self.denied(code)
+                target, moves, sleep = self.staging_move(tag, [error], platform=platform)
+                with self.assertRaises(PermissionError) as caught:
+                    self.install(tag)
+                self.assertIs(caught.exception, error)
+                sleep.assert_not_called()
+                self.assertEqual(moves.call_count, 1)
+                self.assertEqual(list(target.parent.iterdir()), [])
 
     def test_a_second_release_downloads_only_what_differs(self):
         self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
@@ -288,6 +388,47 @@ class ReleaseInstalls(unittest.TestCase):
         expected = hashlib.sha256(payload['lua/client.lua']).hexdigest()
         self.assertEqual([url for url in self.store.fetched if '/files/' in url],
                          [f'{STORE}/files/{expected}'])
+
+    def test_repair_rechecks_a_competing_fix_even_for_a_same_size_change(self):
+        tag = 'test-v2026.11.30.006'
+        files = with_package_inventory(starter(tag))
+        self.store.publish(tag, files)
+        folder = self.install(tag)
+        for data in (files['lua/client.lua'], b'z' * len(files['lua/client.lua'])):
+            with self.subTest(data=data):
+                member = folder / 'lua/client.lua'
+                member.unlink()
+                member.write_bytes(b'x' * len(data))
+                # Finish an independent repair after the initial damaged-file scan.
+                def repair(count, total):
+                    if total is not None:
+                        member.write_bytes(data)
+                with patch.object(ri, '_replace_link', wraps=ri._replace_link) as replace:
+                    self.assertEqual(self.install(tag, progress=repair), folder)
+                self.assertEqual(replace.call_count, int(data != files['lua/client.lua']))
+                self.assertEqual(member.read_bytes(), files['lua/client.lua'])
+
+    def test_repair_never_selects_a_mix_of_two_releases(self):
+        previous, tag = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        self.store.publish(previous, starter(previous))
+        self.switch(previous)
+        self.store.publish(tag, with_package_inventory(starter(tag)))
+        folder = self.install(tag)
+        (folder / 'lua/client.lua').unlink()
+        replace = ri._replace_link
+
+        def mixed(source, target):
+            replace(source, target)
+            other = folder / 'community_starter.pyw'
+            other.unlink()
+            other.write_bytes(b'other release')
+
+        with patch.object(ri, '_replace_link', side_effect=mixed):
+            with self.assertRaises(ri.InstallError):
+                self.switch(tag)
+        self.assertEqual(ri.selected(self.base), previous)
+        self.assertEqual(self.switch(tag), folder)
+        self.assertTrue(ri._installed_release_is_intact(folder, tag))
 
     def test_failed_installed_release_repair_leaves_the_selected_release(self):
         first, second = 'test-v2026.11.30.005', 'test-v2026.11.30.006'

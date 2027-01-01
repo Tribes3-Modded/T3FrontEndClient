@@ -2,6 +2,290 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "release-install-rename",
+      "issues": [
+        1137
+      ],
+      "summary": "Retry a brief Windows access denial when moving a finished release. Verify competing installs and repairs against the same release manifest before selection.",
+      "code": [
+        "release_installs.py"
+      ],
+      "depends_on": [
+        "Windows rename refuses an existing folder. The release record pins every file size and hash through its manifest. Selection follows successful installation."
+      ],
+      "guards": [
+        "test_release_installs.ReleaseInstalls.test_temporary_windows_denial_retries_the_same_verified_release",
+        "test_release_installs.ReleaseInstalls.test_competing_release_during_wait_must_match_every_file",
+        "test_release_installs.ReleaseInstalls.test_lasting_denial_keeps_the_selection_and_removes_only_the_stage",
+        "test_release_installs.ReleaseInstalls.test_other_move_errors_do_not_wait",
+        "test_release_installs.ReleaseInstalls.test_repair_rechecks_a_competing_fix_even_for_a_same_size_change",
+        "test_release_installs.ReleaseInstalls.test_repair_never_selects_a_mix_of_two_releases",
+        "test_release_installs.ReleaseInstalls.test_start_chosen_falls_back_until_the_damaged_install_is_repaired"
+      ],
+      "in_game": "Offline installation checks only. A packaged Windows update remains unverified."
+    },
+    {
+      "id": "tilted-field-access",
+      "issues": [
+        1128
+      ],
+      "summary": "Match team access to the live box of a tilted field at full and reduced height, including a late join.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "Host powered_shields.create keeps the same bottom at half height. client_entry keeps the host rows in shield_access."
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_team_access_follows_the_player_and_the_power_cycle",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_access_waits_for_the_team_and_box_on_join",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_access_uses_one_matching_box_and_team",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_access_keeps_only_confirmed_map_fields",
+        "test_force_field_access.ForceFieldAccessTest.test_tilted_box_arrival_rechecks_the_field_and_keeps_its_neighbour_active"
+      ],
+      "in_game": "Pending both teams at the Bella Omega fields, including power loss, repair and joining after the match starts."
+    },
+    {
+      "id": "skin-catalog-rename",
+      "issues": [
+        1129
+      ],
+      "summary": "Retry only the final skin catalog folder move after a temporary Windows access denial. Stop on a missing stage, a competing destination or a lasting failure.",
+      "code": [
+        "tools/build_official_skins.py"
+      ],
+      "depends_on": [
+        "The temporary stage and output share a parent volume. Windows Path.rename refuses an existing destination."
+      ],
+      "guards": [
+        "test_official_skins.CatalogRenameTests.test_one_denial_retries_only_the_same_rename",
+        "test_official_skins.CatalogRenameTests.test_repeated_denials_raise_the_final_error",
+        "test_official_skins.CatalogRenameTests.test_destination_created_during_wait_is_never_replaced"
+      ],
+      "in_game": "Offline tool only. No gameplay change."
+    },
+    {
+      "id": "vote-hint-write",
+      "issues": [
+        1112
+      ],
+      "summary": "Skip a vote hint update if reading the parent or player replaced its label, or if the match started returning during the last name check.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "kept-object-identity verifies the saved label name before reading its parent and again after checking the current player.",
+        "The match must still be active immediately before SetText."
+      ],
+      "guards": [
+        "test_kept_object_identity.HintLabelTests.test_guard_vote_rechecks_the_label_after_parent_and_player_reads"
+      ],
+      "in_game": "Pending a vote hint update while leaving a match and returning to the menu."
+    },
+    {
+      "id": "results-return-notice",
+      "issues": [
+        1124
+      ],
+      "summary": "Explain automatic game closure after results in the classic Starter and preserve the final notice through Proton. Menu travel stays in the game. A return request cannot turn a failed exit into success.",
+      "code": [
+        "community_game.py",
+        "ubuntu_join_worker.py"
+      ],
+      "depends_on": [
+        "The player runtime sends POST_MATCH_RETURN_READY after showing the results. The owned Job and game receipts distinguish cancellation from terminal exits.",
+        "Desktop.poll shows progress when the game status changes. GameHandoff reads the last status the Proton worker published."
+      ],
+      "guards": [
+        "test_community_game.CommunityGameTest.test_final_scoreboard_closes_only_owned_game_and_returns_to_lobby",
+        "test_community_game.CommunityGameTest.test_results_do_not_hide_a_failed_client_or_claim_a_natural_exit",
+        "test_community_game.CommunityGameTest.test_results_cancel_cannot_mask_a_launcher_error_that_won_the_race",
+        "test_community_game.CommunityGameTest.test_results_in_the_retail_menu_return_without_closing_the_game",
+        "test_ubuntu_public_round.UbuntuPublicRoundTests.test_player_return_keeps_the_final_notice_even_if_the_gui_misses_stopping"
+      ],
+      "in_game": "Pending results and lobby return in the classic Windows and Linux Starter and in the in-game menu."
+    },
+    {
+      "id": "objective-loop-binding",
+      "issues": [
+        1112
+      ],
+      "summary": "Retire interrupted objective animation setup and cleanup before they can write to a replaced component or a newer loop.",
+      "code": [
+        "runtime-fixes/objective_anim.lua"
+      ],
+      "depends_on": [
+        "kept-object-identity detects a component whose slot was reused.",
+        "A new bind owns its objective before the first name read. Stopping the service retires pending and active bindings."
+      ],
+      "guards": [
+        "test_kept_object_identity.SharedCheckTests.test_guard_stop_or_component_reuse_interrupts_loop_setup",
+        "test_kept_object_identity.SharedCheckTests.test_guard_rebinding_the_same_mesh_retires_old_setup_and_cleanup"
+      ],
+      "in_game": "Pending generator and sensor animation checks through a world change and return to the menu."
+    },
+    {
+      "id": "station-lock-notice",
+      "issues": [
+        1123
+      ],
+      "summary": "Show the local player a short inventory station countdown rounded up from the verified host deadline. Keep the team and station class notices separate.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/mission_boundary_warning.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer#1103 sends T3InventoryLockV1 privately on a refused visit. The current pack viewer supplies the map clock to the existing HUD timer."
+      ],
+      "guards": [
+        "test_inventory_visit.InventoryAnimationTests.test_guard_station_wait_uses_only_the_checked_pack_clock",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_wait_counts_up_to_the_next_second_and_expires",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_wait_ignores_stale_and_unrelated_messages",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_wait_clock_and_body_faults_do_not_hide_team_news"
+      ],
+      "in_game": "Pending. Check the countdown and another player at the same station. Try a second visit and a map transition. Check with the prior host and prior Starter."
+    },
+    {
+      "id": "vehicle-level-side",
+      "issues": [
+        1117
+      ],
+      "must_stay_active": true,
+      "summary": "Keep a straight line alongside a teammate and follow the measured side during a glancing move on a single level box.",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "The box spans the centre of an upright player with a measured capsule radius.",
+        "The host and Starter pin the same vehicle_hold.lua in shared-contracts.json."
+      ],
+      "guards": [
+        "test_vehicle_level_side.LevelSideTests.test_guard_drive_straight_alongside_a_teammate_on_the_right",
+        "test_vehicle_level_side.LevelSideTests.test_guard_drive_straight_alongside_a_teammate_on_the_left",
+        "test_vehicle_level_side.LevelSideTests.test_guard_both_drives_need_the_measured_side",
+        "test_vehicle_level_side.LevelSideTests.test_only_one_level_box_at_the_players_height_supplies_this_side"
+      ],
+      "in_game": "Pending a drive alongside a teammate on both sides on level ground."
+    },
+    {
+      "id": "flag-release-mesh-identity",
+      "issues": [
+        1112,
+        1113
+      ],
+      "summary": "Keep and recheck each flag mesh before applying its release offset so pickup can restore the original pose.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "kept-object-identity rejects a wrapper whose first name is unreadable.",
+        "The mesh still belongs to this flag and root after the name read. A named sibling can still animate."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_only_identified_meshes_move_and_return_on_pickup",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_unreadable_mesh_does_not_cancel_a_named_sibling"
+      ],
+      "in_game": "Pending thrower and observer checks through pickup and return on a test server."
+    },
+    {
+      "id": "flag-release-transfer",
+      "issues": [
+        1113
+      ],
+      "summary": "Stop a pending release or active visual offset when a catch or return reaches Starter ahead of owner and attachment updates (T3BackEndServer#1539 and T3BackEndServer#1569).",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "TopPickup_Flag:GetHeldBy() supplies bReturned and Holder to the existing movement and visual callbacks.",
+        "The previous carrier or replicated holder can linger until the first loose sample. A later catch can name the same carrier."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_catch_or_return_before_owner_cancels_pending_release",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_catch_or_return_before_owner_ends_active_offset"
+      ],
+      "in_game": "Pending two remote players on a Linux host comparing pose, location and pickup after throws, deaths and drops."
+    },
+    {
+      "id": "flag-local-native-placement",
+      "issues": [
+        1113,
+        "T3BackEndServer#1174"
+      ],
+      "summary": "Blend the local thrower's flag art from the last attached position when native movement has already placed the root. Keep collision at the host position.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-release-handoff captures a readable attached pose before detach and uses the existing distance and age limits.",
+        "flag-release-transfer ends the offset on a catch or return, including when the root needed no placement."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagThrowLeadTests.test_native_placement_preserves_the_throwers_first_frame_and_lead",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_native_placement_ends_the_local_offset_on_transfer",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_unreadable_attachment_preserves_ordinary_seeding_and_the_next_throw"
+      ],
+      "in_game": "Pending near and far throws at speed on retail and converted maps, including a catch during the blend."
+    },
+    {
+      "id": "station-class-off-notice",
+      "issues": [
+        1116
+      ],
+      "summary": "Show the fixed notice for six seconds after a failed swap disables further station class changes, including during respawn.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/mission_boundary_warning.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer#1230 sends T3StationClassOffV1 with the off token. The HUD belongs to this world and player."
+      ],
+      "guards": [
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_notice_survives_respawn_and_preserves_team_news",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_guard_station_notice_stops_on_travel_and_skips_spectators",
+        "test_mission_boundary_warning.BoundaryWarningPackagingTest.test_signed_client_embeds_the_offline_warning_module"
+      ],
+      "in_game": "Pending. Verify the notice on the player HUD without obscuring safety or team messages."
+    },
+    {
+      "id": "station-class-rounds-grey",
+      "issues": [
+        1116
+      ],
+      "summary": "Disable the station swap and its health choice when the host says rounds forbid class changes. Preserve the selected values.",
+      "code": [
+        "boundary_controls.py"
+      ],
+      "depends_on": [
+        "The settings list carries the stationClassChange condition from T3BackEndServer#1230."
+      ],
+      "guards": [
+        "test_gameplay_controls.UnusedTests.test_guard_arena_locks_the_swap_without_erasing_the_saved_choice"
+      ],
+      "in_game": "Pending. Verify the reason on the lobby page in Arena, then select a class in CTF."
+    },
+    {
+      "id": "vehicle-turn-parameters",
+      "issues": [
+        1114,
+        "T3BackEndServer#1037"
+      ],
+      "summary": "Ignore invalid wheel coefficients and fall back to the original limit and damping together if their computed turn rate is not positive and finite.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "vehicle-view-steering uses the same steering profile for the host turn rate and Starter wheel."
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_invalid_turn_parameters_keep_mouse_and_key_steering"
+      ],
+      "in_game": "Pending paired driving at 20 and 144 FPS with view steering and Both."
+    },
+    {
       "id": "slow-field-crossing",
       "issues": [
         1089
@@ -11349,6 +11633,7 @@
       "id": "kept-object-identity",
       "issues": [
         1090,
+        1112,
         1252,
         1537,
         1538
@@ -11370,6 +11655,12 @@
         "client.lua passing the same keep/valid pair to every module that keeps engine objects (env.keep, skin studio's last argument)."
       ],
       "guards": [
+        "test_kept_object_identity.SharedCheckTests.test_guard_a_failed_first_keep_retires_only_that_wrapper",
+        "test_kept_object_identity.SharedCheckTests.test_guard_loop_rechecks_the_bound_component_before_play_and_rate_changes",
+        "test_kept_object_identity.SharedCheckTests.test_guard_sensor_reads_power_only_from_its_current_component",
+        "test_kept_object_identity.HintLabelTests.test_guard_a_new_hint_is_checked_before_its_first_use",
+        "test_kept_object_identity.HintLabelTests.test_guard_a_hint_needs_a_real_name_and_cannot_revive_after_loss",
+        "test_kept_object_identity.HintLabelTests.test_guard_vote_rechecks_the_match_player_and_label_after_text_conversion",
         "test_kept_object_identity.SharedCheckTests.test_guard_a_slot_reused_after_a_collection_is_not_the_kept_object",
         "test_kept_object_identity.SharedCheckTests.test_guard_a_purge_spread_over_frames_is_checked_until_it_settles",
         "test_kept_object_identity.SharedCheckTests.test_guard_an_observed_gap_retires_the_reference_even_in_one_epoch",
@@ -11384,6 +11675,7 @@
     {
       "id": "match-callback-trail",
       "issues": [
+        1112,
         1537,
         1538
       ],
@@ -11394,9 +11686,12 @@
       ],
       "depends_on": [
         "owned() in phoenix_retail_menu.lua wrapping every match callback with its part's record.",
+        "Cleanup records roll, input and hook removal before those calls. Menu travel and restart have their own records. A failed write disables the trail without stopping cleanup.",
         "RetailSession.travel recording the match's session folder in last_match; client_preparation._previous_events reading the events without following links."
       ],
       "guards": [
+        "test_kept_object_identity.CallbackTrailTests.test_guard_teardown_records_the_phase_before_each_operation",
+        "test_kept_object_identity.CallbackTrailTests.test_guard_a_failed_trail_write_cannot_block_teardown",
         "test_kept_object_identity.CallbackTrailTests.test_guard_the_part_that_started_last_is_on_disk",
         "test_kept_object_identity.CallbackTrailTests.test_guard_a_part_that_runs_again_writes_nothing",
         "test_kept_object_identity.KeptMatchEventsTests.test_guard_the_match_events_are_kept_beside_the_run",

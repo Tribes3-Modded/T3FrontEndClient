@@ -195,7 +195,7 @@ return function(env)
   local slot=panel:AddChildToCanvas(label)
   assert(valid(slot),'boundary_warning_canvas_slot_required')
   -- Keep safety warnings below the match-start announcement. Team news has its own lower label.
-  local anchor={X=0.5,Y=row.owner and 0.70 or 0.36}
+  local anchor={X=0.5,Y=row.anchor or (row.owner and 0.70 or 0.36)}
   slot:SetAnchors({Minimum=anchor,Maximum=anchor})
   slot:SetAlignment({X=0.5,Y=0.5})
   slot:SetAutoSize(true)
@@ -222,21 +222,69 @@ return function(env)
   row.team=team
   schedule(row)
  end
- local function clear_team(row)
-  if row and row.team then
-   pcall(detach,row.team)
-   row.team=nil
+ local function clear_news(row,key)
+  if row and row[key] then
+   pcall(detach,row[key])
+   row[key]=nil
   end
+ end
+ local function clear_all_news(row)
+  clear_news(row,'team')
+  clear_news(row,'station')
+  clear_news(row,'wait')
+ end
+ local function update_news(row,key,ps)
+  local item=row[key]
+  if item and (now()>=item.expires or not same(ps:GetWorld(),row.world)
+      or not pcall(show,item,item.line)) then clear_news(row,key) end
+ end
+ -- FIX(station-lock-notice) #1123, T3BackEndServer#1103: show a short countdown only to the
+ -- player whose own touch was refused. Never draw server text or start another timer.
+ -- Depends on: inventoryClock validating the local pack viewer and reading the host's match clock.
+ local function remaining(row,item,fresh)
+  if row.ps.r_bDead==true or not same(row.pc.Pawn,item.pawn) or not same(item.pawn:GetWorld(),row.world)
+     or not same(row.ps:GetWorld(),row.world) then return end
+  local clock=env.inventoryClock(row.pc,item.map)
+  if type(clock)~='number' then return end
+  local ms=clock*1000
+  if ms>=item.sent-250 and ms<item.deadline and (not fresh or ms<item.sent+2000) then
+   return math.ceil((item.deadline-math.max(ms,item.sent))/1000)
+  end
+ end
+ local function station_wait(row,message)
+  local text=message:get()
+  if type(text)~='string' then text=text:ToString() end
+  if type(text)~='string' or #text>154 then return end
+  local map,sent,deadline=text:match('^([%w_%-]+)|(%d+)|(%d+)$')
+  if not map or #map>128 or #sent>11 or #deadline>12 then return end
+  sent,deadline=tonumber(sent),tonumber(deadline)
+  if sent<=(row.waitSent or -1) or deadline<=sent or deadline-sent>120000 then return end
+  local item={world=row.world,owner=row.pc,anchor=0.54,pawn=row.pc.Pawn,map=map,sent=sent,deadline=deadline}
+  local ok,left=pcall(remaining,row,item,true)
+  if not ok or not left then return end
+  clear_news(row,'wait')
+  row.waitSent=sent
+  item.expires,item.ticks=now()+4,40
+  row.wait=item
+  schedule(row)
  end
  local function tick(row)
   local pc,ps,zone=row.pc,row.ps,row.zone
   if not valid(pc) or not valid(ps) or not pc:IsLocalPlayerController() or not same(pc.PlayerState,ps)
      or not same(pc:GetWorld(),row.world)then
-   clear_team(row);detach(row);return false
+   clear_all_news(row);detach(row);return false
   end
-  if row.team and (now()>=row.team.expires or not same(ps:GetWorld(),row.world)
-      or not pcall(show,row.team,row.team.line)) then clear_team(row) end
-  if not zone and not row.flag_notices then return row.team~=nil end
+  update_news(row,'team',ps)
+  update_news(row,'station',ps)
+  if row.wait then
+   local ok,left=pcall(remaining,row,row.wait)
+   if ok and left and row.wait.ticks>0 then
+    row.wait.ticks=row.wait.ticks-1
+    row.wait.line=('Inventory station ready in %d s'):format(left)
+    update_news(row,'wait',ps)
+   else clear_news(row,'wait') end
+  end
+  if not zone and not row.flag_notices then return row.team~=nil or row.station~=nil or row.wait~=nil end
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
    row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
@@ -350,6 +398,22 @@ return function(env)
        end
        return
       end
+      -- FIX(station-class-off-notice) #1116, T3BackEndServer#1230: display a fixed local message even
+      -- when the failed swap left this player dead. Never reuse the boundary or team switch label.
+      -- Depends on: the host sending the off token once and the existing local world and controller checks.
+      if tag=='t3stationclassoffv1' then
+       if row.stationTold or not same(row.ps:GetWorld(),row.world) then return end
+       local token=message:get()
+       if type(token)~='string' then token=token:ToString() end
+       if token=='off' then
+        row.stationTold=true
+        row.station={world=row.world,owner=pc,anchor=0.62,expires=now()+6,
+                     line='Station class change is off for the rest of this match.'}
+        schedule(row)
+       end
+       return
+      end
+      if tag=='t3inventorylockv1' then station_wait(row,message);return end
       if tag=='t3teamswitch' then
        if same(row.ps:GetWorld(),row.world) then team_switch(row,message) end
        return
@@ -400,7 +464,7 @@ return function(env)
     scope()
     if tick(row)then schedule(row)end
    end)
-   if not ok then clear_team(row);detach(row);report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(why):sub(1,300))end
+   if not ok then clear_all_news(row);detach(row);report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(why):sub(1,300))end
   end)
   assert(type(handle)=='number','boundary_warning_timer_required')
   row.scheduled=true
@@ -411,7 +475,7 @@ return function(env)
   if not valid(world)then return end
   if state and state.visualsOnly==visualsOnly and same(state.pc,pc) and same(state.ps,ps) and same(state.world,world)then return end
   local sequence=state and same(state.world,world) and state.sequence or 0
-  clear_team(state)
+  clear_all_news(state)
   detach(state)
   state={pc=pc,ps=ps,world=world,sequence=sequence,visualsOnly=visualsOnly}
   local ok,why=pcall(function()

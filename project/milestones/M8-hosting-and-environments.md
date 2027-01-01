@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-31
+- Updated: 2027-01-01
 - Target: not set
 - Repos: client, backend
 
@@ -18,6 +18,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 
 ## Issues
 
+- [ ] #1137 Recover from a temporary Windows denial when installing a release
 - [ ] #1100 Shortcut question comes back for every install folder and blocks automatic start
 - [ ] #1064 Keep verified asset hashes across large map rotations
 - [ ] #1036 Release the retail session before switching Starter channels
@@ -157,3 +158,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-31: #1064 on dev/t24085. The shared 24-hour asset receipt now fits the merged inventory count with a 128 MiB file cap. Clean exits skip the write. Repeated starts on installed maps still need timing.
 - 2026-12-31: Refs #1039 and T3BackEndServer#1536 on dev/t24085. The movement limits poll now drops destroyed components while preserving original values for valid bodies outside the roster. Offline respawn and restoration checks passed on both sides. Match memory verification pending.
 - 2026-12-31: Dec 31, dev/aoakeley (#1100, local only so far): the desktop shortcut question comes once per player (any saved answer counts, from any folder or an earlier Starter) and never on a start that leads into a match (Local Play start options, a lobby to reopen, a ranked link). Unit tests not run yet; not checked in the Starter.
+- 2027-01-01: #1137 on dev/t24085. Retry a temporary Windows denial only at the final folder move. Check competing installs and repaired files against the pinned manifest before selection. Offline tests passed for delayed success, cleanup, preserved selection and concurrent repairs. Packaged Windows update pending.
