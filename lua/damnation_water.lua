@@ -1725,6 +1725,7 @@ end
 -- Depends on: UWorld.Levels gaining an entry, or its last entry changing, when a level is added to the world;
 -- configure_water running on a new world address as a new world.
 -- One property read and one element a call, so a world waiting for water costs almost nothing a tick.
+-- UE4SS indexes a TArray from 1, so levels[count] is the last level added.
 local function level_mark(world,valid)
     local levels=world.Levels
     local count=levels and levels:GetArrayNum()
