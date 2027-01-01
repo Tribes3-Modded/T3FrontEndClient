@@ -423,6 +423,7 @@ def _stage_home(root, game, artifact, map_package, assets, *, scene='default'):
         'LOGO': (root / 'branding/phoenix-emblem.png').as_posix(),
         'SHOWCASE': (scripts / 'phoenix_retail_showcase.lua').as_posix(),
         'SCENES': (scripts / 'phoenix_retail_scenes.lua').as_posix(),
+        'BOARD': (scripts / 'phoenix_retail_board.lua').as_posix(),
         'SCENE_ART': None, 'LINEUP': (root / DIRECTORY / LINEUP).as_posix(),
     }
     template = (scripts / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')

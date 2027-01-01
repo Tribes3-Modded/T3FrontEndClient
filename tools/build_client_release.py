@@ -70,7 +70,7 @@ FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
 EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/', 'retailmenu/', 'local-host/')
 RETAIL_MENU_SOURCE = {'phoenix_retail_start.py', 'phoenix_retail_package.py', 'branding/phoenix-emblem.png',
                       *(f'branding/home-{key}.png' for key in ('play', 'maps', 'about', 'stats', 'armor', 'settings', 'exit')),
-                      *(f'lua/phoenix_retail_{name}.lua' for name in ('menu', 'scenes', 'showcase', 'scene_art'))}
+                      *(f'lua/phoenix_retail_{name}.lua' for name in ('menu', 'scenes', 'showcase', 'scene_art', 'board'))}
 MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py', *RETAIL_MENU_SOURCE}
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
 # Reviewed cooked inputs for Windows Dev. The retail widget is the default;

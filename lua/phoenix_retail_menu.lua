@@ -12,6 +12,7 @@ local SHOWCASE = @@SHOWCASE@@
 local SCENES = @@SCENES@@
 local SCENE_ART = @@SCENE_ART@@
 local LINEUP = @@LINEUP@@
+local BOARD = @@BOARD@@
 local MENU_MODE = "game=/Script/Engine.GameModeBase"
 
 local function report(message)
@@ -489,6 +490,27 @@ local function refresh_stream(active)
     end
     view.wait = stream_send(token, selected, code)
     if not view.wait then view.message = "Try again" end
+end
+
+-- FIX(game-drawn-board) T3BackEndServer#1391: one board module for the home menu and the results screen of a match.
+-- Depends on: phoenix_retail_board.lua, and PostMatchBoard below being called only from the results phase on.
+local gameBoard
+if BOARD and STARTER_PANELS then
+    local ok, made = pcall(function()
+        return assert(loadfile(BOARD))()({valid=valid, report=report, folder=STARTER_PANELS})
+    end)
+    if ok then gameBoard = made else report("BOARD_UNAVAILABLE|" .. tostring(made)) end
+end
+
+-- Home, and the pause menu of a match while it is open, look for a board every fourth menu tick (a sixth to a third
+-- of a second), and every tick while one is open. Without a board the file isn't there and the look is one failed open.
+local boardOpen, boardWait = false, 0
+local function refresh_board(tree)
+    if not gameBoard then return end
+    boardWait = boardWait - 1
+    if not boardOpen and boardWait > 0 then return end
+    boardWait = 4
+    boardOpen = gameBoard.poll(tree)
 end
 
 local function load_menu_class()
@@ -1576,6 +1598,35 @@ local function install_match_runtime(match)
         if match.watching then return add_watch(...) end
         guard_watch("start", add_watch, ...)
     end
+    -- FIX(game-drawn-board) T3BackEndServer#1391: PostMatchBoard(result, alive) lets the Starter's board show on the
+    -- results screen. It starts one timer chain on the game thread, which ends when alive() stops returning true and
+    -- with the match or its world, so a match reads no file before its results are open.
+    -- Depends on: client.lua passing the results widget it has checked, and alive() checking that same widget again.
+    -- FIX(game-drawn-results) #1179: the pause menu that update_pause_page found on top, while it is still that widget.
+    -- It covers the results screen, so an open board moves onto it and back.
+    -- Depends on: update_pause_page setting match.pauseMenu and match.pauseName together, each menu tick.
+    match.pause_menu = function()
+        local widget = match.pauseMenu
+        if valid(widget) and widget:GetFullName() == match.pauseName then return widget end
+    end
+    env.PostMatchBoard = gameBoard and function(result, alive)
+        if match.boardResult then return end
+        boardOpen = false
+        match.boardResult = result
+        local step
+        local again = owned(function() return step() end, "timer")
+        function step()
+            local ok, live = pcall(alive)
+            if not ok or live ~= true then
+                match.boardResult = nil
+                gameBoard.close()
+                return
+            end
+            gameBoard.poll(function() return (match.pause_menu() or result).WidgetTree end)
+            ExecuteInGameThreadWithDelay(100, again)
+        end
+        step()
+    end
     env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback, "game_thread")) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
         return ExecuteInGameThreadWithDelay(delay, owned(callback, "timer"))
@@ -1678,7 +1729,7 @@ local function open_pause_roster(pc)
             and widget:IsVisible() and widget:IsTopViewRoute() then
             local owner, world = widget:GetOwningPlayer(), widget:GetWorld()
             if valid(owner) and valid(world) and owner:GetAddress() == pc:GetAddress()
-                and world:GetAddress() == pc:GetWorld():GetAddress() then return true end
+                and world:GetAddress() == pc:GetWorld():GetAddress() then return true, widget end
         end
     end
     return false
@@ -1693,9 +1744,28 @@ local function pause_roster(pc)
     return open_pause_roster(pc)
 end
 
+-- FIX(game-drawn-results) #1179: results opened from the roster page of a match are drawn on the game's pause menu.
+-- Depends on: this running only for an open pause menu, so play without one reads no board; the results screen's own
+-- chain (match.boardResult) polling instead once the match has ended.
+local function pause_board(match)
+    if not gameBoard or match.boardResult then return end
+    if match.pauseMenu then
+        pcall(refresh_board, function()
+            local widget = match.pause_menu()
+            return widget and widget.WidgetTree
+        end)
+    elseif boardOpen then
+        boardOpen = false
+        gameBoard.close()
+    end
+end
+
 local function update_pause_page(pc, match)
     if not STARTER_PANELS then return end
-    local ok, open = pcall(pause_roster, pc)
+    local ok, open, widget = pcall(pause_roster, pc)
+    match.pauseMenu, match.pauseName = nil, nil
+    if ok and open and widget then match.pauseMenu, match.pauseName = widget, widget:GetFullName() end
+    pause_board(match)
     local page = ok and open and "roster" or "match"
     if page ~= (match.pausePage or "match") then
         match.pausePage, pendingPage = page, page
@@ -1958,6 +2028,8 @@ local function tick()
     if key ~= worldKey then
         worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
         streamView = nil
+        if gameBoard then gameBoard.forget() end
+        boardOpen = false
         drawAttempts, inputPending = 0, true
         focusStamp, menuController, skipFocusPoll = nil, nil, false
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
@@ -2113,6 +2185,7 @@ local function tick()
             streamView = false
         end
     end
+    pcall(refresh_board, function() return menu.WidgetTree end)
     local state = read("menu-state.txt")
     if state and state ~= lastState then
         local status, rows = "", {}

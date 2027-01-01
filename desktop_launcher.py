@@ -238,6 +238,20 @@ CLIENT_PACKAGE = ROOT if (ROOT / 'connection-policy.json').is_file() else ROOT /
 APP_TITLE = 'Tribes 3 Mod Community Edition: Phoenix Rising'
 NOTICE_MS = 10000
 TEAM_NAMES = {'blue': 'Children of The Phoenix', 'red': 'Diamond Sword'}
+
+
+# FIX(team-names-everywhere) #1133: a player never reads Blue or Red for a team; the values sent stay blue and red.
+# Depends on: every text that names a team using this or TEAM_NAMES, and the Join match list keeping the order
+# Auto Balance, blue, red, because the choice is read by position.
+def team_name(team):
+    """The short name, as on the lobby's buttons."""
+    return {'blue': 'Phoenix', 'red': 'Diamond Sword'}[team]
+
+
+def score_line(scores):
+    return f"{team_name('blue')} {scores['blue']} – {scores['red']} {team_name('red')}"
+
+
 BG, PANEL, TEXT, MUTED, ACCENT = '#0a111b', '#132335', '#eff7ff', '#9fb3c6', '#4be4c1'
 # The approved credits statement (#273); the same text opens CREDITS.md (tools/credits_statement.md).
 CREDITS_STATEMENT = (
@@ -293,7 +307,7 @@ def map_credit_directory(archive, catalog, caps):
 
 SCOREBOARD_COLUMNS = (
     ('name', 'Player', 165),
-    ('team', 'Team', 64),
+    ('team', 'Team', 110),
     ('kills', 'Kills', 55),
     ('deaths', 'Deaths', 60),
     ('assists', 'Assists', 61),
@@ -785,7 +799,7 @@ def match_phase_text(room):
     match = room.get('match')
     if result and isinstance(match, dict) and match.get('id') == result['matchId']:
         scores = result['scores']
-        return f"Final score   Blue {scores['blue']} – {scores['red']} Red"
+        return f'Final score   {score_line(scores)}'
     text = 'Match: ' + room['phase']
     # FIX(lobby-finished-match-error) #1095, T3BackEndServer#1600: after automatic cleanup, the
     # most recent failure takes precedence over an older score. Keep preparation progress too.
@@ -796,7 +810,7 @@ def match_phase_text(room):
             text += ' — ' + error.strip()
         elif room['phase'] == 'setup' and match is None and result:
             scores = result['scores']
-            text += f" — Last score   Blue {scores['blue']} – {scores['red']} Red"
+            text += f' — Last score   {score_line(scores)}'
     if room['phase']=='setup':
         start_wait = match_start_wait_message(room)
         if start_wait:
@@ -1443,6 +1457,7 @@ class Desktop:
         self.lobby_start_messages = queue.Queue()
         self.stop_setup_match = None
         self.result_window = None
+        self.drawn_result = None
         self.pending_map = None
         self.map_inflight = None
         self.pending_mode_change = None
@@ -2114,7 +2129,7 @@ class Desktop:
             style.configure('Live.Treeview', bordercolor=color(PANEL), lightcolor=surface,
                             darkcolor=surface, borderwidth=0)
             style.configure('Live.Treeview.Heading', bordercolor=trim, lightcolor=field,
-                            darkcolor=field, padding=(8, 5), relief='flat')
+                            darkcolor=field, padding=(2, 5), relief='flat')  # text starts where the cells' text does
             for name in ('Vertical.TScrollbar', 'Horizontal.TScrollbar'):
                 style.configure(name, background=selected, troughcolor=surface, arrowcolor=accent,
                                 bordercolor=surface, lightcolor=selected, darkcolor=selected, arrowsize=11)
@@ -3238,9 +3253,84 @@ class Desktop:
             except Exception as exc:
                 self.preparation.set('Game preparation: '+str(exc))
 
+    def result_table(self, result):
+        """Every player's line, blue first: (team, values in the order of SCOREBOARD_COLUMNS)."""
+        rows = []
+        for player in sorted(result['players'], key=lambda row: (row['team'], row['name'].casefold())):
+            stats = player['stats']
+            minutes, seconds = divmod(int(stats['flagHeldSeconds']), 60)
+            rows.append((player['team'], (player['name'], team_name(player['team']),
+                                          *[stats[key] for key, _, _ in SCOREBOARD_COLUMNS[2:-1]],
+                                          f'{minutes}:{seconds:02d}')))
+        return rows
+
+    def result_heading(self, result):
+        return self.lobby.map_label(result['map']) or result['map'], score_line(result['scores'])
+
+    # FIX(game-drawn-results) #1179: in the in-game menu the game draws the results, so an OBS game capture records them
+    # and no second window of the Starter can wait for the game.
+    # Depends on: GameBoard.show() answering False once the game can't; the Classic Starter having no board.
     def show_match_result(self, result):
         if result is None:
             return
+        board = getattr(self.embedded, 'board', None)
+        if board is None or not self.draw_match_result(board, result):
+            self.open_result_window(result)
+
+    def draw_match_result(self, board, result):
+        from phoenix_menu_panels import requested_page
+
+        page = requested_page(self.embedded.request)
+        if page == 'match':
+            # In play the game draws no board. The roster page has the pause menu to draw it on.
+            print('Match results open in a window: a match is running.', flush=True)
+            return False
+        title, score = self.result_heading(result)
+        rows, size = self.result_table(result), 12
+        pages = max(1, -(-len(rows) // size))
+        height = min(size, len(rows))
+        blank = None, (' ',) * len(SCOREBOARD_COLUMNS)
+        view = self.drawn_result = [0]  # the page shown
+        key = 'the match results', result['matchId']
+
+        def close():
+            if self.drawn_result is view:
+                self.drawn_result = None
+            if board.key == key:
+                board.close()
+
+        def turn(step):
+            view[0] = (view[0] + step) % pages
+            refresh(False)
+
+        def refresh(again=True):
+            if self.drawn_result is not view:
+                return
+            if requested_page(self.embedded.request) not in (page, None):
+                return close()  # the player chose another page or joined a match
+            # The vote comes first. The results return after it.
+            if board.key in (None, key):
+                part = rows[view[0] * size:(view[0] + 1) * size]
+                part += [blank] * (height - len(part))
+                turns = [('Previous', False, lambda: turn(-1)), ('Next', False, lambda: turn(1))] if pages > 1 else []
+                note = score + (f' · Page {view[0] + 1} of {pages}' if pages > 1 else '')
+                if not board.show(key, title, note, [*turns, ('Close', False, close)], on_escape=close, rows=part,
+                                  columns=[(heading, width) for _, heading, width in SCOREBOARD_COLUMNS] if rows else ()):
+                    drawn = board.answered
+                    close()
+                    # A game that drew them and then fell silent is busy, and a new window could wait for it (#1125).
+                    if not drawn:
+                        self.open_result_window(result)
+                    return
+            if again:
+                self.schedule_ui(200, refresh)
+
+        if board.key == key:
+            board.close()
+        refresh()
+        return True
+
+    def open_result_window(self, result):
         if self.result_window is not None and self.result_window.winfo_exists():
             self.result_window.destroy()
         window = self.result_window = tk.Toplevel(self.root)
@@ -3250,11 +3340,9 @@ class Desktop:
         window.bind('<Escape>', lambda _event: window.destroy())
         content = tk.Frame(window, bg=BG, padx=20, pady=18)
         content.pack(fill='both', expand=True)
-        map_id = result['map']
-        label = self.lobby.map_label(map_id) or map_id
-        self.label(content, label, 20, True).pack(anchor='w')
-        scores = result['scores']
-        self.label(content, f"Blue {scores['blue']} – {scores['red']} Red", 15, True).pack(anchor='w', pady=(2, 14))
+        title, score = self.result_heading(result)
+        self.label(content, title, 20, True).pack(anchor='w')
+        self.label(content, score, 15, True).pack(anchor='w', pady=(2, 14))
         if result['players']:
             body = tk.Frame(content, bg=PANEL)
             body.pack(fill='both', expand=True)
@@ -3262,20 +3350,16 @@ class Desktop:
             board = ttk.Treeview(body, columns=keys, show='headings', style='Live.Treeview',
                                  height=min(12, len(result['players'])))
             for key, heading, width in SCOREBOARD_COLUMNS:
-                board.heading(key, text=heading)
-                board.column(key, width=width, minwidth=48, anchor='w' if key == 'name' else 'center')
+                align = 'w' if key == 'name' else 'center'
+                board.heading(key, text=heading, anchor=align)
+                board.column(key, width=width, minwidth=48, anchor=align)
             board.tag_configure('blue', foreground='#78b8ff')
             board.tag_configure('red', foreground='#ff9393')
             scroll = ttk.Scrollbar(body, orient='vertical', command=board.yview)
             board.configure(yscrollcommand=scroll.set)
             scroll.pack(side='right', fill='y')
             board.pack(side='left', fill='both', expand=True)
-            for player in sorted(result['players'], key=lambda row: (row['team'], row['name'].casefold())):
-                team = player['team']
-                stats = player['stats']
-                minutes, seconds = divmod(int(stats['flagHeldSeconds']), 60)
-                values = (player['name'], team.title(), *[stats[key] for key in keys[2:-1]],
-                          f'{minutes}:{seconds:02d}')
+            for team, values in self.result_table(result):
                 board.insert('', 'end', values=values, tags=(team,))
         self.button(content, 'Close', window.destroy, False).pack(anchor='e', pady=(12, 0))
 
@@ -6208,7 +6292,7 @@ class Desktop:
         self.live_actions = actions = tk.Frame(panel, bg=PANEL)
         actions.pack(fill='x', pady=(8, 0))
         self.live_join_row = tk.Frame(actions, bg=PANEL)
-        self.live_team = ttk.Combobox(self.live_join_row, width=12, state='disabled')
+        self.live_team = ttk.Combobox(self.live_join_row, width=len(f"{team_name('red')} (12)"), state='disabled')
         self.live_team.pack(side='left', padx=(0, 5))
         self.live_team.bind('<<ComboboxSelected>>', lambda _: self.render_live_controls(), add='+')
         self.live_join_button = self.button(self.live_join_row, 'Join match', self.join_live_selected)
@@ -6250,15 +6334,31 @@ class Desktop:
                  font=('Segoe UI', 9), anchor='w').pack(fill='x')
         roster = tk.Frame(panel, bg=PANEL)
         roster.pack(fill='both' if self.embedded else 'x', expand=bool(self.embedded), pady=(3, 0))
-        self.live_roster_table = ttk.Treeview(roster, columns=('blue', 'red'), show='headings',
+        # FIX(roster-team-sections) #1134: each team has its own half: a bar in its colour, a divider, and names that
+        # start below the team's heading.
+        # Depends on: both columns keeping the same width, so the middle of the table is the line between the teams.
+        sections = tk.Frame(roster, bg=PANEL)
+        self.live_roster_bars = {}
+        for column, (team, color) in enumerate((('blue', '#78b8ff'), ('red', '#ff9393'))):
+            sections.columnconfigure(column, weight=1, uniform='teams')
+            bar = self.live_roster_bars[team] = tk.Frame(sections, bg=color, height=3)
+            bar.grid(row=0, column=column, sticky='ew', padx=(0, 1) if team == 'blue' else (1, 0))
+        sections.rowconfigure(1, weight=1)
+        self.live_roster_table = ttk.Treeview(sections, columns=('blue', 'red'), show='headings',
                                              height=1 if self.embedded else 3, style='Live.Treeview')
         for team in ('blue', 'red'):
-            self.live_roster_table.heading(team, text=TEAM_NAMES[team])
-            self.live_roster_table.column(team, width=145, minwidth=70)
+            self.live_roster_table.heading(team, text=TEAM_NAMES[team], anchor='w')
+            self.live_roster_table.column(team, width=145, minwidth=70, anchor='w', stretch=True)
+        self.live_roster_table.grid(row=1, column=0, columnspan=2, sticky='nsew')
+        self.live_roster_table.bind(
+            '<Button-1>', lambda event: 'break'
+            if self.live_roster_table.identify_region(event.x, event.y) == 'separator' else None)
+        self.live_roster_divider = tk.Frame(sections, bg=MUTED, width=2)
+        self.live_roster_divider.place(in_=self.live_roster_table, relx=.5, rely=0, relheight=1, anchor='n')
         scroll = ttk.Scrollbar(roster, orient='vertical', command=self.live_roster_table.yview)
         self.live_roster_table.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
-        self.live_roster_table.pack(side='left', fill='both' if self.embedded else 'x', expand=True)
+        sections.pack(side='left', fill='both' if self.embedded else 'x', expand=True)
 
     def browsing_live_matches(self):
         return self.current_panel == 'lobbies' and self.entry_open
@@ -6344,7 +6444,7 @@ class Desktop:
         if not self.live_join_reason.get():
             self.hide_live_join_tip()
         counts = target.get('teamCounts', {}) if target else {}
-        values = ('Auto Balance', *(f'{side.title()} ({counts[side]})' if side in counts else side.title()
+        values = ('Auto Balance', *(f'{team_name(side)} ({counts[side]})' if side in counts else team_name(side)
                                     for side in ('blue', 'red')))
         if tuple(self.live_team['values']) != values:
             selected_team = self.live_team.current()

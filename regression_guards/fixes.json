@@ -1146,6 +1146,27 @@
       "in_game": "pending: on Linux, the first join after a Starter restart on a map played before prepares only changed files."
     },
     {
+      "id": "join-record-bounded",
+      "issues": [
+        1135
+      ],
+      "summary": "When a join from the in-game menu would take the kept game's record over its bound, the rows of the maps played longest ago go, whole maps at a time, first those of no installed map; the join's own rows, the map prepared last before it and the game's own rows stay. Files are never removed for this.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "map_sync.installed_map_files naming each installed map's files.",
+        "The played field written by every stable stage (menu-keeps-played-maps).",
+        "A file without a row being checked again on its next join and removed at the next start."
+      ],
+      "guards": [
+        "test_client_preparation.OneKeptGame.test_over_the_record_bound_the_oldest_map_goes_never_the_running_ones",
+        "test_client_preparation.OneKeptGame.test_under_the_record_bound_nothing_is_trimmed",
+        "test_client_preparation.OneKeptGame.test_the_record_drops_the_oldest_map_first_and_never_this_joins_rows"
+      ],
+      "in_game": "pending: many large maps joined in one Starter session on Linux, no fallback to a folder of its own."
+    },
+    {
       "id": "local-play-page",
       "issues": [
         1085
@@ -2895,6 +2916,30 @@
         "test_spectator_camera.SpectatorCameraTests.test_retiring_rolled_lenses_restores_original_cameras_and_stops_input"
       ],
       "in_game": "Pending spectator check in both views, including reset, respawn and leaving the match."
+    },
+    {
+      "id": "linux-window-keeps-answering",
+      "issues": [
+        1125
+      ],
+      "summary": "The Classic Linux Starter's window keeps answering while a join, a view or the end of a view waits for the lobby. GameHandoff no longer holds the game lock, which the window takes several times a second, during a lobby wait or a request. Starts and stopped views take turns in a lock of their own. A stop during that wait ends the start, and a watching place no game uses is given back.",
+      "code": [
+        "ubuntu_starter.py"
+      ],
+      "depends_on": [
+        "The launcher calling GameHandoff's start methods and stop_spectating from background threads only.",
+        "The order turn, then lobby.lock or the game lock, and never lobby.lock inside the game lock.",
+        "GameHandoff.stop counting every stop, and _send comparing the count just before Steam is asked."
+      ],
+      "guards": [
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_while_a_start_waits_for_the_lobby",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_a_stop_during_that_wait_ends_the_start",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_after_a_watched_match_ended",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_while_a_watching_place_is_given_back",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_the_window_answers_while_a_failed_view_gives_its_place_back",
+        "test_linux_window_1125.LinuxWindowTest.test_guard_a_new_view_waits_until_the_last_one_is_given_back"
+      ],
+      "in_game": "pending (#1125): on Linux with the Classic window, join and watch matches while the server answers slowly; the window keeps responding. This is not the fix for the freeze reported in #1125: that was the in-game menu, which doesn't use this code."
     },
     {
       "id": "ubuntu-public-round",
@@ -12627,6 +12672,46 @@
       "in_game": "pending: with the host half, the lobby stays in the list while the server installs a map."
     },
     {
+      "id": "team-names-everywhere",
+      "issues": [
+        1133
+      ],
+      "summary": "The Starter calls the teams Phoenix and Diamond Sword everywhere: the team list next to Join match, the final and last score, Match results, ranked teams, bot scores and refused lobby choices. The values sent stay blue and red, and each name joins its own team.",
+      "code": [
+        "desktop_launcher.py",
+        "boundary_controls.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "Every text that names a team using team_name or TEAM_NAMES.",
+        "The Join match list keeping the order Auto Balance, blue, red; the choice is read by position."
+      ],
+      "guards": [
+        "test_team_names_1133.TeamNamesTest.test_guard_one_name_per_team",
+        "test_team_names_1133.TeamNamesTest.test_guard_no_text_calls_a_team_blue_or_red",
+        "test_desktop_launcher.DesktopTest.test_private_match_browser_displays_lock_and_rejoin"
+      ],
+      "in_game": "pending: in the Classic and the in-game window the whole name and number fit in the list next to Join match, and each name joins its team."
+    },
+    {
+      "id": "roster-team-sections",
+      "issues": [
+        1134
+      ],
+      "summary": "Match roster on the Play page shows each team in its own half: a bar in the team's colour, a divider in the middle, and names that start exactly below their team's heading, in the in-game menu too. The name column of Match results lines up with its heading too.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "Both columns keeping the same width at every window size; the divider sits in the middle.",
+        "The in-game menu's table heading padding matching where a cell's text starts."
+      ],
+      "guards": [
+        "test_play_roster_1134.PlayRosterTest.test_guard_each_team_has_its_own_half"
+      ],
+      "in_game": "Look approved by DeadManWalking from pictures of both windows (Jan 1). Pending: a match with players in both teams."
+    },
+    {
       "id": "lobby-browser-state",
       "issues": [
         1054
@@ -13172,6 +13257,72 @@
         "test_frequent_job_garbage.WeaponInputGarbageTest.test_client_embeds_the_module"
       ],
       "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
+    },
+    {
+      "id": "game-drawn-board",
+      "issues": [
+        "T3BackEndServer#1391"
+      ],
+      "summary": "The game draws the end-of-round vote itself, on the results screen and the home menu, so one OBS game capture records it. One board module draws text and buttons for the Starter; the Starter keeps every decision and opens its own window, with the reason in its log, only when the game can't draw.",
+      "code": [
+        "lua/phoenix_retail_board.lua",
+        "lua/phoenix_retail_menu.lua",
+        "lua/client.lua",
+        "phoenix_menu_panels.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The results widget that client.lua checks (class, world, owner, top route) and its identity checked again before each poll; a timer chain on the game thread that exists only while the results phase lasts.",
+        "The private launch folder carrying a short-lived board and single-use clicks bound to that board's token; the Starter checks the round again when it sends the vote.",
+        "PanelWindow hiding the panel surface while the game draws, and GameBoard.show() answering False once the game refuses or stays silent."
+      ],
+      "guards": [
+        "test_game_board_1391.BoardTests.test_guard_the_game_draws_it_and_one_click_comes_back_once",
+        "test_game_board_1391.BoardTests.test_guard_a_click_for_an_earlier_board_does_nothing",
+        "test_game_board_1391.BoardTests.test_guard_a_game_that_cannot_draw_says_why_once",
+        "test_game_board_1391.BoardTests.test_guard_no_answer_gives_the_window_back_and_a_late_one_takes_it_again",
+        "test_game_board_1391.BoardTests.test_guard_it_goes_away_with_the_starter_or_when_closed",
+        "test_game_board_1391.BoardTests.test_guard_widgets_of_a_world_that_is_gone_are_never_used",
+        "test_game_board_1391.BoardTests.test_guard_the_panel_steps_aside_only_while_the_game_draws",
+        "test_game_board_1391.VoteTests.test_guard_the_vote_is_drawn_in_the_game_and_opens_no_window",
+        "test_game_board_1391.VoteTests.test_guard_closing_lasts_for_this_vote_only",
+        "test_game_board_1391.VoteTests.test_guard_the_window_opens_when_the_game_does_not_answer",
+        "test_game_board_1391.VoteTests.test_guard_who_may_vote_is_unchanged",
+        "test_game_board_1391.GameSideTests.test_guard_a_match_polls_only_from_results_to_the_end_of_them",
+        "test_game_board_1391.GameSideTests.test_guard_the_results_widget_is_checked_before_every_use",
+        "test_game_board_1391.GameSideTests.test_guard_home_looks_rarely_until_a_board_is_open",
+        "test_game_board_1391.GameSideTests.test_guard_the_menu_forgets_the_board_with_its_world"
+      ],
+      "in_game": "Pending one public round on Windows with an OBS game capture: vote on the results screen, the way home, vote again on the home menu, Close, and Escape on the results screen. Pending the same on Linux."
+    },
+    {
+      "id": "game-drawn-results",
+      "issues": [
+        1179
+      ],
+      "summary": "In the in-game menu the game draws the match results: map, score and every player's line, twelve to a page, closed with its button or Escape. The separate results window opens only when the game never drew them. From the roster page of a match they are drawn on the pause menu; the Classic Starter keeps it.",
+      "code": [
+        "lua/phoenix_retail_board.lua",
+        "lua/phoenix_retail_menu.lua",
+        "phoenix_menu_panels.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "game-drawn-board: the board files, the tokens and PanelWindow hiding the panel while the game draws.",
+        "The same columns and number of rows on every page, so turning a page changes text only.",
+        "Escape read through GetAsyncKeyState only while the results are drawn and the game or a panel is in front; the vote never asks for it."
+      ],
+      "guards": [
+        "test_game_board_1391.ResultTests.test_guard_the_roster_page_of_a_match_draws_them_too",
+        "test_game_board_1391.GameSideTests.test_guard_play_reads_no_board_unless_the_pause_menu_is_open",
+        "test_game_board_1391.ResultTests.test_guard_every_line_is_drawn_in_the_game_page_by_page",
+        "test_game_board_1391.ResultTests.test_guard_escape_closes_the_results_once_it_is_pressed_anew",
+        "test_game_board_1391.ResultTests.test_guard_the_vote_comes_first_and_never_reads_escape",
+        "test_game_board_1391.ResultTests.test_guard_the_window_opens_only_when_the_game_never_drew_them",
+        "test_game_board_1391.ResultTests.test_guard_another_page_or_a_match_closes_them",
+        "test_game_board_1391.ResultTests.test_guard_the_classic_starter_keeps_its_window"
+      ],
+      "in_game": "Pending on Windows with an OBS game capture and on Linux: open the results after a match, turn pages with more than 12 players, close with the button and with Escape, and have a vote come up while they are open."
     }
   ],
   "replaced": [

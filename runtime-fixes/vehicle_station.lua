@@ -345,10 +345,12 @@ return function(env)
         local class=body:GetClass():GetFullName()
         if byClass[class]~=nil then return byClass[class] or nil end
         local capsule,why=model.riderCapsule(name=='passenger',body)
-        -- 'mesh' and 'unread' say how this body is now (its 3P mesh, a part not ready yet), not its class: read again
-        -- on the next scan. Each reason is said once per class.
-        if capsule or (why~='mesh' and why~='unread') then byClass[class]=capsule or false end
-        local line=class..'|'..tostring(why)
+        -- Only a capsule or another scale (the pack's, fixed for the match) is kept. Any other failure can be how
+        -- this body is now (its 3P mesh, its skeleton or a part not ready yet), while the host works the place out
+        -- again at every boarding: read again on the next scan, so a rider the host seats on the rider place is
+        -- matched and posed here as soon as the body is ready. Each reason is said once per seat.
+        if capsule or why=='scale' then byClass[class]=capsule or false end
+        local line=tostring(why)
         if not capsule and why~='no_rider' and env.report and not said[line] then
          said[line]=true
          env.report('VEHICLE_RIDER_POSE|fallback|'..seat.name..'|'..tostring(why))

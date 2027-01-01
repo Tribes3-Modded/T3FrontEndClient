@@ -751,6 +751,59 @@ def _confirmed_maps(prior,installed):
  return {map_id:files for map_id,(_,files) in newest.items()}
 
 
+def _played_time(played,map_id):
+ """When a map was last prepared, from the ready record's played field; 0 (the oldest) when unknown."""
+ value=played.get(map_id)
+ return value if type(value) in (int,float) and math.isfinite(value) else 0
+
+
+def _row_cost(name,row):
+ # ready.json is written with indent=2, nested one level deeper: about 314 bytes a row for a real map
+ return len(json.dumps({name:row},indent=2))+24
+
+
+# FIX(join-record-bounded) T3FrontEndClient#1135: a join from the in-game menu adds its rows to the kept game's record, so
+# many maps joined in one session went over the record's bound and the join fell back to a folder of its own. Rows are
+# only a reuse hint: when the record would go over, the rows of the maps played longest ago go, whole maps at a time,
+# first those of no installed map. This join's own rows and those of the map prepared last before it never go.
+# Depends on: map_sync.installed_map_files naming each installed map's files; the played field written by every stable
+# stage; a file without a row being checked again on its next join and removed at the next start
+# (menu-keeps-played-maps).
+RECORD_TARGET=MAX_DESCRIPTOR_BYTES*15//16  # the estimate per row is close, not exact: keep a margin under the bound
+
+
+def _bounded_bulk(bulk,own,played,protect,workspace,overhead):
+ """(bulk, [map ids whose rows went]) with bulk's estimated ready.json size under RECORD_TARGET when it can be.
+
+ own: this join's row names, never dropped. protect: map ids whose rows are never dropped."""
+ costs={name:_row_cost(name,row) for name,row in bulk.items()}
+ total=overhead+sum(costs.values())
+ if total<=RECORD_TARGET:return bulk,[]
+ try:
+  from map_sync import installed_map_files
+  installed=installed_map_files(workspace)
+ except Exception:  # rows are only hints: an unreadable cache never fails the join
+  installed=[]
+ owners={}
+ for map_id,_,files in installed:
+  for name in files:owners.setdefault(name,set()).add(map_id)
+ groups={}
+ for name in bulk:
+  ids=owners.get(name,set())
+  if name in own or ids&protect or not name.startswith(STALE_REPLACEABLE):continue
+  for map_id in ids or (None,):groups.setdefault(map_id,[]).append(name)
+ bulk,dropped=dict(bulk),[]
+ for map_id in [None,*sorted((key for key in groups if key is not None),key=lambda key:(_played_time(played,key),key))]:
+  if total<=RECORD_TARGET:break
+  names=[name for name in groups.get(map_id,()) if name in bulk]
+  if not names:continue
+  for name in names:
+   total-=costs[name]
+   del bulk[name]
+  if map_id is not None:dropped.append(map_id)
+ return bulk,dropped
+
+
 def _kept_map_files(existing,wanted,prior,installed,played=None):
  """({name: [sha256, identity]}, {reason: count}, [map ids dropped for the limits], {map ids kept}): the prepared map files a
  non-additive start may leave in the kept game, and why each other map file goes (unknown: no record; outdated: not in
@@ -790,9 +843,7 @@ def _kept_map_files(existing,wanted,prior,installed,played=None):
    dropped['changed']+=1;continue
   candidates[name]=record
  played=played if isinstance(played,dict) else {}
- def when(map_id):
-  value=played.get(map_id)
-  return value if type(value) in (int,float) and math.isfinite(value) else 0
+ when=lambda map_id:_played_time(played,map_id)
  room_files=MAX_PREPARED_IDENTITIES-MAX_PACKAGE_FILES-len(wanted)
  room_record=MAX_DESCRIPTOR_BYTES//4
  kept,size,rows,record_bytes,over,held={},0,0,0,[],set()
@@ -800,8 +851,7 @@ def _kept_map_files(existing,wanted,prior,installed,played=None):
   new=[name for name in sorted(maps[map_id]) if name in candidates and name not in kept]
   if not new:continue
   cost_bytes=sum(candidates[name][1][2] for name in new)
-  # ready.json is written with indent=2, nested one level deeper: about 314 bytes a row for a real map
-  cost_record=sum(len(json.dumps({name:candidates[name]},indent=2))+24 for name in new)
+  cost_record=sum(_row_cost(name,candidates[name]) for name in new)
   if (over or rows+len(new)>room_files or size+cost_bytes>MAP_KEEP_LIMIT
       or record_bytes+cost_record>room_record):
    over.append(map_id);continue
@@ -1130,7 +1180,15 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   if additive:bulk={**prior,**bulk}
   else:bulk={**{name:[record[0],outputs[name]] for name,record in kept_maps.items()},**bulk}
   now=time.time()
+  last=max(played,key=lambda map_id:_played_time(played,map_id),default=None)
   played={**{map_id:when for map_id,when in played.items() if additive or map_id in kept_ids},**dict.fromkeys(catalog,now)}
+  if additive:
+   own={dst.relative_to(game).as_posix() for _,dst,_,_,_ in jobs}
+   overhead=len(json.dumps({'run':str(run),'bulk':{},'descriptor_sha256':sha,'played':played},indent=2))
+   bulk,trimmed=_bounded_bulk(bulk,own,played,{*catalog,*([last] if last is not None else [])},workspace,overhead)
+   if trimmed:
+    played={map_id:when for map_id,when in played.items() if map_id not in trimmed}
+    emit('CLIENT_PREPARATION_RECORD_TRIMMED|'+','.join(trimmed)[:2000])
   _replace_record(stable.ready,{'run':str(run),'bulk':bulk,'descriptor_sha256':sha,'played':played})
  emit('BULK_STAGE_SUMMARY|'+json.dumps(cache.snapshot(),separators=(',',':')))
  result={'path':str(path),'sha256':sha}

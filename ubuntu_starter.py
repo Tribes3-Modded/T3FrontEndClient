@@ -235,7 +235,14 @@ class GameHandoff:
         self.lobby = lobby
         self.state = state
         self.launch = launch
+        # FIX(linux-window-keeps-answering) #1125: the window takes self.lock several times a second (snapshot, stop), so
+        # nothing may hold it while it waits for the lobby or the network: one slow answer would stop every window.
+        # Starts and stopped views take their turn in self.turn instead, which the window never takes.
+        # Depends on: the launcher calling the start methods and stop_spectating from its background threads only;
+        # the order turn, lobby.lock or self.lock, and never lobby.lock inside self.lock.
         self.lock = threading.RLock()
+        self.turn = threading.RLock()
+        self.stops = 0  # a stop during a start's wait ends that start
         self.directory = None
         self.deadline = 0
         self.role = 'player'
@@ -259,8 +266,8 @@ class GameHandoff:
                         and type(admitted[1]) is int and admitted[1] > 0):
                     self.public_round = tuple(admitted)
                 if result.get('watch_released') and self.watch_id:
-                    with self.lobby.lock:
-                        self.lobby._watch_tokens.pop(self.watch_id, None)
+                    # Without the lobby's lock: one pop can't be seen half done, and this runs on the window's thread.
+                    self.lobby._watch_tokens.pop(self.watch_id, None)
                 return dict(result, role=self.role, watchId=self.watch_id)
             except FileNotFoundError:
                 if time.monotonic() <= self.deadline:
@@ -272,15 +279,17 @@ class GameHandoff:
     def _send(self, role, *, cancel=None, **values):
         from community_transport import CommunityError
         from player_profile import load_flag_marker_percent, load_vehicle_key, load_vehicle_seat_keys
-        with self.lock:
-            # FIX(public-queue-pickup) #740: keep the event local to this Steam handoff.
-            # Depends on: the public panel checking the same event under this lock before stopping a game.
-            if cancel is not None and cancel.is_set():
-                return 'stopped'
-            if self.snapshot()['status'] in ACTIVE:
-                if cancel is not None and self.role != 'public':
+        with self.turn:
+            with self.lock:
+                stops = self.stops
+                # FIX(public-queue-pickup) #740: keep the event local to this Steam handoff.
+                # Depends on: the public panel checking the same event under this lock before stopping a game.
+                if cancel is not None and cancel.is_set():
                     return 'stopped'
-                raise CommunityError('A Clan Wars game is already open.')
+                if self.snapshot()['status'] in ACTIVE:
+                    if cancel is not None and self.role != 'public':
+                        return 'stopped'
+                    raise CommunityError('A Clan Wars game is already open.')
             steam = shutil.which('steam')
             if steam is None:
                 raise CommunityError('Install native Steam on Ubuntu to join a game.')
@@ -316,25 +325,26 @@ class GameHandoff:
             if cancel is not None:
                 details['queued_offer'] = True
             write_private(request/'request.json', details)
-            if cancel is not None and cancel.is_set():
-                (request/'request.json').unlink()
-                request.rmdir()
-                return 'stopped'
-            try:
-                self.launch([steam, '-applaunch', APP_ID, MARKER+identifier],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-            except OSError:
-                (request/'request.json').unlink(missing_ok=True)
-                request.rmdir()
-                raise
-            self.public_cancel = cancel
-            self.directory = request
-            self.public_round = None
-            self.deadline = time.monotonic() + HANDOFF_WAIT
-            self.role = 'player' if role == 'ranked' else role
-            self.watch_id = values.get('watch_id')
-            return 'starting'
+            with self.lock:
+                if self.stops != stops or cancel is not None and cancel.is_set():
+                    (request/'request.json').unlink()
+                    request.rmdir()
+                    return 'stopped'
+                try:
+                    self.launch([steam, '-applaunch', APP_ID, MARKER+identifier],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+                except OSError:
+                    (request/'request.json').unlink(missing_ok=True)
+                    request.rmdir()
+                    raise
+                self.public_cancel = cancel
+                self.directory = request
+                self.public_round = None
+                self.deadline = time.monotonic() + HANDOFF_WAIT
+                self.role = 'player' if role == 'ranked' else role
+                self.watch_id = values.get('watch_id')
+                return 'starting'
 
     def start(self, *, expected_map=None, expected_match_id=None):
         return self._send('player', map=expected_map, match=expected_match_id)
@@ -349,31 +359,46 @@ class GameHandoff:
         return result
 
     def start_spectating(self, watch_id):
-        with self.lock:
+        # FIX(linux-window-keeps-answering) #1125
+        # Depends on: self.turn keeping a stop_spectating behind this start, so the place it gives back is known.
+        with self.turn:
             try:
-                return self._send('spectator', watch_id=watch_id)
+                result = self._send('spectator', watch_id=watch_id)
             except Exception:
-                try:
-                    self.lobby.release_spectator(watch_id)
-                except (OSError, ValueError, RuntimeError):
-                    if self.snapshot()['status'] not in ACTIVE:
-                        self.watch_id = watch_id
+                self._give_back(watch_id)
                 raise
+            if result == 'stopped':
+                self._give_back(watch_id)
+            return result
+
+    def _give_back(self, watch_id):
+        """Release a watching place that no game uses. If the server doesn't answer, stop_spectating tries again."""
+        try:
+            self.lobby.release_spectator(watch_id)
+        except (OSError, ValueError, RuntimeError):
+            with self.lock:
+                if self.snapshot()['status'] not in ACTIVE:
+                    self.watch_id = watch_id
 
     def stop_spectating(self):
         from community_transport import CommunityError
-        with self.lock:
-            if self.watch_id is None:
-                return
-            self.stop()
-            if self.snapshot()['status'] in ACTIVE:
-                return
+        # FIX(linux-window-keeps-answering) #1125
+        # Depends on: self.turn keeping the next start behind this release.
+        with self.turn:
+            with self.lock:
+                watch_id = self.watch_id
+                if watch_id is None:
+                    return
+                self.stop()
+                if self.snapshot()['status'] in ACTIVE:
+                    return
             try:
-                self.lobby.release_spectator(self.watch_id)
+                self.lobby.release_spectator(watch_id)
             except CommunityError as exc:
                 if exc.code != 'spectator_session_invalid':
                     raise
-            self.watch_id = None
+            with self.lock:
+                self.watch_id = None
 
     def _cancel(self):
         (self.directory/'cancel').touch()
@@ -390,6 +415,7 @@ class GameHandoff:
 
     def stop(self):
         with self.lock:
+            self.stops += 1
             if self.directory is not None and self.snapshot()['status'] in ACTIVE:
                 self._cancel()
 

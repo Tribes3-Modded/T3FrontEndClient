@@ -9298,8 +9298,29 @@ local function bind_post_match_escape(gs,pc)
   report('POST_MATCH_ESCAPE_ERROR|'..tostring(reason))
  end
  local returning=false
+ -- FIX(game-drawn-board) T3BackEndServer#1391: only the in-game menu's match has PostMatchBoard. It reads the Starter's
+ -- board while this results widget lives and the results phase lasts, never before.
+ -- Depends on: active_result() for the widget; the address and the full name checked again before every use.
+ local boardFor
+ local function open_board(result)
+  if not PostMatchBoard or boardFor then return end
+  local address,name=result:GetAddress(),result:GetFullName()
+  boardFor=name
+  PostMatchBoard(result,function()
+   local world=results_world()
+   if valid(world) and valid(result) and result:GetAddress()==address and result:GetFullName()==name
+    and owns_widget(result,world) then return true end
+   boardFor=nil
+   return false
+  end)
+ end
  observe_post_match_result=function()
-  if returning or not active_result() then return end
+  if returning and (boardFor or not PostMatchBoard) then return end
+  local result=active_result()
+  if not result then return end
+  local drawn,err=pcall(open_board,result)
+  if not drawn then boardFor=true;report('POST_MATCH_BOARD_ERROR|'..tostring(err):sub(1,200)) end
+  if returning then return end
   returning=true
   report('POST_MATCH_SCOREBOARD_VISIBLE')
   ExecuteInGameThreadWithDelay(8000,function()
