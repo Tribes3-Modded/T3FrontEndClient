@@ -511,6 +511,24 @@
       "in_game": "pending: after one download on Linux, the Maps page shows it as Downloaded within a second or two."
     },
     {
+      "id": "sound-pack-no-rehash",
+      "issues": [
+        1120
+      ],
+      "summary": "A full sound pack check hashes each file through the process digest cache, so a file whose identity is unchanged since it was hashed isn't read again. Before, every TA map download and join read all TA-ENV and TA-MUS files (about 4,500). A changed, replaced or missing file still fails the check and is downloaded again.",
+      "code": [
+        "sound_packs.py"
+      ],
+      "depends_on": [
+        "verified_file_cache.digest keeping a hash only while the file's identity is the same and the file isn't racy (#1348); SoundPackCache refusing a linked cache folder and lstat a linked file."
+      ],
+      "guards": [
+        "test_sound_packs.SyncTest.test_a_join_never_hashes_unchanged_pack_files_again",
+        "test_sound_packs.SyncTest.test_a_damaged_cached_file_is_downloaded_again"
+      ],
+      "in_game": "pending: a TA join on Linux no longer spends minutes on sound pack files."
+    },
+    {
       "id": "zip-map-precheck",
       "issues": [
         1110
