@@ -1,4 +1,5 @@
 """Players read Phoenix and Diamond Sword for the teams, never Blue and Red (#1133)."""
+import hidden_windows  # noqa: F401
 import ast
 from pathlib import Path
 import re

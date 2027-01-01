@@ -2,6 +2,7 @@
 
 The window asks for the game's state several times a second and may stop a game. Each test holds the lobby, as a slow
 answer does, while a background thread starts, watches or stops a match, and then asks as the window does."""
+import hidden_windows  # noqa: F401
 import json
 from pathlib import Path
 import sys
