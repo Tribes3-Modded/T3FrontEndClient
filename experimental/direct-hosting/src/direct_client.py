@@ -3163,6 +3163,32 @@ class PublicCTFPanel:
                 button.configure(state='disabled' if busy else 'normal')
                 button.pack(fill='x', pady=(4, 0))
 
+    # FIX(game-drawn-board) T3BackEndServer#1391: the game draws the vote, so an OBS game capture records it.
+    # Depends on: GameBoard.show() answering False once the game can't; then refresh_ballot opens the window as before.
+    def game_ballot(self, board, state, show):
+        """Whether the game shows this vote, or still may. Closing it lasts for this vote, like closing the window."""
+        if board is None:
+            return False
+        if not show:
+            if board.key is not None and board.key[0] == 'the vote':
+                board.close()
+            return False
+        round_id = state['round']
+        key = ('the vote', state.get('id'), round_id, tuple(option['id'] for option in state['options']))
+        if getattr(self, 'ballot_closed', None) == key:
+            return True
+
+        def dismiss():
+            self.ballot_closed = key
+            board.close()
+
+        buttons = [(f'{"✓ " if state["selected"] == option["id"] else ""}{option["label"]} ({option["votes"]})',
+                    state['selected'] == option['id'],
+                    lambda choice=option['id']: self.submit('vote', lambda: self.lobby.public_vote(round_id, choice)))
+                   for option in state['options']]
+        return board.show(key, 'Vote for the next round', f'{state["seconds"]} seconds left',
+                          [*buttons, ('Close', False, dismiss)])
+
     def refresh_ballot(self, state, active):
         from desktop_launcher import ACCENT, BG, MUTED, PANEL, TEXT
 
@@ -3176,6 +3202,8 @@ class PublicCTFPanel:
         # FIX(capture-lobby-controls) #351
         # Depends on: the retail Stream Play view dispatching the same eligible ballot choices.
         if show and getattr(panels, 'streaming', False) is True:
+            show = False
+        if self.game_ballot(getattr(panels, 'board', None), state, show):
             show = False
         if show and getattr(panels, 'retail_session', None) is not None and not panels.in_foreground():
             if self.ballot is not None and self.ballot.state() == 'withdrawn':

@@ -13236,6 +13236,43 @@
         "test_frequent_job_garbage.WeaponInputGarbageTest.test_client_embeds_the_module"
       ],
       "in_game": "pending (#1059): a timing run on the same map compares frames over 5 ms and Lua collections a second."
+    },
+    {
+      "id": "game-drawn-board",
+      "issues": [
+        "T3BackEndServer#1391"
+      ],
+      "summary": "The game draws the end-of-round vote itself, on the results screen and the home menu, so one OBS game capture records it. One board module draws text and buttons for the Starter; the Starter keeps every decision and opens its own window, with the reason in its log, only when the game can't draw.",
+      "code": [
+        "lua/phoenix_retail_board.lua",
+        "lua/phoenix_retail_menu.lua",
+        "lua/client.lua",
+        "phoenix_menu_panels.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The results widget that client.lua checks (class, world, owner, top route) and its identity checked again before each poll; a timer chain on the game thread that exists only while the results phase lasts.",
+        "The private launch folder carrying a short-lived board and single-use clicks bound to that board's token; the Starter checks the round again when it sends the vote.",
+        "PanelWindow hiding the panel surface while the game draws, and GameBoard.show() answering False once the game refuses or stays silent."
+      ],
+      "guards": [
+        "test_game_board_1391.BoardTests.test_guard_the_game_draws_it_and_one_click_comes_back_once",
+        "test_game_board_1391.BoardTests.test_guard_a_click_for_an_earlier_board_does_nothing",
+        "test_game_board_1391.BoardTests.test_guard_a_game_that_cannot_draw_says_why_once",
+        "test_game_board_1391.BoardTests.test_guard_no_answer_gives_the_window_back_and_a_late_one_takes_it_again",
+        "test_game_board_1391.BoardTests.test_guard_it_goes_away_with_the_starter_or_when_closed",
+        "test_game_board_1391.BoardTests.test_guard_widgets_of_a_world_that_is_gone_are_never_used",
+        "test_game_board_1391.BoardTests.test_guard_the_panel_steps_aside_only_while_the_game_draws",
+        "test_game_board_1391.VoteTests.test_guard_the_vote_is_drawn_in_the_game_and_opens_no_window",
+        "test_game_board_1391.VoteTests.test_guard_closing_lasts_for_this_vote_only",
+        "test_game_board_1391.VoteTests.test_guard_the_window_opens_when_the_game_does_not_answer",
+        "test_game_board_1391.VoteTests.test_guard_who_may_vote_is_unchanged",
+        "test_game_board_1391.GameSideTests.test_guard_a_match_polls_only_from_results_to_the_end_of_them",
+        "test_game_board_1391.GameSideTests.test_guard_the_results_widget_is_checked_before_every_use",
+        "test_game_board_1391.GameSideTests.test_guard_home_looks_rarely_until_a_board_is_open",
+        "test_game_board_1391.GameSideTests.test_guard_the_menu_forgets_the_board_with_its_world"
+      ],
+      "in_game": "Pending one public round on Windows with an OBS game capture: vote on the results screen, the way home, vote again on the home menu, Close, and Escape on the results screen. Pending the same on Linux."
     }
   ],
   "replaced": [

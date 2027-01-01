@@ -510,6 +510,113 @@ class StreamPlay:
         self.until, self.signature = now + 7, signature
 
 
+# FIX(game-drawn-board) T3BackEndServer#1391: what used to be a window of the Starter's own is drawn by the game, so one
+# OBS game capture records it. A caller shows its window only when show() says the game can't.
+# Depends on: phoenix_retail_board.lua reading board-v1.txt on the results screen and the home menu and answering within
+# WAIT seconds; the panels' 100 ms poll calling poll(); every call on the UI thread.
+class GameBoard:
+    """One board at a time. Text and numbered buttons go to the game; only a button number comes back."""
+
+    LIFE = 7  # seconds a board stays valid without a rewrite, so it goes away with the Starter
+    WAIT = 6  # seconds the game has to draw a new board
+    LOST = 12  # seconds a drawn board may go unanswered: the way home from a match takes several
+    TEXT = 120
+
+    def __init__(self, request, *, clock=time.time, emit=None):
+        self.state = request.with_name('board-v1.txt')
+        self.shown = request.with_name('board-shown-v1.txt')
+        self.click = request.with_name('board-click-v1.txt')
+        self.clock = clock
+        self.emit = emit or (lambda line: print(line, flush=True))
+        self.key = None
+        self.reset()
+
+    def reset(self):
+        self.token = self.body = self.written = self.refused = None
+        self.until = self.asked = self.answered = 0
+        self.actions = ()
+
+    def show(self, key, title, note, buttons):
+        """Draw or update the board. buttons: (text, chosen, action). False: the caller opens its own window."""
+        now = self.clock()
+        if key != self.key:
+            self.close()
+            self.key, self.token, self.asked = key, secrets.token_hex(12), now
+        self.actions = tuple(action for _, _, action in buttons)
+        lines = [f'T|{self.plain(title)}', f'S|{self.plain(note)}',
+                 *(f'B|{int(bool(chosen))}|{self.plain(text)}' for text, chosen, _ in buttons)]
+        self.body = '\n'.join(lines)
+        self.publish(now)
+        return self.works(now)
+
+    @classmethod
+    def plain(cls, text):
+        text = ' '.join(''.join(c if c.isprintable() else ' ' for c in str(text)).split()) or '-'
+        return text if len(text) <= cls.TEXT else text[:cls.TEXT - 1] + '…'
+
+    def works(self, now):
+        if self.token is None:
+            return False
+        last = self.answered + self.LOST if self.answered else self.asked + self.WAIT
+        if not self.refused and now > last:
+            self.refused = 'no answer from the game'
+            self.emit(f'The game did not draw "{self.key[0]}", so the Starter opens its window: {self.refused}.')
+        return not self.refused
+
+    def drawn(self):
+        return bool(self.token and self.answered and not self.refused)
+
+    def publish(self, now):
+        if self.body == self.written and self.until - self.LIFE <= now < self.until - 4:
+            return
+        try:
+            atomic_bytes(self.state, f'PRBOARD1\n{int(now) + self.LIFE}|{self.token}\n{self.body}\n'.encode('utf-8'))
+        except OSError:
+            return  # The game is reading the file. The next poll writes it again.
+        self.written, self.until = self.body, int(now) + self.LIFE
+
+    def close(self):
+        if self.key is None:
+            return
+        self.key = None
+        self.reset()
+        for path in (self.state, self.click, self.shown):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # It expires by itself, and its token is no longer accepted.
+
+    def take(self, path, limit):
+        try:
+            with path.open('rb') as stream:
+                return stream.read(limit).decode('ascii')
+        except (OSError, UnicodeError):
+            return ''
+
+    def poll(self):
+        """Each UI tick while a board is open: read the game's answer, then a click."""
+        if self.token is None:
+            return
+        now = self.clock()
+        answer = re.fullmatch(r'(\d{1,12})\|([0-9a-f]{24})\|(?:(S)|F\|([ -~]{1,200}))\n', self.take(self.shown, 300))
+        if answer and answer[2] == self.token:
+            if answer[3] and abs(now - int(answer[1])) <= 3:
+                self.answered, self.refused = now, None  # also when it comes late: the caller then drops its window
+            elif answer[4] and not self.refused:
+                self.refused = answer[4]
+                self.emit(f'The game did not draw "{self.key[0]}", so the Starter opens its window: {self.refused}')
+        self.publish(now)
+        click = re.fullmatch(r'([0-9a-f]{24})\|([1-9]\d?)\n', self.take(self.click, 64))
+        if not click:
+            return
+        try:
+            self.click.unlink()
+        except OSError:
+            return  # Still being written. Act on it once, when it can be removed.
+        if click[1] == self.token and int(click[2]) <= len(self.actions):
+            self.actions[int(click[2]) - 1]()
+
+
 def build_fullscreen_status(desktop, palette):
     import tkinter as tk
     from tkinter import ttk
@@ -1239,6 +1346,7 @@ class PanelWindow:
     retry_delay = 0.0
     retry_after = 0.0
     retail_session = None
+    board = None  # GameBoard, in the in-game menu only
 
     def __init__(self, request, stopped, cooked_suits):
         self.request = request
@@ -1562,12 +1670,16 @@ class PanelWindow:
 
         stream = None
         self.streaming = False
+        if self.retail_session is not None:
+            self.board = GameBoard(self.request)
 
         def update_page():
             nonlocal stream
             page = requested_page(self.request)
             publish_lobby_caption(self, desktop, page, int(time.time()))
             self.streaming = page == 'stream' and self.retail_session is not None
+            if self.board is not None:
+                self.board.poll()
             if stream and not self.streaming:
                 if stream.token:
                     stream.suspend()
@@ -1618,6 +1730,10 @@ class PanelWindow:
                     stream.poll(desktop, int(time.time()))
                 except (OSError, ValueError, KeyError, TypeError, AttributeError):
                     stream.suspend()  # The view stays unavailable until a new complete state is ready.
+                return
+            if self.board is not None and self.board.drawn():
+                # The panel is a window above the game and would cover the board. It returns to the chosen page after it.
+                self.hide_surface()
                 return
             if self.keeps_focus and not self.typing:
                 self.allow_activation(False)

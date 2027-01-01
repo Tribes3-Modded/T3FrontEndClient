@@ -409,3 +409,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2027-01-01: #1159 on dev/t24085. Stop the outgoing key loop when the match changes during an active check, a key read or a press. Thirteen simulated transitions include a rejoin during a world lookup. The old loop leaves the new one running.
 - 2027-01-01: Refs #1133. Every team text in the Starter says Phoenix or Diamond Sword; the values sent stay the same. Tests and undo proofs passed; not checked on screen.
 - 2027-01-01: Refs #1134. Match roster on the Play page shows each team in its own half with a divider and team colours. Tests and undo proofs passed; the look waits for approval.
+- 2027-01-01: T3BackEndServer#1391: the game draws the end-of-round vote on the results screen and the home menu, through one shared board module; the Starter's window stays as the fallback (dev branch, not pushed). Checked with unit tests only; not seen in the game yet.

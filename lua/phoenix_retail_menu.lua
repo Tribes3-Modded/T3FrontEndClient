@@ -12,6 +12,7 @@ local SHOWCASE = @@SHOWCASE@@
 local SCENES = @@SCENES@@
 local SCENE_ART = @@SCENE_ART@@
 local LINEUP = @@LINEUP@@
+local BOARD = @@BOARD@@
 local MENU_MODE = "game=/Script/Engine.GameModeBase"
 
 local function report(message)
@@ -489,6 +490,26 @@ local function refresh_stream(active)
     end
     view.wait = stream_send(token, selected, code)
     if not view.wait then view.message = "Try again" end
+end
+
+-- FIX(game-drawn-board) T3BackEndServer#1391: one board module for the home menu and the results screen of a match.
+-- Depends on: phoenix_retail_board.lua, and PostMatchBoard below being called only from the results phase on.
+local gameBoard
+if BOARD and STARTER_PANELS then
+    local ok, made = pcall(function()
+        return assert(loadfile(BOARD))()({valid=valid, report=report, folder=STARTER_PANELS})
+    end)
+    if ok then gameBoard = made else report("BOARD_UNAVAILABLE|" .. tostring(made)) end
+end
+
+-- Home looks for a board every fourth menu tick (a sixth to a third of a second), and every tick while one is open.
+local boardOpen, boardWait = false, 0
+local function refresh_board()
+    if not gameBoard then return end
+    boardWait = boardWait - 1
+    if not boardOpen and boardWait > 0 then return end
+    boardWait = 4
+    boardOpen = gameBoard.poll(function() return menu.WidgetTree end)
 end
 
 local function load_menu_class()
@@ -1576,6 +1597,27 @@ local function install_match_runtime(match)
         if match.watching then return add_watch(...) end
         guard_watch("start", add_watch, ...)
     end
+    -- FIX(game-drawn-board) T3BackEndServer#1391: PostMatchBoard(result, alive) lets the Starter's board show on the
+    -- results screen. It starts one timer chain on the game thread, which ends when alive() stops returning true and
+    -- with the match or its world, so a match reads no file before its results are open.
+    -- Depends on: client.lua passing the results widget it has checked, and alive() checking that same widget again.
+    env.PostMatchBoard = gameBoard and function(result, alive)
+        if match.boardResult then return end
+        match.boardResult = result
+        local step
+        local again = owned(function() return step() end, "timer")
+        function step()
+            local ok, live = pcall(alive)
+            if not ok or live ~= true then
+                match.boardResult = nil
+                gameBoard.close()
+                return
+            end
+            gameBoard.poll(function() return result.WidgetTree end)
+            ExecuteInGameThreadWithDelay(100, again)
+        end
+        step()
+    end
     env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback, "game_thread")) end
     env.ExecuteInGameThreadWithDelay = function(delay, callback)
         return ExecuteInGameThreadWithDelay(delay, owned(callback, "timer"))
@@ -1958,6 +2000,8 @@ local function tick()
     if key ~= worldKey then
         worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
         streamView = nil
+        if gameBoard then gameBoard.forget() end
+        boardOpen = false
         drawAttempts, inputPending = 0, true
         focusStamp, menuController, skipFocusPoll = nil, nil, false
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
@@ -2113,6 +2157,7 @@ local function tick()
             streamView = false
         end
     end
+    pcall(refresh_board)
     local state = read("menu-state.txt")
     if state and state ~= lastState then
         local status, rows = "", {}
