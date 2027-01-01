@@ -94,6 +94,20 @@ class ResultListTest(unittest.TestCase):
         self.assertNotIn(f'Map {MAP_IMPORT_REASONS_SHOWN}:', text)
         self.assertIn('and 2 more, listed in launcher.log', text)
 
+    def test_another_version_has_its_own_line_apart_from_errors(self):
+        from desktop_launcher import map_import_summary
+
+        text = map_import_summary({'installed': [], 'skipped': [], 'rejected': ['Bad: The ZIP file is damaged.'],
+                                   'notice': ['This ZIP has another version than this server of 17 of its maps.'],
+                                   'other version': ['Canyon: 4,512 of 4,560 files from the ZIP, the rest downloads '
+                                                     'when you join']})
+        lines = text.split('\n')
+        self.assertEqual(lines[0], 'This ZIP has another version than this server of 17 of its maps.')
+        self.assertIn('Other version in the ZIP (1):', lines)
+        self.assertIn('  Canyon: 4,512 of 4,560 files from the ZIP, the rest downloads when you join', lines)
+        self.assertLess(lines.index('Other version in the ZIP (1):'), lines.index('Not installed (1):'))
+        self.assertNotIn('Notice', text)
+
     def test_a_cancelled_import_says_what_was_left_and_that_finished_maps_stay(self):
         from desktop_launcher import map_import_summary
 

@@ -45,6 +45,9 @@ except ImportError:  # A Starter self-update can't deliver new files to older St
 NOT_MODIFIED = object()
 HOST_DOWNLOAD_WAIT = 'Waiting for a map download slot…'
 MAP_IMPORT_CANCELLED = 'Map import cancelled.'
+MAP_IMPORT_PAUSED = 'Map import paused for a match join.'
+MAP_ZIP_PARTIAL = '{missing:,} of {total:,} files are not in the ZIP. They download when you join it.'
+KEPT_ASSET_NS = 30 * 24 * 60 * 60 * 10**9  # files a ZIP import keeps for a later join (#1110)
 MAP_CACHE_LIMIT = 16 * 1024**3
 MAP_CACHE_FREE_TARGET = 2 * DISK_RESERVE_BYTES
 DOWNLOAD_WORKERS = 6  # map files fetched at once from the store or the host (T3BackEndServer#277)
@@ -75,6 +78,24 @@ def cache_path(workspace, name, *, session=False):
     if path.resolve() != path or path.is_symlink() or root.is_symlink() or root.is_junction():
         raise ValueError('Map download cache must be a private workspace directory.')
     return path
+
+
+# FIX(map-cache-one-listing) #1053: a map's files are looked up in one listing of the cache folder; only files that
+# are there are opened, and each of those still gets its size and SHA-256 check.
+# Depends on: the Linux Starter running in Proton, where a lookup of a missing name may read the whole folder to
+# look for another spelling; the join and ZIP import paths holding the workspace cache lock while a map is checked
+# (refresh() of the shared files holds only self.lock: an overlapping write there is the same verified file).
+def folder_names(folder):
+    """The names in a cache folder, read once; empty when the folder isn't there yet."""
+    try:
+        with os.scandir(folder) as entries:
+            return frozenset(entry.name for entry in entries)
+    except FileNotFoundError:
+        return frozenset()
+
+
+class ImportPaused(CommunityError):
+    """A join asked for the map lock: the ZIP import lets it go first and then takes the same map again (#1110)."""
 
 
 def cached_asset_identity(info):
@@ -336,9 +357,13 @@ class MapSync:
         self.lock = threading.Lock()
         self._step_times = threading.local()  # the StepTimes of the map this thread works on (#1053)
         self._ledger_pending, self._ledger_lock = [], threading.Lock()
+        self._kept_pending = []  # files a ZIP import keeps for a later join, written with the ledger (#1110)
         self.cancelled = threading.Event()
         self.importing = None  # the MapImportProgress of a running ZIP import (#1106)
         self._import_thread = None
+        self._import_locked = False  # the ZIP import holds the map lock (#1110)
+        self._joins_waiting = 0  # joins and map downloads waiting for the map lock (#1110)
+        self._joins_lock = threading.Lock()
         self.status = ''
         self.notice_target = None
         self.notice_active = False
@@ -402,6 +427,9 @@ class MapSync:
         try:
             yield
             outcome = 'ok'
+        except ImportPaused:
+            outcome = 'paused'  # taken again after the join (#1110)
+            raise
         except CommunityError:
             importing = self.importing  # the import's own Cancel counts too, never for a join's map (#1106)
             stopped = importing is not None and importing.cancel.is_set() and self._import_work()
@@ -414,10 +442,22 @@ class MapSync:
     @contextmanager
     def _timed_locks(self):
         """The map lock and the workspace cache lock, with the wait counted as the lock step."""
+        importing = self.importing is not None and self._import_work()
         with ExitStack() as held:
-            with self._timed('lock'):
-                held.enter_context(self.lock)
-                held.enter_context(self._workspace_cache_lock())
+            if not importing:
+                with self._joins_lock:
+                    self._joins_waiting += 1
+            try:
+                with self._timed('lock'):
+                    held.enter_context(self.lock)
+                    held.enter_context(self._workspace_cache_lock())
+            finally:
+                if not importing:
+                    with self._joins_lock:
+                        self._joins_waiting -= 1
+            if importing:
+                self._import_locked = True
+                held.callback(setattr, self, '_import_locked', False)
             yield
 
     def start(self, version, *, session_version=None, content_store=None):
@@ -443,6 +483,7 @@ class MapSync:
         with closing(sqlite3.connect(path)) as db, db:
             if create:
                 db.execute('CREATE TABLE IF NOT EXISTS assets (sha TEXT PRIMARY KEY, identity TEXT NOT NULL)')
+                db.execute('CREATE TABLE IF NOT EXISTS kept (sha TEXT PRIMARY KEY, since INTEGER NOT NULL)')
                 db.execute('''CREATE TABLE IF NOT EXISTS revisions (
                     revision TEXT PRIMARY KEY, map_id TEXT NOT NULL, manifest_hash TEXT NOT NULL,
                     accessed INTEGER NOT NULL, retired INTEGER NOT NULL DEFAULT 0)''')
@@ -486,7 +527,10 @@ class MapSync:
             self._flush_store_assets()
 
     @staticmethod
-    def _part_worth_keeping(partial, length):
+    def _part_worth_keeping(partial, length, names=None):
+        # names: the cache folder's listing from the map check; a part file not in it is never looked up (#1053).
+        if names is not None and partial.name not in names:
+            return False
         try:
             info = os.lstat(partial)
         except OSError:
@@ -494,12 +538,25 @@ class MapSync:
         return stat.S_ISREG(info.st_mode) and 0 < info.st_size < length
 
     @contextmanager
-    def _resume_part(self, partial, length, checksum):
+    def _resume_part(self, partial, length, checksum, names=None):
         """Open a Store download's part file, continuing what an earlier try left (#1052).
 
         Yields the stream at its end and the number of saved bytes. Hash a plain prefix now. Compressed copies
         have no separate checksum and are verified in full when unpacked."""
         received = 0
+        if names is not None and partial.name not in names:
+            # FIX(map-cache-one-listing) #1053: a part file the listing doesn't have is created, not looked up first.
+            # A part made after the listing (an earlier try in this download) is still found and continued.
+            # Depends on: _fetch_pending passing the listing taken under the map lock; open('xb') failing on a part
+            # that exists, which falls through to the normal resume below.
+            try:
+                stream = partial.open('xb')
+            except FileExistsError:
+                pass
+            else:
+                with stream:
+                    yield stream, 0
+                return
         try:
             info = os.lstat(partial)
         except FileNotFoundError:
@@ -524,15 +581,23 @@ class MapSync:
             stream.seek(received)
             yield stream, received
 
+    def _keep_assets(self, shas):
+        """Protect files a ZIP import placed for a map nobody joined yet from the day-old clean-up (#1110)."""
+        since = time.time_ns()
+        with self._ledger_lock:
+            self._kept_pending.extend((sha, since) for sha in shas)
+
     def _flush_store_assets(self):
         """Write the noted downloads to the ledger in one transaction."""
         with self._ledger_lock:
             rows, self._ledger_pending = self._ledger_pending, []
-        if not rows:
+            kept, self._kept_pending = self._kept_pending, []
+        if not rows and not kept:
             return
         try:
             with self._timed('ledger'), self._store_ledger(create=True) as db:
                 db.executemany('INSERT OR REPLACE INTO assets VALUES (?, ?)', rows)
+                db.executemany('INSERT OR REPLACE INTO kept VALUES (?, ?)', kept)
             self.cleanup_requested.set()
         except CACHE_CLEANUP_ERRORS:
             pass
@@ -610,6 +675,15 @@ class MapSync:
                     known[sha] = (path, info)
                 else:
                     db.execute('DELETE FROM assets WHERE sha = ?', (sha,))
+            # FIX(zip-kept-files) #1110: files a ZIP import kept for a map nobody joined yet stay KEPT_ASSET_NS, not
+            # a day, and go only when the cache is over its cap or the disk runs low.
+            # Depends on: _keep_assets noting every file a ZIP import places outside a complete map's receipt.
+            try:
+                db.execute('DELETE FROM kept WHERE sha NOT IN (SELECT sha FROM assets)')
+                protected = {sha: since for sha, since in db.execute('SELECT sha, since FROM kept')
+                             if since >= time.time_ns() - KEPT_ASSET_NS}
+            except sqlite3.OperationalError:  # a ledger from before #1110 has no kept table yet
+                protected = {}
             if not known:
                 return
             manifests = session_manifest_assets(self.session_path('store-downloads.sqlite3').parent)
@@ -650,11 +724,13 @@ class MapSync:
                     size -= info.st_size
                     del known[sha]
                     db.execute('DELETE FROM assets WHERE sha = ?', (sha,))
+                    if sha in protected:
+                        db.execute('DELETE FROM kept WHERE sha = ?', (sha,))
                 return all_removed
 
             cutoff = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
             remove({sha for sha, (_, info) in known.items()
-                    if not references[sha] and info.st_mtime_ns < cutoff})
+                    if not references[sha] and info.st_mtime_ns < cutoff and sha not in protected})
             # Least recently used first, and only under pressure. A version is never retired because the connected
             # server lists another one: a map's test and stable versions are both live, so each stays cached until
             # the cache passes its cap or the disk runs low (T3BackEndServer two live versions, Dec 9).
@@ -668,18 +744,23 @@ class MapSync:
                     references.subtract(assets)
                     # Preserve small verified manifests and receipts for re-download.
                     db.execute('UPDATE revisions SET retired = 1 WHERE revision = ?', (revision,))
+            for sha in sorted((sha for sha in protected if sha in known and not references[sha]), key=protected.get):
+                if size <= MAP_CACHE_LIMIT and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET:
+                    break
+                self._check_cancelled()
+                remove({sha})
             if changed:
                 self.local_version += 1
 
-    def _store_download(self, row, output, check):
+    def _store_download(self, row, output, check, names=None):
         """Fetch one file from the content store; False (and the host is used) on any miss."""
         with self.store_lock:
             store = self.store
         if store is None:
             return False
         partial = output.with_name(output.name + PART_SUFFIX)
-        if (self._wants_compressed(row, output) and not self._part_worth_keeping(partial, row['bytes'])
-                and self._store_download_compressed(store, row, output, check)):
+        if (self._wants_compressed(row, output, names) and not self._part_worth_keeping(partial, row['bytes'], names)
+                and self._store_download_compressed(store, row, output, check, names)):
             with self.store_lock:
                 self.store_misses, self.store_hit = 0, True
             return True
@@ -692,7 +773,7 @@ class MapSync:
         keep = False  # an interrupted or cancelled download keeps its bytes for the next try
         try:
             checksum, received, busy, stalls = hashlib.sha256(), 0, 0, 0
-            with self._resume_part(partial, length, checksum) as (stream, received):
+            with self._resume_part(partial, length, checksum, names) as (stream, received):
                 if received and (times := self._times()) is not None:
                     times.arriving(received, transfer=False)  # bytes already here count toward the map's shown total
                 while True:
@@ -754,6 +835,8 @@ class MapSync:
                 raise ValueError('Map download failed SHA-256 verification.')
             with self._timed('install'):
                 installed = self._install_asset(partial, output, sha, length)
+            # On Windows (and in Proton) the install renamed the part file away: no second lookup of it (#1053).
+            keep = installed and os.name == 'nt'
             if (times := self._times()) is not None:
                 times.placed(length)
         except CommunityError:
@@ -830,7 +913,7 @@ class MapSync:
                     raise CommunityError('The map catalog download was interrupted. Try again shortly.') from exc
                 self.cancelled.wait(attempt + 1)
 
-    def _wants_compressed(self, row, output=None):
+    def _wants_compressed(self, row, output=None, names=None):
         if store_transfer is None or not store_transfer.wanted(row['bytes']):
             return False
         with self.store_lock:
@@ -838,9 +921,10 @@ class MapSync:
         # A saved prefix is evidence for this file even if earlier files had no compressed copy.
         return (hits > 0 or misses < COMPRESSED_GIVE_UP
                 or (output is not None and self._part_worth_keeping(
-                    output.with_name(output.name + COMPRESSED_PART_SUFFIX), store_transfer.max_compressed(row['bytes']))))
+                    output.with_name(output.name + COMPRESSED_PART_SUFFIX), store_transfer.max_compressed(row['bytes']),
+                    names)))
 
-    def _store_download_compressed(self, store, row, output, check):
+    def _store_download_compressed(self, store, row, output, check, names=None):
         """Fetch files/<sha256>.gz and unpack it; False on any miss, and the plain file is tried next.
 
         The copy is held in a part file (at most store_transfer.max_compressed bytes), then unpacked through
@@ -857,7 +941,7 @@ class MapSync:
         try:
             # FIX(map-download-compressed) #1052: retain compressed bytes across restarts and report them as they arrive.
             # Depends on: one writer per cache file and _write_asset checking the full unpacked size and SHA-256.
-            with self._resume_part(partial, limit, None) as (stream, received):
+            with self._resume_part(partial, limit, None, names) as (stream, received):
                 if received:
                     print(f'MAP_DOWNLOAD|resume|bytes={received}|encoding=gzip', flush=True)
                 for busy in range(STORE_BUSY_RETRIES + 1):
@@ -936,9 +1020,9 @@ class MapSync:
             self.compressed[0] += 1
         return True
 
-    def _download(self, row, output, *, check=None):
+    def _download(self, row, output, *, check=None, names=None):
         check = check or self._check_cancelled
-        if self._store_download(row, output, check):
+        if self._store_download(row, output, check, names):
             return
         self._download_from_host(row, output, check)
         # Also clear a saved prefix of either encoding after a successful host fallback (#1052).
@@ -1018,8 +1102,11 @@ class MapSync:
         checksum = hashlib.sha256()
         times, clock = self._times(), time.perf_counter
         read = write = hashed = 0.0
+        moved = False
         try:
-            with temporary.open('xb') as stream:
+            with self._timed('create'):  # a new name in the shared cache folder, timed apart for #1053
+                stream = temporary.open('xb')
+            with stream:
                 remaining = length
                 while True:
                     began = clock()
@@ -1042,6 +1129,9 @@ class MapSync:
                 raise ValueError('Map download failed SHA-256 verification.')
             with self._timed('install'):
                 installed = self._install_asset(temporary, output, sha, length)
+            # On Windows (and in Proton) a successful install renamed the temporary file away; removing it again
+            # would be one more lookup of a missing name in the shared cache folder (#1053).
+            moved = installed and os.name == 'nt'
             if times is not None:
                 times.placed(length)
             return installed
@@ -1050,7 +1140,8 @@ class MapSync:
                 times.add('read', read)
                 times.add('write', write)
                 times.add('hash', hashed)
-            temporary.unlink(missing_ok=True)
+            if not moved:
+                temporary.unlink(missing_ok=True)
 
     @staticmethod
     def _install_asset(temporary, output, sha, length):
@@ -1066,11 +1157,22 @@ class MapSync:
                 os.replace(temporary, output)
             return False
 
-    def _import_archive_asset(self, archive, row, output, *, check=None):
+    @staticmethod
+    def _archive_entry(archive, row):
+        """The ZIP entry for a map file when its name and size match and it can be read, else None."""
         try:
             info = archive.getinfo(MAP_ARCHIVE_ASSETS + row['sha256'] + '.asset')
-            if (info.is_dir() or info.file_size != row['bytes'] or info.flag_bits & 1
-                    or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
+        except KeyError:
+            return None
+        if (info.is_dir() or info.file_size != row['bytes'] or info.flag_bits & 1
+                or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
+            return None
+        return info
+
+    def _import_archive_asset(self, archive, row, output, *, check=None):
+        try:
+            info = self._archive_entry(archive, row)
+            if info is None:
                 return False
             with archive.open(info) as incoming:
                 self._write_asset(incoming, output, row['sha256'], row['bytes'], check=check)
@@ -1084,6 +1186,36 @@ class MapSync:
         importing = self.importing
         if importing is not None and importing.cancel.is_set() and self._import_work():
             raise CommunityError(MAP_IMPORT_CANCELLED)
+        if importing is not None and self._import_locked and self._joins_waiting and self._import_work():
+            raise ImportPaused(MAP_IMPORT_PAUSED)
+
+    # FIX(zip-import-joins-first) #1110: a join (or a map download, or the lobby's map check) waiting for the map
+    # lock makes a running ZIP import stop after the current file, let it go, then take the same map again with
+    # the files it already placed.
+    # Depends on: _timed_locks counting every waiter that isn't the import; _check_cancelled in every import loop
+    # and download worker; _paused_for_joins around each import step that takes the map lock; the import keeping
+    # its verified files when a map stops part way (zip-keep-verified).
+    def _paused_for_joins(self, work):
+        while True:
+            try:
+                return work()
+            except ImportPaused:
+                self._let_joins_go()
+
+    def _let_joins_go(self):
+        self._import_step('paused while a match join checks its map')
+        print('MAP_IMPORT|paused for a join', flush=True)
+        while True:
+            self._check_cancelled()
+            with self._joins_lock:
+                waiting = self._joins_waiting
+            if waiting:
+                self.cancelled.wait(0.2)
+            elif self.lock.acquire(timeout=0.5):  # the join that took the lock has finished
+                self.lock.release()
+                with self._joins_lock:
+                    if not self._joins_waiting:
+                        return
 
     def _import_work(self):
         """True in the ZIP import's thread and in the workers placing its files, never in a join's sync."""
@@ -1273,6 +1405,26 @@ class MapSync:
         current = {row['id']: row for row in self.map_index() if row['id'] in maps}
         if progress is not None:
             progress.plan(list(maps), {name: row.get('bytes') or 0 for name, row in current.items()})
+        # FIX(zip-version-notice) #1110: right after the ZIP is opened, the player learns which of its maps are
+        # another version than this server's (the ZIP's list has hashes, not version numbers, so older and newer
+        # look the same) and which the server doesn't have. Both go to launcher.log.
+        # Depends on: map_index giving this server's contentHash per map; retail maps left out (BY_ID native).
+        retail = {name for name in maps if BY_ID.get(name) is not None and BY_ID[name].native}
+        other = [name for name in maps if name in current and current[name]['contentHash'] != maps[name]
+                 and name not in retail]
+        absent = [name for name in maps if name not in current and name not in retail]
+        if other or absent:
+            notice = []
+            if other:
+                notice.append(f'This ZIP has another version than this server of {len(other)} of its maps. Most of '
+                              'their files can still be used; the rest downloads when you join.')
+            if absent:
+                notice.append(f"{len(absent)} of its maps aren't on this server.")
+            result['notice'] = [' '.join(notice)]
+            if progress is not None:
+                progress.set_notice(result['notice'][0])
+            print(f'MAP_IMPORT|versions|other={len(other)}|not on server={len(absent)}|same={len(maps) - len(other) - len(absent) - len(retail)}'
+                  f'|retail={len(retail)}', flush=True)
         self._import_step('checking maps already installed')
         checked = 0
 
@@ -1295,10 +1447,17 @@ class MapSync:
             if progress is not None:
                 progress.begin_map(name, label)
             installed, worked = False, True
-            if item is None or item['contentHash'] != fingerprint:
+            builtin = BY_ID.get(name)
+            if builtin is not None and builtin.native and (item is None or item['contentHash'] != fingerprint):
+                # A retail map comes with the game: there is nothing to install from a ZIP, so it is already
+                # there, never "not installed" (#1106). Its own server version still goes through sync_map below.
+                result['skipped'].append(label)
+                worked = False
+            elif item is None or item['contentHash'] != fingerprint:
                 try:
                     with self._map_times(name, 'zip'):
-                        restored = self._restore_archive_map(archive, name, fingerprint)
+                        restored = self._paused_for_joins(
+                            lambda: self._restore_archive_map(archive, name, fingerprint))
                 except (CommunityError, OSError, ValueError) as exc:
                     self._check_cancelled()
                     result['rejected'].append(f'{label}: {exc}')
@@ -1318,7 +1477,8 @@ class MapSync:
                 worked = False
             else:
                 try:
-                    self.sync_map(name, fingerprint, item['manifestHash'], archive=archive)
+                    self._paused_for_joins(
+                        lambda: self.sync_map(name, fingerprint, item['manifestHash'], archive=archive))
                 except CommunityError as exc:
                     self._check_cancelled()
                     result['rejected'].append(f"{item['label']}: {exc}")
@@ -1431,22 +1591,31 @@ class MapSync:
                 if progress is not None:
                     progress.end_map(worked=False)
                 continue
-            cached = True
+            cached, counts = True, {}
             try:
                 with self._map_times(name, 'zip'):
-                    cached = self._preload_archive_map(archive, row, name, version, base, key, client_version)
+                    cached = self._paused_for_joins(lambda: self._preload_archive_map(
+                        archive, row, name, version, base, key, client_version, counts))
             except (OSError, ValueError, KeyError, RecursionError, http.client.HTTPException, CommunityError) as exc:
                 self._check_cancelled()
                 result['rejected'].append(f'{label}: {exc}')
             else:
-                if cached:
+                missing, total = counts.get('missing', 0), counts.get('total', 0)
+                if missing:
+                    # The server has another version than the ZIP: its own line, not an error (#1110).
+                    have = total - missing
+                    result.setdefault('other version', []).append(
+                        f'{label}: {have:,} of {total:,} files from the ZIP, the rest downloads when you join'
+                        if have else f'{label}: no files in common with the ZIP, it downloads when you join')
+                    print(f'MAP_IMPORT|other version|{name}|missing={missing}|of={total}', flush=True)
+                elif cached:
                     result.setdefault('preloaded', []).append(f'{label} {version}')
                 else:
                     result['skipped'].append(f'{label} {version}')
             if progress is not None:
                 progress.end_map(worked=bool(cached))
 
-    def _preload_archive_map(self, archive, row, name, version, base, key, client_version):
+    def _preload_archive_map(self, archive, row, name, version, base, key, client_version, counts=None):
         """Seed one released Store map's cooked files from the ZIP; True when files were added."""
         from release_contract import version_key
 
@@ -1464,38 +1633,57 @@ class MapSync:
         # manifest can supply map configuration, Lua, and launch authority.
         cooked = [file for file in manifest['files'] if isinstance(file, dict)
                   and isinstance(file.get('path'), str) and COOKED_PATH.fullmatch(file['path'])]
-        return self._cache_archive_cooked_map(archive, cooked_rows(cooked).values())
+        return self._cache_archive_cooked_map(archive, cooked_rows(cooked).values(), counts=counts)
 
-    def _cache_archive_cooked_map(self, archive, rows, *, restore=None):
+    def _cache_archive_cooked_map(self, archive, rows, *, restore=None, counts=None):
+        """Place the map's cooked files the ZIP has; True when files were added.
+
+        counts, a dict, gets 'missing' and 'total': files the ZIP doesn't have are left for the join (#1110)."""
         with self._timed_locks():
             pending = {}
             rows = list(rows)
             self._import_step('checking files')
+            folder = self.session_path('store-downloads.sqlite3').parent
+            with self._timed('lookup'):
+                names = folder_names(folder)
             for checked, row in enumerate(rows, 1):
                 self._check_cancelled()
                 sha = row['sha256']
                 with self._timed('lookup'):
-                    path = self.session_path(sha + '.asset')
-                    exists = path.is_file()
+                    name = sha + '.asset'
+                    if name in names:
+                        path = self.session_path(name)
+                        exists = path.is_file()
+                    else:
+                        path, exists = folder / name, False
                 with self._timed('verify'):
                     present = exists and path.stat().st_size == row['bytes'] and digest(path) == sha
                 if not present:
                     pending[sha] = (row, path)
                 self.progress = (checked, len(rows))
+            if counts is not None:
+                counts.update(missing=0, total=len(rows))
             if not pending:
                 return False
-            folder = self.session_path('store-downloads.sqlite3').parent
             folder.mkdir(parents=True, exist_ok=True)
             try:
-                self._fetch_pending(list(pending.values()), archive, self._check_cancelled,
-                                    session=True, optional_paths=frozenset(), folder=folder, archive_only=True)
-                for sha, (_, path) in pending.items():
-                    self._record_store_asset(path, sha)
-                self._flush_store_assets()
-                if restore:
+                missing = self._fetch_pending(list(pending.values()), archive, self._check_cancelled,
+                                              session=True, optional_paths=frozenset(), folder=folder,
+                                              archive_only=True, names=names)
+                if counts is not None:
+                    counts['missing'] = len(missing)
+                absent = {row['sha256'] for row in missing}
+                placed = [sha for sha in pending if sha not in absent]
+                for sha in placed:
+                    self._record_store_asset(pending[sha][1], sha)
+                if restore and not missing:
+                    self._flush_store_assets()
                     self._touch_store_revision(*restore, {row['sha256'] for row in rows})
                     self.local_version += 1
-                return True
+                else:
+                    self._keep_assets(placed)  # no receipt refers to them until the map's join (#1110)
+                    self._flush_store_assets()
+                return bool(placed)
             finally:
                 self.progress = None
 
@@ -1913,13 +2101,20 @@ class MapSync:
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         pending = []
         self._import_step('checking files')
+        folder = manifest_path.parent
+        with self._timed('lookup'):
+            names = folder_names(folder)
         for checked, (sha, row) in enumerate(needed.items(), 1):
             check()
             # 'lookup' is finding the file, 'verify' its size and SHA-256, so MAP_TIME tells a slow folder lookup
             # from hashing files that are already there (#1053).
             with self._timed('lookup'):
-                path = cache_path(self.workspace, sha + '.asset', session=session)
-                exists = path.is_file()
+                name = sha + '.asset'
+                if name in names:
+                    path = cache_path(self.workspace, name, session=session)
+                    exists = path.is_file()
+                else:
+                    path, exists = folder / name, False
             with self._timed('verify'):
                 present = exists and path.stat().st_size == row['bytes'] and digest(path) == sha
             if not present:
@@ -1930,24 +2125,48 @@ class MapSync:
             with ExitStack() as stack:
                 archive = selected_archive if selected_archive is not None else stack.enter_context(
                     shared_map_zip(self.package))
-                self._fetch_pending(pending, archive, check, session=session, optional_paths=optional_paths,
-                                    folder=manifest_path.parent, archive_only=selected_archive is not None)
+                missing = self._fetch_pending(pending, archive, check, session=session, optional_paths=optional_paths,
+                                              folder=manifest_path.parent, archive_only=selected_archive is not None,
+                                              names=names)
+                if missing:
+                    raise CommunityError(MAP_ZIP_PARTIAL.format(missing=len(missing), total=len(needed)))
         check()
         self._store(manifest_path, raw)
         return needed.keys()
 
-    def _fetch_pending(self, pending, archive, check, *, session, optional_paths, folder, archive_only=False):
+    def _fetch_pending(self, pending, archive, check, *, session, optional_paths, folder, archive_only=False,
+                       names=None):
         """Place every pending asset with DOWNLOAD_WORKERS at a time (T3BackEndServer#277).
 
         Each file is still size- and SHA-256-checked before it is installed. The first failure or a cancel stops
         the other workers at their next check, and that error is raised once they have all stopped. The optional
         files (a minimap, map sounds) may each fail on their own without stopping the rest."""
+        not_in_zip = []
+        if archive_only:
+            # FIX(zip-map-precheck) #1110: before anything is unpacked, the ZIP's list of names and sizes says which
+            # files it has. A map whose server version is newer takes every file it shares with the ZIP, and the
+            # rest are left for the join. Before, the first missing file failed the map after thousands of others.
+            # Depends on: _archive_entry applying the same name, size and format rules as _import_archive_asset.
+            not_in_zip = [item for item in pending if item[0]['path'] not in optional_paths
+                       and self._archive_entry(archive, item[0]) is None]
+            if not_in_zip:
+                left_out = {id(item) for item in not_in_zip}
+                pending = [item for item in pending if id(item) not in left_out]
+                if not pending:
+                    return [row for row, _ in not_in_zip]
         total = len(pending)
         times = self._times()
         self._import_step('unpacking files' if archive_only else 'downloading files')
         state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] not in optional_paths)}
         state_lock, stop = threading.Lock(), threading.Event()
         created = []
+        # names: the destination folder's listing from the check before, so a file known to be missing is never
+        # looked up again (#1053). None means look each one up.
+        with self._timed('lookup'):
+            previous_names = folder_names(cache_path(self.workspace, 'x').parent) if session else frozenset()
+
+        def missing(path):
+            return path.name not in names if names is not None else not path.exists()
 
         def worker_check():
             if stop.is_set():
@@ -1959,7 +2178,7 @@ class MapSync:
                 return
             if archive_only:
                 raise CommunityError('A required file is missing from the ZIP or failed verification.')
-            self._download(row, path, check=worker_check)
+            self._download(row, path, check=worker_check, names=names)
 
         def place(row, path):
             with self._working_for(times):
@@ -1972,13 +2191,14 @@ class MapSync:
                 started = state['started']
             self.status = (f'Syncing map files ({started:,}/{total:,})…' if session
                            else f'Downloading map updates ({started:,}/{total:,} files)...')
-            new_archive_file = archive_only and not path.exists()
+            new_archive_file = archive_only and missing(path)
             linked = False
-            previous = cache_path(self.workspace, row['sha256'] + '.asset') if session else None
+            previous_name = row['sha256'] + '.asset'
+            previous = cache_path(self.workspace, previous_name) if previous_name in previous_names else None
             with self._timed('verify'):
                 reusable = (previous is not None and previous.is_file()
                             and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
-            if reusable and not path.exists():
+            if reusable and missing(path):
                 try:
                     with self._timed('install'):
                         os.link(previous, path)
@@ -2038,10 +2258,22 @@ class MapSync:
                 watcher.join(timeout=2)  # a status written after this returns is never overwritten by progress
             self._flush_store_assets()  # the files placed so far, also when the map stopped part way
         if failure is not None:
-            # The map has no new receipt. Remove only files this import created while holding the cache lock.
-            for path in created:
-                path.unlink(missing_ok=True)
+            # FIX(zip-keep-verified) #1110: the map has no new receipt, but every file it placed passed its size and
+            # SHA-256 check, so it stays for the next try or the join's download. The ledger lists it as kept, so
+            # the clean-up leaves it KEPT_ASSET_NS unless the cache is over its cap (zip-kept-files).
+            # Depends on: _write_asset installing only verified files; _keep_created noting them in the ledger.
+            self._keep_created(created)
             raise failure
+        if not_in_zip:
+            self._keep_created(created)  # the map stays without a receipt until its join fetches the rest
+        return [row for row, _ in not_in_zip]
+
+    def _keep_created(self, created):
+        shas = [path.name[:-len('.asset')] for path in created]
+        for path, sha in zip(created, shas, strict=True):
+            self._record_store_asset(path, sha)
+        self._keep_assets(shas)
+        self._flush_store_assets()
 
     # FIX(map-download-progress) #1052: a map's files show the amount done and the speed, a stall is named on screen,
     # and launcher.log gets a MAP_PROGRESS line every PROGRESS_LOG_SECONDS.
