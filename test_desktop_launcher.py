@@ -452,13 +452,10 @@ class DesktopTest(unittest.TestCase):
                 app.caps.update(spectateEnabled=True, privateLobbyAdmission=True)
                 app.capabilities_loaded = True
 
-                def immediate(work, success, **_kwargs):
-                    success(work())
-                    return True
-
-                with patch.object(app, 'run_async', side_effect=immediate):
-                    app.refresh_live_matches()
-
+                app.refresh_live_matches()
+                while app.live_request_busy and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
                 app.live_list.selection_set(match_id)
                 app.live_selection = match_id
                 app.select_live_match(None)
