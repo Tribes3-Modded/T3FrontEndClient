@@ -1,6 +1,7 @@
 """The Local Play page (#1085): last choices, the host's own maps and team size, one Start into the match."""
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'experimental/direct-hosting/src'))
 from community_transport import CommunityError  # noqa: E402
-from direct_client import (LOCAL_PLAY_FILE, LocalPlayPage, check_local_play_request, local_play_steps,  # noqa: E402
+from direct_client import (LOCAL_PLAY_FACTS_CODE, LOCAL_PLAY_FILE, LocalPlayPage, check_local_play_request, local_play_steps,  # noqa: E402
                            map_choices, read_local_play, save_local_play)
 from test_local_play_options import CAPS, MAPS, FakeLocalClient, request  # noqa: E402
 
@@ -24,7 +25,7 @@ class SavedStateTest(unittest.TestCase):
 
     def test_first_open_has_safe_defaults(self):
         saved = read_local_play(self.path)
-        self.assertEqual(saved['choices'], {'map': None, 'mode': 'ctf', 'bots': 0, 'score': None, 'start': True})
+        self.assertEqual(saved['choices'], {'map': None, 'mode': 'ctf', 'bots': None, 'score': None, 'start': True})
         self.assertEqual(saved['host'], {'teamSize': None, 'maps': {}, 'units': 'Fill to (per team)'})
 
     def test_last_choices_come_back(self):
@@ -48,7 +49,7 @@ class SavedStateTest(unittest.TestCase):
         self.path.write_text('{"choices": {"bots": 99, "mode": "duel", "score": -1}, "host": {"teamSize": 0}}')
         saved = read_local_play(self.path)
         self.assertEqual((saved['choices']['bots'], saved['choices']['mode'], saved['choices']['score']),
-                         (0, 'ctf', None))
+                         (None, 'ctf', None))
         self.assertIsNone(saved['host']['teamSize'])
 
 
@@ -157,7 +158,7 @@ class TeamSizeTest(unittest.TestCase):
 class PageWiringTest(unittest.TestCase):
     def test_the_entry_opens_the_page_and_start_runs_the_one_path(self):
         """Guard for local-play-page: Local Play opens the page; Start saves the choices and plays at once."""
-        self.assertIn("gui.local_play_page = LocalPlayPage(tk, gui, local / LOCAL_PLAY_FILE)", SOURCE)
+        self.assertIn("gui.local_play_page = LocalPlayPage(tk, gui, local / LOCAL_PLAY_FILE, facts)", SOURCE)
         self.assertIn("gui.button(gui.sidebar, 'Local Play', lambda: gui.show_panel('localplay')", SOURCE)
         page = SOURCE[SOURCE.index('class LocalPlayPage:'):]
         start = page[page.index('    def start(self):'):][:700]
@@ -167,9 +168,9 @@ class PageWiringTest(unittest.TestCase):
 
     def test_the_bots_stop_at_the_team_size(self):
         page = SOURCE[SOURCE.index('class LocalPlayPage:'):]
-        opened = page[page.index('    def open(self):'):][:900]
-        self.assertIn('self.bots_box.configure(to=size or 12)', opened)
-        self.assertIn('min(choices[\'bots\'], size or 12)', opened)
+        shown = page[page.index('    def show_host(self, keep=None):'):][:1200]
+        self.assertIn('self.bots_box.configure(to=size or 12)', shown)
+        self.assertIn('min(int(self.bots.get() or 0), size or 12)', shown)
 
 
     def test_every_page_switch_hides_the_page(self):
@@ -181,6 +182,108 @@ class PageWiringTest(unittest.TestCase):
         runner = SOURCE[SOURCE.index('                def run_local_play(self, request):'):][:1100]
         self.assertIn('save_local_play(local / LOCAL_PLAY_FILE, caps=caps, maps=maps)', runner)
         self.assertIn('learn=learn', runner)
+
+
+FACTS = {'teamSize': 12, 'maps': {'ctf': [['Torment', 'Torment (T3)'], ['Drydock', 'Drydock (T3)']],
+                                  'tdm': [['Torment', 'Torment (T3)']]}}
+
+
+class FirstVisitTest(unittest.TestCase):
+    """The page's own open, show_host and facts_arrived on stand-in widgets: a fresh install opens ready to play."""
+
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / LOCAL_PLAY_FILE
+        self.addCleanup(shutil.rmtree, self.path.parent, ignore_errors=True)
+
+    def page(self, facts=lambda: FACTS):
+        page = LocalPlayPage.__new__(LocalPlayPage)
+        page.sent = []
+
+        def after(_ms, then):
+            if page.checking is not None:
+                page.checking.join(5)
+            then()
+        page.path, page.facts, page.checking, page.filled_bots = self.path, facts, None, None
+        page.desktop = SimpleNamespace(play_local=page.sent.append, root=SimpleNamespace(after=after))
+        page.map_ids, page.kept_score, page.host = {}, 'Map default', {}
+        page.map_name, page.mode_label, page.bots, page.score = Var(), Var(), Var(), Var()
+        page.units_text, page.limit_text = Var(), Var()
+        page.map_box, page.score_box, page.bots_box = Box(), Box(), Box()
+        return page
+
+    def test_a_fresh_install_opens_with_bots_maps_and_the_limit(self):
+        """Guard for local-play-first-visit: nothing saved, no match yet; the page fills all three and Start sends them."""
+        page = self.page()
+        page.open()
+        self.assertEqual(page.bots.get(), '12')
+        self.assertEqual(page.limit_text.get(), 'This PC takes up to 12 per team.')
+        self.assertEqual(page.map_box.options['values'], ['Drydock (T3)', 'Torment (T3)'])
+        self.assertEqual(page.bots_box.options['to'], 12)
+        page.start()
+        self.assertEqual((page.sent[-1]['bots'], page.sent[-1]['map']), (12, 'Drydock'))
+        self.assertEqual(read_local_play(self.path)['host']['teamSize'], 12)  # kept for the next visit
+
+    def test_a_saved_zero_stays_zero(self):
+        """Guard for local-play-first-visit: the fill is only for an unsaved choice; a saved 0 bots stays 0."""
+        save_local_play(self.path, choices=request(bots=0))
+        page = self.page()
+        page.open()
+        self.assertEqual(page.bots.get(), '0')
+        save_local_play(self.path, choices=request(bots=5))
+        page.open()
+        self.assertEqual(page.bots.get(), '5')
+
+    def test_a_pick_made_while_checking_stays(self):
+        page = self.page()
+        page.facts = None  # open without a check, then the check reports
+        page.open()
+        page.bots.set('3')
+        page.facts_arrived(FACTS)
+        self.assertEqual(page.bots.get(), '3')
+
+    def test_a_failed_check_keeps_the_page_working(self):
+        def broken():
+            raise CommunityError('no host files')
+        page = self.page(broken)
+        page.open()
+        self.assertEqual(page.limit_text.get(), "This PC's limit shows after the first Local Play match.")
+        self.assertEqual(page.bots.get(), '12')  # the box's own top, never 0 bots by accident
+
+    def test_the_check_runs_the_hosts_own_code(self):
+        """Guard for local-play-first-visit: the code runs the installed host's host_capacity and portable_maps, as
+        direct_service sizes a Local Play lobby (this_host(None, slots=1), team = private_slots // 2)."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / 'operator').mkdir()
+        (root / 'host').mkdir()
+        (root / 'operator/host_capacity.py').write_text(
+            'def this_host(configured=None, *, slots=1):\n'
+            '    assert configured is None and slots == 1\n'
+            '    return {"max_players": 15}\n'
+            'def private_slots(players):\n'
+            '    return min(24, players - players % 2)\n')
+        (root / 'operator/portable_maps.py').write_text(
+            'from types import SimpleNamespace\n'
+            'def read_host_manifest(bundle):\n'
+            '    assert bundle.name == "host"\n'
+            '    return bundle, {"modes": {"Torment": ("ctf", "tdm"), "Drydock": ("ctf",)}}\n'
+            'def host_definitions(manifest):\n'
+            '    return {name: SimpleNamespace(label=name + " (T3)") for name in manifest["modes"]}\n'
+            'def map_modes(manifest, name):\n'
+            '    return manifest["modes"][name]\n')
+        done = subprocess.run([sys.executable, '-I', '-B', '-c', LOCAL_PLAY_FACTS_CODE, str(root)],
+                              capture_output=True, timeout=60, cwd=str(root / 'operator'))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        import json
+        self.assertEqual(json.loads(done.stdout), {'teamSize': 7, 'maps': {
+            'ctf': [['Torment', 'Torment (T3)'], ['Drydock', 'Drydock (T3)']], 'tdm': [['Torment', 'Torment (T3)']]}})
+        session = SOURCE[SOURCE.index('    def local_play_facts(self):'):][:700]
+        self.assertIn("[str(self.package/'python/python.exe'), '-I', '-B', '-c', LOCAL_PLAY_FACTS_CODE, str(self.runtime)]",
+                      session)
+        self.assertIn('CREATE_NO_WINDOW', session)
+        self.assertIn("LocalPlayPage(tk, gui, local / LOCAL_PLAY_FILE, facts)", SOURCE)
+        self.assertIn("LocalHostSession(root, source, workspace).local_play_facts()) if local_available else None",
+                      SOURCE)
 
 
 if __name__ == '__main__':

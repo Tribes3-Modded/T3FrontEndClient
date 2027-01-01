@@ -22,6 +22,25 @@
       "in_game": "pending: open Local Play, Start with the last choices, land in the match with the chosen bots and score."
     },
     {
+      "id": "local-play-first-visit",
+      "issues": [
+        1085
+      ],
+      "summary": "On a fresh install the Local Play page already shows this PC's team size and the maps per mode, from the installed local host's own code and map manifest run in its own Python before the host starts, and the bots start at that team size while no choice is saved. A saved 0 stays 0.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "local-host/operator carrying host_capacity.py and portable_maps.py; direct_service sizing a Local Play lobby with this_host(None, slots=1) and team_slots = private_slots(max_players) // 2; match_allocator listing maps per mode with map_modes."
+      ],
+      "guards": [
+        "test_local_play_page.FirstVisitTest.test_a_fresh_install_opens_with_bots_maps_and_the_limit",
+        "test_local_play_page.FirstVisitTest.test_a_saved_zero_stays_zero",
+        "test_local_play_page.FirstVisitTest.test_the_check_runs_the_hosts_own_code"
+      ],
+      "in_game": "pending: fresh install, open Local Play, see bots, maps and the limit, Start into a match with those bots."
+    },
+    {
       "id": "lobby-team-size",
       "issues": [
         1085

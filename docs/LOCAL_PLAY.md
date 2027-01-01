@@ -9,10 +9,11 @@ Select **Local Play** in the left menu. The page opens with your last choices: m
 Select **Start**: the Starter starts the private host on this PC if it isn't running, creates the lobby with those
 choices, and puts you in the match.
 
-- The maps listed are the ones the host offered the last time Local Play ran. The first time, type a map name, or
-  leave it empty for the host's default.
-- The bots stop at this PC's team size once the host has reported it (half its match slots, for example 7 on a PC
-  that takes 14).
+- The maps listed and the bots limit come from the Local Play host installed with this Starter, before it runs,
+  so they are there on the first visit too. The limit is this PC's team size by the host's own rule (half its
+  match slots, 12 on a PC that takes a full 24).
+- The bots start at that team size until you choose and Start once; after that the page keeps your choice,
+  0 included.
 - Leaving Local Play stops the host it started. The **Start local host** button on the Play page still works as
   before.
 
