@@ -1110,6 +1110,39 @@ class MapSyncTest(unittest.TestCase):
         paths = {key: self.sync.session_path(item['sha256'] + '.asset') for key, item in zip(payload, files)}
         return revision, paths
 
+    def test_the_maps_list_never_resolves_each_cache_file(self):
+        """Guard for map-list-no-rehash (T3FrontEndClient#1118): no path resolve per cache file, no second read."""
+        import verified_file_cache
+
+        name = 'Outpost'
+        _, paths = self.cache_store_revision(name, {'one': b'first file', 'two': b'second file'}, 'a'*64)
+        index = [dict(id=name, manifestHash='a'*64, contentHash='c'*64, hasObjectives=False)]
+        cache = verified_file_cache._PROCESS_CACHE
+        later = time.time_ns() + 60 * 10**9  # past the racy window of files written just now (#1348)
+        package, real_matches = self.sync.package, self.sync._matches
+
+        def matches(path, *args):  # the fixture's bundled level files are not on disk; cache files go the real way
+            return True if package in path.parents else real_matches(path, *args)
+
+        with patch.object(cache, 'wall', return_value=later), patch.object(self.sync, '_matches', matches):
+            self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
+            asked, real_open, real_resolve = [], Path.open, Path.resolve
+
+            def watch(real, kind):
+                def call(path, *args, **kwargs):
+                    if path.name.endswith('.asset'):
+                        asked.append((kind, path.name))
+                    return real(path, *args, **kwargs)
+                return call
+
+            with patch.object(Path, 'open', watch(real_open, 'open')), \
+                    patch.object(Path, 'resolve', watch(real_resolve, 'resolve')):
+                self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
+            self.assertEqual(asked, [], 'unchanged cache files are neither resolved nor read again')
+            paths['two'].write_bytes(b'second fil!')  # same size, other bytes
+            os.utime(paths['two'], ns=(later, later))
+            self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Not downloaded')
+
     def test_cleanup_keeps_another_servers_version_until_the_cache_is_full(self):
         name = 'Outpost'
         old, old_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
@@ -1500,6 +1533,42 @@ class MapSyncTest(unittest.TestCase):
             self.sync.cleanup_cached_maps()
         self.assertFalse(old.exists(), 'kept files go after KEPT_ASSET_NS like any other')
 
+    def test_under_pressure_kept_zip_files_go_before_a_played_map(self):
+        """Guard for zip-kept-files (T3FrontEndClient#1110): a big ZIP never pushes out maps people play."""
+        _, played = self.cache_store_revision('Outpost', {'old': b'played before'}, 'a'*64)
+        self.cache_store_revision('Outpost', {'new': b'played now'}, 'b'*64)
+        archive_path, rows = self._zip_rows('Big.zip', 3, leave_out=(2,))
+        with ZipFile(archive_path) as archive:
+            self.sync._cache_archive_cooked_map(archive, rows)
+        kept = [self.sync.session_path(entry['sha256'] + '.asset') for entry in rows[:2]]
+        cached = sum(path.stat().st_size for path in self.sync.session_path('x').parent.glob('*.asset'))
+        limit = cached - sum(path.stat().st_size for path in kept)
+        with (patch.object(self.sync, 'map_index', return_value=[]), patch('map_sync.MAP_CACHE_LIMIT', limit)):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(any(path.exists() for path in kept))
+        self.assertEqual(played['old'].read_bytes(), b'played before')
+
+    def test_a_low_disk_keeps_files_a_zip_import_just_placed(self):
+        """Guard for zip-kept-files (T3FrontEndClient#1110): a nearly full disk doesn't undo today's ZIP import."""
+        import collections
+        _, played = self.cache_store_revision('Outpost', {'old': b'played before'}, 'a'*64)
+        self.cache_store_revision('Outpost', {'new': b'played now'}, 'b'*64)
+        archive_path, rows = self._zip_rows('Fresh.zip', 3, leave_out=(2,))
+        with ZipFile(archive_path) as archive:
+            self.sync._cache_archive_cooked_map(archive, rows)
+        kept = [self.sync.session_path(entry['sha256'] + '.asset') for entry in rows[:2]]
+        full = collections.namedtuple('usage', 'total used free')(10**12, 10**12, 0)
+        with (patch.object(self.sync, 'map_index', return_value=[]), patch('map_sync.shutil.disk_usage',
+                                                                          return_value=full)):
+            self.sync.cleanup_cached_maps()
+        self.assertTrue(all(path.exists() for path in kept), 'a low disk removed files a ZIP import placed today')
+        later = time.time_ns() + 2 * 24 * 60 * 60 * 10**9
+        with (patch.object(self.sync, 'map_index', return_value=[]), patch('map_sync.shutil.disk_usage',
+                                                                          return_value=full),
+              patch('map_sync.time.time_ns', return_value=later)):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(any(path.exists() for path in kept), 'kept files from an earlier day go first')
+
     def test_the_player_learns_before_unpacking_which_maps_are_another_version(self):
         """Guard for zip-version-notice (T3FrontEndClient#1110): said right after the ZIP is opened, and logged."""
         from desktop_launcher import MapImportProgress
@@ -1699,6 +1768,11 @@ class MapSyncTest(unittest.TestCase):
             write_zip(b'bad')
             self.assertTrue(self.sync.import_map_archive(archive)['rejected'])
             self.assertFalse(payload.exists())
+            with ZipFile(archive, 'w') as output:  # names this version but lacks its file: not "Restored" (#1110)
+                output.writestr('map-catalog.json', encode({'maps': {name: fingerprint}}))
+            partial = self.sync.import_map_archive(archive)
+            self.assertEqual((partial.get('restored'), partial.get('other version')), (None, None))
+            self.assertIn('1 of 1 files are not in the ZIP', partial['rejected'][0])
             write_zip(b'new')
             self.assertEqual(self.sync.import_map_archive(archive)['restored'], [name])
             self.assertEqual(payload.read_bytes(), b'new')

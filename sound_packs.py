@@ -25,12 +25,15 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 from tempfile import TemporaryDirectory
 import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
+
+from verified_file_cache import digest
 
 SOURCE_SETS = ('T1', 'T2', 'TV', 'TA')
 PACK_TYPES = ('ENV', 'MUS')
@@ -268,15 +271,23 @@ class SoundPackCache:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return None
 
+    # FIX(sound-pack-no-rehash) #1120: a full check hashes a pack file through the process digest cache, so a file
+    # whose identity is unchanged since it was hashed (and wasn't written within its clock tick) isn't read again.
+    # Before, every TA map download and join read all TA-ENV and TA-MUS files (about 4,500). A changed, replaced
+    # or missing file still fails the check and is downloaded again. Client preparation also gets the cache's
+    # 24-hour receipts there (enable_bulk_receipts).
+    # Depends on: verified_file_cache.digest keeping a hash only while the file's identity is the same and the file
+    # isn't racy (#1348); __init__ refusing a linked cache folder, and lstat a linked file.
     @staticmethod
     def _matches(path, row, *, full=True):
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size != row['bytes']:
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != row['bytes']:
                 return False
             if not full:
                 return True
-            return _sha256_file(path) == row['sha256']
-        except OSError:
+            return digest(path, resolved=True) == row['sha256']
+        except (OSError, ValueError):
             return False
 
     def receipt(self, pack_id):

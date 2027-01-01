@@ -86,6 +86,24 @@
       "in_game": "Pending a 30-minute Linux match with at least ten players, no forwarding pauses over 50 ms and no packet loss."
     },
     {
+      "id": "forwarding-lock-free",
+      "issues": [
+        "T3BackEndServer#1617"
+      ],
+      "summary": "The shared UDP bridge checks forwarding permission outside its own lock and, in the client-to-game direction, checks again under the lock that the grant is still the same before it uses it. Keeps the shared copy aligned with the host, where the permission check no longer waits for a map install; Starter traffic and the wire format are unchanged.",
+      "code": [
+        "experimental/direct-hosting/src/direct_network.py"
+      ],
+      "depends_on": [
+        "forward() answering without waiting on another lock (the host's lock-free views, T3BackEndServer#1617)."
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_direct_network.ForwardingLockFreeTest.test_the_bridge_checks_permission_outside_its_own_lock",
+        "experimental/direct-hosting/test_direct_network.ForwardingLockFreeTest.test_a_grant_closed_during_the_check_is_not_used"
+      ],
+      "in_game": "pending: a match on a test host during a map install shows no forwarding pause in game-check."
+    },
+    {
       "id": "local-play-page",
       "issues": [
         1085
@@ -493,6 +511,42 @@
       "in_game": "pending: a Linux player's MAP_TIME lines show the lookup share before and after."
     },
     {
+      "id": "map-list-no-rehash",
+      "issues": [
+        1118
+      ],
+      "summary": "The Maps list checks each cache file with one lstat and the process digest cache, without a path resolve per file: the folder gets its private-folder check once and missing files come from one folder listing. Before, session_path and _matches resolved every file of every installed map on each list check; unchanged files were already served from the same digest cache, so this saves the per-file resolve and stat calls, not hashing. The progress line shows only for a check that takes over a second. The check before a match is unchanged.",
+      "code": [
+        "map_sync.py",
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "verified_file_cache.digest keeping a hash only while the file's identity is the same and the file isn't racy (#1348); session_path refusing a linked or shared cache folder; sync_map keeping its own full check."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_the_maps_list_never_resolves_each_cache_file"
+      ],
+      "in_game": "pending: after one download on Linux, the Maps page shows it as Downloaded within a second or two."
+    },
+    {
+      "id": "sound-pack-no-rehash",
+      "issues": [
+        1120
+      ],
+      "summary": "A full sound pack check hashes each file through the process digest cache, so a file whose identity is unchanged since it was hashed isn't read again. Before, every TA map download and join read all TA-ENV and TA-MUS files (about 4,500). A changed, replaced or missing file still fails the check and is downloaded again.",
+      "code": [
+        "sound_packs.py"
+      ],
+      "depends_on": [
+        "verified_file_cache.digest keeping a hash only while the file's identity is the same and the file isn't racy (#1348); SoundPackCache refusing a linked cache folder and lstat a linked file."
+      ],
+      "guards": [
+        "test_sound_packs.SyncTest.test_a_join_never_hashes_unchanged_pack_files_again",
+        "test_sound_packs.SyncTest.test_a_damaged_cached_file_is_downloaded_again"
+      ],
+      "in_game": "pending: a TA join on Linux no longer spends minutes on sound pack files."
+    },
+    {
       "id": "zip-map-precheck",
       "issues": [
         1110
@@ -540,7 +594,9 @@
         "_keep_assets called for every file a ZIP import places outside a complete map receipt; _prune_store_cache reading the kept table (missing in ledgers from before #1110, then nothing is protected)."
       ],
       "guards": [
-        "test_map_sync.MapSyncTest.test_files_a_zip_import_kept_outlive_the_day_old_clean_up_until_the_cache_is_full"
+        "test_map_sync.MapSyncTest.test_files_a_zip_import_kept_outlive_the_day_old_clean_up_until_the_cache_is_full",
+        "test_map_sync.MapSyncTest.test_under_pressure_kept_zip_files_go_before_a_played_map",
+        "test_map_sync.MapSyncTest.test_a_low_disk_keeps_files_a_zip_import_just_placed"
       ],
       "in_game": "pending: a join days after an import only downloads the files the ZIP didn't have."
     },
