@@ -1,5 +1,6 @@
-import os
 """Real file staging/consumption boundaries without a native game process."""
+import hidden_windows
+import os
 import hashlib
 import importlib.util
 import json
