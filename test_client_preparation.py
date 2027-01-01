@@ -1210,6 +1210,27 @@ class OneKeptGame(unittest.TestCase):
             self.restart(lines)
         self.assert_only_bravo_kept(game, lines)
 
+    def test_a_map_over_the_limit_takes_every_older_map_with_it(self):
+        import client_preparation
+        from client_preparation import open_menu_game
+        charlie = {'content/Community/Charlie/Charlie.umap': b'charlie'}  # played first, and small
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept, objective_copies=True)
+            shared = open_menu_game(self.package, self.source, self.workspace)
+            for map_id, files in (('Charlie', charlie), ('Arena', self.ARENA_FILES), ('Bravo', self.BRAVO_FILES)):
+                self.stage(shared, additive=True, map_overlay=self.overlay(files), catalog={map_id: 'x'})
+                self.install(files, map_id)
+                time.sleep(0.05)
+            game = kept.game
+        # Bravo and Charlie together would fit; Arena, played between them, doesn't.
+        with patch.object(client_preparation, 'MAP_KEEP_LIMIT', len(b'bravo1bravo2charlie')):
+            lines = []
+            self.restart(lines)
+        self.assertTrue((game / 'Topaz/Content/Community/Bravo/Bravo.umap').exists())
+        self.assertFalse((game / 'Topaz/Content/Community/Charlie/Charlie.umap').exists(),
+                         'a map played longer ago was kept while a later one went')
+        self.assertIn('CLIENT_PREPARATION_MAPS_NOT_KEPT|limit|Arena,Charlie', lines)
+
     def test_a_join_cut_off_midway_keeps_only_what_the_record_confirms(self):
         from client_preparation import open_menu_game
         from bulk_asset_cache import BulkStageCache
