@@ -9373,7 +9373,10 @@
         "test_vehicle_client.VehicleClientTests.test_guard_the_engine_gets_its_switch_back_on_every_way_out",
         "test_vehicle_client.VehicleClientTests.test_guard_a_boarding_gives_the_switch_back_on_every_way_out",
         "test_vehicle_client.VehicleClientTests.test_undo_proof_every_way_out_needs_its_give_back",
-        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_boarding_needs_its_give_backs"
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_a_boarding_needs_its_give_backs",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_give_backs_no_other_way_out_reaches",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_each_give_back_no_other_way_out_reaches_is_needed",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hold_line_is_said_once_per_reason"
       ],
       "in_game": "pending (T3BackEndServer#1626): on a test server, get in and out as driver and passenger (Grav Cycle, Beowulf, Shrike) and once in a wreck: no moment inside the chest either way; the exit line still reads restored|cycles=1; no VEHICLE_VIEW_HOLD line."
     },

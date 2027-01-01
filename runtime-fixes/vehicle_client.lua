@@ -359,7 +359,10 @@ return function(env)
  -- keeps.
  view.viewHold={}
  function view.viewHold.line(word)
-  if not view.viewHold.said then view.viewHold.said=true;pcall(env.report,'VEHICLE_VIEW_HOLD|'..word) end
+  -- Once per reason (unreadable, unwritable, error), not once a session.
+  local reason=word:match('^[^|]*')
+  view.viewHold.said=view.viewHold.said or {}
+  if not view.viewHold.said[reason] then view.viewHold.said[reason]=true;pcall(env.report,'VEHICLE_VIEW_HOLD|'..word) end
  end
  function view.viewHold.peek() return view.viewHold.h end
  function view.viewHold.get(controller)
