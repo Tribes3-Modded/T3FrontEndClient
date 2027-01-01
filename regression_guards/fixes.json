@@ -12688,7 +12688,7 @@
       "guards": [
         "test_play_roster_1134.PlayRosterTest.test_guard_each_team_has_its_own_half"
       ],
-      "in_game": "pending: DeadManWalking looks at a match with players in both teams, in the Classic and the in-game window."
+      "in_game": "Look approved by DeadManWalking from pictures of both windows (Jan 1). Pending: a match with players in both teams."
     },
     {
       "id": "lobby-browser-state",
