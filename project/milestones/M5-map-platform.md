@@ -22,6 +22,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1096 Keep the shared forwarding monitor in sync with the host
 - [ ] #1059 Game force-loads an asset about once a second during a match
 - [ ] #1061 Measure the once-a-second client checks and cut repeated work
+- [ ] #1146 Water search repeats for 10 s after a map loads
 - [ ] #1072 Client script creates about 25 MB of unneeded data a second: find the cause
 - [ ] #1073 Performance review: client jobs that run every frame or many times a second
 - [ ] #1074 Performance review: once-a-second checks that set the same thing again
@@ -319,6 +320,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1121 PR 1132: a file is not kept when another installed version has other bytes at its path (a match prepared during another would refuse it); the log line adds kept bytes. Not yet run locally.
 - 2027-01-01: #1121 PR 1132 must-fix: kept maps stay whole, most recently played first, within the prepared inventory's file bound (room for one more join), a quarter of the record bound and 16 GiB; maps dropped for the limits are logged. #1135 filed: many maps joined in one session can fill ready.json (estimated, pre-existing). Not yet run locally.
 - 2027-01-01: #1121 PR 1132: local run on Windows: test_client_preparation 80 OK and 36 related modules 1,062 OK; 12 mutations all caught after a new guard (a map over the limit takes every older map with it); PR 1122 guards mutation-checked (ZIP fresh files, maps list). Not checked on Linux.
+- 2027-01-01: #1146 (dev/aoakeley, not pushed): the liquid runtime searches a world once and again only when a level is added (no 1 s retry for 10 s); an empty liquids list skips the search. water-search-once with 5 guards and 4 undo proofs; test_damnation_water 37 OK, the guards fail on test's old code, 6 related modules 81 OK, test_client_preparation 80 OK. UWorld.Levels read not checked in the game.
+- 2027-01-01: #1146 (dev/aoakeley, not pushed): the base lighting scan passes over actors with an empty tag list before its name and tag calls (base-lighting-tag-filter, 2 guards and an undo proof; same lights found as before). test_base_lighting OK; 95 modules reading client.lua 1,985 tests, 1 failure in test_map_sync that passes alone (order-dependent, not this change). No saving claimed until measured in a match.
 - 2027-01-01: #1110 The Outpost test now puts the shared file in the partial ZIP. Its count no longer depends on which worker finishes first during the preceding failed import. Both worker orders passed offline on NTFS and exFAT.
 - 2027-01-01: T3BackEndServer#1424 (dev/t24085) counts UTF-16 units in Windows game folders and replacement paths. Offline tests cover a cached sound pack, a requested map already in place and the unlimited path setting. A Windows join remains pending.
 - 2027-01-01: #1151 and T3BackEndServer#1424 (dev/t24085) check both folders on a menu fallback, including a failed slot probe. Offline checks cover Windows path limits for map files and whole sound and model packs. A packaged Windows menu join remains pending.

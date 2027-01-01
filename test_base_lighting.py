@@ -247,6 +247,110 @@ assert(not blink.hidden and not fast.hidden)
 return true
 '''))
 
+    # FIX(base-lighting-tag-filter) T3FrontEndClient#1146: actors with an empty tag list are passed over first.
+    SCENE = '''
+world={GetAddress=function() return 1 end}
+other={GetAddress=function() return 2 end}
+mapDefinitions={}
+calls=0
+function valid(obj) return obj~=nil end
+function keep(actor) return actor end
+function report() end
+function FName(s) return s end
+local function list(tags)
+ if tags==nil then return nil end
+ tags.GetArrayNum=function() return #tags end
+ return tags
+end
+function actor(owner,tags,light,answers)
+ local a={Tags=list(tags),answers=answers or tags}
+ function a:GetAddress() return self end
+ function a:GetWorld() calls=calls+1 return owner end
+ function a:GetFullName() calls=calls+1 return 'Actor /Game/Test:PersistentLevel.Test' end
+ function a:ActorHasTag(tag)
+  calls=calls+1
+  for _,value in ipairs(self.answers or {}) do if value==tag then return true end end
+  return false
+ end
+ function a:SetActorHiddenInGame(hidden) self.hidden=hidden end
+ if light then
+  a.LightComponent={SetVisibility=function(self,on) self.visible=on end,
+                    GetAddress=function(self) return self end,GetOwner=function() return a end}
+ end
+ return a
+end
+scene={
+ actor(world,{'CwPwr_T1_Normal'},true), actor(world,{'CwPwr_T1_Alarm'},true),
+ actor(world,{'CwPwr_T1_Alarm','CwBlink'},false), actor(world,{'CwPwr_T2_Normal','Amber'},true),
+ actor(world,{'CwPwr_T2_Alarm','CwBlink_250'},true), actor(world,{'Amber'},true),
+ actor(world,{'CwPwr_T1_Alarm','CwPwr_T1_Normal'},false), actor(other,{'CwPwr_T1_Normal'},true),
+ -- a tag list that cannot be read keeps the full check
+ actor(world,nil,true,{'CwPwr_T2_Alarm'}),
+}
+for i=1,20 do scene[#scene+1]=actor(world,{},i%2==0) end
+FindAllOf=function(class) assert(class=='Actor') return scene end
+local generators={}
+for team=1,2 do
+ generators[team]={r_TeamId=team,GetAddress=function() return 10+team end,GetWorld=function() return world end,
+                   IsOnline=function() return power[team] end}
+end
+gs={r_Generators={{Get=function() return generators[1] end},{Get=function() return generators[2] end},
+    GetArrayNum=function() return 2 end},
+    GetAddress=function() return 3 end,GetWorld=function() return world end,
+    GetFullName=function() return 'GameState /Game/Test:PersistentLevel.GameState' end,
+    GetServerWorldTimeSeconds=function() return now end}
+'''
+
+    def lit_scene(self, source):
+        block = source.split('local configure_base_lighting=', 1)[1].split('local configure_water=', 1)[0]
+        lua = LuaRuntime()
+        lua.execute(self.SCENE)
+        lua.globals().tick = lua.execute('return ' + block.strip())
+        return lua.execute('''
+local seen={}
+for step,state in ipairs({{true,true},{false,true},{true,false},{false,false}}) do
+ power=state; now=10+step; tick(gs)
+ for i,a in ipairs(scene) do
+  seen[#seen+1]=step..':'..i..':'..tostring(a.hidden)..':'..tostring(a.LightComponent and a.LightComponent.visible)
+ end
+end
+return table.concat(seen,' ')
+''')
+
+    @staticmethod
+    def without_tag_filter(source):
+        return source.replace("if not (names and names:GetArrayNum()==0)\n      and same_world", "if same_world")
+
+    def test_guard_the_tag_filter_finds_the_same_lights_as_before(self):
+        source = SOURCE.read_text(encoding='utf-8')
+        before = self.without_tag_filter(source)
+        self.assertNotEqual(before, source)
+        old, now = self.lit_scene(before), self.lit_scene(source)
+        self.assertEqual(now, old)
+        self.assertIn('1:1:false:true', now)  # sanity: the scene switches lights at all
+
+    def untagged_calls(self, source):
+        block = source.split('local configure_base_lighting=', 1)[1].split('local configure_water=', 1)[0]
+        lua = LuaRuntime()
+        lua.execute(self.SCENE)
+        lua.globals().tick = lua.execute('return ' + block.strip())
+        return lua.execute('''
+-- Only the untagged actors are left, and calling any of them counts.
+for i=#scene,1,-1 do if not scene[i].Tags or #scene[i].Tags>0 then table.remove(scene,i) end end
+assert(#scene==20)
+power={true,true}; now=1; calls=0; tick(gs)
+return calls
+''')
+
+    def test_guard_an_untagged_actor_gets_no_world_name_or_tag_call(self):
+        self.assertEqual(self.untagged_calls(SOURCE.read_text(encoding='utf-8')), 0)
+
+    def test_undo_proof_the_untagged_guard_fails_without_the_filter(self):
+        source = SOURCE.read_text(encoding='utf-8')
+        undone = self.without_tag_filter(source)
+        self.assertNotEqual(undone, source)
+        self.assertGreater(self.untagged_calls(undone), 0)
+
 
 class BakedMaterialPathTests(unittest.TestCase):
     def test_baked_materials_are_accepted_at_the_root_or_in_a_cook_folder(self):
