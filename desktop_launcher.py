@@ -238,6 +238,7 @@ CLIENT_PACKAGE = ROOT if (ROOT / 'connection-policy.json').is_file() else ROOT /
 APP_TITLE = 'Tribes 3 Mod Community Edition: Phoenix Rising'
 NOTICE_MS = 10000
 TEAM_NAMES = {'blue': 'Children of The Phoenix', 'red': 'Diamond Sword'}
+SWITCH_TEAM_NOTE = 'You start again on the other team. A flag you carry is dropped.'
 
 
 # FIX(team-names-everywhere) #1133: a player never reads Blue or Red for a team; the values sent stay blue and red.
@@ -1799,6 +1800,9 @@ class Desktop:
         self.start_without = self.button(self.grace_controls, 'Start without missing players',
                                          lambda: self.change_grace(start_now=True), False)
         self.start_without.pack(side='left')
+        self.switch_row = tk.Frame(card, bg=PANEL)
+        self.switch_button, self.switch_note = self.build_switch_row(self.switch_row)
+        self.switch_panel = None  # the same row on the in-game menu's pause page
         roster_frame = self.roster_frame = tk.Frame(card,bg=PANEL)
         roster_frame.pack(fill='both', expand=True, pady=(4, 0))
         self.build_mutators_window()
@@ -3223,6 +3227,7 @@ class Desktop:
         else:
             self.pass_lead_button.grid_remove()
         self.render_grace(room, leader)
+        self.render_switch(room)
         self.render_rosters(room)
         self.render_sides(room, editable)
         self.render_room_mode(room if in_room else None, editable, selectable)
@@ -3796,6 +3801,63 @@ class Desktop:
             self.status.set('The lobby changed. Select a player again.')
             return
         self.call_action('leader', playerId=selected)
+
+    # FIX(switch-team-in-match) #1184: in a running match a player changes their own team. The host says when it can.
+    # Depends on: the host's teamSwitch (enabled, pending, reason) on the room and its team action with a matchId; a host
+    # that doesn't send it shows no button.
+    def build_switch_row(self, row):
+        button = self.button(row, 'Switch team', self.switch_team, False)
+        button.pack(side='left')
+        note = self.label(row, '', 10, color=MUTED, bg=row['bg'])
+        note.configure(justify='left')
+        note.pack(side='left', fill='x', expand=True, padx=(10, 0))
+        note.bind('<Configure>', lambda event: note.configure(wraplength=max(event.width - 4, 1)))
+        return button, note
+
+    def team_switch(self, room=None):
+        """What the match offers this player: (other side, match id, can switch now, text), or None."""
+        room = room or self.room or {}
+        offer, match = room.get('teamSwitch'), room.get('match') or {}
+        me = next((p for p in room.get('players') or () if p['id'] == room.get('playerId')), None)
+        if not isinstance(offer, dict) or me is None or me['team'] not in ('blue', 'red') or not match.get('id'):
+            return None
+        reason = offer.get('reason')
+        ready = offer.get('enabled') is True
+        text = reason[:160] if isinstance(reason, str) and reason else SWITCH_TEAM_NOTE if ready else ''
+        return 'red' if me['team'] == 'blue' else 'blue', match['id'], ready, text
+
+    def offers_team_switch(self):
+        """The pause page is there while this player is in the match of their lobby."""
+        return (self.game_status == 'playing' and (self.last_game_state or {}).get('role', 'player') == 'player'
+                and self.watch_id is None and self.team_switch() is not None)
+
+    def render_switch(self, room):
+        offer = self.team_switch(room) if room else None
+        if offer is None:
+            self.switch_row.pack_forget()
+        elif not self.switch_row.winfo_manager():
+            self.switch_row.pack(before=self.roster_frame, fill='x', pady=(0, 4))
+        rows = [(self.switch_button, self.switch_note)]
+        if self.switch_panel is not None:
+            rows.append(self.switch_panel)
+        for button, note in rows:
+            button.configure(text=f'Switch to {team_name(offer[0])}' if offer else 'Switch team',
+                             state='normal' if offer and offer[2] and not self.controls_busy else 'disabled')
+            note.configure(text=offer[3] if offer else '')
+
+    def switch_team(self):
+        offer = self.team_switch()
+        if offer is not None and offer[2] and not self.controls_busy:
+            self.call_action('team', team=offer[0], matchId=offer[1])
+
+    def show_team_switch(self):
+        window = self.info_panel('switch_window', 'Switch team')
+        if window is not None:
+            self.panel_heading(window, 'Switch team')
+            row = tk.Frame(window, bg=BG)
+            row.pack(fill='x')
+            self.switch_panel = self.build_switch_row(row)
+        self.render_switch(self.room)
 
     def change_grace(self, event=None, *, start_now=False):
         match = (self.room or {}).get('match') or {}
@@ -5413,7 +5475,7 @@ class Desktop:
 
     def hide_inline_panels(self):
         if self.embedded:
-            for name in ('settings_window', 'connection_window', 'map_credits_window'):
+            for name in ('settings_window', 'connection_window', 'map_credits_window', 'switch_window'):
                 panel = getattr(self, name, None)
                 if panel is not None and panel.winfo_exists():
                     panel._phoenix_panel.pack_forget()

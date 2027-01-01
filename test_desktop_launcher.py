@@ -3440,6 +3440,85 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
 
+    # FIX(switch-team-in-match) guards (#1184).
+    def switch_app(self, embedded=False):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        root._phoenix_embedded = embedded
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        self.addCleanup(app.close)
+        deadline = time.monotonic() + 5
+        while app.busy and time.monotonic() < deadline:
+            root.update()
+            time.sleep(.02)
+        room = lobby.room
+        room['players'][0]['team'], room['players'][1]['team'] = 'red', 'blue'
+        return app, dict(room, phase='ready', match={'id': 'm1', 'status': 'running'})
+
+    def test_guard_switch_team_shows_only_when_the_match_offers_it(self):
+        app, room = self.switch_app()
+        ready = {'enabled': True, 'pending': False, 'reason': None}
+        for offered in (room, dict(room, teamSwitch=True), dict(room, teamSwitch=ready, match=None),
+                        dict(room, teamSwitch=ready, playerId='nobody')):
+            app.render(offered)
+            self.assertFalse(app.switch_row.winfo_manager())
+            with patch.object(app, 'call_action') as send:
+                app.switch_team()
+                send.assert_not_called()
+        app.render(dict(room, teamSwitch=ready))
+        self.assertTrue(app.switch_row.winfo_manager())
+        app.render(room)
+        self.assertFalse(app.switch_row.winfo_manager())
+
+    def test_guard_switch_team_sends_the_other_side_and_this_match(self):
+        app, room = self.switch_app()
+        ready = {'enabled': True, 'pending': False, 'reason': None}
+        for player, side, label in (('one', 'blue', 'Switch to Phoenix'), ('two', 'red', 'Switch to Diamond Sword')):
+            app.render(dict(room, teamSwitch=ready, playerId=player))
+            self.assertEqual((app.switch_button['text'], app.switch_button['state']), (label, 'normal'))
+            with patch.object(app, 'call_action') as send:
+                app.switch_button.invoke()
+                send.assert_called_once_with('team', team=side, matchId='m1')
+
+    def test_guard_a_switch_that_must_wait_says_why_and_sends_nothing(self):
+        app, room = self.switch_app()
+        for offer in ({'enabled': False, 'pending': False, 'reason': 'Wait 12s before switching teams again.'},
+                      {'enabled': False, 'pending': True, 'reason': 'Switching teams…'},
+                      {'enabled': 'yes', 'pending': False, 'reason': 'Unknown.'}):
+            app.render(dict(room, teamSwitch=offer))
+            self.assertEqual((app.switch_button['state'], app.switch_note['text']), ('disabled', offer['reason']))
+            with patch.object(app, 'call_action') as send:
+                app.switch_team()
+                send.assert_not_called()
+
+    def test_guard_the_pause_page_follows_the_same_offer(self):
+        app, room = self.switch_app(embedded=True)
+        ready = {'enabled': True, 'pending': False, 'reason': None}
+        app.render(dict(room, teamSwitch=ready))
+        app.show_team_switch()
+        button, note = app.switch_panel
+        self.assertTrue(app.switch_window._phoenix_panel.winfo_manager())
+        self.assertEqual(button['text'], 'Switch to Phoenix')
+        with patch.object(app, 'call_action') as send:
+            button.invoke()
+            send.assert_called_once_with('team', team='blue', matchId='m1')
+        app.render(dict(room, teamSwitch=dict(ready, enabled=False, reason='The other team is full.')))
+        self.assertEqual((button['state'], note['text']), ('disabled', 'The other team is full.'))
+        app.show_team_switch()
+        self.assertIs(app.switch_panel[0], button)
+        app.hide_inline_panels()
+        self.assertFalse(app.switch_window._phoenix_panel.winfo_manager())
+        app.game_status, app.last_game_state = 'playing', {'role': 'player'}
+        self.assertTrue(app.offers_team_switch())
+        app.last_game_state = {'role': 'spectator'}
+        self.assertFalse(app.offers_team_switch())
+        app.last_game_state, app.game_status = {'role': 'player'}, 'idle'
+        self.assertFalse(app.offers_team_switch())
+        app.game_status = 'playing'
+        app.render(room)
+        self.assertFalse(app.offers_team_switch())
+
     def test_guard_the_leader_passes_the_lead_after_choosing_a_player(self):
         root = tk.Tk()
         root.attributes('-alpha', 0)

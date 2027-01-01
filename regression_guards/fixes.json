@@ -12732,6 +12732,32 @@
       "in_game": "pending: on GS01 with Light at 1000, a Light player passes T3's jet and fall speeds with no correction"
     },
     {
+      "id": "switch-team-in-match",
+      "issues": [
+        1184,
+        "T3BackEndServer#1646",
+        "T3BackEndServer#19"
+      ],
+      "summary": "In a running private match a player can switch to the other team, from the lobby in the Starter and from the pause menu of the in-game menu. The server says when it can; otherwise the button is grey with the reason. A server that doesn't offer it shows no button.",
+      "code": [
+        "desktop_launcher.py",
+        "phoenix_menu_panels.py"
+      ],
+      "depends_on": [
+        "The server's teamSwitch (enabled, pending, reason) on the room and its team action with a matchId (backend #1646).",
+        "The game asking for the roster page on every pause menu and for the match page after it (public-mode-vote).",
+        "The public roster page coming first, so a public match keeps its own page."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_guard_switch_team_shows_only_when_the_match_offers_it",
+        "test_desktop_launcher.DesktopTest.test_guard_switch_team_sends_the_other_side_and_this_match",
+        "test_desktop_launcher.DesktopTest.test_guard_a_switch_that_must_wait_says_why_and_sends_nothing",
+        "test_desktop_launcher.DesktopTest.test_guard_the_pause_page_follows_the_same_offer",
+        "test_public_mode_vote.ModeVoteTests.test_guard_the_pause_menu_of_a_lobby_match_shows_the_team_switch"
+      ],
+      "in_game": "pending: alone without bots, leave a vehicle, switch and shoot it within 60 seconds; then flag words and colours, minimap icons and the loadout on the new side."
+    },
+    {
       "id": "lobby-pass-lead",
       "issues": [
         1054
