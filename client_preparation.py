@@ -6,15 +6,18 @@ receive the descriptor digest from the successful owned preparer, verify fresh
 input and output identities, and win an exclusive claim before using the files.
 Profiles and match destinations deliberately do not exist during preparation.
 """
+import base64
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from io import TextIOWrapper
 import json
 import math
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import time
 import uuid
 
@@ -64,12 +67,24 @@ def _check_stamps(root,records):
   if not isinstance(expected,list)or len(expected)!=5 or list(identity(_member(root,name)))!=expected:
    raise ValueError('Prepared files changed; prepare the client again: '+name)
 
-def _write(path,record):
+@contextmanager
+def _new_file(path, on_created):
+    with path.open('xb') as stream:
+        if on_created is not None:
+            info = os.fstat(stream.fileno())
+            on_created((info.st_dev, info.st_ino))
+        yield stream
+
+
+def _write(path,record,on_created=None):
  raw=(json.dumps(record,indent=2)+'\n').encode('utf-8')
  if len(raw)>MAX_DESCRIPTOR_BYTES:raise ValueError('Prepared descriptor exceeded its bound.')
  # Callers rename this file into place: flush and fsync first so a crash never leaves zeros (#427).
- with path.open('xb')as output:output.write(raw);output.flush();os.fsync(output.fileno())
+ with _new_file(path,on_created)as output:output.write(raw);output.flush();os.fsync(output.fileno())
  return hashlib.sha256(raw).hexdigest()
+
+def _replace_record(path,record):
+ _replace_owned(path,lambda temp,created:_write(temp,record,created))
 
 def _prior_bulk(path, emit, played=None):
     """Only the reuse hint is disposable. Never repair a job or ownership receipt here.
@@ -87,9 +102,9 @@ def _prior_bulk(path, emit, played=None):
     return {}
 
 
-def _copy_private(source,destination):
+def _copy_private(source,destination,on_created=None):
  """Copy mutable runtime bytes exclusively into a fresh private file."""
- with destination.open('xb')as output,source.open('rb')as stream:shutil.copyfileobj(stream,output,1024*1024)
+ with _new_file(destination,on_created)as output,source.open('rb')as stream:shutil.copyfileobj(stream,output,1024*1024)
 
 def _plain_directory(path):
     path.mkdir(exist_ok=True)
@@ -354,7 +369,7 @@ class StableGame:
             name = _desktop_job_name(self.workspace, Path(desktop_job))
             if os.name == 'nt' and _retain_recovery_job(name):
                 pending['desktop']['job_name'] = name
-        _replace_file(self.native, lambda temporary: _write(temporary, pending))
+        _replace_record(self.native, pending)
 
 
 def _terminal_job_empty(receipt):
@@ -511,9 +526,9 @@ def retire_legacy_slots(root, workspace, *, keep):
                             or _desktop_job_empty(workspace, package, pending.get('desktop'))):
                         continue
                 # Keep ownership evidence until every part of the cleanup succeeds.
-                _replace_file(cleanup, lambda temporary: _write(temporary, {
+                _replace_record(cleanup, {
                     'package': str(package), 'workspace': str(workspace),
-                }))
+                })
                 if has_marker:
                     marker.unlink()
                 # Keep the lock file so an older Starter always contends for the same lock.
@@ -555,21 +570,98 @@ class OpenAssetLocked(OSError):
     """A stale community file is still open in the menu's game; only a game restart frees it (#663)."""
 
 
-def _replace_open(target, populate):
+_DEFAULT = object()
+_SHORT_NAME = len('.tmp-') + 26  # all 16 UUID bytes in unpadded base32
+
+
+# FIX(short-windows-replacement) #1170: keep the published allowance and the installed game path unchanged.
+# Depends on: planning and writing both using the same limit, including a fallback's final menu destination.
+def _placement(path, limit):
+    """Return (UTF-16 units required, use the short name) for a Windows destination."""
+    from content_paths import REPLACE_NAME, _windows_units, placed_length
+    normal = placed_length(path)
+    if normal <= limit:
+        return normal, False
+    # Only the temporary leaf can shrink. The final name may still be the longer of the two.
+    shorter = max(_windows_units(str(path)), normal - REPLACE_NAME + _SHORT_NAME)
+    return shorter, shorter < normal
+
+
+def _link_owned(source, target):
+    """Record the prepared file's identity before linking. Never adopt a later occupant of target."""
+    source_id = identity(source)[:2]
+    os.link(source, target)
+    return source_id
+
+
+def _owned_file(path, owner):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == owner
+
+
+def _rollback_file(path, owner):
+    """An unreadable or locked file must not hide the original failure or stop further rollback."""
+    try:
+        if owner is not None and _owned_file(path, owner):
+            path.unlink()
+    except OSError:
+        pass
+
+
+def _replace_link(target, source, *, path_limit=_DEFAULT):
+    """The menu's fallback link must point to the same prepared file at publication."""
+    def link(temporary, created):
+        created(_link_owned(source, temporary))
+    _replace_open(target, link, path_limit=path_limit)
+
+
+def _replace_open(target, populate, *, path_limit=_DEFAULT):
     # The menu's game is home and the last match's map is unloaded, so its community files can be swapped.
     # Windows refuses to replace a file the game still holds open: then only a game restart frees it.
     try:
-        _replace_file(target, populate)
+        _replace_owned(target, populate, path_limit=path_limit)
     except PermissionError as exc:
         raise OpenAssetLocked('The game still has a file from the last match open: '+target.name) from exc
 
 
-def _replace_file(target, populate):
-    temporary = target.with_name('.staging-'+uuid.uuid4().hex)
+def _replace_text(target, text, *, path_limit=_DEFAULT):
+    """Write UTF-8 with native line endings through the handle that created the file."""
+    def fill(temporary, created):
+        with _new_file(temporary, created) as output, TextIOWrapper(output, encoding='utf-8') as stream:
+            stream.write(text)
+    _replace_owned(target, fill, path_limit=path_limit)
+
+
+def _replace_owned(target, populate, *, path_limit=_DEFAULT):
+    """Publish a sibling file. Its creator reports its identity as soon as creation succeeds."""
+    if path_limit is _DEFAULT:
+        from content_paths import WINDOWS_PATH_LIMIT
+        path_limit = WINDOWS_PATH_LIMIT if os.name == 'nt' else None
+    token = uuid.uuid4()
+    if path_limit is not None and _placement(target, path_limit)[1]:
+        name = '.tmp-' + base64.b32encode(token.bytes).decode('ascii').rstrip('=').lower()
+    else:
+        name = '.staging-' + token.hex
+    temporary = target.with_name(name)
+    owner = None
+
+    def created(file_id):
+        nonlocal owner
+        owner = file_id
+
     try:
-        populate(temporary)
+        populate(temporary, created)
+        if not _owned_file(temporary, owner):
+            raise ValueError('Temporary game file changed before replacement.')
         os.replace(temporary, target)
-    finally:
+    except BaseException:
+        _rollback_file(temporary, owner)
+        raise
+    # A rename between hard links to the same file may succeed without consuming the temporary link.
+    if _owned_file(temporary, owner):
         temporary.unlink(missing_ok=True)
 
 
@@ -606,8 +698,8 @@ def _stage_executable(source, target, original_sha, patches, stable):
     if stable and target.is_file() and target.stat().st_nlink == 1 and digest(target) == expected:
         return expected
 
-    def populate(temporary):
-        _copy_private(source, temporary)
+    def populate(temporary, created=None):
+        _copy_private(source, temporary, created)
         if os.path.samefile(temporary, source) or digest(temporary) != original_sha:
             raise ValueError('Private prepared executable verification failed.')
         with temporary.open('r+b') as output:
@@ -622,20 +714,18 @@ def _stage_executable(source, target, original_sha, patches, stable):
             raise ValueError('Patched executable verification failed.')
 
     if stable:
-        _replace_file(target, populate)
+        _replace_owned(target, populate)
     else:
         populate(target)
     return expected if stable else digest(target)
 
 
-_DEFAULT=object()
-
-
+# FIX(windows-content-path-units) T3BackEndServer#1424: count both names in the actual game folder.
+# Depends on: _placement using the shared UTF-16 measurement for the full path, including the user folder.
 def _too_long(paths,path_limit):
  """The longest placed path of these game paths when it is over path_limit, else 0."""
  if path_limit is None:return 0
- from content_paths import placed_length
- longest=max((placed_length(path) for path in paths),default=0)
+ longest=max((_placement(path,path_limit)[0] for path in paths),default=0)
  return longest if longest>path_limit else 0
 
 
@@ -764,7 +854,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
    if os.path.lexists(stable.ready):
     prior=_prior_bulk(stable.ready,emit,played)
     # No earlier descriptor stays valid. The record of unchanged game files does: nothing here rewrites one.
-    _replace_file(stable.ready,lambda temp:_write(temp,{'bulk':prior,'played':played}))
+    _replace_record(stable.ready,{'bulk':prior,'played':played})
   else:
    stable.check_idle()
    existing=_game_files(game)
@@ -872,7 +962,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  # FIX(sound-pack-never-blocks-join) T3BackEndServer#1424: a downloaded sound pack whose files can't be placed (a
  # path over Windows' limit in this game folder) is left out as a whole, its pack.json too, with one line; the
  # join goes on with retail sounds. Only the sounds are lost, never the match.
- # Depends on: content_paths.placed_length counting the .staging- temporary name _replace_file uses; path_limit
+ # Depends on: _placement counting the temporary name _replace_owned uses; path_limit
  # being Windows' limit on Windows; sound pack rows naming content/Community/SoundPacks/<set>/<type>/ or
  # sound-packs/<set>-<type>/pack.json (sound_packs.stage_rows).
  by_sound_pack={}
@@ -944,8 +1034,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  # Depends on: content_paths.placed_length; sound and model packs filtered out above (they are left out, not refused).
  checked=destinations([job[1] for job in jobs])
  if (length:=_too_long(checked,path_limit)):
-  from content_paths import placed_length
-  longest=max(checked,key=placed_length)
+  longest=max(checked,key=lambda path:_placement(path,path_limit)[0])
   name=longest.relative_to(game if longest.is_relative_to(game) else mount_game).as_posix()
   raise ValueError('A map file path is too long for Windows in this game folder ('+str(length)+' characters, limit '
                    +str(path_limit)+'): '+name)
@@ -973,27 +1062,28 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  for src,dst,expected in runtimes:
   dst.parent.mkdir(parents=True,exist_ok=True)
   if stable and dst.is_file() and dst.stat().st_nlink==1 and digest(dst)==expected:continue
-  def populate(path):
-   _copy_private(src,path)
+  def populate(path,created=None):
+   _copy_private(src,path,created)
    if digest(path)!=expected:raise ValueError('Prepared runtime copy differs: '+str(dst))
-  if stable:_replace_file(dst,populate)
+  if stable:_replace_owned(dst,populate)
   else:populate(dst)
  def stage_bulk(job):
   src,dst,expected,size,source_identity=job
   name=dst.relative_to(game).as_posix()
   if stable and dst.is_file() and prior.get(name)==[expected,list(identity(dst))]:return True
-  def populate(path):
-   cache.stage(src,path,expected_sha256=expected,expected_bytes=size,expected_source_identity=source_identity)
+  def populate(path,created=None):
+   cache.stage(src,path,expected_sha256=expected,expected_bytes=size,expected_source_identity=source_identity,
+               on_created=created)
   if additive and os.path.lexists(dst):
    if _member(game,name).is_file() and digest(dst)==expected:return True
    if not replace_stale or not name.startswith(STALE_REPLACEABLE):raise ValueError(STALE_REFUSED)
    # FIX(menu-stale-community-files) #663
    # Depends on: RetailSession.join passing replace_stale only after the last match returned home (no match running).
-   _replace_open(dst,populate)
+   _replace_open(dst,populate,path_limit=path_limit)
    return False
   if stable:
    dst.parent.mkdir(parents=True,exist_ok=True)
-   _replace_file(dst,populate)
+   _replace_owned(dst,populate,path_limit=path_limit)
   else:populate(dst)
  # Bound metadata I/O to four workers. All work finishes (including on an
  # error) before the original input/output guards can publish a descriptor.
@@ -1033,7 +1123,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
    record['map_objective_cache']=True
    if session_map_cache:record['map_objective_session_cache']=True
  path=run/'prepared.json'
- _replace_file(path,lambda temp:_write(temp,record))
+ _replace_record(path,record)
  sha=digest(path)
  if stable:
   bulk={dst.relative_to(game).as_posix():[expected,outputs[dst.relative_to(game).as_posix()]]for _,dst,expected,_,_ in jobs}
@@ -1041,8 +1131,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   else:bulk={**{name:[record[0],outputs[name]] for name,record in kept_maps.items()},**bulk}
   now=time.time()
   played={**{map_id:when for map_id,when in played.items() if additive or map_id in kept_ids},**dict.fromkeys(catalog,now)}
-  _replace_file(stable.ready,lambda temp:_write(temp,{'run':str(run),'bulk':bulk,'descriptor_sha256':sha,
-                                                      'played':played}))
+  _replace_record(stable.ready,{'run':str(run),'bulk':bulk,'descriptor_sha256':sha,'played':played})
  emit('BULK_STAGE_SUMMARY|'+json.dumps(cache.snapshot(),separators=(',',':')))
  result={'path':str(path),'sha256':sha}
  emit('CLIENT_PREPARED|'+json.dumps(result,separators=(',',':')))

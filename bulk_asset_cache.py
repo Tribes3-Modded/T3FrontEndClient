@@ -108,17 +108,20 @@ class BulkStageCache:
             raise BulkCacheError('Shared cache changed during verification; retained: ' + str(target))
         return before
 
-    def _copy_verified(self, src, dst, before, expected, size):
+    def _copy_verified(self, src, dst, before, expected, size, on_created=None):
         with dst.open('xb') as output:
             owned = os.fstat(output.fileno())
             owned_id = (owned.st_dev, owned.st_ino)
-        # A failed private file stays in the owned session for its existing
-        # cleanup owner; shared cache cleanup below only handles our exact temp.
+            if on_created is not None:
+                on_created(owned_id)
+        # Shared cache cleanup below only handles our exact cache temp. The caller owns the destination.
         self._fill_owned_file(src, dst, owned_id, before, expected, size, purpose='private_copy')
         return owned_id
 
+    # FIX(short-windows-replacement) #1170: report only a destination that this call actually created.
+    # Depends on: exclusive copies and links, with the destination identity reported before further checks.
     def stage(self, source, destination, *, expected_sha256, expected_bytes,
-              expected_source_identity=None):
+              expected_source_identity=None, on_created=None):
         _expected(expected_sha256, expected_bytes)
         src = Path(source).resolve(strict=True)
         dst = Path(destination).absolute()
@@ -144,12 +147,14 @@ class BulkStageCache:
                 if getattr(exc, 'winerror', None) not in (1, 5, 17, 50, 1142, 1314):
                     raise
             else:
+                if on_created is not None:
+                    on_created(before[:2])
                 if identity(src) != before:
                     raise BulkCacheError('Bulk source changed during direct staging: ' + str(src))
                 self._count('direct_hardlinks')
                 return 'hardlink'
         if not self.enabled:
-            self._copy_verified(src, dst, before, expected_sha256, expected_bytes)
+            self._copy_verified(src, dst, before, expected_sha256, expected_bytes, on_created)
             self._count('private_copied_bytes', expected_bytes)
             return 'copy'
         bucket = self.root / expected_sha256[:2]
@@ -201,13 +206,15 @@ class BulkStageCache:
             if (identity(src) != before
                     or self._verify_cached(target, expected_sha256, expected_bytes) != cache_id):
                 raise BulkCacheError('Bulk source/cache changed before link-limit copy.')
-            self._copy_verified(src, dst, before, expected_sha256, expected_bytes)
+            self._copy_verified(src, dst, before, expected_sha256, expected_bytes, on_created)
             if (identity(src) != before
                     or self._verify_cached(target, expected_sha256, expected_bytes) != cache_id):
                 raise BulkCacheError('Bulk source/cache changed during link-limit copy.')
             self._count('private_copied_bytes', expected_bytes)
             self.emit('BULK_STAGE|cache_link_limit_copy|winerror=1142|bytes=' + str(expected_bytes))
             return 'copy'
+        if on_created is not None:
+            on_created(cache_id[:2])
         if identity(src) != before or identity(dst) != cache_id or identity(target) != cache_id:
             raise BulkCacheError('Bulk source/cache identity changed during staging.')
         self._count('cache_hardlinks')
