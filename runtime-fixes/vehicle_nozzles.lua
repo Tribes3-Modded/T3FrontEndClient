@@ -693,5 +693,25 @@ return function(env,view)
   if not here(c) or not same(c:GetOwner(),a) or not c:IsVisible() then return end
   return c
  end
+ -- FIX(vehicle-rider-lean) T3BackEndServer#1452 #1119: the lean of the copy drawn for this hull, for its riders
+ -- (vehicle_station.lua leanSync()). side and copy say which lean; read() gives the copy's relative rotation turned
+ -- into the world (turn, a quaternion) and its origin (pivot, where it snaps to the source), read from the copy now.
+ -- Nil whenever that copy is not the one shown: neutral, lost, replaced, stopped or another row.
+ -- Depends on: bank() writing the copy's relative rotation; cycleCopy() snapping the copy to the source's origin.
+ function view.cycleLean(id)
+  local t=tracks[id]
+  if not (t and t.cycle and t.hidden and (t.side==1 or t.side==-1) and view.replica(id)==t.row) then return end
+  local a,c,p=t.actor,t.source,t.pose
+  if not (here(a) and original(t) and here(p) and p:GetFullName()==t.copyName and p:GetAddress()==t.copyAddress
+      and same(p:GetOwner(),a) and same(p:GetAttachParent(),c) and p.bReplicates==false
+      and p:IsVisible() and not c:IsVisible()) then return end
+  return {side=t.side,copy=t.copyAddress,read=function()
+   local sh=env.shapes
+   local r,q,at=p.RelativeRotation,c:K2_GetComponentRotation(),p:K2_GetComponentLocation()
+   local qc=sh.rotator_quat({q.Pitch,q.Yaw,q.Roll})
+   local turn=sh.quat_mul(sh.quat_mul(qc,sh.rotator_quat({r.Pitch,r.Yaw,r.Roll})),{X=-qc.X,Y=-qc.Y,Z=-qc.Z,W=qc.W})
+   return {turn=turn,pivot={at.X,at.Y,at.Z}}
+  end}
+ end
  return {tick=tick,close=close,shown=shown,fire=fire}
 end

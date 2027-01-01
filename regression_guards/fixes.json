@@ -10733,6 +10733,36 @@
       "in_game": "pending (#1452): on GS01 with TA-VEH 2026.12.31.001, ride a Grav Cycle as a heavy driver with a light passenger, seen by a third player who joins after boarding: both sit in their clips on the bike; shots and splash hit where the riders are drawn; each leaves beside the hull, a heavy included; on leaving, the body plays its usual animations again."
     },
     {
+      "id": "vehicle-rider-lean",
+      "issues": [
+        1452,
+        1121,
+        1119
+      ],
+      "summary": "A rider posed on the Grav Cycle's rider place leans with the bike as this Starter draws it (vehicle-cycle-lean-view banks only a local copy). The copy's relative roll and its pivot are read once per hull for both riders (vehicle_nozzles.lua view.cycleLean) and turn each rider's own third-person mesh about that pivot, locally, written only on a change. The host, the capsule, shots and the camera stay as they are. The mesh's place under the lean is put back when the copy is lost or neutral, on leaving the seat, a new body or mesh, the own body back, an error or close, and only where this write is still in place. No write while the body doesn't own the mesh, the mesh is off its capsule, the capsule off the hull or the hull isn't the fleet's for that id; a place something else wrote becomes the place under the lean, with one VEHICLE_RIDER_LEAN|moved line.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_nozzles.lua"
+      ],
+      "depends_on": [
+        "vehicle-rider-pose seating the rider (seated records, unpose() on every way out) and vehicle-cycle-lean-view's bank() writing the copy's relative rotation with the copy snapped to the source's origin.",
+        "view.tick() calling leanSync() every frame (the scan frame rechecks the place and the owner); the rider's capsule at world scale 1; asset_pack_shapes rotator_quat, quat_mul and rotate using Unreal's conventions."
+      ],
+      "guards": [
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_both_riders_lean_with_the_copy_and_come_back_at_neutral",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_every_way_out_puts_the_mesh_place_back",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_a_stale_seat_or_mesh_is_never_leaned",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_a_place_written_elsewhere_becomes_the_place_under_the_lean",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_no_lean_without_the_copy",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_lean_guard_fails_without_the_frame_sync",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_way_out_guard_fails_without_unlean",
+        "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_stale_guard_fails_without_the_owner_check",
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_guard_the_riders_read_the_shown_copys_lean_only",
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_without_the_copy_check"
+      ],
+      "in_game": "pending (#1452): on GS01, ride a Grav Cycle with a passenger, seen by a third player: both riders lean with the bike to each side and sit upright again at neutral; shots still hit where the host has the riders; on leaving, each body stands as usual."
+    },
+    {
       "id": "vehicle-rider-seat-shown",
       "issues": [
         1288,

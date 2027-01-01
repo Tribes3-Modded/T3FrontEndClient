@@ -18,6 +18,7 @@ import test_vehicle_rider_look as look
 ROOT = Path(__file__).resolve().parent
 MODEL = ROOT / 'runtime-fixes/vehicle_model.lua'
 STATION = ROOT / 'runtime-fixes/vehicle_station.lua'
+SHAPES = ROOT / 'runtime-fixes/asset_pack_shapes.lua'
 
 REST = [{'bone': 'pelvis', 'position': [0.0, 0.0, 100.0]}, {'bone': 'spine', 'position': [0.0, 0.0, 120.0]},
         {'bone': 'head', 'position': [0.0, 0.0, 170.0]}]
@@ -341,6 +342,205 @@ class StarterRiderTests(unittest.TestCase):
         self.assertNotEqual(source, undone)
         with self.assertRaises(Exception):
             self.load(undone)(self.PLAYS)
+
+
+# vehicle-rider-lean: the same Starter, with both riders of a listed Grav Cycle (hull 1) posed, and the copy's lean
+# given by a stand-in for vehicle_nozzles.lua's view.cycleLean: which lean (side, copy) and read(), counted.
+LEAN = r"""
+local c=env.rows.vehicles.choices[1]
+c.seats.Seat_Rear.rider={location={0,40,0},rotation={0,90,0},check={scale=2,rest=rest},
+                         sets={{clips={{asset='/Game/V/A_Rider_Rear',at=0}}}}}
+h.bReplicates=true
+function h:GetClass() return {GetFullName=function() return 'Class /Script/Engine.Character' end} end
+-- Unreal's FQuat to FRotator, for the fake's RelativeRotation after a transform is written.
+local function rotator(q)
+ local x,y,z,w=q.X,q.Y,q.Z,q.W
+ local test=z*x-w*y
+ local yaw=math.deg(math.atan(2*(w*z+x*y),1-2*(y*y+z*z)))
+ return {Pitch=math.deg(math.asin(math.max(-1,math.min(1,2*test)))),Yaw=yaw,
+         Roll=math.deg(math.atan(-2*(w*x+y*z),1-2*(x*x+y*y)))}
+end
+writes=0
+local function leanable(m)
+ m.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+ m.RelativeScale3D={X=1,Y=1,Z=1}
+ function m:K2_SetRelativeTransform(t,sweep,hit,teleport)
+  assert(not sweep and teleport and t.Scale3D.X==1)
+  writes=writes+1;self.writes=(self.writes or 0)+1
+  self.RelativeLocation={X=t.Translation.X,Y=t.Translation.Y,Z=t.Translation.Z}
+  self.RelativeRotation=rotator(t.Rotation)
+ end
+ function m:K2_SetRelativeRotation(r,sweep,hit,teleport)
+  assert(not sweep and teleport);self.RelativeRotation={Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll}
+ end
+end
+leanable(mesh)
+-- The second rider: q, already on hull 1's Passenger socket, made a heavy walker like the first.
+for _,k in ipairs({'GetClass','GetBaseTranslationOffset','GetBaseRotationOffsetRotator'}) do q[k]=walker[k] end
+for _,k in ipairs({'GetBoneIndex','GetParentBone','GetRefPoseTransform','GetAnimationMode','SetAnimationMode',
+                   'SetAnimation','Stop','SetPosition','GetCollisionEnabled','K2_SetRelativeLocation'}) do
+ q.Mesh[k]=mesh[k]
+end
+q.Mesh.mode,q.Mesh.RelativeLocation=0,{X=3,Y=-2,Z=-83}
+leanable(q.Mesh)
+function FindAllOf(name) assert(name=='ValCharacter');return {walker,q} end
+-- Each capsule's world place: hull 1 at (1000, 500, 200) turned Yaw 90; the capsules' offsets turned with it.
+function place(cap)
+ function cap:K2_GetComponentRotation() return {Pitch=0,Yaw=90,Roll=0} end
+ function cap:K2_GetComponentLocation()
+  local r=self.RelativeLocation
+  return {X=1000-r.Y,Y=500+r.X,Z=200+r.Z}
+ end
+end
+function ride()
+ walker.PlayerState=nil
+ seat(walker,h,'Driver');walker.RootComponent.RelativeLocation={X=60,Y=0,Z=90}
+ q.RootComponent.RelativeLocation={X=80,Y=0,Z=90}
+ place(walker.RootComponent);place(q.RootComponent)
+ scan()
+ assert(mesh.mode==1 and q.Mesh.mode==1,'not posed')
+end
+-- The copy's lean: Roll 10 per side about the world X, about a pivot 40 cm under the hull's capsule.
+calls,reads,side,copyId=0,0,1,'copy-1'
+function station.cycleLean(id)
+ calls=calls+1
+ if id~=1 or not side then return end
+ return {side=side,copy=copyId,read=function()
+  reads=reads+1
+  return {turn=env.shapes.rotator_quat({0,0,10*side}),pivot={1000,500,160}}
+ end}
+end
+-- Where a rider's mesh must be drawn: its place at rest, in the world, turned about the pivot (and the turn).
+function expected(cap,rel,relRot,s)
+ local sh=env.shapes
+ local at,qb=cap:K2_GetComponentLocation(),sh.rotator_quat({0,90,0})
+ local w=sh.rotate(qb,{rel.X,rel.Y,rel.Z})
+ local turn=sh.rotator_quat({0,0,10*s})
+ local d=sh.rotate(turn,{at.X+w[1]-1000,at.Y+w[2]-500,at.Z+w[3]-160})
+ return {1000+d[1],500+d[2],160+d[3]},sh.quat_mul(turn,sh.quat_mul(qb,sh.rotator_quat({relRot.Pitch,relRot.Yaw,relRot.Roll})))
+end
+function drawn(cap,m)
+ local sh=env.shapes
+ local at,qb=cap:K2_GetComponentLocation(),sh.rotator_quat({0,90,0})
+ local r=m.RelativeLocation
+ local w=sh.rotate(qb,{r.X,r.Y,r.Z})
+ local rr=m.RelativeRotation
+ return {at.X+w[1],at.Y+w[2],at.Z+w[3]},sh.quat_mul(qb,sh.rotator_quat({rr.Pitch,rr.Yaw,rr.Roll}))
+end
+function leaning(cap,m,s,rel,relRot)
+ local wantAt,wantQ=expected(cap,rel or {X=3,Y=-2,Z=-83},relRot or {Pitch=0,Yaw=-90,Roll=0},s)
+ local at,qq=drawn(cap,m)
+ for i=1,3 do if math.abs(at[i]-wantAt[i])>1e-3 then return false end end
+ return math.abs(math.abs(qq.X*wantQ.X+qq.Y*wantQ.Y+qq.Z*wantQ.Z+qq.W*wantQ.W)-1)<1e-9
+end
+function atRest(m,rel)
+ rel=rel or {X=3,Y=-2,Z=-83}
+ local r,rr=m.RelativeLocation,m.RelativeRotation
+ return math.abs(r.X-rel.X)<1e-6 and math.abs(r.Y-rel.Y)<1e-6 and math.abs(r.Z-rel.Z)<1e-6
+    and math.abs(rr.Pitch)<1e-6 and math.abs(rr.Yaw+90)<1e-6 and math.abs(rr.Roll)<1e-6
+end
+function frame() t=t+.01;station.tick(pc,t) end
+"""
+
+
+class StarterRiderLeanTests(unittest.TestCase):
+    """FIX(vehicle-rider-lean) #1452 #1119: both posed riders lean with the copy drawn here, locally."""
+
+    LEANS = """
+        ride();local n=writes
+        frame()
+        assert(leaning(walker.RootComponent,mesh,1) and leaning(q.RootComponent,q.Mesh,1),'not leaning with the copy')
+        assert(reads==1,'the copy was read '..reads..' times for both riders')
+        local w=writes;frame();frame();scan();assert(writes==w and reads==1,'written again without a change')
+        side=-1;frame()
+        assert(leaning(walker.RootComponent,mesh,-1) and leaning(q.RootComponent,q.Mesh,-1),'not the other side')
+        assert(reads==2)
+        side=nil;frame()
+        assert(atRest(mesh) and atRest(q.Mesh),'not back at neutral')
+        assert(mesh.mode==1 and q.Mesh.mode==1,'the pose went with the lean')
+    """
+
+    def load(self, source=None):
+        case = look.RiderLookTests()
+        case.override = source
+        run = case.rider_fixture()
+        run(STARTER)
+        case.lua.globals().env.shapes = case.lua.execute(SHAPES.read_text('utf-8'))
+        run(LEAN)
+        return run
+
+    def test_guard_both_riders_lean_with_the_copy_and_come_back_at_neutral(self):
+        """The copy's lean, read once a frame for both riders, turns each rider's own mesh about the copy's pivot;
+        written only on a change; put back exactly at neutral, the pose kept."""
+        self.load()(self.LEANS)
+
+    def test_guard_every_way_out_puts_the_mesh_place_back(self):
+        """A lost copy, another copy, leaving, the hull gone, the own body back, a new mesh, an error and close."""
+        for name, how in {'copy lost': "copyId=nil;side=nil;frame()",
+                          'exit': "unhang(walker.RootComponent);scan()",
+                          'hull gone': "h.dead=true;scan()",
+                          'own body back': "pc.Pawn=walker;frame()",
+                          'new mesh': "local old=mesh;walker.Mesh=component(walker,true);scan();mesh=old",
+                          'close': "station.close()",
+                          'read error': "side=-1;station.cycleLean=function() return {side=-1,copy='copy-1',"
+                                        "read=function() error('busy') end} end;frame()",
+                          'a write that fails after taking effect':
+                              "local set=mesh.K2_SetRelativeTransform;side=-1;"
+                              "function mesh:K2_SetRelativeTransform(...) set(self,...);error('busy') end;frame()"}.items():
+            with self.subTest(name):
+                run = self.load()
+                run("ride();frame();assert(leaning(walker.RootComponent,mesh,1))\n" + how +
+                    "\nassert(atRest(mesh),'the lean stayed')")
+
+    def test_guard_a_stale_seat_or_mesh_is_never_leaned(self):
+        """Ownership is checked before each write: a mesh another body owns, a mesh moved off the capsule, a
+        capsule off the hull, or a hull the fleet no longer lists for that id."""
+        # (what changes, the passenger's writes: the passenger on the same hull still leans, unless the hull is stale)
+        for name, (how, other) in {'mesh owner': ("mesh.owner=object('Other')", 1),
+                                   'mesh off the capsule': ("mesh.parent=object('Elsewhere')", 1),
+                                   'hull not the fleet id': ("rows[1].pawn=object('Another hull')", 'nil'),
+                                   'a controller': ("walker.Controller=object('PC2')", 1)}.items():
+            with self.subTest(name):
+                self.load()("side=nil;ride();" + how + ";side=1;frame()\nassert(atRest(mesh) and not mesh.writes and q.Mesh.writes==" + str(other) + ",'a stale rider leaned')")
+
+    def test_guard_a_place_written_elsewhere_becomes_the_place_under_the_lean(self):
+        """Something else puts the mesh (the seat's home): the next scan leans from there, says so once, and
+        leaving puts back that place, not the old one."""
+        self.load()("""
+            ride();frame()
+            mesh.RelativeLocation={X=3,Y=-2,Z=-90};scan();scan()
+            local rel={X=3,Y=-2,Z=-90}
+            assert(leaning(walker.RootComponent,mesh,1,rel),'not leaning from the new place')
+            local n=0
+            for _,s in ipairs(reports) do if s=='VEHICLE_RIDER_LEAN|moved' then n=n+1 end end
+            assert(n==1,'said '..n..' times')
+            side=nil;frame();assert(atRest(mesh,rel),'the old place came back')
+        """)
+
+    def test_guard_no_lean_without_the_copy(self):
+        """The host and a Starter without a drawn copy: no lean is read or written."""
+        self.load()("station.cycleLean=nil;ride();frame();frame();scan();assert(writes==0 and atRest(mesh))")
+
+    def test_undo_proof_the_lean_guard_fails_without_the_frame_sync(self):
+        source = STATION.read_text('utf-8')
+        undone = source.replace("   leanSync(scanned) -- vehicle-rider-lean\n", "", 1)
+        self.assertNotEqual(source, undone)
+        with self.assertRaises(Exception):
+            self.load(undone)(self.LEANS)
+
+    def test_undo_proof_the_way_out_guard_fails_without_unlean(self):
+        source = STATION.read_text('utf-8')
+        undone = source.replace("   pcall(unlean,s) -- vehicle-rider-lean\n", "", 1)
+        self.assertNotEqual(source, undone)
+        with self.assertRaises(Exception):
+            self.load(undone)("ride();frame();unhang(walker.RootComponent);scan()\nassert(atRest(mesh),'the lean stayed')")
+
+    def test_undo_proof_the_stale_guard_fails_without_the_owner_check(self):
+        source = STATION.read_text('utf-8')
+        undone = source.replace("   if not leanOwner(s) then return unlean(s) end", "", 1)
+        self.assertNotEqual(source, undone)
+        with self.assertRaises(Exception):
+            self.load(undone)("side=nil;ride();mesh.owner=object('Other');side=1;frame()\nassert(atRest(mesh) and not mesh.writes)")
 
 
 if __name__ == '__main__':
