@@ -957,6 +957,12 @@ class CommunityClient:
                     state = states.get(item['id'])
                     if isinstance(state, str) and state in known and bool(item.get('setup')) == (name == 'lobbyStates'):
                         item['stateLabel'] = known[state]
+            # FIX(lobby-always-listed) T3BackEndServer#1534: the server says when a match's details are out of date.
+            # Depends on: matchDetailsStale beside the lists; a server without it shows the rows as before.
+            if value.get('matchDetailsStale') is True:
+                for item in result:
+                    if not item.get('setup'):
+                        item.setdefault('stateLabel', 'Updating')
             # A host can change its catalog between the handshake and the live match list.
             # Refresh only after validating the response shape, counts and roster fields.
             def catalog_matches():

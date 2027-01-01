@@ -11642,6 +11642,23 @@
       "in_game": "pending: on a test server a second player sees a new lobby within about 3 seconds without Refresh matches, right after the Starter opens, after leaving a lobby and while maps are cleaned up, in the Classic and the in-game window."
     },
     {
+      "id": "lobby-always-listed",
+      "issues": [
+        1131
+      ],
+      "summary": "When the server says that a match's details are out of date, the Play list shows Updating for it, unless a state is known. Without that the rows look as before.",
+      "code": [
+        "community_transport.py"
+      ],
+      "depends_on": [
+        "The server's optional matchDetailsStale beside the lists (T3BackEndServer#1534)."
+      ],
+      "guards": [
+        "test_desktop_recovery.DesktopRecoveryTests.test_guard_the_list_shows_when_the_match_details_are_out_of_date"
+      ],
+      "in_game": "pending: with the host half, the lobby stays in the list while the server installs a map."
+    },
+    {
       "id": "lobby-browser-state",
       "issues": [
         1054
