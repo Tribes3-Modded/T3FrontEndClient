@@ -580,6 +580,9 @@ return function(env)
    if #ended<=8 and endReasons[why] then
     if lastExit and lastExit.id==tonumber(ended) then endExit() end
     if confirmedPilot and confirmedPilot.id==tonumber(ended) then confirmedPilot=nil end
+    if not closed and view.leanOffer and boundRow and boundRow.id==tonumber(ended) then
+     view.leanOffer(boundRow,'end')
+    end
     if not closed then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end
    end
    return
@@ -617,6 +620,17 @@ return function(env)
    if #seen<=8 and (word=='ask' or word=='on' or word=='off') and boundRow and boundRow.id==tonumber(seen)
       and admitted() and view.sight and view.driverRow(pc)==boundRow then
     view.sight(tonumber(seen),word)
+   end
+   return
+  end
+  -- FIX(vehicle-cycle-lean) #1119 [MUST STAY ACTIVE]: ride-specific opt-in, separate from the ordinary answer.
+  -- Depends on: the exact bound driver and the pending request in vehicle_driver.lua.
+  local cycle,reply,token=text:match('^lean|([1-9]%d*)|(%l+)|([1-9]%d*)$')
+  if cycle then
+   if #cycle<=8 and #token<=8 and (reply=='ask' or reply=='on') and boundRow and boundRow.id==tonumber(cycle)
+      and boundRow.role=='grav_cycle' and not exiting and admitted() and same(bound,pc.Pawn)
+      and same(boundState,pc.PlayerState) and view.leanOffer and view.driverRow(pc)==boundRow then
+    view.leanOffer(boundRow,reply,token)
    end
    return
   end
@@ -736,6 +750,7 @@ return function(env)
    assert(math.abs(c:GetMorphTarget(name)-amount)<.001,'vehicle_morph_not_set')
   end
  end
+ view.deformCycle=deform
  local function localViewer(controller)
   return not closed and same(controller,pc) and same(pc:GetWorld(),world) and pc:IsLocalPlayerController()
      and not pc:HasAuthority() and valid(pc.PlayerState) and same(pc.PlayerState:GetWorld(),world)
@@ -791,7 +806,7 @@ return function(env)
   if not row or row.id~=id or row.role~='grav_cycle' or not valid(c) or row.shapeFailed
      or rev<=(row.shapeRev or 0) then return end
   local ok,why=pcall(deform,c,weights)
-  if ok then row.shapeRev=rev
+  if ok then row.shapeRev,row.panelWeights=rev,weights
   else
    row.shapeFailed=true
    env.report('VEHICLE_MORPH_UNAVAILABLE|'..tostring(why):sub(1,120))
@@ -831,6 +846,9 @@ return function(env)
  -- Keep recent wrecks across actor/message reordering, separate from real crew and hull state.
  local poses={}
  local wrecked,recentWrecks={},{}
+ function view.leanLive(row)
+  return not closed and not wrecked[row.id] and not view.destroyed(row) and env.matchLive()
+ end
  local function wreck(controller,text)
   if closed and confirmedPilot and same(controller,pc) and text==tostring(confirmedPilot.id) then
    confirmedPilot=nil
@@ -1105,6 +1123,19 @@ return function(env)
  end
  local function spawned(controller,text,tag)
   if tag=='t3vehicleposev1' then
+   -- FIX(vehicle-cycle-lean-view) #1119: a bank never creates a vehicle or updates a seat or pose.
+   -- Depends on: a current hull or accepted observer pose, and vehicle_nozzles expiring missed releases.
+   if type(text)=='string' and text:sub(1,5)=='lean|' then
+    if #text>16 or not localViewer(controller) then return end
+    local hull,side=text:match('^lean|([1-9]%d*)|(%-?%d)$')
+    if not hull or #hull>8 or (side~='-1' and side~='0' and side~='1') then return end
+    local id=tonumber(hull)
+    local row=not wrecked[id] and (view.replica(id) or poses[id])
+    if row and row.role=='grav_cycle' then
+     row.lean,row.leanAt=tonumber(side),lastTick
+    end
+    return
+   end
    if type(text)=='string' and text:sub(1,4)=='aim|' then
     if #text>48 or not localViewer(controller) then return end
     local id,y,p,z,r=text:match('^aim|([1-9]%d*)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$')
@@ -1672,7 +1703,10 @@ return function(env)
    -- vehicle-seat-confirm: no row for a moment, same body and state: still bound, for SEAT_GAP s at most.
    local brief=not row and same(bound,pc.Pawn) and same(boundState,pc.PlayerState) and now>=lastTick
       and now<(boundLost or now)+SEAT_GAP
-   if brief then boundLost=boundLost or now else bound,boundRow,boundState,boundLost=nil,nil,nil,nil;due=0 end
+   if brief then boundLost=boundLost or now else
+    if view.leanOffer and boundRow then view.leanOffer(boundRow,'end') end
+    bound,boundRow,boundState,boundLost=nil,nil,nil,nil;due=0
+   end
   end
   if reading and (not seated or now>=expires or now<lastTick) then reading=nil;due=0 end
   if riderState and (not owner or not same(riderState,pc.PlayerState) or now<lastTick) then
@@ -1855,13 +1889,16 @@ return function(env)
          row and serial[row.id] or 0,now,row and (turretShown[row.id] or aims[row.id])) -- vehicle-turret-smooth
   end
   local driving=ok and row~=nil and not passenger and action~='exit' and not view.destroyed(row)
+  -- A driver awaiting the answer, disarmed or leaving sees neutral, never another driver's picture.
+  local bank=row and not passenger and row.role=='grav_cycle'
+     and (driving and not wrecked[row.id] and view.ownLean and view.ownLean(row) or 0)
   sound('tick',now,driving and boost and row,wrecked)
   fx('tick',now)
   lights('tick',now)
   anim('tick',now,spawnedModel)
   debris('tick',now)
   blast('tick',now)
-  nozzles('tick',now,turretShown,poses)
+  nozzles('tick',now,turretShown,poses,row,bank)
   return driving
  end
  -- The map boundary sampler runs on its own timer. Resolve possession

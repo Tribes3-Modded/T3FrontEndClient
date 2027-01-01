@@ -2,6 +2,65 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-cycle-lean-view",
+      "issues": [
+        1119,
+        "T3BackEndServer#1588"
+      ],
+      "summary": "Bank a local Grav Cycle picture by at most ten degrees. Preserve the original mesh, seat, hull and collision and retire the copy on release, loss or exit.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_nozzles.lua"
+      ],
+      "depends_on": [
+        "vehicle-cycle-lean supplies the driver direction. Other viewers use a fresh host update, a fitted fleet model and local non-colliding components."
+      ],
+      "guards": [
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_lean_copy_follows_paint_and_panels_and_retires_on_wreck",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_passenger_sees_the_host_bank_and_release_only",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_late_observer_keeps_the_pose_and_expires_lost_releases",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_visual_setup_failure_keeps_original_and_driver",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_refuse_wrong_mesh_or_unreadable_leader_before_hiding",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_replaced_or_detached_model_keeps_its_source",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_leave_expires_only_local_direction_on_the_next_frame",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_pilot_forgets_the_previous_driver_even_before_an_offer",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_late_observer_words_never_drive_the_pilots_picture",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_copy_cleanup_retries_a_transient_failure_independently",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_copy_cleanup_cannot_follow_a_replacement",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_confirm_the_same_root_is_visible_on_release_and_shutdown",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_a_delayed_retry_is_bounded_and_checks_the_root_owner",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_shutdown_inside_hide_does_not_revive_the_copy",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_last_restore_attempt_runs_next_frame_or_before_close"
+      ],
+      "in_game": "Pending comparison of driver, passenger and late observer on flat ground and slopes, including damage and release."
+    },
+    {
+      "id": "vehicle-cycle-lean",
+      "issues": [
+        1119,
+        "T3BackEndServer#1588"
+      ],
+      "must_stay_active": true,
+      "summary": "Send the direction of the armed A and D keys only on an agreed Grav Cycle ride. Keep ordinary throttle, boost, look and steering on all pairings.",
+      "code": [
+        "runtime-fixes/vehicle_flight.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle-sight-pack-limits checks the camera range. Both answers must match the current driver and ride before the keys affect the picture."
+      ],
+      "guards": [
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_armed_keys_keep_throttle_heading_boost_and_query",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_key_and_mouse_modes_keep_the_same_turns_and_look",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_old_host_or_incomplete_reply_keeps_ordinary_input",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_guard_limits_focus_ride_and_both_answers_are_required",
+        "test_vehicle_cycle_lean.CycleLeanTests.test_undo_either_key_or_throttle_change_is_detected"
+      ],
+      "in_game": "Pending a paired drive and a mixed-version drive, including key release, exit, reboarding and shots."
+    },
+    {
       "id": "release-install-rename",
       "issues": [
         1137

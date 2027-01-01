@@ -34,7 +34,7 @@
     "runtime-fixes/asset_pack_shapes.lua": "a8ae34006e9b67199860e235f9f148e40d39c14533a274732d307364a5506ebd",
     "testdata/asset_packs/TA-BASE.fixture.json": "3196a4799acec43a566dcc87e97ae7567abebdfae2ecefb38408104f15be44a0",
     "runtime-fixes/vehicle_fleet.lua": "2332d909d5b32844293ecb44debd846118b76b93c642c75ad17884f8fb283056",
-    "runtime-fixes/vehicle_flight.lua": "a29455403c7388da320e48c764e73b818fb3ad8cbe91feb4e55b285342543de7",
+    "runtime-fixes/vehicle_flight.lua": "a48b16d3a1aa4a5bbcac388ea2427c4d3e293a9053ecef05ef0767dff4ed374e",
     "runtime-fixes/vehicle_ground.lua": "774439e6a47de7542106d32e5c7c8e7b910e56563275799619aea5af52ee12aa",
     "runtime-fixes/vehicle_hold.lua": "36dacaebeb30fc1233300a934976b7eca75e134b39737734b8f7c99696b42b03",
     "runtime-fixes/vehicle_hover.lua": "0dc67d4efffab8b4d4febb5000e2588370ca32a579f354ae26529f54df629802",

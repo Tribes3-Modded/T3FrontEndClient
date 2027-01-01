@@ -67,6 +67,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #1088 Keep the vehicle field query in step with the host (T3BackEndServer#997)
 - [ ] #1114 Vehicles: keep steering limits and damping together in prediction (T3BackEndServer#1037)
 - [ ] #1117 Keep straight driving alongside a teammate on level ground
+- [ ] #1119 Vehicles: show Grav Cycle lean to the driver and observers (T3BackEndServer#1588)
 
 ## Progress log
 
@@ -268,3 +269,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-31: #1088 paired with T3BackEndServer#997 on dev/t24085. Match the host ground trace and pin for vehicle splash through powered fields. Starter traces supply no exclusions. Offline guards cover two fields and a wall behind a field. Match verification pending.
 - 2027-01-01: #1114 paired with T3BackEndServer#1037. The Starter and host share the same fallback for invalid steering coefficients and unusable turn rates. Combined mouse and keyboard steering passed offline. Driving in a match remains unverified.
 - 2027-01-01: #1117 on dev/t24085. Keep the drive straight alongside a teammate on a single level hull. Both sides and three frame rates passed offline. Match check pending.
+- 2027-01-01: #1119 paired with T3BackEndServer#1588. On compatible rides A and D bank the Grav Cycle picture by ten degrees. Driver, passenger and late observer checks passed offline, including handoff, lost replies, older peers, a rejected visual copy and recovery from a failed restore on release or shutdown. The original hull, seats, steering and shots stay unchanged. Check the picture and camera in a match.

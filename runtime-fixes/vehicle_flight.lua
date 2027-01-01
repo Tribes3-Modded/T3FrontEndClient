@@ -171,6 +171,33 @@ function M.fits(lo,hi)
  end
  return inside(M.SIGHT.probe2)
 end
+-- FIX(vehicle-cycle-lean) T3FrontEndClient#1119 [MUST STAY ACTIVE]: a throttle has three positions.
+-- Only on a ride that agreed to lean, use the other six positions for the two key directions.
+-- Depends on: PACK2 keeping nine quarter steps and its existing limits, boost, yaw and plain words.
+-- The three ordinary throttle positions still mean no lean, including while awaiting the answer.
+M.SIGHT.probeLean=12.87
+local leans={[-1]={[-1]=-.75,[1]=-.5},[0]={[-1]=-.25,[1]=.25},[1]={[-1]=.5,[1]=.75}}
+function M.leanStick(stick,side)
+ return leans[stick] and leans[stick][side] or stick
+end
+function M.splitLean(stick)
+ if leans[stick] then return stick,0 end
+ local throttle=stick<=-.5 and -1 or stick>=.5 and 1 or 0
+ return throttle,stick==leans[throttle][-1] and -1 or 1
+end
+function M.fitsLean(lo,hi)
+ if not M.fits(lo,hi) then return false end
+ local at=(M.SIGHT.probeLean-lo)%360
+ return at>=LIMIT.room and at<=(hi-lo)%360-LIMIT.room
+end
+function M.probedLean(reads)
+ local s=M.SIGHT
+ if #reads<s.reads then return false end
+ for _,r in ipairs(reads) do
+  if not (math.abs((r-s.probeLean+180)%360-180)<=s.fine2) then return false end
+ end
+ return true
+end
 -- FIX(vehicle-turret-pack) T3BackEndServer#944 [MUST STAY ACTIVE]: a seat with a turret (vehicle_hover.lua
 -- view.turret) has no stick, and its look goes all the way round, past PACK2's 105 degrees. After the host's 'on' to
 -- PROBE3, its roll carries the boost and the look's yaw beside the heading, -180 to 180 in STEP steps: BLOCKS blocks
