@@ -168,28 +168,35 @@ return standBytes,flagBytes,standNames+flagNames
 
 
 class FlagStandLiftGarbageTest(unittest.TestCase):
-    """flag-stand-lift-on-state (#1072): no flag marker code runs per frame; bytes of the once-a-second pass and of
-    one held-state call. The placement hook it replaces ran two to three times a frame (FlagMarkerHookGarbageTest)."""
+    """flag-stand-lift-on-state (#1072): bytes of the once-a-second pass, of the frame step that reads the edge of a
+    lifted stand icon, and of one stand flag event. The placement hook it replaces ran two to three times a frame and
+    allocated about 2,130 bytes a call (FlagMarkerHookGarbageTest)."""
 
     CASE = r'''
 local errors={}
 f.reports={}
+local queue={}
 local observe=flag_marker_policy({enabled=true,placement=@@MODE@@,scope=function() end,valid=valid,
     signature=function() end,flag_holder=flag_hud_holder,register=function(path,pre,post) f.hooks[path]=post end,
-    report=function(line) f.reports[#f.reports+1]=line end})
+    after_frames=function(n,fn) queue[#queue+1]=fn end,clock=function() return 0 end,
+    report=function(line)
+        f.reports[#f.reports+1]=line
+        if line:find('OPTIONAL_FLAG_MARKER_ERROR',1,true) then errors[#errors+1]=line end
+    end})
 f.overlay()
 f.now=1;observe(pc,ps,gs)
 f.view,f.dpi={W=2560,H=1440},1.0
 local overlay=f.overlays[1]
-local stands={}
+local stands,flags={},{}
 for team,at in ipairs({{X=2000,Y=300,Z=-150},{X=30000,Y=-900,Z=100}}) do
     local flag=world_flag(at)
     local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
-    local stand={at=at,K2_GetActorLocation=function(self) return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end}
+    local stand={at=at,K2_GetActorLocation=function(self) return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end,
+        GetAddress=function(self) return self end}
     rawset(widget,'CachedTopFlagStandActor',stand)
     overlay.FlagStands.items[#overlay.FlagStands.items+1]=widget
     overlay.Flags.items[#overlay.Flags.items+1]=placed_widget('UI_Game_Overlay_FlagObjective',flag)
-    stands[team]=stand
+    stands[team],flags[team]=stand,flag
 end
 for second=2,4 do f.now=second;observe(pc,ps,gs) end
 local function bytes(n,call)
@@ -201,10 +208,19 @@ local function bytes(n,call)
     return b
 end
 local pass=bytes(@@CALLS@@,function() observe(pc,ps,gs) end)
-local held=f.hooks['/Script/Topaz.TopFlagStand:OnFlagHeldByChanged']
-local heldBytes=held and bytes(@@CALLS@@,function() held({get=function() return stands[1] end}) end) or 0
-assert(#errors==0)
-return pass,heldBytes,f.hooks[root..'UpdatePosition_Vector']~=nil
+local queued=#queue
+-- One game frame: the queued step runs and queues itself again while a stand icon is lifted.
+local function frame()
+    local fn=queue[1]
+    if not fn then return end
+    queue[1]=queue[#queue];queue[#queue]=nil
+    fn()
+end
+local frameBytes=queued>0 and bytes(@@CALLS@@,frame) or -1
+local event=flagStandEvents[flags[1]:GetAddress()]
+local eventBytes=event and bytes(@@CALLS@@,function() event(flags[1]:GetAddress()) end) or -1
+assert(#errors==0,errors[1])
+return pass,frameBytes,eventBytes,f.hooks[root..'UpdatePosition_Vector']~=nil
 '''
 
     def run_case(self, mode):
@@ -214,19 +230,25 @@ return pass,heldBytes,f.hooks[root..'UpdatePosition_Vector']~=nil
         case = self.CASE.replace('@@CALLS@@', str(CALLS)).replace('@@MODE@@', mode)
         return LuaRuntime(unpack_returned_tuples=True).execute(markers.FIXTURE + adapter + markers.PLACEMENT + case)
 
-    def test_guard_no_flag_marker_code_runs_per_frame(self):
-        pass_bytes, held_bytes, placement_hook = self.run_case('nil')
+    def test_guard_the_frame_step_and_the_flag_event_allocate_little(self):
+        pass_bytes, frame_bytes, event_bytes, placement_hook = self.run_case('nil')
         self.assertFalse(placement_hook, 'a hook runs on every native placement')
         # The whole marker tick once a second, lift pass included: about 2,870 bytes with the fixture's fakes, against
         # about 2,650 for the same tick with the placement hook instead, which also ran about 2,130 bytes per stand
-        # placement, two to three times a frame. A held-state call: about 1,180 bytes.
+        # placement, two to three times a frame.
         self.assertLess(pass_bytes, 4000, 'the once-a-second marker tick')
-        self.assertLess(held_bytes, 2000, 'one held-state call')
+        # Each frame while a stand icon is lifted: one edge read per lifted icon, nothing written.
+        self.assertGreaterEqual(frame_bytes, 0, 'no frame step while the stand icons are lifted')
+        self.assertLess(frame_bytes, 100, 'the frame step')
+        # A stand flag's replication: its state read and the stand set, the window's row kept.
+        self.assertGreaterEqual(event_bytes, 0, 'the stand flag has no event handler')
+        self.assertLess(event_bytes, 500, 'one stand flag event')
 
     def test_the_hook_mode_tick_for_comparison(self):
-        pass_bytes, _, placement_hook = self.run_case("'hook'")
+        pass_bytes, frame_bytes, event_bytes, placement_hook = self.run_case("'hook'")
         self.assertTrue(placement_hook)
         self.assertLess(pass_bytes, 4000)
+        self.assertEqual((frame_bytes, event_bytes), (-1, -1), 'the placement hook mode also runs the frame step')
 
 
 class MinimapFollowGarbageTest(unittest.TestCase):

@@ -314,6 +314,8 @@ class FlagReleaseHandoffTests(unittest.TestCase):
 # Throw fixture for the speed- and delay-based limits (T3BackEndServer#1171).
 # The carrier moves along +X; the host's first detached position trails the
 # thrower's own view by speed x delay, plus a short step along the aim.
+HANDOFF_SOURCE = (Path(__file__).resolve().parent / 'runtime-fixes/flag_release_handoff.lua').read_text(encoding='utf-8')
+
 THROW_FIXTURE = """
 local module = ...
 local function object() return {GetAddress = function(self) return self end} end
@@ -404,6 +406,62 @@ DIRECTIONS = {
 def log_fields(line):
     head, *parts = line.split('|')
     return head, dict(part.split('=', 1) for part in parts)
+
+
+class FlagStandEventTests(unittest.TestCase):
+    """flag-stand-lift-on-state (#1072): the handoff's replication hooks pass each stand flag's address on."""
+
+    HARNESS = r"""
+local src = ...
+local hooks, seen, logs = {}, {}, {}
+RegisterHook = function(path, pre, post) hooks[path] = {pre = pre, post = post}; return 1, 2 end
+UnregisterHook = function() end
+ExecuteInGameThreadAfterFrames = function() end
+StaticFindObject = function()
+    return {GetTimeSeconds = function() return 0 end, RebaseZeroOriginOntoLocal = function(_, _, p) return p end}
+end
+local function object() return {GetAddress = function(self) return self end} end
+local world = object()
+local FLAG = 'BlueprintGeneratedClass /Game/Topaz/Pickups/BP_TopazPickup_Flag.BP_TopazPickup_Flag_C'
+local function actor(class)
+    local a, root = object(), object()
+    a.RootComponent = root
+    root.GetOwner = function() return a end
+    root.GetAttachParent = function() return nil end
+    a.GetClass = function() return {GetFullName = function() return class end} end
+    a.GetWorld = function() return world end
+    a.HasAuthority = function() return false end
+    return a
+end
+local flag, other = actor(FLAG), actor('BlueprintGeneratedClass /Game/Other.Other_C')
+local events = {[flag] = function(id) seen[#seen + 1] = id end}
+local service = load(src, 'handoff', 't', _ENV)()({world = world, controller = {Pawn = object()},
+    valid = function(v) return v ~= nil end, scope = function() end, signature = function() end,
+    report = function(line) logs[#logs + 1] = line end, flag_events = events})
+local attach = hooks['/Script/Engine.Actor:OnRep_AttachmentReplication']
+local move = hooks['/Script/Engine.Actor:OnRep_ReplicatedMovement']
+for _, a in ipairs({flag, other}) do
+    local context = {get = function() return a end}
+    attach.pre(context); attach.post(context); move.post(context)
+end
+service.retire()
+local same = 0
+for _, id in ipairs(seen) do if id == flag then same = same + 1 end end
+return #seen, same, #logs
+"""
+
+    def events(self, source):
+        return LuaRuntime(unpack_returned_tuples=True).execute(self.HARNESS, source)
+
+    def test_guard_the_attachment_and_the_move_of_a_stand_flag_reach_its_handler(self):
+        count, same, logs = self.events(HANDOFF_SOURCE)
+        self.assertEqual((count, same, logs), (2, 2, 0), 'one call for the attachment and one for the move, no error')
+
+    def test_undo_proof_without_the_lookup_no_event_reaches_the_stand(self):
+        source = HANDOFF_SOURCE.replace('  local event=standEvents[id]\n  if event then event(id) end\n', '')
+        self.assertNotEqual(source, HANDOFF_SOURCE)
+        count, _, _ = self.events(source)
+        self.assertEqual(count, 0)
 
 
 class FlagReleaseLimitsTests(unittest.TestCase):
