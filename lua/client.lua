@@ -10116,10 +10116,10 @@ return function(env)
       and unchanged(flag.ReplicatedMovement.Location,source) and unchanged(flag.ReplicatedMovement.LinearVelocity,v)
   end
   local function stillNative(row)
-   if not valid(flag) then return false end
+   if placing[id]~=release or not valid(flag) then return false end
    local p=flag:K2_GetActorLocation()
    return bounded_vector(p) and (p.X-target.X)^2+(p.Y-target.Y)^2+(p.Z-target.Z)^2<1
-      and sameSample(row) and active and not pending[id]
+      and sameSample(row) and active and not pending[id] and placing[id]==release
   end
   local function tryNative()
    -- The logged age and allowance describe the original movement notification.
@@ -10130,12 +10130,15 @@ return function(env)
   -- Movement can notify before native placement. Wait one frame only if still at the hands.
   local p=release.carried
   if (p.X-to.X-delta.X)^2+(p.Y-to.Y-delta.Y)^2+(p.Z-to.Z-delta.Z)^2>=1 then return false end
+  if placing[id]~=release or pending[id] then return true end
   release.waiting=sameSample
   pending[id]=release
   local ok=pcall(ExecuteInGameThreadAfterFrames,1,function()
    if pending[id]~=release then return end
    pending[id]=nil
+   placing[id]=release
    pcall(tryNative)
+   if placing[id]==release then placing[id]=nil end
   end)
   if not ok and pending[id]==release then pending[id]=nil end
   return ok
@@ -10223,8 +10226,11 @@ return function(env)
   if pending[id]~=release then return end
   pending[id]=nil
   placing[id]=release
-  place(id,flag,release,age,maxAge)
-  if placing[id]==release then placing[id]=nil end
+  local ok,why=pcall(place,id,flag,release,age,maxAge)
+  -- A read from a replaced throw cannot turn off the new throw or the other flag.
+  if placing[id]~=release then return end
+  placing[id]=nil
+  if not ok then error(why,0) end
  end
  local function guarded(fn)
   return function(...)

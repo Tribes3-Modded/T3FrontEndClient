@@ -67,6 +67,7 @@
         "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_placement_does_not_cancel_the_next_release_or_another_flag",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_new_throw_during_placement_keeps_its_own_position_and_picture",
         "test_flag_release_handoff.FlagReleaseWatchTests.test_catch_during_first_picture_read_never_moves_caught_art",
+        "test_flag_release_handoff.FlagThrowLeadTests.test_catch_interrupts_a_backward_throw_during_component_discovery",
         "test_kept_object_identity.KeptStoreTests.test_guard_both_release_copies_pin_the_flag_and_its_root"
       ],
       "in_game": "Pending a catch during a throw or death drop, followed by a second throw, from both player viewpoints."

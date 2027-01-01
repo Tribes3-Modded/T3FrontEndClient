@@ -981,6 +981,32 @@ class FlagThrowLeadTests(unittest.TestCase):
                     self.assertLess(math.dist(api.shown(), (59.5, 0, 150.775)), .01)
                     self.assertEqual(api.writes, 0)
 
+    def test_catch_interrupts_a_backward_throw_during_component_discovery(self):
+        for remote in (False, True):
+            for native in (False, True):
+                with self.subTest(remote=remote, native=native):
+                    api = self.backward_sample(remote=remote, native=native, prepare="""
+                        local components=api.flag.K2_GetComponentsByClass
+                        function api.flag:K2_GetComponentsByClass(...)
+                            self.K2_GetComponentsByClass=components
+                            local previous=self.r_HeldBy
+                            self.r_HeldBy=api.mesh
+                            api.step(0,api.position,api.movement.LinearVelocity,true)
+                            self.r_HeldBy=previous
+                            api.interrupted=true
+                            return components(self,...)
+                        end
+                    """)
+                    if not native:
+                        api.position = api.movement.Location
+                        api.step(.016, None, None, False)
+                    self.assertTrue(api.interrupted)
+                    self.assertEqual(api.writes, 0)
+                    self.assertEqual(api.shown()[0], api.position.X)
+                    self.assertFalse(api.blending())
+                    self.assertFalse(api.step(.016, None, None, False))
+                    self.assertNotIn('UNAVAILABLE', str(api.logs[1]))
+
     def test_backward_sample_cannot_seed_or_survive_a_changed_release(self):
         # A final owner read can invalidate the mesh or the identity checked at detach.
         for change in ('api.mesh.GetCollisionEnabled=function() return 1 end',
@@ -2105,29 +2131,33 @@ assert(service.retire())
 ''')
 
     def test_new_throw_during_placement_keeps_its_own_position_and_picture(self):
-        for during in ('position', 'components', 'mesh', 'mesh_error'):
+        for during in ('position', 'position_error', 'components', 'components_error', 'mesh', 'mesh_error'):
             with self.subTest(during=during):
                 self.run_overlap(f"local during='{during}'\n" + r'''
 local a=flag(0,false)
 function a.detached()
     a.detached=nil
     local obj=during:find('mesh') and a.mesh or a
-    local key=during=='position' and 'K2_GetActorLocation' or
-        during=='components' and 'K2_GetComponentsByClass' or 'K2_GetComponentLocation'
+    local key=during:find('position') and 'K2_GetActorLocation' or
+        during:find('components') and 'K2_GetComponentsByClass' or 'K2_GetComponentLocation'
     local read=obj[key]
     obj[key]=function(self,...)
         obj[key]=read
         a.reattach()
         a.x=300
         a.throw(156,.04,0,true)
-        if during=='mesh_error' then error('interrupted') end
+        if during:find('_error') then error('interrupted') end
         return read(self,...)
     end
 end
-a.throw(182,.04,0,during~='position')
+a.throw(182,.04,0,not during:find('position'))
 assert(a.x==300 and a.writes==0 and a.offset()==-156 and #queue==1)
 step(.016)
 assert(a.offset()>-156 and a.offset()<-140)
+local b=flag(500,false)
+b.throw(100,.04,0,true)
+assert(b.offset()==-100)
+b.reattach()
 a.reattach()
 step(.2)
 assert(a.offset()==0 and #queue==0 and service.retire())
