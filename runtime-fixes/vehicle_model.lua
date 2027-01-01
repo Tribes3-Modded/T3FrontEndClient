@@ -58,13 +58,14 @@ return function(env)
   for i,name in ipairs(spec.paints) do materials[i]=load(name,'MaterialInstanceConstant') end
   asset=mesh
  end
- local function linked(a,pawn)
+ local function linked(a,pawn,expected)
+  expected=expected or team
   return valid(a) and same(a:GetWorld(),world) and a:GetClass():GetFullName()==className
    and same(a:GetOwner(),pawn) and same(a:GetAttachParentActor(),pawn)
    and same(a.RootComponent,a.SkeletalMeshComponent)
    and same(a.RootComponent:GetAttachParent(),pawn.RootComponent)
    and not valid(a.ReplicatedMesh) and not valid(a.ReplicatedMaterial0) and not valid(a.ReplicatedMaterial1)
-   and attachment(a.RootComponent)~=nil and (not team or attachment(a.RootComponent)==team)
+   and attachment(a.RootComponent)~=nil and (not expected or attachment(a.RootComponent)==expected)
  end
  local SLACK=.001 -- degrees: vehicle-tilt-readback
  local function aligned(r,slack)
@@ -157,6 +158,45 @@ return function(env)
   assert(a.bAlwaysRelevant and not a.bOnlyRelevantToOwner and a.bReplicates and a.bReplicateMovement
          and linked(a,pawn) and ready(a) and c:GetCollisionEnabled()==0,'vehicle_publish_failed')
   env.report('VEHICLE_MODEL|host|'..spec.role..'|published')
+ end
+ -- FIX(vehicle-takeover) T3BackEndServer#1033 [MUST STAY ACTIVE]: keep the actor, its relative pose and instance id.
+ -- Depends on: the host's exact capsule link and vehicle_fleet accepting a new team only on that same replica.
+ local function transfer(pawn,t)
+  scope()
+  if not (env.host and (t==1 or t==2) and craft(pawn) and pawn:HasAuthority()
+     and linked(actor,pawn) and actor:HasAuthority() and ready(actor)) then return false end
+  local a,c,root,old=actor,actor.RootComponent,pawn.RootComponent,team
+  local function ours()
+   return actor==a and craft(pawn) and pawn:HasAuthority() and valid(a) and a:HasAuthority()
+      and same(a.RootComponent,c) and same(a.SkeletalMeshComponent,c) and same(a:GetOwner(),pawn)
+      and same(pawn.RootComponent,root) and same(c:GetAttachParent(),root)
+  end
+  local function attach(side)
+   if not ours() then return false end
+   local current=attachment(c)
+   if current~=side then
+    -- KeepRelative on every axis, including a banked or tilted hull. Never overwrite someone else's socket.
+    if (current~=old and current~=t) or not c:K2_AttachToComponent(root,FName(anchor(side)),0,0,0,false)
+       or not ours() or not linked(a,pawn,side) then return false end
+    a:ForceNetUpdate()
+   end
+   return ours() and linked(a,pawn,side) and ready(a)
+  end
+  -- The native attach can throw after writing. Keep the exact actor and capsule available for recovery.
+  local function undo()
+   scope()
+   if not attach(old) then return false end
+   team=old
+   return true
+  end
+  local ok,changed=pcall(attach,t)
+  if not ok or not changed then
+   local restored,done=pcall(undo)
+   if not restored or not done then return false,undo end
+   return false
+  end
+  team=t
+  return true,undo
  end
  local function candidate(a,pawn)
   if not (valid(a) and not a:HasAuthority() and craft(pawn) and not pawn:HasAuthority()
@@ -357,6 +397,7 @@ return function(env)
   if c then c:K2_SetRelativeRotation(quarter(rot,1),false,{},true) end
  end
  return {bodyRotation=bodyRotation,observer=observer,prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
+         transfer=transfer,
          accepts=function(w,a,pawn)
           scope()
           assert(not env.host and valid(w) and (not world or same(w,world)),'invalid_vehicle_observer')

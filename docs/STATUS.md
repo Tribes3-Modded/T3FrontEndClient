@@ -54,9 +54,16 @@ path. At zero hull health, thrust and turning stop even if a blocked
 exit keeps the crew in the vehicle. Exit keys remain active.
 
 Press G (changeable in the Starter's settings) to leave independently. Leave room on
-either side of the hull. If the driver exits first, the host unloads
-the passenger before parking the vehicle. It keeps its damage and counts
-toward the team limit. A nearby teammate can take the controls with G (changeable in the Starter's settings).
+either side of the hull. A passenger can stay after the driver exits.
+The empty timer starts when the last rider leaves.
+
+In Gameplay settings, **Take empty TA vehicles after their first drive** defaults to
+**Own team only**. With **Either team** selected, the buyer has five seconds from
+spawn to board alone. Once the vehicle has been driven and all seats are free,
+either team can approach and press the boarding key when offered. The host checks
+each request. The vehicle keeps its damage, counts toward the building team's
+limit and takes the new driver's team. Only the driver gets field access
+(#1115, T3BackEndServer#1033).
 
 For TA-VEH .001, release the left mouse button after seating. When the
 hull reading arrives, click to fire or hold for a shot every 1.4

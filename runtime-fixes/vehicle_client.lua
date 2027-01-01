@@ -268,6 +268,17 @@ return function(env)
  -- Depends on: env.touching (shared vehicle_runtime.lua) giving the host's answer; station_stop_speed (source units/s,
  -- 0 any) and station_hold_ms from env.vehicle_rules, TA's when missing; release() handing movement back on every path.
  local rules=env.vehicle_rules or {}
+ -- FIX(vehicle-takeover) T3FrontEndClient#1115 [MUST STAY ACTIVE]: only a recent host pose can advertise a seat.
+ -- Depends on: the enabled TA host renewing hints at least every half second and authorizing every request itself.
+ if rules.takeover=='on' and (env.rows.vehicles.pack or 'TA-VEH')=='TA-VEH' then
+  boarding.offers={}
+  function boarding.allowed(row,team,empty)
+   local r=boarding.offers[row.id]
+   if not r or r.team~=row.team or r.role~=row.role or lastTick<r.seen or lastTick-r.seen>1.5 then return false end
+   if empty==false then return r.seat=='passenger' and r.team==team end
+   return r.seat=='both' or (r.team==team and (r.seat=='team' or empty==nil and r.seat=='passenger'))
+  end
+ end
  local function setting(name,default)
   local v=tonumber(rules[name])
   if v and v==v and v>=0 and v<math.huge then return v end
@@ -440,7 +451,7 @@ return function(env)
     permission,allowed=nil,nil
    end
   end
-  local car=view.nearPassenger and view.nearPassenger(pc)
+  local car=view.nearPassenger and view.nearPassenger(pc,boarding.allowed)
   -- FIX(vehicle-board-observed) T3BackEndServer#1231: else one known only from the host's poses.
   -- Depends on: nearObserved() below.
   if not car and nearObserved then
@@ -578,6 +589,7 @@ return function(env)
   local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
   if ended then
    if #ended<=8 and endReasons[why] then
+    if boarding.offers then boarding.offers[tonumber(ended)]=nil end
     if lastExit and lastExit.id==tonumber(ended) then endExit() end
     if confirmedPilot and confirmedPilot.id==tonumber(ended) then confirmedPilot=nil end
     if not closed and view.leanOffer and boundRow and boundRow.id==tonumber(ended) then
@@ -858,6 +870,7 @@ return function(env)
    if lastExit and lastExit.id==id then endExit() end
    if wrecked[id] then return end
    if #recentWrecks>=64 then wrecked[table.remove(recentWrecks,1)]=nil end
+   if boarding.offers then boarding.offers[id]=nil end
    recentWrecks[#recentWrecks+1]=id
    wrecked[id]=true
    pending[id]=nil
@@ -874,6 +887,11 @@ return function(env)
  -- This table is deliberately outside the seat, damage and collision registries.
  local function pose(text)
   if #text>96 or not env.fleet or not env.fleet.observer then return end
+  local seat
+  if boarding.offers then
+   text,seat=text:match('^(.+)|(%l+)$')
+   if seat~='none' and seat~='both' and seat~='team' and seat~='passenger' then return end
+  end
   local id,role,team,x,y,z,pitch,yaw,roll=text:match(
     '^([1-9]%d*)|([a-z_]+)|([12])|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$')
   if not id or #id>8 or (role~='grav_cycle' and role~='assault_tank' and role~='scout_flier') then return end
@@ -888,7 +906,17 @@ return function(env)
    if count>=16 then return end
    r={role=role,team=team,at=dest,id=id,observer=true}
    poses[id]=r
-  elseif r.role~=role or r.team~=team then return end
+  elseif r.role~=role then return
+  elseif r.team~=team and not seat then
+   -- community_game starts a spectator with no client rules. Plain TA poses still follow the current side.
+   if env.player~=false or (env.rows.vehicles.pack or 'TA-VEH')~='TA-VEH' then return end
+   r.team=team
+  end
+  if seat then
+   r.team=team
+   -- The replica takes over drawing as soon as it binds. Keep its seat hint separately until the next refresh.
+   boarding.offers[id]={team=team,role=role,seat=seat,seen=lastTick}
+  end
   r.dest,r.seen=dest,lastTick
  end
  local function clearPose(id,r)
@@ -947,7 +975,8 @@ return function(env)
   local at=p:K2_GetActorLocation()
   local best,gap
   for id,r in pairs(poses) do
-   if r.model and tonumber(r.team)==team and not wrecked[id] and not view.replica(id) then
+   local allowed=boarding.allowed and boarding.allowed(r,team) or not boarding.allowed and tonumber(r.team)==team
+   if r.model and allowed and not wrecked[id] and not view.replica(id) then
     local g=reach(r,at)
     if g and (not gap or g<gap or g==gap and id<best.id) then best,gap=r,g end
    end
@@ -1647,6 +1676,9 @@ return function(env)
  end
  local function tick(now)
   if now<lastTick then serial={};padOrders={};aims={};boarding.reportUntil={} end
+  if boarding.offers then
+   for id,r in pairs(boarding.offers) do if now<r.seen or now-r.seen>1.5 then boarding.offers[id]=nil end end
+  end
   for id,a in pairs(aims) do if wrecked[id] or now>=a.expires then aims[id]=nil end end
   local owner=valid(pc) and admitted()
   -- A short possession gap is normal. Drop the receipt on a new life,

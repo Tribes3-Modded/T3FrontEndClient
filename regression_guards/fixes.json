@@ -2,6 +2,40 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "vehicle-takeover",
+      "issues": [
+        1115
+      ],
+      "must_stay_active": true,
+      "summary": "Show a TA boarding offer only for a recent matching host pose when the rule is enabled. Preserve the same replica across a verified marker change. Only the acknowledged driver can predict field passage.",
+      "code": [
+        "community_transport.py",
+        "lua/client.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_fleet.lua",
+        "runtime-fixes/vehicle_model.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer#1033 requires vehicle.takeover support only for an enabled rule. The host checks each request again and changes the marker only on entry.",
+        "vehicle_fleet.lua rejects ambiguous identities. vehicle_station.lua and pose-only boarding share the same offer check. Field prediction requires the current matching driver."
+      ],
+      "guards": [
+        "test_vehicle_takeover.SeatOffers.test_guard_only_the_host_can_offer_an_empty_enemy_replica",
+        "test_vehicle_takeover.SeatOffers.test_guard_a_different_offered_hull_never_opens_the_nearer_seat",
+        "test_vehicle_takeover.SeatOffers.test_guard_pose_only_offers_follow_current_team_and_seat_state",
+        "test_vehicle_takeover.SeatOffers.test_guard_legacy_hosts_still_offer_only_their_own_team",
+        "test_vehicle_takeover.SeatOffers.test_guard_t2_fleet_never_uses_ta_takeover_hints",
+        "test_vehicle_takeover.SeatOffers.test_guard_viewers_without_rule_headers_track_plain_poses_across_a_takeover",
+        "test_vehicle_takeover.SeatOffers.test_guard_a_passenger_offer_is_only_for_a_friendly_crew",
+        "test_vehicle_takeover.MarkerTests.test_guard_the_host_moves_only_its_own_marker_and_checks_the_new_socket",
+        "test_vehicle_takeover.MarkerTests.test_guard_only_the_same_unique_replica_can_change_team",
+        "test_vehicle_takeover.MarkerTests.test_guard_spectator_markers_can_change_team_without_granting_a_seat",
+        "test_vehicle_takeover.MarkerTests.test_guard_only_the_acknowledged_pilot_predicts_field_passage"
+      ],
+      "in_game": "Pending paired match. Race both teams to a driven empty vehicle, retake it, check damage, both fields and the marker, then leave and verify expiry returns the builder's slot."
+    },
+    {
       "id": "vehicle-cycle-lean-view",
       "issues": [
         1119,

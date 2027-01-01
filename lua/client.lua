@@ -1767,6 +1767,9 @@ local asset_pack_runtime=function(env)
        local ok,result=pcall(function()
         local row=mirrorFieldEnv and mirrorFieldEnv.vehicle_ignores and vehicleEnv.fleet and vehicleEnv.fleet.lookup(pawn)
         if not row then return {} end
+        -- FIX(vehicle-takeover) #1115 [MUST STAY ACTIVE]: empty and foreign hulls have no field exception.
+        -- Depends on: vehicle_fleet checking the driver's current team and acknowledged pawn.
+        if not vehicleEnv.fleet.driven(row) then return {} end
         return mirrorFieldEnv.vehicle_ignores(row.team,boxes,delta)
        end)
        if ok then return result end
