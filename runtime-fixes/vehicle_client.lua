@@ -28,6 +28,10 @@ return function(env)
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local blast=cosmetic(env.pads,'blast')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
+ -- FIX(vehicle-shot-log) T3BackEndServer#1535: the Starter's half of the vehicle shot lines, on the test channel only.
+ -- Kept on the view (this function has no room for another local); closed with the other parts.
+ -- Depends on: client.lua passing testLogging on as env.test_logging.
+ view.shotLog=cosmetic(env.test_logging==true and view.eachReplica,'shot_log')
  local loaded,ray,turnStep,_,sighted,holds=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
  local weapons=loaded and type(ray)=='function'
  if not weapons then
@@ -2052,7 +2056,7 @@ return function(env)
   step('gun',restoreGun)
   step('sight',giveSightBack)
   step('poses',function() for id,r in pairs(poses) do clearPose(id,r) end end)
-  for _,part in ipairs{{'sound',sound},{'lights',lights},{'anim',anim},{'debris',debris},{'blast',blast},{'nozzles',nozzles},{'fx',fx}} do
+  for _,part in ipairs{{'sound',sound},{'lights',lights},{'anim',anim},{'debris',debris},{'blast',blast},{'nozzles',nozzles},{'fx',fx},{'shot_log',view.shotLog}} do
    step(part[1],part[2],'close')
   end
   step('expire',expire)

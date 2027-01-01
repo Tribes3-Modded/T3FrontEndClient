@@ -69,6 +69,21 @@ class PackagedRuntimeTest(unittest.TestCase):
         for channel, (_, allowed) in starter_update.UPDATE_CHANNELS.items():
             self.assertFalse(files & allowed, channel)
 
+    def test_the_vehicle_shot_log_ships_only_in_full_kits(self):
+        # FIX(vehicle-shot-log) T3BackEndServer#1535: optional test logging, so a new path never goes in the signed
+        # update index (older Starters refuse an index with one); full kits carry it.
+        name = 'runtime-fixes/vehicle_shot_log.lua'
+        self.assertIn(name, RELEASE_ONLY)
+        self.assertIn(name, required())
+        self.assertTrue((ROOT / name).is_file())
+        self.assertEqual(build_client_release.RELEASE_FILES[name], name)
+        self.assertEqual(build_player_release.SOURCE_MEMBERS[name], name)
+        self.assertIn(name, build_player_release.NEW_SOURCE_MEMBERS)
+        self.assertIn(name, build_desktop_client.MATCH_RUNTIME)
+        self.assertNotIn(name, starter_update.VEHICLE_FILES)
+        for channel, (_, allowed) in starter_update.UPDATE_CHANNELS.items():
+            self.assertNotIn(name, allowed, channel)
+
     def test_vehicle_blast_sounds_are_distinct_mono_pcm16(self):
         clips = set()
         for name in BLAST_WAVS:
