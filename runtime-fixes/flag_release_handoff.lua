@@ -136,7 +136,7 @@ return function(env)
  -- or the first surface on the arc, and with no visible jump at a bounce or expiry; picture only.
  -- Depends on: the release ease above, the local round trip, the flag's replicated LinearVelocity and
  -- arc_trace.lua's LineTraceSingleForObjects sweep (no readable sweep: the last cap read on this throw,
- -- else the uncapped lead).
+ -- else the last clear reach on a confirmed block or limited descent when tracing is disabled).
  local function flight_velocity(flag)
   local v=flag.ReplicatedMovement.LinearVelocity
   if v==nil or not bounded_vector(v) then return {X=0,Y=0,Z=0} end
@@ -155,7 +155,10 @@ return function(env)
    if az<-50 and az>-5000 then state.gravity=az end
    local grounded=math.abs(v.Z)<GROUND_VZ and az>-50
    -- A cap read on one arc never outlives it: landing or lifting off clears it.
-   if grounded~=state.grounded then state.cap=nil end
+   if (state.grounded~=nil and grounded~=state.grounded) or (v.Z>0 and state.sampleVZ<0) then
+    state.cap,state.reach,state.blocked,state.readHit=nil,nil,nil,nil
+   end
+   state.touchdown=grounded and (state.touchdown or (not state.grounded and state.sampleVZ<0))
    state.grounded=grounded
   end
   state.sampleH,state.sampleVZ,state.sampleTime=horizontal,v.Z,now
@@ -209,15 +212,17 @@ return function(env)
     ..(detail and '|detail='..tostring(detail):gsub('[\r\n|]',' '):sub(1,160) or ''))
   end
  end
- -- Where the server flag will be one round trip on, along its arc and short of
- -- the first surface. When this frame's sweep cannot be read, the cap read
- -- earlier on this throw holds; with none, the lead is uncapped: overshooting a
- -- landing is a smaller fault than the flag showing metres behind.
+ -- FIX(flag-landing-fallback) T3BackEndServer#1171: never extrapolate past
+ -- the last clear sweep when a blocked trace has no readable hit point.
+ -- Depends on: arc_trace distinguishes a confirmed block from a refused call,
+ -- and sample_lead clears the saved reach at landing, lift-off and bounce.
  local function target_lead(state,flag,at,v,speed)
   if speed<=0 then return ZERO end
   local T=state.time
   -- A slowing flag: lead no further than its stopping distance.
-  if state.decel then T=math.min(T,math.sqrt(v.X^2+v.Y^2)/(2*state.decel)) end
+  local decel=state.slideDecel or state.decel
+  if decel then T=math.min(T,math.sqrt(v.X^2+v.Y^2)/(2*decel)) end
+  if state.slideLimit then T=math.min(T,state.slideLimit/speed) end
   T=math.min(T,LEAD_MAX_CM/speed)
   if T*speed<1 then return ZERO end
   local g=state.grounded and 0 or (state.gravity or world_gravity() or 0)
@@ -225,29 +230,55 @@ return function(env)
   -- Trace the margin past the lead too, so the cap takes hold before the
   -- picture comes within the margin of a surface, not after (no step back).
   local reach=T+TRACE_MARGIN_CM/math.max(length({X=v.X,Y=v.Y,Z=v.Z+g*T}),1)
+  local swept=false
   if arc and not traceOff and valid(pc) then
    local clear,point,detail=arc.sweep(pc,at,v,g,reach,{flag,pc.Pawn})
    if clear then
-    state.cap=nil
+    swept=true
+    state.cap,state.reach,state.blocked=nil,nil,nil
+    local hitV={X=v.X,Y=v.Y,Z=v.Z+g*clear}
+    local hitSpeed=math.max(length(hitV),1)
     if clear<reach then
      traceGood=traceGood+1
-     local hitV={X=v.X,Y=v.Y,Z=v.Z+g*clear}
-     local hitSpeed=length(hitV)
-     state.cap={point=point,dir=scaled(hitV,1/math.max(hitSpeed,1))}
-     local stop=math.max(0,clear-TRACE_MARGIN_CM/math.max(hitSpeed,1))
+     state.readHit=true
+     state.cap={point=point,dir=scaled(hitV,1/hitSpeed)}
+     local stop=math.max(0,clear-TRACE_MARGIN_CM/hitSpeed)
      if stop<T then state.capped=state.capped+1;T=stop end
+    else
+     state.reach={point=arc_at(at,v,g,reach),dir=scaled(hitV,1/hitSpeed)}
     end
    else
     trace_failed(state,point,detail)
-    if state.cap then
-     local stop=cap_time(state.cap,at,v,g,T)
-     -- The server flag has reached the surface (it landed or bounced): spent.
-     if not stop then state.cap=nil
-     elseif stop<T then state.capped=state.capped+1;T=stop end
-    end
+    if point=='unreadable' and not state.cap then state.blocked=true end
    end
   end
+  if state.blocked then
+   -- The previous sweep included the margin. Stay there until the server
+   -- catches up, even after the third failure turns off further sweeps.
+   local stop=state.reach and cap_time(state.reach,at,v,g,T) or 0
+   if stop<T then state.capped=state.capped+1;T=stop end
+  elseif state.cap and not swept then
+   local stop=cap_time(state.cap,at,v,g,T)
+   if not stop then state.cap=nil
+   elseif stop<T then state.capped=state.capped+1;T=stop end
+  end
+  -- Before any hit on this arc, a refused sweep gives us no floor.
+  -- Keep the rise, then limit the prediction to one margin of fall time.
+  -- Count time to the apex too, so a rising throw slows smoothly there.
+  local blind=not swept and not state.cap and not state.blocked and not state.grounded
+   and not state.readHit
+  if blind and (g<0 or v.Z<0) then
+   local down=math.max(0,-v.Z)
+   local apex=v.Z>0 and -v.Z/g or 0
+   local fall=math.sqrt(down^2+2*math.abs(g)*TRACE_MARGIN_CM)
+   local stop=apex+2*TRACE_MARGIN_CM/(fall+down)
+   -- Losing the service mid-flight must not yank the art back.
+   local previous=state.reach and cap_time(state.reach,at,v,g,T) or 0
+   stop=math.max(stop,previous)
+   if stop<T then state.capped=state.capped+1;T=stop end
+  end
   local lead=arc_at(ZERO,v,g,T)
+  if blind then lead.Z=math.max(0,lead.Z) end
   local size=length(lead)
   return size>LEAD_MAX_CM and scaled(lead,LEAD_MAX_CM/size) or lead
  end
@@ -259,7 +290,26 @@ return function(env)
   -- The position changes only when a server update lands, so judge a step by
   -- the time since the last change, not by the frame time.
   local moved=state.at and length({X=at.X-state.at.X,Y=at.Y-state.at.Y,Z=at.Z-state.at.Z}) or 0
+  -- FIX(flag-landing-fallback) #1094, T3BackEndServer#1171: the first slide
+  -- sample includes time in the air. Do not grow the lead from that estimate,
+  -- even when several frames or duplicate updates show the same position.
+  -- Depends on: sample_lead detecting touchdown and the previous drawn offset.
+  if not state.grounded then
+   state.slideLimit,state.slideDecel=nil,nil
+  elseif state.touchdown then
+   state.touchdown=false
+   local old=state.shown or ZERO
+   state.slideLimit=math.max(0,math.sqrt(old.X^2+old.Y^2)-moved)
+  elseif moved>0 then
+   state.slideLimit,state.slideDecel=nil,nil
+   -- Two positions on the slide give v0^2 - v1^2 = 2*a*distance.
+   -- A packet's arrival time includes jitter and can give the wrong stop.
+   local d=math.sqrt((at.X-state.at.X)^2+(at.Y-state.at.Y)^2)
+   local loss=state.horizontal2-v.X^2-v.Y^2
+   if d>0 and loss>0 then state.slideDecel=loss/(2*d) end
+  end
   if not state.at or moved>0 then
+   state.horizontal2=v.X^2+v.Y^2
    if state.at and moved>math.max(speed,state.moveSpeed)*math.max(now-state.moved,0)+RETURN_JUMP_CM then
     return nil,'returned'
    end

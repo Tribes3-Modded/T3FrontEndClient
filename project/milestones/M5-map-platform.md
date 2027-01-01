@@ -16,6 +16,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #1096 Keep the shared forwarding monitor in sync with the host
 - [ ] #1059 Game force-loads an asset about once a second during a match
 - [ ] #1061 Measure the once-a-second client checks and cut repeated work
 - [ ] #1072 Client script creates about 25 MB of unneeded data a second: find the cause
@@ -87,6 +88,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] T3BackEndServer#1220 Fog and liquid screens stay on (client)
 
 ## Progress log
+
+- 2026-12-31: #1096 and T3BackEndServer#1541 Mirror the Direct server forwarding timer and its shared pin. Only the host consumes pause records. Starter traffic and wire format stay unchanged.
 
 - 2026-12-29: #648 routes muzzle and impact cues from a checked turret to its local converted effects. Offline multicast tests cover separate positions, recoil and stale ownership. Rebuilt pack and native checks pending.
 

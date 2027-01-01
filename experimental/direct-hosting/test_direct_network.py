@@ -134,7 +134,12 @@ class DirectNetworkTests(unittest.TestCase):
     def test_invites_store_hashes_and_revocation_fails_closed(self):
         with tempfile.TemporaryDirectory(dir=ROOT)as folder:
             store=InviteStore(pathlib.Path(folder)/'invites.json');a,token=store.issue('one');b,other=store.issue('two')
-            self.assertNotEqual(store.peer(a).address,store.peer(b).address)
+            # The standalone Starter does not ship the host's tailnet_identity module.
+            from collections import namedtuple
+            from types import SimpleNamespace
+            peer_type = namedtuple('Peer', 'address node_id user_id')
+            with patch.dict(sys.modules, tailnet_identity=SimpleNamespace(Peer=peer_type)):
+                self.assertNotEqual(store.peer(a).address,store.peer(b).address)
             self.assertEqual(store.authenticate(token),a)
             self.assertNotIn(token,store.path.read_text());self.assertNotIn(other,store.path.read_text())
             store.revoke(a)
@@ -237,6 +242,82 @@ class DirectNetworkTests(unittest.TestCase):
                 self.assertFalse(server.voice_admitted(match, 1, 'session', grant['id']))
                 server.prune()
                 self.assertEqual(server.grants, {})
+
+
+class ForwardingPauseTest(unittest.TestCase):
+    """One turn of the server loop, including both directions and a final prune."""
+    def turn(self, *, read=0, lock=0, check=0, send=0, prune=0, fail=False):
+        from unittest.mock import Mock
+        public, game = Mock(), Mock()
+        public.getsockname.return_value = ('127.0.0.1', 18000)
+        with patch('direct_network.threading.Thread'), patch('direct_network.socket.socket', side_effect=[public, game]):
+            server = UdpServer('127.0.0.1', 0, 19000, lambda *_: True)
+            self.addCleanup(server.close)
+            grant = server.grant('match', 1)
+        packet = frame(bytes.fromhex(grant['key']), grant['id'], 1, b'move', b'C')
+        now = 0
+
+        def advance(ms):
+            nonlocal now
+            now += ms * 1_000_000
+
+        def ready(*args):
+            advance(3000)  # even a very long select is not active work
+            if public.recvfrom.called:
+                server.stop.set()
+                return [], [], []
+            return [public, game], [], []
+
+        class SlowLock:
+            def __enter__(self):
+                nonlocal lock
+                advance(lock)
+                lock = 0
+
+            def __exit__(self, *args):
+                pass
+
+        def receive(size):
+            if lock:
+                server.lock = SlowLock()
+            advance(read)
+            return packet, ('127.0.0.1', 1234)
+
+        def reply(*args):
+            advance(send)
+            if fail:
+                server.stop.set()
+                raise OSError('send failed')
+
+        public.recvfrom.side_effect = receive
+        game.recv.return_value = b'update'
+        public.sendto.side_effect = reply
+        server.forward = lambda *_: advance(check) or True
+        server.permitted = lambda *_: advance(prune if public.recvfrom.called else 0) or True
+        with patch('direct_network.time') as clock, patch('direct_network.select.select', ready):
+            clock.monotonic_ns.side_effect = lambda: now
+            clock.time.return_value = 123.5
+            server.run()
+        game.send.assert_called_once_with(b'move')
+        public.sendto.assert_called_once()
+        return server
+
+    def test_exclude_wait_and_exactly_fifty_ms(self):
+        for active in (0, 50):
+            self.assertEqual(self.turn(read=active).forwarding.count, 0)
+
+    def test_active_time_includes_both_directions_and_prune(self):
+        for times, ms, task, longest in [
+                (dict(read=51), 51, 'client-read', 51),
+                (dict(lock=144), 144, 'client-lock', 144),
+                (dict(check=30), 60, 'client-check', 30),
+                (dict(read=15, send=21, prune=16), 52, 'client-send', 21),
+                (dict(prune=165), 165, 'prune', 165),
+                (dict(send=125, fail=True), 125, 'client-send', 125)]:
+            with self.subTest(times=times):
+                watch = self.turn(**times).forwarding
+                self.assertEqual(watch.count, 1)
+                self.assertEqual(list(watch.events), [(1, 123.5, ms * 1_000_000, task, longest * 1_000_000)])
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

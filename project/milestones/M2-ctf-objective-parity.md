@@ -48,6 +48,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #986 Keep Tab and Results labels in sync when only score fills update
 - [ ] #1002 Base turrets skip their state animation: the mesh is read from the wrong component
 - [ ] #1069 Keep loose flag art aligned and repair stale moving flag icons
+- [ ] #1094 Bound the released flag picture when the landing trace is unavailable
 
 ## Progress log
 
@@ -148,3 +149,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-29: Refs #876 on dev/t24085. Use the fleet rule scale for station aim and fallback height. Offline tests cover the 384 m reach on metre geometry and unchanged pack units without a separate rule scale.
 - 2026-12-29: #1002 turret state animation reads its mesh from the model component, not the poseable copy (wip/833-leave-stop, own commit). Guard test passes; in-game state poses not checked.
 - 2026-12-31: #1069. Skip visual throw prediction on confirmed deaths, preserve the world direction of a live release and check the moving marker action against the local team. Offline replay covers both viewers, late repaints and rotating roots. Two-player checks remain pending.
+- 2026-12-31: #1094 and T3BackEndServer#1171 on dev/t24085. Hold the flag art at the last clear point on an unreadable hit and limit descent prediction when the trace fails. Wait for distinct slide samples before leading the flag along the ground. Offline landing, wall, bounce and delayed packet checks passed. Near and far player checks remain pending.

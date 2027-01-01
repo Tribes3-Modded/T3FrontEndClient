@@ -135,7 +135,7 @@ function sys:LineTraceMultiForObjects(p,a,b,types,complex,ignore,debug,out,skip)
  if seat then
   assert(#ignore>=2 and ignore[1]==rider and ignore[2]==car and table.concat(types,',')=='0,1,2')
  else
-  assert(#ignore==1 and ignore[1]==car)
+  assert(#ignore==(expectedIgnores or 1) and ignore[1]==car)
   shooting=#types>1
   if shooting then assert(table.concat(types,',')=='0,1,2,3,4,5')
   else assert(#types==1 and types[1]==0) end
@@ -208,6 +208,55 @@ class VehicleGroundTests(unittest.TestCase):
         self.lua = LuaRuntime()
         self.lua.globals().factory = self.lua.execute(GROUND)
         self.lua.execute(FIXTURE)
+
+    def test_guard_splash_ignores_only_supplied_field_actors(self):
+        self.lua.execute("""
+            arm()
+            local field=object()
+            local box=object{owner=field}
+            responses=function(q)
+             if q.ignore[2] then
+              assert(q.ignore[2]==field)
+              return {at(wall,200)}
+             end
+             return {at(box,100),at(wall,200)}
+            end
+            local hit,c=shot()
+            assert(hit and c==box)
+            expectedIgnores=2
+            hit,c=cast(car,car.at,vec(1000,0,200),nil,{field})
+            assert(hit and c==wall)
+            expectedIgnores=1
+            hit,c=shot()
+            assert(hit and c==box)
+        """)
+
+    def test_guard_a_clear_blast_can_cross_two_fields_without_changing_shots(self):
+        self.lua.execute("""
+            arm()
+            local first,second=object(),object()
+            local box=object{owner=first}
+            responses=function(q)
+             if q.ignore[2]==first and q.ignore[3]==second then return {} end
+             return {at(box,100)}
+            end
+            expectedIgnores=3
+            assert(cast(car,car.at,vec(1000,0,200),nil,{first,second})==false)
+            expectedIgnores=1
+            assert(shot()==true)
+        """)
+
+    def test_splash_guards_require_the_exclusions(self):
+        line = 'if splashFields then for _,field in ipairs(splashFields)'
+        self.assertEqual(GROUND.count(line), 1)
+        for guard in (self.test_guard_splash_ignores_only_supplied_field_actors,
+                      self.test_guard_a_clear_blast_can_cross_two_fields_without_changing_shots):
+            with self.subTest(guard=guard.__name__):
+                self.lua = LuaRuntime()
+                self.lua.globals().factory = self.lua.execute(GROUND.replace(line, 'if false then for _,field in ipairs(splashFields)'))
+                self.lua.execute(FIXTURE)
+                with self.assertRaises(LuaError):
+                    guard()
 
     def test_guard_tied_shot_requires_one_hull_and_one_blocker(self):
         # FIX(vehicle-shot-hull-seam) T3BackEndServer#1380

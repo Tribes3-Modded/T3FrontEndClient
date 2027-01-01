@@ -3,6 +3,7 @@
 No network listener starts on import. Native Unreal sockets remain loopback-only.
 UDP payloads are authenticated, not encrypted; TLS protects credential delivery.
 """
+from collections import deque
 from contextlib import contextmanager
 import hashlib, hmac, ipaddress, json, os, pathlib, re, secrets, select, socket, struct, threading, time
 
@@ -268,8 +269,39 @@ def grant_deadline(grant, clock):
     return clock() + seconds
 
 
+class _ForwardingWatch:
+    """One writer per port. Only a slow turn allocates a record for the host heartbeat."""
+    def __init__(self):
+        self.events = deque(maxlen=64)
+        self.count = 0
+        self.started = None
+
+    def phase(self, task):
+        now = time.monotonic_ns()
+        if self.started is None:
+            self.started = now
+            self.longest = 0
+            self.slowest = task
+        elif now - self.changed > self.longest:
+            self.longest = now - self.changed
+            self.slowest = self.task
+        self.changed = now
+        self.task = task
+
+    def finish(self):
+        if self.started is None:
+            return
+        self.phase(None)
+        elapsed = self.changed - self.started
+        self.started = None
+        if elapsed > 50_000_000:
+            self.count += 1
+            self.events.append((self.count, time.time(), elapsed, self.slowest, self.longest))
+
+
 class UdpServer:
     def __init__(self,bind,public_port,native_port,permitted,*,clock=time.monotonic,forward=None,renew=False,route=None,probe=None):
+        self.forwarding = _ForwardingWatch()
         self.forward = forward if forward is not None else permitted
         self.renew = renew
         self.route = route
@@ -332,33 +364,53 @@ class UdpServer:
                     r['socket'].close();del self.grants[identity];self.identities.pop((r['match'],r['peer']),None)
 
     def run(self):
+        # FIX(direct-forwarding-pauses) T3BackEndServer#1541
+        # Depends on: timing active work through the next prune, excluding the entire select wait.
+        watch = self.forwarding
         while not self.stop.is_set():
             try:
+                watch.phase('prune')
                 self.prune()
                 with self.lock:upstreams={r['socket']:r for r in self.grants.values()}
-                readable,_,_=select.select([self.socket]+list(upstreams),[],[],.2)
+                readers = [self.socket, *upstreams]
+                watch.finish()
+                readable,_,_=select.select(readers,[],[],.2)
+                watch.phase('dispatch')
                 for sock in readable:
                     if sock is self.socket:
+                        watch.phase('client-read')
                         packet,source=sock.recvfrom(65535)
                         if self.probe is not None:
+                            watch.phase('probe')
                             response = self.probe(packet)
                             if response is not None:
+                                watch.phase('probe-send')
                                 self.socket.sendto(response, source)
                                 continue
                         if len(packet)<60 or packet[:4]!=MAGIC:continue
+                        watch.phase('client-lock')
                         with self.lock:
+                            watch.phase('client-check')
                             r=self.grants.get(packet[4:20].hex())
                             if r is None or not self.forward(r['match'],r['peer']):continue
                             payload=unframe(r['key'],r['id'],packet,b'C',r['window'])
                             if payload is None:continue
+                            watch.phase('game-send')
                             r['remote']=source;r['socket'].send(payload)
                     else:
+                        watch.phase('game-read')
                         payload=sock.recv(65535);r=upstreams[sock]
+                        watch.phase('game-lock')
                         with self.lock:
+                            watch.phase('game-check')
                             if r['remote']and len(payload)<=MAX_PAYLOAD and self.forward(r['match'],r['peer']):
-                                self.socket.sendto(frame(r['key'],r['id'],r['sent'],payload,b'S'),r['remote']);r['sent']+=1
+                                packet=frame(r['key'],r['id'],r['sent'],payload,b'S')
+                                watch.phase('client-send')
+                                self.socket.sendto(packet,r['remote']);r['sent']+=1
             except (OSError,ValueError):
+                watch.finish()
                 if self.stop.is_set():break
+        watch.finish()
 
     def close(self):
         self.stop.set();self.thread.join(3)

@@ -64,6 +64,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #982 Vehicles: keep the rider aligned with the occupied seat for observers (paired with [T3BackEndServer#1374](https://github.com/Tribes3-Modded/T3BackEndServer/issues/1374))
 
 - [ ] #1004 Log the host's boarding reason on the player's computer
+- [ ] #1088 Keep the vehicle field query in step with the host (T3BackEndServer#997)
 
 ## Progress log
 
@@ -262,3 +263,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-31: T3BackEndServer#1255. Cancelling a vehicle order clears its active pad effects and prevents later cues. A successful boarding lets its effects finish. Offline checks cover both paths and delayed clips. GameServer01 verification is pending.
 - 2026-12-31: T3BackEndServer#1463. Let a player set the driver and passenger keys in Starter settings for the next match. F1 and F2 remain the defaults. Profile, handoff, request and prompt tests passed offline. Check both defaults and custom keys on GS01.
 - 2026-12-31: T3BackEndServer#1590 on dev/aoakeley: Starter pins TA-VEH 2026.12.31.001 (Map Tool 1fffc6ee): the vehicle cook mounts 176 files, 34 of them the riders' sitting clips and their small meshes beside the Grav Cycle and Shrike. Nothing plays them yet (T3BackEndServer#1452). Not checked in game.
+- 2026-12-31: #1088 paired with T3BackEndServer#997 on dev/t24085. Match the host ground trace and pin for vehicle splash through powered fields. Starter traces supply no exclusions. Offline guards cover two fields and a wall behind a field. Match verification pending.

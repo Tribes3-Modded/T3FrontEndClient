@@ -265,7 +265,7 @@ return function(env,rangeOnly)
  end
  -- The host identifies the occupied vehicle. Only ignore its own actor.
  -- false = clear, true = blocked (component optional), nil = unconfirmed.
- local function cast(car,from,to,sameHull)
+ local function cast(car,from,to,sameHull,splashFields)
   if closed or pending then return nil end
   local ok,q=pcall(function()
    env.scope()
@@ -279,7 +279,11 @@ return function(env,rangeOnly)
    if not (finite(ray.length2) and ray.length2>0) then return end
    -- WorldStatic, WorldDynamic, Pawn (including TA hull boxes), PhysicsBody,
    -- Vehicle and Destructible. Object query indices differ from channel IDs.
-   local result=trace(line,car,ray,from,to,{0,1,2,3,4,5},true,{car},0,{},true,clear,clear,0)
+   -- FIX(force-field-splash) T3BackEndServer#997 [MUST STAY ACTIVE]: keep cover behind a field in the trace.
+   -- Depends on: only the host's player splash ray supplying fields, after checking their own rule.
+   local ignore={car}
+   if splashFields then for _,field in ipairs(splashFields) do ignore[#ignore+1]=field end end
+   local result=trace(line,car,ray,from,to,{0,1,2,3,4,5},true,ignore,0,{},true,clear,clear,0)
    if not (here(car) and car:HasAuthority() and car:GetActorEnableCollision()
         and same(capsule,car.CapsuleComponent) and same(capsule,car.RootComponent)) then return end
    if result.component and not here(result.component) then result.component=nil end
