@@ -51,6 +51,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #1094 Bound the released flag picture when the landing trace is unavailable
 - [ ] #1113 End the released flag picture when a player takes it
 - [ ] #1136 Play declared inventory station particle cues on an accepted visit
+- [ ] #1149 Restore the flag picture after a temporary read or write failure on pickup
 
 ## Progress log
 
@@ -157,3 +158,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2027-01-01: #1112 and #1113 on dev/t24085. Check each flag mesh before moving it so a failed name read cannot leave it displaced after pickup. Offline thrower and observer tests covered unreadable names, detachment during the read, a healthy sibling, pickup and return. Two-player verification remains pending.
 - 2027-01-01: #1136 on dev/t24085. Play each supported one-shot cue at its declared time when the host confirms a station visit. Use the selected model's own socket and bone. Missing or conflicting cues leave the clip intact. Synthetic checks covered both attachment modes, repeat visits, power loss, replacement and map travel. A real station with declared effects still needs a visual check.
 - 2027-01-01: #1149 on dev/t24085. Retry a failed flag picture restore once on the same release, after checking the flag, owner, mesh and pose again. Offline thrower and observer checks covered pickup, return, reattachment, a later death drop, permanent faults and a new throw during cleanup. A match still needs to confirm the picture at the pickup point.
+- 2027-01-01: #1149 on dev/t24085. If a catch or attachment interrupts a picture update, wait for the write to return and check the target before restoring the mesh. Offline tests covered both views, first and later frames, interrupted reads, another throw and a later death drop. The physical flag is unchanged. A match check remains pending.

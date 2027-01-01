@@ -2,6 +2,26 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "flag-release-write",
+      "issues": [
+        1149
+      ],
+      "summary": "Finish an interrupted flag picture update after the world position setter returns. Recover only the expected picture on the same loose flag.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The current release owns each tracked mesh before changing its world position. Cleanup waits until that write returns.",
+        "flag-release-restore rechecks the recorded target, mesh, owner and root and leaves any newer release alone."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_flag_picture_write_restores_through_the_next_death",
+        "test_flag_release_handoff.FlagReleaseWatchTests.test_interrupted_flag_picture_write_leaves_a_new_pose_or_release_alone"
+      ],
+      "in_game": "Pending pickup, return and a second drop from the thrower and another player's views."
+    },
+    {
       "id": "starter-update-rename",
       "issues": [1154],
       "summary": "Retry a brief Windows file replacement denial only while the prepared bytes and destination still match. Protect competing writes during immediate rollback.",
