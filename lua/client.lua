@@ -3075,6 +3075,10 @@ return function(env)
   if t<0 then return 'clock' end
   parts(row)
   if not row.T then plan(row,t) end
+  -- FIX(launch-visual-no-parts) T3FrontEndClient#1188: after its last part lookup a shot with no part to move moves
+  -- nothing for the rest of its blend; it ends there instead of reading the shooter and the shot every frame.
+  -- Depends on: parts() looking up at most three times, so no part is added after that.
+  if row.lookups>=3 and #row.parts==0 then return 'no_parts' end
   if t>=row.T then return 'blended' end
   row.lastT=t
   -- The shooter's own motion that the shot did not inherit, measured on the shooter as shown here.

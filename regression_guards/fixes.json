@@ -13577,6 +13577,28 @@
         "test_sound_objects_held.HeldMusicObjectTests.test_guard_a_reused_paused_slot_is_paused_again"
       ],
       "in_game": "pending (T3FrontEndClient#1188): a TA cue map (Katabatic) on the test server; the game's own match music stays silent under the map's states through a whole match."
+    },
+    {
+      "id": "launch-visual-no-parts",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "The shot launch picture (projectile-launch-visual) moves only a shot's own non-colliding parts, found by at most three lookups. A shot with none after the third lookup moved nothing, yet it ran on every frame for its whole blend (150 to 250 ms for another player's shot), reading the shooter, the shot and its root each frame: about 16 engine reads a frame per shot seen, in the fights where shots come most. Such a shot now ends after its last lookup (reason no_parts in the DONE line); its plan and its PROJECTILE_LAUNCH_VISUAL line are made first, as before.",
+      "code": [
+        "runtime-fixes/projectile_launch_visual.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "parts() looking up at most three times (projectile-launch-visual), so no part is added after the third lookup.",
+        "client.lua embedding the module text unchanged (test_client_embeds_the_module_and_installs_it_once_per_world)."
+      ],
+      "guards": [
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_shot_with_no_part_ends_after_its_last_lookup",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_undo_proof_a_shot_with_no_part_blends_to_the_end_without_the_fix",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): other players' shots look as before in a test match; the test-channel DONE lines say no_parts for shots with no part."
     }
   ],
   "replaced": [
