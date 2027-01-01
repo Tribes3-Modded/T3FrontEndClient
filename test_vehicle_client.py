@@ -1,5 +1,6 @@
 """Offline TA-VEH player runtime. Fake native actors, replication and clock, real station tick."""
 from pathlib import Path
+import re
 import unittest
 import unittest.mock
 
@@ -76,6 +77,20 @@ function pc:WasInputKeyJustPressed(key) return false end
 function pc:SetControlRotation(rot) self.rotation=rot end
 function pc:GetViewTarget() return self.target end
 function pc:SetViewTargetWithBlend(a) self.target=a end
+-- The engine calls a UFunction with exactly its parameters and refuses any other count (UE4SS: "UFunction expected 1
+-- parameters, received 2"); these fakes of engine calls do the same, so an extra value fails here as in the game (#1642).
+function engine(o,counts)
+ for name,n in pairs(counts) do
+  local f=assert(rawget(o,name),name)
+  o[name]=function(self,...)
+   local got=select('#',...)
+   if got~=n then error('UFunction expected '..n..' parameters, received '..got,2) end
+   return f(self,...)
+  end
+ end
+ return o
+end
+engine(pc,{SetViewTargetWithBlend=5})
 
 -- A foreign overlay is discovered before the local player's. Only the latter can be used.
 local overlay,foreign,panel,canvas,textClass,cameraClass=object(),object(),object(),object(),object(),object()
@@ -119,6 +134,9 @@ c.CameraComponent.bConstrainAspectRatio=true
  function c.RootComponent:K2_SetRelativeRotation(rot) self.rot=rot end
  function c.CameraComponent:SetFieldOfView(fov) self.fov=fov end
  function c:K2_DestroyActor() assert(not self.dead);self.dead=true end
+ engine(c,{SetActorEnableCollision=1,K2_DestroyActor=0})
+ engine(c.RootComponent,{K2_AttachToComponent=6,K2_SetRelativeLocation=4,K2_SetRelativeRotation=4})
+ engine(c.CameraComponent,{SetFieldOfView=1})
  return c
 end
 
@@ -456,6 +474,33 @@ end
 # An undo proof's changed copy of a runtime file, read by start() in its place.
 RUNTIME_SOURCE_OVERRIDE = {}
 
+
+
+# #1642: a call that can give several values (assert gives its message too) as the last argument of an engine call.
+SEVERAL_VALUES = re.compile(r'^(assert|pcall|xpcall|select|table\.unpack|unpack|string\.(gsub|find|match))\s*\('
+                            r'|^[\w.\[\]]+:(gsub|find|match)\s*\(')
+
+
+def engine_calls_with_several_values(text, name):
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        code = re.sub(r'--.*$', '', re.sub(r"'(\\.|[^'\\])*'|\"(\\.|[^\"\\])*\"", "''", line))
+        for call in re.finditer(r':([A-Z]\w*)\s*\(', code):
+            depth, start, last = 0, call.end(), None
+            for i in range(call.end(), len(code)):
+                c = code[i]
+                if c in '([{':
+                    depth += 1
+                elif c in ')]}':
+                    if depth == 0:
+                        last = code[start:i].strip()
+                        break
+                    depth -= 1
+                elif c == ',' and depth == 0:
+                    start = i + 1
+            if last and last.endswith(')') and SEVERAL_VALUES.match(last):
+                found.append(f'{name}:{number}: {call.group(1)}')
+    return found
 
 class VehicleClientTests(unittest.TestCase):
     def start(self, setup=''):
@@ -3984,10 +4029,11 @@ class VehicleClientTests(unittest.TestCase):
                 with self.assertRaises(LuaError):
                     self.seat_view(role, source.replace(old, new))
 
-    TA_FOV = {'grav_cycle': 90, 'assault_tank': 80, 'scout_flier': 90}
+    # vehicle-camera-fov-84: every seat as in .003 (DeadManWalking withdrew TA's per-vehicle values, #1624).
+    SEAT_FOV = {'grav_cycle': 84, 'assault_tank': 84, 'scout_flier': 84}
 
     def seat_fov(self, runtime=None, view=None):
-        """Each seat's wrong field of view, as '<role> <driver|passenger>: <error>'; none when all are TA's."""
+        """Each seat's wrong field of view, as '<role> <driver|passenger>: <error>'; none when all are 84."""
         from lupa.lua54 import LuaError
         saved = {name: RUNTIME_SOURCE_OVERRIDE.get(name) for name in ('vehicle_runtime.lua', 'vehicle_view.lua')}
         for name, text in (('vehicle_runtime.lua', runtime), ('vehicle_view.lua', view)):
@@ -3995,7 +4041,7 @@ class VehicleClientTests(unittest.TestCase):
                 RUNTIME_SOURCE_OVERRIDE[name] = text
         wrong = []
         try:
-            for role, want in self.TA_FOV.items():
+            for role, want in self.SEAT_FOV.items():
                 for passenger in ((False, True) if role != 'scout_flier' else (False,)):
                     run = self.start(WEAPON_FIXTURE)
                     try:
@@ -4015,25 +4061,108 @@ class VehicleClientTests(unittest.TestCase):
                     RUNTIME_SOURCE_OVERRIDE[name] = text
         return wrong
 
-    def test_guard_every_seat_has_its_vehicles_ta_field_of_view(self):
-        """FIX(vehicle-camera-fov) T3BackEndServer#1624: Grav Cycle 90, Beowulf 80, Shrike 90, driver and passenger."""
+    def test_guard_every_seat_has_the_84_degree_view(self):
+        """FIX(vehicle-camera-fov-84) #1642: every seat of the Grav Cycle, Beowulf and Shrike, driver and passenger,
+        opens its chase camera at 84 degrees, as in .003."""
         self.assertEqual(self.seat_fov(), [])
 
-    def test_undo_proof_the_field_of_view_guard_fails_without_its_fix(self):
-        source = (RUNTIME / 'vehicle_runtime.lua').read_text('utf8')
-        old = ' env.boomFor.grav_cycle.fov,env.boomFor.assault_tank.fov,env.boomFor.scout_flier.fov=90,80,90\n'
-        self.assertEqual(source.count(old), 1)
-        for values, seats in (('84,84,84', 5), ('90,90,90', 2)):
-            with self.subTest(undo=values):
-                wrong = self.seat_fov(source.replace(old, old.replace('90,80,90', values)))
-                self.assertEqual(len(wrong), seats, wrong)
-                self.assertTrue(all('field of view' in line for line in wrong), wrong)
+    def test_undo_proof_the_84_degree_guard_fails_without_it(self):
         view = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
-        line = "SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) -- vehicle-camera-fov"
+        line = "SetFieldOfView(84) -- vehicle-camera-fov-84"
         self.assertEqual(view.count(line), 1)
-        with self.subTest(undo='SetFieldOfView(84)'):
-            wrong = self.seat_fov(view=view.replace(line, 'SetFieldOfView(84)'))
-            self.assertEqual(len(wrong), 5, wrong)
+        wrong = self.seat_fov(view=view.replace(line, 'SetFieldOfView(90)'))
+        self.assertEqual(len(wrong), 5, wrong)
+        self.assertTrue(all('field of view 90' in w for w in wrong), wrong)
+
+    # FIX(vehicle-view-open-fails) T3BackEndServer#1642: a boarding whose chase camera the engine refuses (the attach,
+    # the view target).
+    OPEN_REFUSED = {
+        'attach_refused': "function c.RootComponent:K2_AttachToComponent() return false end",
+        'view_refused': ("local set=pc.SetViewTargetWithBlend;"
+                         "function pc:SetViewTargetWithBlend(a,...) if a==c then return end;return set(self,a,...) end"),
+    }
+
+    def open_refused(self, way):
+        order = self.GS01_005.split("        service.stationReply(pc,'grav_cycle|ready')\n")[0]
+        self.switched(order + """
+            local spawn=world.SpawnActor
+            function world:SpawnActor(...) local c=spawn(self,...);@BREAK@;return c end
+            service.stationReply(pc,'grav_cycle|ready');possess(car);pc.AcknowledgedPawn,ps.PawnPrivate=car,car
+            service.stationReply(pc,'grav_cycle|driver|1|2');for _=1,5 do tick() end
+            said={}
+            for _,e in pairs(events) do local k=e:match('^(VEHICLE_VIEW_[A-Z]+)|');if k then said[k]=(said[k] or 0)+1 end end
+            events={}
+        """.replace('@BREAK@', self.OPEN_REFUSED[way]))
+        return self.lua.eval("""{camera=camera~=nil and not camera.dead and pc:GetViewTarget()==camera,
+            dead=camera==nil or camera.dead==true,target=pc:GetViewTarget()==car,auto=pc.bAutoManageActiveCameraTarget,
+            errors=said.VEHICLE_VIEW_ERROR or 0}""")
+
+    def test_guard_a_chase_camera_that_fails_to_open_leaves_the_view_to_the_engine(self):
+        """FIX(vehicle-view-open-fails) #1642: an attach or view target the engine refuses ends the boarding's hold: the
+        camera goes, the seat pawn is the view and the engine's own switch is back; the body is never kept on screen."""
+        for way in ('attach_refused', 'view_refused'):
+            with self.subTest(way=way):
+                end = self.open_refused(way)
+                self.assertEqual((end.dead, end.target, end.auto, end.errors), (True, True, True, 1), way)
+
+    def test_undo_proof_the_open_guards_fail_without_their_fixes(self):
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        undo = (
+            # No hold given back when the camera fails to open: the body stays on screen.
+            ("  if h and (h.why=='board' or h.why=='ride') then give(pc,p) end -- vehicle-view-open-fails\n", "",
+             'test_guard_a_chase_camera_that_fails_to_open_leaves_the_view_to_the_engine'),
+        )
+        for old, new, guard in undo:
+            self.assertEqual(source.count(old), 1, old)
+            with self.subTest(guard=guard):
+                RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = source.replace(old, new)
+                try:
+                    result = unittest.TestResult()
+                    VehicleClientTests(guard).run(result)
+                finally:
+                    RUNTIME_SOURCE_OVERRIDE.pop('vehicle_view.lua', None)
+                self.assertTrue(result.failures or result.errors, guard + ' passed without: ' + old)
+
+    def test_undo_proof_the_engine_fakes_refuse_the_04_line(self):
+        """FIX(vehicle-camera-fov-84) #1642: the .004 call form (assert's message passed on) fails the field-of-view
+        guard on the strict engine fakes, for every seat, with the engine's own words; the old lenient fake let it
+        pass."""
+        view = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
+        line = "SetFieldOfView(84) -- vehicle-camera-fov-84"
+        self.assertEqual(view.count(line), 1)
+        old = view.replace(line, "SetFieldOfView(assert(tonumber(84),'no_chase_fov'))")
+        said = []
+        def errors(test, lua):
+            said.extend(line for line in lua.globals().events.values() if line.startswith('VEHICLE_VIEW_ERROR|'))
+        with unittest.mock.patch.object(VehicleClientTests, 'assert_healthy', errors):
+            wrong = self.seat_fov(view=old)
+            self.doCleanups()
+        self.assertEqual(len(wrong), 5, wrong)
+        self.assertTrue(all('no ride camera' in w for w in wrong), wrong)
+        self.assertTrue(said and all('UFunction expected 1 parameters, received 2' in line for line in said), said)
+        lenient = FIXTURE.replace(" engine(c.CameraComponent,{SetFieldOfView=1})\n", "")
+        self.assertNotEqual(lenient, FIXTURE)
+        with unittest.mock.patch(__name__ + '.FIXTURE', lenient):
+            self.assertEqual(self.seat_fov(view=old), [])
+
+    def test_guard_no_engine_call_takes_several_values_as_its_last_argument(self):
+        """#1642: Lua passes every value of a call in the last place, and the engine refuses a call with one value too
+        many. No engine call (a method named as UE names them) in the Starter's Lua ends with assert(), pcall(),
+        select(), unpack() or a string search or replace, each of which can give more than one value."""
+        found, read = [], set()
+        for folder in ('runtime-fixes', 'lua'):
+            for path in sorted((RUNTIME.parent / folder).glob('*.lua')):
+                read.add(path.name)
+                found += engine_calls_with_several_values(path.read_text('utf8'), path.name)
+        self.assertTrue({'vehicle_view.lua', 'vehicle_client.lua', 'client.lua'} <= read, sorted(read))
+        self.assertEqual(found, [])
+
+    def test_undo_proof_the_several_values_guard_finds_the_04_line(self):
+        line = "  camera.CameraComponent:SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) -- vehicle-camera-fov\n"
+        self.assertEqual(len(engine_calls_with_several_values(line, 'old')), 1)
+        for fine in ("  camera.CameraComponent:SetFieldOfView(fov)\n", "  local v=x:GetAddress();assert(v,'a:b')\n",
+                     "  pc:SetViewTargetWithBlend(camera,0,0,0,false)\n", "  env.report('a'..x:gsub('%c',''))\n"):
+            self.assertEqual(engine_calls_with_several_values(fine, 'fine'), [], fine)
 
     def ride_shape(self, view=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
@@ -4083,7 +4212,7 @@ class VehicleClientTests(unittest.TestCase):
                      if '{state}'=='reset' and target==camera then constrained=true end
                     end
                     mount(13,'grav_cycle',false)
-                    assert(not constrained and camera.CameraComponent.fov==90 and pc.target==camera)
+                    assert(not constrained and camera.CameraComponent.fov==84 and pc.target==camera)
                     tick();tick();assert(count==('{state}'=='normal' and 1 or 2))
                     for _,line in ipairs(events) do assert(line~='VEHICLE_VIEW_SHAPE|kept_16_9') end
                     service.stop()

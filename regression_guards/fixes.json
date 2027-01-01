@@ -9346,24 +9346,49 @@
       "in_game": "pending (T3BackEndServer#1289): on a test server, a Shrike diving 20 degrees and banking keeps its hull under the crosshair as in level flight; a Grav Cycle and a Beowulf on a slope keep theirs too."
     },
     {
-      "id": "vehicle-camera-fov",
+      "id": "vehicle-camera-fov-84",
       "issues": [
+        "T3BackEndServer#1642",
         "T3BackEndServer#1624"
       ],
-      "summary": "Each vehicle's view has TA's field of view, for every seat in it: the vehicle's DefaultFOV (TribesGame.u: Default__TrVehicle_GravCycle 90, Default__TrVehicle_Beowulf 80, Default__TrVehicle_Shrike 90), which TA's UTPlayerController.ClientRestart takes for a UTVehicle and for a UTWeaponPawn's base vehicle in place of the player's own. Horizontal, as in TA. The Starter used 84 for all three before; a T2 seat's socket view keeps 84 (T2 not read).",
+      "summary": "Every seat's chase camera is 84 degrees wide, driver and passenger, on all three vehicles, as in .003. DeadManWalking withdrew TA's per-vehicle field of view (#1624, Jan 1: the request was the Grav Cycle camera's position, not its field of view). The value goes to the engine as one value: .004's SetFieldOfView(assert(tonumber(boom.fov),'no_chase_fov')) passed assert's message too, the engine refused it ('UFunction expected 1 parameters, received 2') and no seat had a chase camera. The vehicle view test fakes of engine calls take exactly the engine's number of parameters, and a source guard finds an engine call whose last argument can give several values.",
       "code": [
         "runtime-fixes/vehicle_runtime.lua",
         "runtime-fixes/vehicle_view.lua"
       ],
       "depends_on": [
-        "vehicle_view.lua's open() setting the chase camera's field of view from the seat's boomFor entry, for a bound and a waiting view.",
-        "A passenger's seat naming the vehicle's role (the host's passenger receipt carries the driver's role)."
+        "SetFieldOfView taking one parameter (UE 5.3 CameraComponent.h).",
+        "The test fixture's engine() wrapping the camera and controller fakes with the engine's parameter counts."
       ],
       "guards": [
-        "test_vehicle_client.VehicleClientTests.test_guard_every_seat_has_its_vehicles_ta_field_of_view",
-        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_field_of_view_guard_fails_without_its_fix"
+        "test_vehicle_client.VehicleClientTests.test_guard_every_seat_has_the_84_degree_view",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_84_degree_guard_fails_without_it",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_engine_fakes_refuse_the_04_line",
+        "test_vehicle_client.VehicleClientTests.test_guard_no_engine_call_takes_several_values_as_its_last_argument",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_several_values_guard_finds_the_04_line"
       ],
-      "in_game": "pending (T3BackEndServer#1624): on a test server, the Grav Cycle and Shrike views are a little wider and the Beowulf's a little narrower than before, for driver and passenger; shots still go to the crosshair."
+      "in_game": "pending (T3BackEndServer#1642): on a test server, every seat of the Grav Cycle, Beowulf and Shrike opens its chase camera, as in .003, with no VEHICLE_VIEW_ERROR in the Starter log."
+    },
+    {
+      "id": "vehicle-view-open-fails",
+      "issues": [
+        "T3BackEndServer#1642",
+        "T3BackEndServer#1626"
+      ],
+      "summary": "A chase camera that fails to open keeps nothing of ours on screen: the camera goes, and the boarding's or the ride's view hold is given to the seat pawn, so the engine's own view is drawn and its switch is back, as before the hold. In .004 the boarding's hold kept the body on screen for the whole ride after the field of view call failed.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "release(true) removing the camera and giving the view to the pawn.",
+        "view.viewHold.give switching from what the hold kept (vehicle_client.lua).",
+        "One chase camera attempt per pawn (attempted)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_a_chase_camera_that_fails_to_open_leaves_the_view_to_the_engine",
+        "test_vehicle_client.VehicleClientTests.test_undo_proof_the_open_guards_fail_without_their_fixes"
+      ],
+      "in_game": "pending (T3BackEndServer#1642): nothing to see while the chase camera opens; the fallback shows only if the engine refuses the camera."
     },
     {
       "id": "vehicle-view-switch",
@@ -13379,6 +13404,14 @@
       ],
       "issue": "T3FrontEndClient#1034",
       "reason": "The old guards wanted a window for a choice that a map or mode has no use for. DeadManWalking found that confusing for players (Dec 30). The new guards check the same situations: the choice stays saved, comes back, and opens no window."
+    },
+    {
+      "fix": "vehicle-camera-fov",
+      "by": [
+        "vehicle-camera-fov-84"
+      ],
+      "issue": "T3BackEndServer#1642",
+      "reason": "DeadManWalking withdrew TA's per-vehicle field of view (Jan 1): 'changing FOV is a no go', and the request on #1624 was the Grav Cycle camera's position. Every seat is 84 degrees again, as in .003; the .004 call that set TA's value passed two values and opened no chase camera."
     }
   ]
 }

@@ -40,7 +40,7 @@
     "runtime-fixes/vehicle_hover.lua": "840dbdebec8ab5a5b7e4cb8084fc67f58bfe7426d48f8708936b3528b0c71d0e",
     "runtime-fixes/vehicle_motion.lua": "776f0cfd78b8281dc8b4ddf7d13926ac64e6807e9694d2b8e7f7428e5e2f59a3",
     "runtime-fixes/vehicle_model.lua": "15fa8285c6727ef733a1bf5c27ca8b644d7fb6daebfcf035b2cc46120fc65455",
-    "runtime-fixes/vehicle_runtime.lua": "6ad0d21a006503ff4d49a93f7fa3d5881f4e3b36372b7a5dbb40146415706022",
+    "runtime-fixes/vehicle_runtime.lua": "f31f9ad43c83d4efe050835ec4519ce9591ed33dd83c5a260cda788ca769df83",
     "runtime-fixes/pawn_team.lua": "0bf3021f638579070168e2e8d4180213a0e93232cf89d633eb3d76c0ea5218e1",
     "runtime-fixes/vehicle_spawn.lua": "ab6c03ab00e7898601d79458ec8f42128c0ce9c750ac4258d51614c36df9f131",
     "runtime-fixes/vehicle_station.lua": "9730392fcac3c86751ad32c70d27118e4186c157406f581ce16225be97fb1342",
