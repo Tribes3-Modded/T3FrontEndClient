@@ -11011,15 +11011,17 @@
       "issues": [
         1452,
         1121,
-        1119
+        1119,
+        "T3BackEndServer#1654",
+        "T3BackEndServer#1640"
       ],
-      "summary": "A rider posed on the Grav Cycle's rider place leans with the bike as this Starter draws it (vehicle-cycle-lean-view banks only a local copy). The copy's relative roll and its pivot are read once per hull for both riders (vehicle_nozzles.lua view.cycleLean) and turn each rider's own third-person mesh about that pivot, locally, written only on a change. The host, the capsule, shots and the camera stay as they are. The mesh's place under the lean is put back when the copy is lost or neutral, on leaving the seat, a new body or mesh, the own body back, an error or close, and only where this write is still in place. No write while the body doesn't own the mesh, the mesh is off its capsule, the capsule off the hull or the hull isn't the fleet's for that id; a place something else wrote becomes the place under the lean, with one VEHICLE_RIDER_LEAN|moved line.",
+      "summary": "A posed rider tilts with the vehicle as this Starter draws it, on every vehicle and seat, for the own ride and everyone else's, as TA hangs a rider on the seat socket (T3BackEndServer#1654). The shown part (view.shotMesh: the model, or the Grav Cycle's lean copy while it is shown) is read once a frame per hull for all its riders (vehicle_nozzles.lua view.riderLean): its pitch and roll about its own heading and its origin. They turn each rider's own third-person mesh about that origin, locally, so the rider's seat point stays on the drawn seat; the heading never changes. A rider is written again only when the tilt (by .01 degrees) or the part changed, so a held tilt follows a change of ground (#1640); a switch between the model and the copy is seen in the same frame. The host, the capsule, the hit boxes, shots and the camera stay as they are. The mesh's place under the lean is put back at level, when the part is lost, on leaving the seat, a new body or mesh, the own body back, an error or close, and only where this write is still in place. The owner is checked in full at each scan and at the first lean (no write while the body doesn't own the mesh, the mesh is off its capsule, the capsule off the hull or the hull isn't the fleet's for that id); between scans each write checks that the mesh hangs on the body's capsule and the capsule on the hull. A place something else wrote becomes the place under the lean, with one VEHICLE_RIDER_LEAN|moved line. Known difference (#1204, #1588): the Grav Cycle's seat boxes turn with the hull's own attitude, not with the drawn-only A/D lean and nose lean, so a leaning rider is drawn up to 23 cm (driver) / 28 cm (rear) from its seat box centre with the A/D lean alone, and up to 63 / 90 cm with the nose lean's 25 degrees on top.",
       "code": [
         "runtime-fixes/vehicle_station.lua",
         "runtime-fixes/vehicle_nozzles.lua"
       ],
       "depends_on": [
-        "vehicle-rider-pose seating the rider (seated records, unpose() on every way out) and vehicle-cycle-lean-view's bank() writing the copy's relative rotation with the copy snapped to the source's origin.",
+        "vehicle-rider-pose seating the rider (seated records, unpose() on every way out); view.shotMesh naming the part drawn for a hull; the model hung level on the hull's capsule at its centre (vehicle_model.lua spawnVisual(), pilotPose()); vehicle-cycle-lean-view's bank() tilting the copy, snapped to the source's origin.",
         "view.tick() calling leanSync() every frame (the scan frame rechecks the place and the owner); the rider's capsule at world scale 1; asset_pack_shapes rotator_quat, quat_mul and rotate using Unreal's conventions."
       ],
       "guards": [
@@ -11032,9 +11034,20 @@
         "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_way_out_guard_fails_without_unlean",
         "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_stale_guard_fails_without_the_owner_check",
         "test_vehicle_cycle_lean.RiderLeanReadTests.test_guard_the_riders_read_the_shown_copys_lean_only",
-        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_without_the_copy_check"
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_without_the_copy_check",
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_when_the_heading_is_taken",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_the_seat_point_stays_on_the_drawn_seat_at_strong_tilt_in_and_out",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_switch_between_the_model_and_the_copy_never_jumps",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_held_tilt_follows_a_change_of_ground",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_turn_alone_never_moves_a_rider",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_rider_off_the_seat_is_not_written_between_scans",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_seat_guard_fails_about_the_wrong_pivot",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_switch_guard_fails_without_the_shown_check",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_ground_guard_fails_without_the_tilt_compare",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_heading_guard_fails_without_the_level_check",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_seated_guard_fails_without_the_check"
       ],
-      "in_game": "pending (#1452): on GS01, ride a Grav Cycle with a passenger, seen by a third player: both riders lean with the bike to each side and sit upright again at neutral; shots still hit where the host has the riders; on leaving, each body stands as usual."
+      "in_game": "pending (#1654, #1452): on GS01, the Shrike pilot and the Grav Cycle driver and rear rider, each in their own view and seen by another player: the riders bank and pitch with the vehicle in turns, on slopes, with the A/D lean and a held lean on a slope; facing, the seat place at level and the camera unchanged; on leaving, each body stands as usual."
     },
     {
       "id": "vehicle-rider-seat-shown",

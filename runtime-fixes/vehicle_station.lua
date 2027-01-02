@@ -527,7 +527,7 @@ return function(env)
   -- Depends on: vehicle_model.lua seatPlace().rider and riderCapsule(); vehicle_seat.lua seatOffset() on the host;
   -- UE 5.3's SetAnimationMode needing both its parameters through UE4SS (vehicle-anim-mode-arguments).
   local seated,wantPose={},{}
-  local view -- vehicle-rider-lean: the station's view, for the Starter's view.cycleLean (set below)
+  local view -- vehicle-rider-lean: the station's view, for the Starter's view.riderLean (set below)
   local ARMOR={Light=0,Medium=1,Heavy=2}
   local function holds(when,hull,k)
    if when.input~='forward_speed' then return false end -- throttle, steering and boost are the pilot's alone
@@ -562,15 +562,19 @@ return function(env)
    end
    return fallback
   end
-  -- FIX(vehicle-rider-lean) T3BackEndServer#1452 T3FrontEndClient#1119: a posed rider leans with the Grav Cycle as drawn
-  -- here. The drawn copy's lean (view.cycleLean: its relative roll turned into the world about its pivot, read once per
-  -- hull for both riders) turns the rider's own third-person mesh about that pivot, locally. The host, the capsule,
-  -- shots and the camera stay as they are. The mesh's place under the lean is kept and put back when the copy is lost or
-  -- neutral, and by unpose(): leaving the seat, a new body or mesh, the own body back, an error or close. Only what this
+  -- FIX(vehicle-rider-lean) T3BackEndServer#1654 #1452 T3FrontEndClient#1119: a posed rider tilts with the vehicle as
+  -- drawn here, as TA's rider hangs on the seat socket: on every vehicle and seat, for this player's own ride and
+  -- everyone else's. The shown part's tilt (view.riderLean: its pitch and roll about its heading, the Grav Cycle's
+  -- lean copy included, read once a frame per hull for all its riders) turns the rider's own third-person mesh about
+  -- the part's origin, locally; its heading never changes. The host, the capsule, the hit boxes, shots and the camera
+  -- stay as they are. A rider is written again only when the tilt or the part changed. The owner is checked in full
+  -- at each scan and at the first lean; every other write checks that the mesh still hangs on the body's capsule and
+  -- the capsule on the hull. The mesh's place under the lean is kept and put back when the part is lost or
+  -- level, and by unpose(): leaving the seat, a new body or mesh, the own body back, an error or close. Only what this
   -- wrote and is still there is put back. It writes only while the body owns the mesh, the mesh hangs on the body's
   -- capsule, the capsule on the hull and the hull is the fleet's for that id. A place something else wrote since becomes
   -- the place under the lean, once, with one line.
-  -- Depends on: vehicle_nozzles.lua view.cycleLean (the Starter only; the host seats no posed rider); unpose()
+  -- Depends on: vehicle_nozzles.lua view.riderLean (the Starter only; the host seats no posed rider); unpose()
   -- calling unlean(); view.tick() calling leanSync() every frame; the rider's capsule at world scale 1.
   local leanFault,leanMoved
   local function vec(v) return {X=v.X,Y=v.Y,Z=v.Z} end
@@ -591,6 +595,12 @@ return function(env)
       and same(mesh:GetAttachParent(),root) and same(root:GetAttachParent(),hull.RootComponent)
       and same(body:GetAttachParentActor(),hull) and not valid(body.Controller) and not valid(body.PlayerState)
   end
+  -- vehicle-rider-lean: still seated where the lean was written, between the full checks.
+  local function leanSeated(s)
+   local root=valid(s.body) and s.body.RootComponent
+   return valid(s.mesh) and valid(s.hull) and valid(root) and same(s.mesh:GetAttachParent(),root)
+      and same(root:GetAttachParent(),s.hull.RootComponent)
+  end
   local function unlean(s)
    local l=s.lean
    s.lean=nil
@@ -602,8 +612,10 @@ return function(env)
     mesh:K2_SetRelativeRotation(l.rest.rotation,false,{},true)
    end
   end
-  local function leanTo(s,h,f)
-   if not leanOwner(s) then return unlean(s) end -- the next scan sees where the rider went
+  local function leanTo(s,f,full)
+   if full or not s.lean then
+    if not leanOwner(s) then return unlean(s) end -- the next scan sees where the rider went
+   elseif not leanSeated(s) then return unlean(s) end
    local mesh,l=s.mesh,s.lean
    local rest
    if l then
@@ -631,29 +643,39 @@ return function(env)
    local place={X=pivot[1]+d[1],Y=pivot[2]+d[2],Z=pivot[3]+d[3]}
    local q=sh.quat_mul(turn,turnOf(rest.rotation))
    -- What this writes is known before the write: a setter that fails after taking effect is still put back.
-   s.lean={rest=rest,side=h.side,copy=h.copy,wrote={location=place,turn=q}}
+   s.lean={rest=rest,part=f.part,pitch=f.pitch,roll=f.roll,wrote={location=place,turn=q}}
    mesh:K2_SetRelativeTransform({Rotation=q,Translation=place,Scale3D=scale},false,{},true)
    s.lean.wrote={location=vec(mesh.RelativeLocation),turn=turnOf(mesh.RelativeRotation)}
   end
+  -- vehicle-rider-lean: per hull id, the handle of the part shown for it, looked up again at each scan and as soon as
+  -- that part is no longer the one drawn (the Grav Cycle's copy shown or retired).
+  local leanParts,TILT={},.01
+  local function still(l,f) return l.part==f.part and math.abs(l.pitch-f.pitch)<TILT and math.abs(l.roll-f.roll)<TILT end
   local function leanSync(scanned)
-   if not next(seated) then return end
-   local handles,frames={},{}
+   if not next(seated) then leanParts={};return end
+   local frames={}
    for key,s in pairs(seated) do
     local ok,why=pcall(function()
      if not s.id then return unlean(s) end
-     local h=handles[s.id]
-     if h==nil then
-      h=view and view.cycleLean and view.cycleLean(s.id) or false
-      handles[s.id]=h
+     local f=frames[s.id]
+     if f==nil then
+      local h=leanParts[s.id]
+      if scanned or not (h and h.shown()) then
+       h=view and view.riderLean and view.riderLean(s.id) or nil
+       leanParts[s.id]=h
+      end
+      f=h and h.read() or false
+      if f then f.part=h.part end
+      frames[s.id]=f
      end
-     if not h then return unlean(s) end
+     -- Level: the place at rest, exactly.
+     if not f or (math.abs(f.pitch)<TILT and math.abs(f.roll)<TILT) then return unlean(s) end
      local l=s.lean
-     if l and l.side==h.side and l.copy==h.copy and (not scanned or (leanOwner(s)
+     if l and still(l,f) and (not scanned or (leanOwner(s)
         and near(s.mesh.RelativeLocation,l.wrote.location) and sameTurn(s.mesh.RelativeRotation,l.wrote.turn))) then
       return
      end
-     frames[s.id]=frames[s.id] or h.read()
-     leanTo(s,h,frames[s.id])
+     leanTo(s,f,scanned)
     end)
     if not ok and seated[key]==s then
      pcall(unlean,s)

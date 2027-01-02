@@ -401,29 +401,44 @@ end
 
 
 class RiderLeanReadTests(unittest.TestCase):
-    """FIX(vehicle-rider-lean) T3BackEndServer#1452 #1119: what the riders read from the drawn copy."""
+    """FIX(vehicle-rider-lean) T3BackEndServer#1654 #1452 #1119: what the riders read from the part drawn for a hull:
+    the model, or the lean copy while it is shown; its pitch and roll about its own heading, never the heading."""
     start = client.VehicleClientTests.start
     assert_healthy = client.VehicleClientTests.assert_healthy
 
     READS = """
     drive();cycle(false);negotiate()
-    function root:K2_GetComponentRotation() return {Pitch=0,Yaw=30,Roll=0} end
-    tick({A=true});lean(-10)
-    function copy:K2_GetComponentLocation() return {X=5,Y=6,Z=7} end
-    local h=stationView.cycleLean(42)
-    assert(h and h.side==-1 and h.copy==copy:GetAddress(),'no lean for the shown copy')
-    local f=h.read()
     local sh=env.shapes
+    local function same(t,want)
+     return math.abs(math.abs(t.X*want.X+t.Y*want.Y+t.Z*want.Z+t.W*want.W)-1)<1e-12
+    end
+    -- The model, tilted by its own attitude, is the part while no lean is held.
+    function root:K2_GetComponentRotation() return {Pitch=3,Yaw=30,Roll=-5} end
+    function root:K2_GetComponentLocation() return {X=1,Y=2,Z=3} end
+    tick({});lean(0)
+    local h=stationView.riderLean(42)
+    assert(h and h.part==root:GetAddress() and h.shown(),'no part for the model')
+    local f=h.read()
     local qc=sh.rotator_quat({0,30,0})
-    local want=sh.quat_mul(sh.quat_mul(qc,sh.rotator_quat({-10,0,0})),{X=-qc.X,Y=-qc.Y,Z=-qc.Z,W=qc.W})
-    assert(math.abs(math.abs(f.turn.X*want.X+f.turn.Y*want.Y+f.turn.Z*want.Z+f.turn.W*want.W)-1)<1e-12,'turn')
-    assert(f.pivot[1]==5 and f.pivot[2]==6 and f.pivot[3]==7,'pivot')
-    assert(stationView.cycleLean(41)==nil,'another row')
-    tick({});lean(0);assert(stationView.cycleLean(42)==nil,'neutral')
-    tick({D=true});lean(10);assert(stationView.cycleLean(42).side==1)
-    local name=copy.name;copy.name='Another copy';assert(stationView.cycleLean(42)==nil,'a replaced copy');copy.name=name
-    root.shown=true;assert(stationView.cycleLean(42)==nil,'two pictures');root.shown=false
-    service.wreck(pc,'42');tick({D=true});lean(0);assert(stationView.cycleLean(42)==nil,'wreck')
+    local back={X=-qc.X,Y=-qc.Y,Z=-qc.Z,W=qc.W}
+    assert(same(f.turn,sh.quat_mul(sh.quat_mul(qc,sh.quat_mul(sh.rotator_quat({3,0,0}),sh.rotator_quat({0,0,-5}))),back)),
+           'the model turn')
+    assert(f.pitch==3 and f.roll==-5 and f.pivot[1]==1 and f.pivot[2]==2 and f.pivot[3]==3,'the model read')
+    -- The copy, once shown, is the part: the model is no longer shown.
+    tick({A=true});lean(-10)
+    assert(not h.shown(),'the hidden model still counts as shown')
+    function copy:K2_GetComponentRotation() return {Pitch=-10,Yaw=30,Roll=0} end
+    function copy:K2_GetComponentLocation() return {X=5,Y=6,Z=7} end
+    h=stationView.riderLean(42)
+    assert(h and h.part==copy:GetAddress() and h.shown(),'no part for the shown copy')
+    f=h.read()
+    assert(same(f.turn,sh.quat_mul(sh.quat_mul(qc,sh.rotator_quat({-10,0,0})),back)),'the copy turn')
+    assert(f.pivot[1]==5 and f.pivot[2]==6 and f.pivot[3]==7 and f.pitch==-10 and f.roll==0,'the copy read')
+    assert(stationView.riderLean(41)==nil,'another row')
+    tick({});lean(0);assert(not h.shown(),'the retired copy still counts as shown')
+    assert(stationView.riderLean(42).part==root:GetAddress(),'not the model again')
+    service.wreck(pc,'42');tick({D=true});lean(0)
+    local w=stationView.riderLean(42);assert(w==nil or w.part==root:GetAddress(),'the copy after a wreck')
     """
 
     def run_reads(self):
@@ -435,16 +450,27 @@ class RiderLeanReadTests(unittest.TestCase):
         run(self.READS)
 
     def test_guard_the_riders_read_the_shown_copys_lean_only(self):
-        """The shown copy's side and identity, its roll turned into the world about its origin; nil at neutral, for
-        another row, a replaced copy, both pictures shown and after a wreck."""
+        """The model's own attitude, or the copy's while it is shown, about its own heading and origin; a switch is
+        seen through shown(); nil for another row; never the copy after a wreck."""
         self.run_reads()
 
     def test_undo_proof_the_read_guard_fails_without_the_copy_check(self):
+        """Without the shown part (view.shotMesh), only the model would be read and the copy's lean lost."""
         path = client.RUNTIME / 'vehicle_nozzles.lua'
         source = path.read_text('utf-8')
-        old = "      and p:IsVisible() and not c:IsVisible()) then return end\n  return {side=t.side"
+        old = "  local c=row and view.shotMesh(row)\n"
         self.assertEqual(source.count(old), 1)
-        undone = source.replace(old, "      ) then return end\n  return {side=t.side", 1)
+        undone = source.replace(old, "  local c=row and here(row.actor) and row.actor.RootComponent\n", 1)
+        with patch.dict(client.RUNTIME_SOURCE_OVERRIDE, {path.name: undone}):
+            with self.assertRaises(LuaError):
+                self.run_reads()
+
+    def test_undo_proof_the_read_guard_fails_when_the_heading_is_taken(self):
+        path = client.RUNTIME / 'vehicle_nozzles.lua'
+        source = path.read_text('utf-8')
+        old = "   local heading=sh.rotator_quat({0,r.Yaw,0})\n"
+        self.assertEqual(source.count(old), 1)
+        undone = source.replace(old, "   local heading={X=0,Y=0,Z=0,W=1}\n", 1)
         with patch.dict(client.RUNTIME_SOURCE_OVERRIDE, {path.name: undone}):
             with self.assertRaises(LuaError):
                 self.run_reads()

@@ -559,14 +559,15 @@ function ride()
  scan()
  assert(mesh.mode==1 and q.Mesh.mode==1,'not posed')
 end
--- The copy's lean: Roll 10 per side about the world X, about a pivot 40 cm under the hull's capsule.
+-- The shown part's tilt: Roll 10 per side about the world X, about a pivot 40 cm under the hull's capsule.
 calls,reads,side,copyId=0,0,1,'copy-1'
-function station.cycleLean(id)
+function station.riderLean(id)
  calls=calls+1
  if id~=1 or not side then return end
- return {side=side,copy=copyId,read=function()
+ local part=copyId
+ return {part=part,shown=function() return side~=nil and copyId==part end,read=function()
   reads=reads+1
-  return {turn=env.shapes.rotator_quat({0,0,10*side}),pivot={1000,500,160}}
+  return {turn=env.shapes.rotator_quat({0,0,10*side}),pivot={1000,500,160},pitch=0,roll=10*side}
  end}
 end
 -- Where a rider's mesh must be drawn: its place at rest, in the world, turned about the pivot (and the turn).
@@ -607,13 +608,13 @@ class StarterRiderLeanTests(unittest.TestCase):
 
     LEANS = """
         ride();local n=writes
-        frame()
+        local r=reads;frame()
         assert(leaning(walker.RootComponent,mesh,1) and leaning(q.RootComponent,q.Mesh,1),'not leaning with the copy')
-        assert(reads==1,'the copy was read '..reads..' times for both riders')
-        local w=writes;frame();frame();scan();assert(writes==w and reads==1,'written again without a change')
+        assert(reads==r+1,'the part was read '..(reads-r)..' times in a frame for both riders')
+        local w=writes;frame();frame();scan();assert(writes==w and reads==r+4,'written again without a change')
         side=-1;frame()
         assert(leaning(walker.RootComponent,mesh,-1) and leaning(q.RootComponent,q.Mesh,-1),'not the other side')
-        assert(reads==2)
+        assert(reads==r+5)
         side=nil;frame()
         assert(atRest(mesh) and atRest(q.Mesh),'not back at neutral')
         assert(mesh.mode==1 and q.Mesh.mode==1,'the pose went with the lean')
@@ -641,8 +642,8 @@ class StarterRiderLeanTests(unittest.TestCase):
                           'own body back': "pc.Pawn=walker;frame()",
                           'new mesh': "local old=mesh;walker.Mesh=component(walker,true);scan();mesh=old",
                           'close': "station.close()",
-                          'read error': "side=-1;station.cycleLean=function() return {side=-1,copy='copy-1',"
-                                        "read=function() error('busy') end} end;frame()",
+                          'read error': "side=-1;copyId='copy-2';station.riderLean=function() return {part='copy-2',"
+                                        "shown=function() return false end,read=function() error('busy') end} end;frame()",
                           'a write that fails after taking effect':
                               "local set=mesh.K2_SetRelativeTransform;side=-1;"
                               "function mesh:K2_SetRelativeTransform(...) set(self,...);error('busy') end;frame()"}.items():
@@ -678,7 +679,7 @@ class StarterRiderLeanTests(unittest.TestCase):
 
     def test_guard_no_lean_without_the_copy(self):
         """The host and a Starter without a drawn copy: no lean is read or written."""
-        self.load()("station.cycleLean=nil;ride();frame();frame();scan();assert(writes==0 and atRest(mesh))")
+        self.load()("station.riderLean=nil;ride();frame();frame();scan();assert(writes==0 and atRest(mesh))")
 
     def test_undo_proof_the_lean_guard_fails_without_the_frame_sync(self):
         source = STATION.read_text('utf-8')
@@ -696,11 +697,151 @@ class StarterRiderLeanTests(unittest.TestCase):
 
     def test_undo_proof_the_stale_guard_fails_without_the_owner_check(self):
         source = STATION.read_text('utf-8')
-        undone = source.replace("   if not leanOwner(s) then return unlean(s) end", "", 1)
+        undone = source.replace("    if not leanOwner(s) then return unlean(s) end -- the next scan", "", 1)
         self.assertNotEqual(source, undone)
         with self.assertRaises(Exception):
             self.load(undone)("side=nil;ride();mesh.owner=object('Other');side=1;frame()\nassert(atRest(mesh) and not mesh.writes)")
 
+
+
+TILT = r"""
+-- Two parts drawn for hull 1, each with its world rotation and origin: the model and the Grav Cycle's lean copy.
+parts={model={id='model-1',rot={Pitch=0,Yaw=0,Roll=0},at={1000,500,160}},
+       copy={id='copy-1',rot={Pitch=0,Yaw=0,Roll=0},at={1000,500,160}}}
+shownPart='model'
+function station.riderLean(id)
+ if id~=1 or not shownPart then return end
+ local p=parts[shownPart]
+ return {part=p.id,shown=function() return shownPart~=nil and parts[shownPart]==p end,read=function()
+  local sh,r=env.shapes,p.rot
+  local heading=sh.rotator_quat({0,r.Yaw,0})
+  return {turn=sh.quat_mul(sh.rotator_quat({r.Pitch,r.Yaw,r.Roll}),{X=-heading.X,Y=-heading.Y,Z=-heading.Z,W=heading.W}),
+          pivot=p.at,pitch=r.Pitch,roll=r.Roll}
+ end}
+end
+REST={RelativeLocation={X=3,Y=-2,Z=-83},RelativeRotation={Pitch=0,Yaw=-90,Roll=0}}
+-- The rider's place at rest, taken as a point fixed on the part while it stood level (a seat socket), then carried by
+-- the part's whole rotation about its origin: where the drawn seat is now. Its place and its turn must both match.
+function onSeat(cap,m,p)
+ local sh,r=env.shapes,p.rot
+ local restAt,restQ=drawn(cap,REST)
+ local level=sh.rotator_quat({0,r.Yaw,0})
+ local back={X=-level.X,Y=-level.Y,Z=-level.Z,W=level.W}
+ local s=sh.rotate(back,{restAt[1]-p.at[1],restAt[2]-p.at[2],restAt[3]-p.at[3]})
+ local full=sh.rotator_quat({r.Pitch,r.Yaw,r.Roll})
+ local w=sh.rotate(full,s)
+ local wantQ=sh.quat_mul(full,sh.quat_mul(back,restQ))
+ local at,qq=drawn(cap,m)
+ for i,v in ipairs({p.at[1]+w[1],p.at[2]+w[2],p.at[3]+w[3]}) do
+  if math.abs(at[i]-v)>1e-3 then return false end
+ end
+ return math.abs(math.abs(qq.X*wantQ.X+qq.Y*wantQ.Y+qq.Z*wantQ.Z+qq.W*wantQ.W)-1)<1e-9
+end
+function both(p,why)
+ assert(onSeat(walker.RootComponent,mesh,p),why..': the driver is off the drawn seat')
+ assert(onSeat(q.RootComponent,q.Mesh,p),why..': the passenger is off the drawn seat')
+end
+"""
+
+
+class StarterRiderTiltTests(unittest.TestCase):
+    """FIX(vehicle-rider-lean) T3BackEndServer#1654: each rider takes the shown part's whole tilt, as TA's rider hangs on
+    the seat socket: its seat point stays on the drawn seat at any bank and pitch, on every part switch, in and out."""
+
+    STRONG = """
+        parts.model.rot={Pitch=30,Yaw=0,Roll=-32}
+        ride();both(parts.model,'getting in tilted')
+        for _,t in ipairs({{-25,32},{32,0},{0,-32},{-32,-32},{12,7}}) do
+         parts.model.rot={Pitch=t[1],Yaw=0,Roll=t[2]};frame();both(parts.model,'tilt '..t[1]..' '..t[2])
+        end
+        unhang(walker.RootComponent);scan()
+        assert(atRest(mesh),'the tilt stayed on getting out')
+        assert(onSeat(q.RootComponent,q.Mesh,parts.model),'the passenger left the seat')
+        parts.model.rot={Pitch=0,Yaw=0,Roll=0};frame();assert(atRest(q.Mesh),'not back at level')
+    """
+    SWITCH = """
+        parts.model.rot={Pitch=4,Yaw=0,Roll=6};parts.copy.rot={Pitch=4,Yaw=0,Roll=16}
+        ride();frame();both(parts.model,'the model')
+        shownPart='copy';frame();both(parts.copy,'the copy shown')
+        shownPart='model';frame();both(parts.model,'the model again')
+        shownPart='copy';parts.copy.rot={Pitch=-8,Yaw=0,Roll=-4};frame();both(parts.copy,'the copy, the other side')
+        shownPart=nil;frame();assert(atRest(mesh) and atRest(q.Mesh),'not back at rest without a part')
+    """
+    GROUND = """
+        parts.model.rot={Pitch=0,Yaw=0,Roll=10}
+        ride();frame()
+        for i=1,10 do parts.model.rot={Pitch=i*3,Yaw=0,Roll=10};frame();both(parts.model,'slope '..i) end
+        local w=writes;frame();frame();assert(writes==w,'written again without a change')
+    """
+    HEADING = """
+        parts.model.rot={Pitch=0,Yaw=35,Roll=0}
+        ride();frame();frame();scan()
+        assert(writes==0 and atRest(mesh) and atRest(q.Mesh),'a turn alone moved a rider')
+    """
+    SEATED = """
+        parts.model.rot={Pitch=10,Yaw=0,Roll=10}
+        ride();frame();local n=mesh.writes
+        mesh.parent=object('Elsewhere');parts.model.rot={Pitch=12,Yaw=0,Roll=10};frame()
+        assert(mesh.writes==n,'a rider off the seat was written between scans')
+    """
+
+    def load(self, source=None):
+        run = StarterRiderLeanTests.load(self, source)
+        run(TILT)
+        return run
+
+    def undone(self, old, new):
+        source = STATION.read_text('utf-8')
+        self.assertEqual(source.count(old), 1)
+        return source.replace(old, new, 1)
+
+    def test_guard_the_seat_point_stays_on_the_drawn_seat_at_strong_tilt_in_and_out(self):
+        """Up to 32 degrees of bank and pitch: both riders' place and turn are the drawn seat's, from the frame they
+        get in; getting out puts the place at rest back; level puts it back exactly."""
+        self.load()(self.STRONG)
+
+    def test_guard_a_switch_between_the_model_and_the_copy_never_jumps(self):
+        """The Grav Cycle's lean copy shown or retired between scans: the riders are on the shown part's seat in
+        that same frame, with no frame on the other part."""
+        self.load()(self.SWITCH)
+
+    def test_guard_a_held_tilt_follows_a_change_of_ground(self):
+        """#1640: the tilt changes while the same part is shown: each change is written; no change, no write."""
+        self.load()(self.GROUND)
+
+    def test_guard_a_turn_alone_never_moves_a_rider(self):
+        """The heading is never taken: a part turned but level writes nothing."""
+        self.load()(self.HEADING)
+
+    def test_guard_a_rider_off_the_seat_is_not_written_between_scans(self):
+        """Between the full checks, a mesh that no longer hangs on its capsule is not written."""
+        self.load()(self.SEATED)
+
+    def test_undo_proof_the_seat_guard_fails_about_the_wrong_pivot(self):
+        undone = self.undone("   local pivot=sh.rotate(back,{f.pivot[1]-at.X,f.pivot[2]-at.Y,f.pivot[3]-at.Z})",
+                             "   local pivot={0,0,0}")
+        with self.assertRaises(Exception):
+            self.load(undone)(self.STRONG)
+
+    def test_undo_proof_the_switch_guard_fails_without_the_shown_check(self):
+        undone = self.undone("      if scanned or not (h and h.shown()) then", "      if scanned or not h then")
+        with self.assertRaises(Exception):
+            self.load(undone)(self.SWITCH)
+
+    def test_undo_proof_the_ground_guard_fails_without_the_tilt_compare(self):
+        undone = self.undone("     if l and still(l,f) and", "     if l and l.part==f.part and")
+        with self.assertRaises(Exception):
+            self.load(undone)(self.GROUND)
+
+    def test_undo_proof_the_heading_guard_fails_without_the_level_check(self):
+        undone = self.undone(" or (math.abs(f.pitch)<TILT and math.abs(f.roll)<TILT)", "")
+        with self.assertRaises(Exception):
+            self.load(undone)(self.HEADING)
+
+    def test_undo_proof_the_seated_guard_fails_without_the_check(self):
+        undone = self.undone("   elseif not leanSeated(s) then return unlean(s) end", "   end")
+        with self.assertRaises(Exception):
+            self.load(undone)(self.SEATED)
 
 if __name__ == '__main__':
     unittest.main()
