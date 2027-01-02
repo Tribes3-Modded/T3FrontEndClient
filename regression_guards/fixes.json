@@ -10942,7 +10942,8 @@
       "issues": [
         "T3BackEndServer#1645"
       ],
-      "summary": "Hull boxes block each projectile class's own object channel, read at run time from the class defaults (ValProjectile:GetCollisionComp on Default__<class>), so a disc stops on a hull as on a wall. Only classes already in memory are read (StaticFindObject, never LoadAsset, so the frame a hull first appears never waits on a load); a class not yet in memory, and the character mesh's channel if it could not be read, are read again at each later hull build, and a channel found then is added to the boxes of every hull still on its ledger (owned on the host, replicas on a Starter), each box only while that same hull still owns it, so a box whose hull is gone, or an address reused by another object, is never changed. The cause is read from the code, not yet seen in a match: the boxes copy the capsule's answers, capsules ignore the game's own Projectile channel (grenade_launcher.lua), and the boxes added blocks only on 1, 15 and 23, so the disc flew through hulls and only its splash reached them. The classes are the projectile parent, the grenade parent, the base turret and every player weapon (community_transport.py PROJECTILE_INHERITANCE_CLASSES). The capsule's own channel and the character mesh's are never changed, and the capsule's answers are never touched, so players move and are hit as before; without the mesh channel nothing is added. A class not in memory adds nothing until it is. One line at the first build of a match world, and one more each time a later build adds channels, VEHICLE_BOX_SHOT|ready, unavailable or added|blocked=|read=|unread=|box_channel=|meets=, says which channels were added and how each read class answers the box's own channel (the engine stops a shot only when both sides block; the shot lines' sees= field shows the same per shot). vehicle_spawn.lua is the same file on the host and in every Starter, and both build boxes in build(). Vehicle guns are Lua flights and riders hold no weapons, so no crew shot meets its own hull; a shot's direct hit and its blast are charged once (the larger).",
+      "summary": "Hull boxes block each projectile class's own object channel, read at run time from the class defaults (ValProjectile:GetCollisionComp on Default__<class>), so a disc stops on a hull as on a wall. Only classes already in memory are read (StaticFindObject, never LoadAsset, so the frame a hull first appears never waits on a load); a class not yet in memory, and the character mesh's channel if it could not be read, are read again at each later hull build, and a channel found then is added to the boxes of every hull still on its ledger (owned on the host, replicas on a Starter), each box only while that same hull still owns it, so a box whose hull is gone, or an address reused by another object, is never changed. The cause is read from the code, not yet seen in a match: the boxes copy the capsule's answers, capsules ignore the game's own Projectile channel (grenade_launcher.lua), and the boxes added blocks only on 1, 15 and 23, so the disc flew through hulls and only its splash reached them. The classes are the projectile parent, the grenade parent, the base turret and every player weapon (community_transport.py PROJECTILE_INHERITANCE_CLASSES). The capsule's own channel and the character mesh's are never changed, and the capsule's answers are never touched, so players move and are hit as before; without the mesh channel nothing is added. A class not in memory adds nothing until it is. One line at the first build of a match world, and one more each time a later build adds channels, VEHICLE_BOX_SHOT|ready, unavailable or added|blocked=|read=|unread=|box_channel=|meets=, says which channels were added and how each read class answers the box's own channel (the engine stops a shot only when both sides block; the shot lines' sees= field shows the same per shot). vehicle_spawn.lua is the same file on the host and in every Starter, and both build boxes in build(). Vehicle guns are Lua flights and riders hold no weapons, so no crew shot meets its own hull; a shot's direct hit and its blast are charged once (the larger). In game it did not work (GS01 .007, Jan 1): the engine stops a shot only when both sides block, and 14 of the 20 read classes ignore the boxes' own channel (Pawn), 5 overlap it and 1 blocks it (VEHICLE_BOX_SHOT meets=block:1,overlap:5,ignore:14); discs still flew through. The hull boxes keep these channels; vehicle-shot-box adds what stops a shot.",
+
       "code": [
         "runtime-fixes/vehicle_spawn.lua"
       ],
@@ -10961,6 +10962,31 @@
         "test_vehicle_box_shot_channel.VehicleBoxShotChannelTests.test_undo_proof_the_guards_fail_without_the_block"
       ],
       "in_game": "pending (#1645): a disc fired at a hull stops on it; VEHICLE_BOX_SHOT|ready with meets=block for the disc, and the shot lines say direct and box=2|sees=2."
+    },
+    {
+      "id": "vehicle-shot-box",
+      "issues": [
+        "T3BackEndServer#1645"
+      ],
+      "summary": "Shots stop on vehicles as they stop on players. Each hull shape also gets a query-only shot box at the same place, size and bone as its hull box, on the player's body mesh's channel (read from BP_ValChar_Master's default Mesh), answering each projectile channel the hull boxes block as the body mesh does and nothing else: no trace, sight, camera or movement channel and no overlap events. Shots hit players on that channel, so a disc that ignored the hull boxes' own channel (Pawn) now stops on the hull, on the host and in every Starter. A stop on a shot box is its hull box's (vehicle_damage.lua isBox): one shot charges the hull once and a seat's rider at most once, and its splash is not charged on top. The hull boxes stay as they were, for movement and the vehicle guns' traces (object types WorldStatic to Destructible, vehicle_ground.lua), which never meet a shot box. A channel read later reaches the shot boxes of live hulls only. If the body mesh's channel or any of its answers can't be read, no shot box is built and the hull is hit as before; VEHICLE_BOX_SHOT says shot_box=unavailable. A shot box the engine refuses to make never costs the hull: that hull's shot boxes go, it is built as before, and one VEHICLE_SHOT_BOX|unavailable line says why. The shot boxes are parts of the hull and go with it. VEHICLE_BOX_SHOT and each VEHICLE_SHOT / VEHICLE_SHOT_SEEN line carry the shot box's answer both ways (shot_box, shot_answers, shot_meets; shot, shot_sees). Seated riders fire no engine projectiles (the Grav Cycle passenger's proxy has no inventory; vehicle guns are host-traced rays), so no own-shot exemption is needed. Known limit (Grok's review, not built): a hull built before the body mesh's profile or the first projectile channel can be read never gets shot boxes, and is hit as before; GS01 .007 had every channel at the first build.",
+      "code": [
+        "runtime-fixes/vehicle_spawn.lua",
+        "runtime-fixes/vehicle_shot_log.lua"
+      ],
+      "depends_on": [
+        "vehicle-box-shot-channel reading each projectile class's channel (shotChannels(), shotBlocks()); BP_ValChar_Master's default Mesh answering GetCollisionObjectType and GetCollisionResponseToChannel.",
+        "attach() adding each box to the hull actor and to made (unbind_replica()); spawn() and bind_replica() building in build(); the shot box kept as box.shot on the same record.boxes entry."
+      ],
+      "guards": [
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_answering_shots_as_the_body_mesh",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_without_the_body_mesh_profile_no_shot_box_is_built",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_late_channel_reaches_the_shot_boxes_of_live_hulls_only",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_no_shot_box_is_left_after_a_hull_goes",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_shot_box_that_cant_be_made_never_costs_the_hull",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_undo_proof_the_shot_box_guards_fail_without_the_fix",
+        "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts"
+      ],
+      "in_game": "pending (#1645): on GS01, discs and other projectiles fired at each vehicle (Grav Cycle, Shrike, Beowulf; empty, driven and with a passenger) stop on the hull and charge it once; VEHICLE_BOX_SHOT says shot_box=<the body mesh channel> with shot_meets=block for the disc, and the shot lines say direct with shot=2|shot_sees=2; a turret still fires at an occupied vehicle; players still walk and drive as before; riding FPS not worse (#1651)."
     },
     {
       "id": "vehicle-rider-pose",
@@ -11011,16 +11037,20 @@
       "issues": [
         1452,
         1121,
-        1119
+        1119,
+        "T3BackEndServer#1654",
+        "T3BackEndServer#1640"
       ],
-      "summary": "A rider posed on the Grav Cycle's rider place leans with the bike as this Starter draws it (vehicle-cycle-lean-view banks only a local copy). The copy's relative roll and its pivot are read once per hull for both riders (vehicle_nozzles.lua view.cycleLean) and turn each rider's own third-person mesh about that pivot, locally, written only on a change. The host, the capsule, shots and the camera stay as they are. The mesh's place under the lean is put back when the copy is lost or neutral, on leaving the seat, a new body or mesh, the own body back, an error or close, and only where this write is still in place. No write while the body doesn't own the mesh, the mesh is off its capsule, the capsule off the hull or the hull isn't the fleet's for that id; a place something else wrote becomes the place under the lean, with one VEHICLE_RIDER_LEAN|moved line.",
+      "summary": "A posed rider tilts with the vehicle as this Starter draws it, on every vehicle and seat, for the own ride and everyone else's, as TA hangs a rider on the seat socket (T3BackEndServer#1654). The shown part (view.shotMesh: the model, or the Grav Cycle's lean copy while it is shown) is read once a frame per hull for all its riders (vehicle_nozzles.lua view.riderLean): its tilt from level on the hull and its origin: the world turn P*O^-1*H^-1 from the part's rotation P, the model's fixed turn on the hull's capsule O (vehicle_model.lua offset(), as spawnVisual() hangs it) and the capsule's rotation H (asset_pack_shapes tilt_of()), with the tilt's own pitch and roll for the level and change checks; never the part's Euler yaw, which is not H plus O once pitch and roll combine (Grok's review: about 4 degrees and 9 cm off at the Grav Cycle's 25 degree nose with the 10 degree lean on a Y-forward model). They turn each rider's own third-person mesh about that origin, locally, so the rider's seat point stays on the drawn seat; the heading never changes. A rider is written again only when the tilt (by .01 degrees) or the part changed, so a held tilt follows a change of ground (#1640); a switch between the model and the copy is seen in the same frame. The host, the capsule, the hit boxes, shots and the camera stay as they are. The mesh's place under the lean is put back at level, when the part is lost, on leaving the seat, a new body or mesh, the own body back, an error or close, and only where this write is still in place. The owner is checked in full at each scan and at the first lean (no write while the body doesn't own the mesh, the mesh is off its capsule, the capsule off the hull or the hull isn't the fleet's for that id); between scans each write checks that the mesh hangs on the body's capsule and the capsule on the hull. A place something else wrote becomes the place under the lean, with one VEHICLE_RIDER_LEAN|moved line. Known difference (#1204, #1588): the Grav Cycle's seat boxes turn with the hull's own attitude, not with the drawn-only A/D lean and nose lean, so a leaning rider is drawn up to 23 cm (driver) / 28 cm (rear) from its seat box centre with the A/D lean alone, and up to 63 / 90 cm with the nose lean's 25 degrees on top.",
       "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "runtime-fixes/vehicle_model.lua",
         "runtime-fixes/vehicle_station.lua",
         "runtime-fixes/vehicle_nozzles.lua"
       ],
       "depends_on": [
-        "vehicle-rider-pose seating the rider (seated records, unpose() on every way out) and vehicle-cycle-lean-view's bank() writing the copy's relative rotation with the copy snapped to the source's origin.",
-        "view.tick() calling leanSync() every frame (the scan frame rechecks the place and the owner); the rider's capsule at world scale 1; asset_pack_shapes rotator_quat, quat_mul and rotate using Unreal's conventions."
+        "vehicle-rider-pose seating the rider (seated records, unpose() on every way out); view.shotMesh naming the part drawn for a hull; the model hung level on the hull's capsule at its centre (vehicle_model.lua spawnVisual(), pilotPose()); vehicle-cycle-lean-view's bank() tilting the copy, snapped to the source's origin.",
+        "view.tick() calling leanSync() every frame (the scan frame rechecks the place and the owner); the rider's capsule at world scale 1; asset_pack_shapes rotator_quat, quat_mul and rotate using Unreal's conventions; tilt_of() given the shown part's world rotation, vehicle_model.lua offset() and the hull capsule's rotation; tilt() and pilotPose() writing the tilt on top of offset(), and bank() the copy's on the model."
       ],
       "guards": [
         "test_vehicle_rider_pose.StarterRiderLeanTests.test_guard_both_riders_lean_with_the_copy_and_come_back_at_neutral",
@@ -11032,9 +11062,22 @@
         "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_way_out_guard_fails_without_unlean",
         "test_vehicle_rider_pose.StarterRiderLeanTests.test_undo_proof_the_stale_guard_fails_without_the_owner_check",
         "test_vehicle_cycle_lean.RiderLeanReadTests.test_guard_the_riders_read_the_shown_copys_lean_only",
-        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_without_the_copy_check"
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_without_the_copy_check",
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_when_the_heading_is_taken",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_the_seat_point_stays_on_the_drawn_seat_at_strong_tilt_in_and_out",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_switch_between_the_model_and_the_copy_never_jumps",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_held_tilt_follows_a_change_of_ground",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_turn_alone_never_moves_a_rider",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_guard_a_rider_off_the_seat_is_not_written_between_scans",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_seat_guard_fails_about_the_wrong_pivot",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_switch_guard_fails_without_the_shown_check",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_ground_guard_fails_without_the_tilt_compare",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_heading_guard_fails_without_the_level_check",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_seated_guard_fails_without_the_check",
+        "test_vehicle_rider_pose.StarterRiderTiltTests.test_undo_proof_the_seat_guard_fails_when_the_parts_euler_yaw_is_taken_out",
+        "test_vehicle_cycle_lean.RiderLeanReadTests.test_undo_proof_the_read_guard_fails_without_the_models_offset"
       ],
-      "in_game": "pending (#1452): on GS01, ride a Grav Cycle with a passenger, seen by a third player: both riders lean with the bike to each side and sit upright again at neutral; shots still hit where the host has the riders; on leaving, each body stands as usual."
+      "in_game": "pending (#1654, #1452): on GS01, the Shrike pilot and the Grav Cycle driver and rear rider, each in their own view and seen by another player: the riders bank and pitch with the vehicle in turns, on slopes, with the A/D lean and a held lean on a slope; facing, the seat place at level and the camera unchanged; on leaving, each body stands as usual."
     },
     {
       "id": "vehicle-rider-seat-shown",

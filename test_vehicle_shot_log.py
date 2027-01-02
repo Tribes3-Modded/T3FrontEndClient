@@ -69,6 +69,12 @@ out.block=stop(shot(pawn,1,false),{X=950,Y=0,Z=0},hullPawn)
 out.through=stop(shot(pawn,14,true),{X=3000,Y=0,Z=0})
 out.near=stop(shot(pawn,14,true),{X=1000,Y=300,Z=0})
 out.far=stop(shot(pawn,14,true),{X=-5000,Y=0,Z=0})
+local s=object{}
+function s:GetCollisionResponseToChannel(n) return n==14 and 2 or 0 end
+function s:GetCollisionObjectType() return 18 end
+hull.hull.boxes[1].shot=s
+out.shotbox=stop(shot(pawn,14,true),{X=950,Y=0,Z=0},hullPawn)
+hull.hull.boxes[1].shot=nil
 out.other=stop(shot(object{},14,true),{X=950,Y=0,Z=0},hullPawn)
 service.close()
 out.closed=hooks['/Script/Valhalla.ValProjectile:OnProjectileStopped']==nil
@@ -78,13 +84,16 @@ return out
     def test_each_own_shot_says_where_it_stopped_with_the_hosts_facts(self):
         got = self.lines()
         self.assertEqual(got['direct'],
-                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1')
+                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1|shot=-|shot_sees=-')
         self.assertEqual(got['block'],
-                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|replicated|weapon=BP_Proj_Disc_C|ch=1|box=2|sees=1')
+                         'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|replicated|weapon=BP_Proj_Disc_C|ch=1|box=2|sees=1|shot=-|shot_sees=-')
         self.assertEqual(got['through'],
-                         'VEHICLE_SHOT_SEEN|through|42|grav_cycle|1000.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1')
+                         'VEHICLE_SHOT_SEEN|through|42|grav_cycle|1000.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1|shot=-|shot_sees=-')
         self.assertEqual(got['near'],
-                         'VEHICLE_SHOT_SEEN|near|42|grav_cycle|300.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1')
+                         'VEHICLE_SHOT_SEEN|near|42|grav_cycle|300.0|predicted|weapon=BP_Proj_Disc_C|ch=14|box=0|sees=1|shot=-|shot_sees=-')
+        # vehicle-shot-box (#1645): the shot box's answers both ways.
+        self.assertEqual(got['shotbox'], 'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C'
+                         '|ch=14|box=0|sees=1|shot=2|shot_sees=0')
         self.assertEqual(got['far'], '')
         self.assertEqual(got['other'], '')
         self.assertTrue(got['closed'])

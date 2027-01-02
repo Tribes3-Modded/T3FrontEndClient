@@ -74,6 +74,24 @@ local function rotate(q,v)
  return {v[1]+q.W*tx+(q.Y*tz-q.Z*ty),v[2]+q.W*ty+(q.Z*tx-q.X*tz),v[3]+q.W*tz+(q.X*ty-q.Y*tx)}
 end
 
+-- FIX(vehicle-rider-lean) T3BackEndServer#1654: a drawn vehicle part's tilt from level on its hull. part is the part's
+-- world rotation P, offset the model's fixed turn on the hull's capsule O (as it is hung there), hull the capsule's
+-- world rotation H. P = H*T*O, so the tilt is T = H^-1*P*O^-1 in the capsule's own frame and H*T*H^-1 = P*O^-1*H^-1 in
+-- the world. Never P's Euler yaw taken out: once pitch and roll combine, it is not H plus O. Returns the world turn
+-- and T's own pitch, yaw and roll in degrees (T has no singularity short of 90 degrees of pitch).
+-- Depends on: rotator_quat and quat_mul above (Unreal's conventions); vehicle_model.lua offset() being what
+-- spawnVisual() hangs the model with.
+local function tilt_of(part,offset,hull)
+ local function inverse(q) return {X=-q.X,Y=-q.Y,Z=-q.Z,W=q.W} end
+ local h=rotator_quat({hull.Pitch,hull.Yaw,hull.Roll})
+ local own=quat_mul(quat_mul(inverse(h),rotator_quat({part.Pitch,part.Yaw,part.Roll})),
+                    inverse(rotator_quat({offset.Pitch,offset.Yaw,offset.Roll})))
+ local x,y,z,w=own.X,own.Y,own.Z,own.W
+ return quat_mul(quat_mul(h,own),inverse(h)),
+        {pitch=math.deg(math.asin(math.max(-1,math.min(1,2*(z*x-w*y))))),
+         yaw=math.deg(math.atan(2*(w*z+x*y),1-2*(y*y+z*z))),roll=math.deg(math.atan(-2*(w*x+y*z),1-2*(x*x+y*y)))}
+end
+
 -- The source actor's transform from a placement, or nil and the reason.
 local function source_transform(value)
  if type(value)~='table' then return nil,'source_transform' end
@@ -938,7 +956,7 @@ local function placement_parts(rows,entries,actors)
  return kept,skipped
 end
 
-return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placement_shapes,deployed_sentries=deployed_sentries,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
+return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placement_shapes,deployed_sentries=deployed_sentries,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,tilt_of=tilt_of,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         host_pose=host_pose,POSE_SPLIT_CM=POSE_SPLIT_CM,SOURCE_MATCH_CM=SOURCE_MATCH_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,

@@ -693,24 +693,27 @@ return function(env,view)
   if not here(c) or not same(c:GetOwner(),a) or not c:IsVisible() then return end
   return c
  end
- -- FIX(vehicle-rider-lean) T3BackEndServer#1452 #1119: the lean of the copy drawn for this hull, for its riders
- -- (vehicle_station.lua leanSync()). side and copy say which lean; read() gives the copy's relative rotation turned
- -- into the world (turn, a quaternion) and its origin (pivot, where it snaps to the source), read from the copy now.
- -- Nil whenever that copy is not the one shown: neutral, lost, replaced, stopped or another row.
- -- Depends on: bank() writing the copy's relative rotation; cycleCopy() snapping the copy to the source's origin.
- function view.cycleLean(id)
-  local t=tracks[id]
-  if not (t and t.cycle and t.hidden and (t.side==1 or t.side==-1) and view.replica(id)==t.row) then return end
-  local a,c,p=t.actor,t.source,t.pose
-  if not (here(a) and original(t) and here(p) and p:GetFullName()==t.copyName and p:GetAddress()==t.copyAddress
-      and same(p:GetOwner(),a) and same(p:GetAttachParent(),c) and p.bReplicates==false
-      and p:IsVisible() and not c:IsVisible()) then return end
-  return {side=t.side,copy=t.copyAddress,read=function()
-   local sh=env.shapes
-   local r,q,at=p.RelativeRotation,c:K2_GetComponentRotation(),p:K2_GetComponentLocation()
-   local qc=sh.rotator_quat({q.Pitch,q.Yaw,q.Roll})
-   local turn=sh.quat_mul(sh.quat_mul(qc,sh.rotator_quat({r.Pitch,r.Yaw,r.Roll})),{X=-qc.X,Y=-qc.Y,Z=-qc.Z,W=qc.W})
-   return {turn=turn,pivot={at.X,at.Y,at.Z}}
+ -- FIX(vehicle-rider-lean) T3BackEndServer#1654 #1452 #1119: the tilt of the part drawn for this hull now, for its
+ -- riders (vehicle_station.lua leanSync()), as TA hangs a rider on the vehicle mesh's seat socket (SitDriver,
+ -- SetBase). The part is the one view.shotMesh names: the model, or the Grav Cycle's lean copy while it is shown, so
+ -- the model's own attitude and the copy's lean on top of it both count, on every vehicle and seat. part names it, so
+ -- a switch is seen; shown() says whether it is still the one drawn. read() gives its world rotation with its own
+ -- tilt from level on the hull (asset_pack_shapes tilt_of(): turn, the world quaternion P*O^-1*H^-1 from the part's
+ -- rotation P, the model's turn on the capsule O and the hull capsule's rotation H; pitch, yaw and roll, the tilt's
+ -- own in the capsule's frame, never P's Euler numbers) and its origin (pivot). The lean copy's bank and the local
+ -- pilot's pose are part of P, so they count alike. Nil without a bound replica or a shown part.
+ -- Depends on: view.shotMesh naming the shown part; the model hung on the hull's capsule at its centre with
+ -- row.model.offset() (vehicle_model.lua spawnVisual(), tilt(), pilotPose()); bank() tilting the copy on the model.
+ function view.riderLean(id)
+  local row=view.replica(id)
+  local c=row and view.shotMesh(row)
+  if not c then return end
+  return {part=c:GetAddress(),shown=function() return here(c) and c:IsVisible() end,read=function()
+   local cap=here(row.pawn) and row.pawn.RootComponent
+   assert(cap and here(cap) and type(row.model.offset)=='function','rider lean hull')
+   local at=c:K2_GetComponentLocation()
+   local turn,own=env.shapes.tilt_of(c:K2_GetComponentRotation(),row.model.offset(),cap:K2_GetComponentRotation())
+   return {turn=turn,pivot={at.X,at.Y,at.Z},pitch=own.pitch,yaw=own.yaw,roll=own.roll}
   end}
  end
  return {tick=tick,close=close,shown=shown,fire=fire}

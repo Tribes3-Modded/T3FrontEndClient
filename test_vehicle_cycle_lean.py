@@ -400,51 +400,118 @@ end
 """
 
 
+# vehicle-rider-lean: tilt_of()'s body in asset_pack_shapes.lua, and the earlier reading for the undo proofs: the part's
+# own Euler yaw taken out and its Euler pitch and roll handed on.
+TILT_OF_SOURCE = (client.RUNTIME / 'asset_pack_shapes.lua').read_text('utf-8')
+TILT_OF_BODY = TILT_OF_SOURCE[TILT_OF_SOURCE.index(' local function inverse(q) return {X=-q.X'):
+                              TILT_OF_SOURCE.index('\nend\n', TILT_OF_SOURCE.index('local function tilt_of('))]
+EULER_BODY = """ local heading=rotator_quat({0,part.Yaw,0})
+ return quat_mul(rotator_quat({part.Pitch,part.Yaw,part.Roll}),{X=-heading.X,Y=-heading.Y,Z=-heading.Z,W=heading.W}),
+        {pitch=part.Pitch,yaw=0,roll=part.Roll}"""
+
 class RiderLeanReadTests(unittest.TestCase):
-    """FIX(vehicle-rider-lean) T3BackEndServer#1452 #1119: what the riders read from the drawn copy."""
+    """FIX(vehicle-rider-lean) T3BackEndServer#1654 #1452 #1119: what the riders read from the part drawn for a hull:
+    the model, or the lean copy while it is shown; its pitch and roll about its own heading, never the heading."""
     start = client.VehicleClientTests.start
     assert_healthy = client.VehicleClientTests.assert_healthy
 
     READS = """
     drive();cycle(false);negotiate()
-    function root:K2_GetComponentRotation() return {Pitch=0,Yaw=30,Roll=0} end
-    tick({A=true});lean(-10)
-    function copy:K2_GetComponentLocation() return {X=5,Y=6,Z=7} end
-    local h=stationView.cycleLean(42)
-    assert(h and h.side==-1 and h.copy==copy:GetAddress(),'no lean for the shown copy')
-    local f=h.read()
     local sh=env.shapes
-    local qc=sh.rotator_quat({0,30,0})
-    local want=sh.quat_mul(sh.quat_mul(qc,sh.rotator_quat({-10,0,0})),{X=-qc.X,Y=-qc.Y,Z=-qc.Z,W=qc.W})
-    assert(math.abs(math.abs(f.turn.X*want.X+f.turn.Y*want.Y+f.turn.Z*want.Z+f.turn.W*want.W)-1)<1e-12,'turn')
-    assert(f.pivot[1]==5 and f.pivot[2]==6 and f.pivot[3]==7,'pivot')
-    assert(stationView.cycleLean(41)==nil,'another row')
-    tick({});lean(0);assert(stationView.cycleLean(42)==nil,'neutral')
-    tick({D=true});lean(10);assert(stationView.cycleLean(42).side==1)
-    local name=copy.name;copy.name='Another copy';assert(stationView.cycleLean(42)==nil,'a replaced copy');copy.name=name
-    root.shown=true;assert(stationView.cycleLean(42)==nil,'two pictures');root.shown=false
-    service.wreck(pc,'42');tick({D=true});lean(0);assert(stationView.cycleLean(42)==nil,'wreck')
+    local function inv(q) return {X=-q.X,Y=-q.Y,Z=-q.Z,W=q.W} end
+    local function mul(...) local q={X=0,Y=0,Z=0,W=1};for _,r in ipairs({...}) do q=sh.quat_mul(q,r) end;return q end
+    local function Q(p,y,r) return sh.rotator_quat({p,y,r}) end
+    local function same(t,want)
+     return math.abs(math.abs(t.X*want.X+t.Y*want.Y+t.Z*want.Z+t.W*want.W)-1)<1e-9
+    end
+    -- Unreal's FQuat to FRotator: what the engine hands back as a component's world rotation.
+    local function rot(q)
+     local x,y,z,w=q.X,q.Y,q.Z,q.W
+     return {Pitch=math.deg(math.asin(math.max(-1,math.min(1,2*(z*x-w*y))))),Yaw=math.deg(math.atan(2*(w*z+x*y),1-2*(y*y+z*z))),
+             Roll=math.deg(math.atan(-2*(w*x+y*z),1-2*(x*x+y*y)))}
+    end
+    -- Hull 42: its capsule H turned Yaw 30; a Y-forward model hung on it at O = Yaw -90 (vehicle_model.lua offset()).
+    local row=visible[42]
+    local cap=object()
+    function cap:K2_GetComponentRotation() return {Pitch=0,Yaw=30,Roll=0} end
+    row.pawn.RootComponent=cap
+    row.model=row.model or {}
+    function row.model.offset() return {Pitch=0,Yaw=-90,Roll=0} end
+    local H,O=Q(0,30,0),Q(0,-90,0)
+    -- The model, tilted T = 25 nose and 10 bank on the capsule, is the part while no lean is held: P = H*T*O.
+    local T=mul(Q(25,0,0),Q(0,0,10))
+    local P=rot(mul(H,T,O))
+    function root:K2_GetComponentRotation() return P end
+    function root:K2_GetComponentLocation() return {X=1,Y=2,Z=3} end
+    tick({});lean(0)
+    local h=stationView.riderLean(42)
+    assert(h and h.part==root:GetAddress() and h.shown(),'no part for the model')
+    local f=h.read()
+    assert(same(f.turn,mul(H,T,inv(H))),'the model turn is not H*T*H^-1')
+    assert(math.abs(f.pitch-25)<1e-6 and math.abs(f.roll-10)<1e-6 and math.abs(f.yaw)<1e-6,
+           'the model tilt is not its own: '..f.pitch..' '..f.yaw..' '..f.roll)
+    assert(f.pivot[1]==1 and f.pivot[2]==2 and f.pivot[3]==3,'the model pivot')
+    -- The copy, once shown, is the part: its bank L (Pitch -10 on the Y-forward mesh) on top of the model's tilt.
+    tick({A=true});lean(-10)
+    assert(not h.shown(),'the hidden model still counts as shown')
+    local L=Q(-10,0,0)
+    local PC=rot(mul(H,T,O,L))
+    function copy:K2_GetComponentRotation() return PC end
+    function copy:K2_GetComponentLocation() return {X=5,Y=6,Z=7} end
+    h=stationView.riderLean(42)
+    assert(h and h.part==copy:GetAddress() and h.shown(),'no part for the shown copy')
+    f=h.read()
+    local own=mul(T,O,L,inv(O))
+    assert(same(f.turn,mul(H,own,inv(H))),'the copy turn is not H*T*O*L*O^-1*H^-1')
+    local want=rot(own)
+    assert(math.abs(f.pitch-want.Pitch)<1e-6 and math.abs(f.roll-want.Roll)<1e-6,'the copy tilt')
+    assert(f.pivot[1]==5 and f.pivot[2]==6 and f.pivot[3]==7,'the copy pivot')
+    assert(stationView.riderLean(41)==nil,'another row')
+    tick({});lean(0);assert(not h.shown(),'the retired copy still counts as shown')
+    assert(stationView.riderLean(42).part==root:GetAddress(),'not the model again')
+    service.wreck(pc,'42');tick({D=true});lean(0)
+    local w=stationView.riderLean(42);assert(w==nil or w.part==root:GetAddress(),'the copy after a wreck')
     """
 
-    def run_reads(self):
+    def run_reads(self, shapes_source=None):
         run = self.start(SETUP + CAPTURE)
-        real = self.lua.execute((client.RUNTIME / 'asset_pack_shapes.lua').read_text('utf-8'))
+        text = shapes_source or (client.RUNTIME / 'asset_pack_shapes.lua').read_text('utf-8')
+        real = self.lua.execute(text)
         shapes = self.lua.globals().env.shapes
-        for name in ('rotator_quat', 'quat_mul', 'rotate'):
+        for name in ('rotator_quat', 'quat_mul', 'rotate', 'tilt_of'):
             shapes[name] = real[name]
         run(self.READS)
 
     def test_guard_the_riders_read_the_shown_copys_lean_only(self):
-        """The shown copy's side and identity, its roll turned into the world about its origin; nil at neutral, for
-        another row, a replaced copy, both pictures shown and after a wreck."""
+        """The model's tilt, or the copy's while it is shown, from level on the hull: the world turn P*O^-1*H^-1 and the
+        tilt's own pitch and roll, from the hull capsule's heading and the model's offset, never the part's Euler yaw; a
+        switch is seen through shown(); nil for another row; never the copy after a wreck."""
         self.run_reads()
 
     def test_undo_proof_the_read_guard_fails_without_the_copy_check(self):
+        """Without the shown part (view.shotMesh), only the model would be read and the copy's lean lost."""
         path = client.RUNTIME / 'vehicle_nozzles.lua'
         source = path.read_text('utf-8')
-        old = "      and p:IsVisible() and not c:IsVisible()) then return end\n  return {side=t.side"
+        old = "  local c=row and view.shotMesh(row)\n"
         self.assertEqual(source.count(old), 1)
-        undone = source.replace(old, "      ) then return end\n  return {side=t.side", 1)
+        undone = source.replace(old, "  local c=row and here(row.actor) and row.actor.RootComponent\n", 1)
         with patch.dict(client.RUNTIME_SOURCE_OVERRIDE, {path.name: undone}):
             with self.assertRaises(LuaError):
                 self.run_reads()
+
+    def test_undo_proof_the_read_guard_fails_without_the_models_offset(self):
+        """The model's offset O read as if it were hung straight (no turn on the capsule)."""
+        path = client.RUNTIME / 'vehicle_nozzles.lua'
+        source = path.read_text('utf-8')
+        old = "c:K2_GetComponentRotation(),row.model.offset(),cap:K2_GetComponentRotation())"
+        self.assertEqual(source.count(old), 1)
+        undone = source.replace(old, "c:K2_GetComponentRotation(),{Pitch=0,Yaw=0,Roll=0},cap:K2_GetComponentRotation())", 1)
+        with patch.dict(client.RUNTIME_SOURCE_OVERRIDE, {path.name: undone}):
+            with self.assertRaises(LuaError):
+                self.run_reads()
+
+    def test_undo_proof_the_read_guard_fails_when_the_heading_is_taken(self):
+        """The earlier reading: the part's own Euler heading (yaw) taken out and its Euler pitch and roll handed on."""
+        self.assertEqual(TILT_OF_SOURCE.count(TILT_OF_BODY), 1)
+        with self.assertRaises(LuaError):
+            self.run_reads(TILT_OF_SOURCE.replace(TILT_OF_BODY, EULER_BODY, 1))

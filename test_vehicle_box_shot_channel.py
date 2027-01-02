@@ -38,18 +38,24 @@ local function component(owner,capsule)
  function c:GetOwner() return owner end
  function c:SetCollisionEnabled(mode) self.mode=mode end
  function c:GetCollisionEnabled() return self.mode end
- function c:GetCollisionObjectType() return 2 end
+ function c:GetCollisionObjectType() return self.type or 2 end
  function c:GetCollisionResponseToChannel(ch)
   if self.responses[ch]~=nil then return self.responses[ch] end
   return capsuleAnswer(ch)
  end
  function c:K2_AttachToComponent(parent) self.parent=parent;return true end
  function c:K2_DestroyComponent() self.dead=true end
- function c:SetBoxExtent() owner.box=self end
+ -- The first box of a hull is its hull box, the second its shot box (one shape).
+ function c:SetBoxExtent(e)
+  self.extent=e
+  if owner.box and not owner.box.dead then owner.shot=self else owner.box=self end
+ end
+ function c:SetGenerateOverlapEvents(v) if failShot then error('overlap setting refused',0) end self.overlaps=v end
+ function c:SetCollisionResponseToAllChannels(v) for ch=0,31 do self.responses[ch]=v end end
  function c:SetMobility() end
  function c:K2_SetRelativeRotation() end
- function c:K2_SetRelativeTransform() end
- function c:SetCollisionObjectType() end
+ function c:K2_SetRelativeTransform(t) self.place=t end
+ function c:SetCollisionObjectType(t) self.type=t end
  function c:SetCollisionResponseToChannel(ch,v)
   if capsule then capsuleChanges=capsuleChanges+1 end
   self.responses[ch]=v
@@ -69,12 +75,15 @@ function replica()
 end
 -- The game's classes in memory: each projectile class's channel (nil: not in memory). Nothing may load one.
 channels,meshChannel,loads={},18,0
+-- The body mesh's answer to each channel (vehicle-shot-box): block, unless a test says otherwise.
+meshAnswers={}
 function LoadAsset(path) loads=loads+1;error('loading stalls the frame') end
 function StaticFindObject(path)
  local base=path:gsub('%.Default__([%w_]+)$','.%1')
  if base==CHARACTER then
   if meshChannel==nil then return nil end
-  return {Mesh={GetCollisionObjectType=function() return meshChannel end}}
+  return {Mesh={GetCollisionObjectType=function() return meshChannel end,
+   GetCollisionResponseToChannel=function(_,ch) local a=meshAnswers[ch];if a==nil then return 2 end;return a end}}
  end
  local ch=channels[base]
  if ch==nil then return nil end
@@ -104,7 +113,8 @@ local function row(a)
 end
 function answers()
  local a=replica()
- assert(service.bind_replica(a,'grav_cycle'))
+ a.record=service.bind_replica(a,'grav_cycle')
+ assert(a.record)
  built[#built+1]=a
  return row(a)
 end
@@ -151,7 +161,8 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         self.assertEqual(got, [self.expected((14, 27))])
         self.assertEqual(capsule, 0, "the capsule's own answers were changed")
         self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=1,14,23,27|read=30|unread=-|box_channel=2'
-                                   '|meets=block:0,overlap:30,ignore:0'])
+                                   '|meets=block:0,overlap:30,ignore:0'
+                                   '|shot_box=18|shot_answers=1:2,14:2,23:2,27:2|shot_meets=block:30,overlap:0,ignore:0'])
 
     def test_guard_a_player_bodys_channels_are_never_changed(self):
         # A class on the capsule's own channel (Pawn) or the character mesh's leaves both answers as they were.
@@ -167,14 +178,16 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         got, reports, _ = self.boxes(channels, binds=2)
         self.assertEqual(got, [self.expected((20,))] * 2, 'the disc class not in memory added a channel')
         self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=20|read=29|unread=BP_Projectile_Topaz_Spinfusor_C'
-                                   '|box_channel=2|meets=block:0,overlap:29,ignore:0'])
+                                   '|box_channel=2|meets=block:0,overlap:29,ignore:0'
+                                   '|shot_box=18|shot_answers=20:2|shot_meets=block:29,overlap:0,ignore:0'])
         # The disc's class arrives: the next build reads it, and the boxes built before block it too.
         self.vm.globals().channels[DISC] = 14
         self.vm.execute('answers()')
         self.assertEqual(self.vm.eval('all()'), ' '.join([self.expected((14, 20))] * 3))
         self.assertEqual(list(self.vm.globals().reports.values())[1:],
                          ['VEHICLE_BOX_SHOT|added|blocked=14,20|read=30|unread=-|box_channel=2'
-                          '|meets=block:0,overlap:30,ignore:0'])
+                          '|meets=block:0,overlap:30,ignore:0'
+                          '|shot_box=18|shot_answers=14:2,20:2|shot_meets=block:30,overlap:0,ignore:0'])
         self.assertEqual(self.vm.globals().capsuleChanges, 0)
 
     def gone_and_foreign(self, source=None):
@@ -254,3 +267,133 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         self.vm.globals().channels[DISC] = 14
         self.vm.execute('answers()')
         self.assertEqual(self.vm.eval('all()'), ' '.join([self.expected((14, 20))] * 2))
+
+
+# FIX(vehicle-shot-box) T3BackEndServer#1645: the channels above did not stop a disc in game (GS01 .007): 14 of the 20
+# read classes ignore the hull box's channel (Pawn), and the engine stops a shot only when both sides block. Each shape
+# gets a shot box on the body mesh's channel, which shots do block, answering only shots, as the body mesh does.
+class VehicleShotBoxTests(unittest.TestCase):
+    boxes = VehicleBoxShotChannelTests.boxes
+    every = VehicleBoxShotChannelTests.every
+    expected = staticmethod(VehicleBoxShotChannelTests.expected)
+
+    def shot_row(self, name):
+        return self.vm.eval('''(function(a)
+         local got={}
+         for ch=0,31 do got[ch+1]=tostring(a.shot:GetCollisionResponseToChannel(ch)) end
+         return table.concat(got) end)(%s)''' % name)
+
+    @staticmethod
+    def answering(pairs):
+        row = ['0'] * 32
+        for ch, answer in pairs.items():
+            row[ch] = str(answer)
+        return ''.join(row)
+
+    def built(self, source=None, **mesh):
+        self.vm = None
+        vm_channels = self.every(BP_Projectile_Topaz_Thumper_C=27)
+        got, reports, capsule = self.boxes(vm_channels, source, mesh=18, binds=0)
+        vm = self.vm
+        for ch, answer in mesh.items():
+            vm.eval('(function(ch,a) meshAnswers[ch]=a end)')(int(ch[2:]), answer)
+        vm.execute('answers()')
+        return vm, list(vm.globals().reports.values())
+
+    def check_shape(self, source=None):
+        vm, reports = self.built(source, ch27=1)
+        self.assertTrue(vm.eval('built[1].shot~=nil'), 'no shot box was built')
+        self.assertEqual(self.shot_row('built[1]'), self.answering({14: 2, 27: 1}),
+                         'the shot box answers something other than the projectile channels, as the body mesh does')
+        self.assertEqual(vm.eval('built[1].shot.type'), 18, "the shot box is not on the body mesh's channel")
+        self.assertIs(vm.eval('built[1].shot.overlaps'), False, 'the shot box makes overlap events')
+        self.assertEqual(vm.eval('built[1].shot.mode'), 1, 'the shot box is not query only')
+        self.assertTrue(vm.eval('built[1].shot.extent==built[1].box.extent'), 'the shot box has another size')
+        self.assertTrue(vm.eval('built[1].shot.place.Translation==built[1].box.place.Translation'
+                                ' and built[1].shot.parent==built[1].box.parent'), 'the shot box is elsewhere')
+        self.assertTrue(vm.eval('built[1].record.boxes[1].shot==built[1].shot'), 'the record does not name it')
+        self.assertEqual(vm.eval('row(built[1])'), self.expected((14, 27)), 'the hull box changed')
+        self.assertEqual(vm.globals().capsuleChanges, 0)
+        self.assertTrue(reports[0].endswith('|shot_box=18|shot_answers=14:2,27:1|shot_meets=block:30,overlap:0,ignore:0'),
+                        reports)
+
+    def test_guard_each_shape_gets_a_shot_box_answering_shots_as_the_body_mesh(self):
+        self.check_shape()
+
+    def check_unread(self, source=None):
+        vm, reports = self.built(source, ch14='unread')
+        self.assertTrue(vm.eval('built[1].shot==nil'), 'a shot box was built on a guessed profile')
+        self.assertEqual(vm.eval('row(built[1])'), self.expected((14, 27)), 'the hull box changed')
+        self.assertIn('|shot_box=unavailable|shot_answers=-|', reports[0])
+
+    def test_guard_without_the_body_mesh_profile_no_shot_box_is_built(self):
+        self.check_unread()
+        channels = self.every()
+        self.boxes(channels, mesh=None)
+        self.assertTrue(self.vm.eval('built[1].shot==nil'), 'a shot box was built without the body mesh channel')
+
+    def check_late(self, source=None):
+        channels = self.every(channel=20)
+        channels[DISC] = None
+        self.boxes(channels, source, binds=3)
+        vm = self.vm
+        vm.execute('''
+         gone,foreign,kept=built[1],built[2],built[3]
+         assert(service.unbind_replica(gone))
+         gone.dead,gone.shot.dead=nil,nil
+         local stranger={}
+         function foreign.shot:GetOwner() return stranger end
+        ''')
+        vm.globals().channels[DISC] = 14
+        vm.execute('answers()')
+        self.assertEqual(self.shot_row('kept'), self.answering({14: 2, 20: 2}), 'a live hull missed the channel')
+        self.assertEqual(self.shot_row('built[4]'), self.answering({14: 2, 20: 2}))
+        self.assertEqual(self.shot_row('gone'), self.answering({20: 2}), 'a late channel reached a hull that went')
+        self.assertEqual(self.shot_row('foreign'), self.answering({20: 2}), 'a late channel reached a foreign box')
+
+    def test_guard_a_late_channel_reaches_the_shot_boxes_of_live_hulls_only(self):
+        self.check_late()
+
+    def test_guard_no_shot_box_is_left_after_a_hull_goes(self):
+        self.boxes(self.every())
+        vm = self.vm
+        vm.execute('shot=built[1].shot;assert(service.unbind_replica(built[1]))')
+        self.assertTrue(vm.eval('shot.dead==true'), 'the shot box outlived its hull')
+        source = SPAWN.read_text(encoding='utf-8')
+        self.assertEqual(source.count("     s=attach(pawn,'BoxComponent',body,made)\n"), 1,
+                         'the shot box is not made as a part of the hull')
+
+    def check_failed(self, source=None):
+        channels = self.every()
+        self.vm = None
+        self.boxes(channels, source, binds=0)
+        vm = self.vm
+        vm.execute('failShot=true')
+        vm.execute('answers()')
+        vm.execute('answers()')
+        self.assertTrue(vm.eval('built[1].record.boxes[1].shot==nil'), 'the record names a failed shot box')
+        self.assertTrue(vm.eval('built[1].shot.dead==true'), 'a failed shot box was left on the hull')
+        self.assertEqual(vm.eval('row(built[1])'), self.expected((14,)), 'the hull box changed')
+        lines = [l for l in vm.globals().reports.values() if l.startswith('VEHICLE_SHOT_BOX|')]
+        self.assertEqual(lines, ['VEHICLE_SHOT_BOX|unavailable|overlap setting refused'], 'not one line')
+
+    def test_guard_a_shot_box_that_cant_be_made_never_costs_the_hull(self):
+        self.check_failed()
+
+    def test_undo_proof_the_shot_box_guards_fail_without_the_fix(self):
+        source = SPAWN.read_text(encoding='utf-8')
+        cases = [
+            (self.check_shape, '   if answers then -- vehicle-shot-box\n', '   if false then\n'),
+            (self.check_shape, '    s:SetGenerateOverlapEvents(false)\n', ''),
+            (self.check_shape, '    s:SetCollisionResponseToAllChannels(0)\n', ''),
+            (self.check_shape, '    s:SetCollisionObjectType(shots.mesh)\n', ''),
+            (self.check_unread, '   if not (ok and (answer==0 or answer==1 or answer==2)) then return end\n', ''),
+            (self.check_late, '         for ch,a in pairs(answers) do c:SetCollisionResponseToChannel(ch,a) end\n', ''),
+            (self.check_late, 'if valid(c) and same(p,c:GetOwner()) then', 'if valid(c) then'),
+            (self.check_failed, '    if not fine then\n', '    if false then\n'),
+        ]
+        for check, line, undone in cases:
+            with self.subTest(line=line.strip()):
+                self.assertEqual(source.count(line), 1)
+                with self.assertRaises(AssertionError):
+                    check(source.replace(line, undone))

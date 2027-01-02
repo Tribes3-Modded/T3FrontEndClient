@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2027-01-01
+- Updated: 2027-01-02
 - Target: not set
 - Repos: client, backend
 
@@ -293,3 +293,6 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2027-01-01: #1452 (dev/aoakeley): riders face the hull's nose. asset_pack_contract._rider() turns the +Y player mesh back by TO_PLAYER's 90 degrees in the seat bone's frame; in .005 every rider sat turned 90 degrees right (DeadManWalking, Jan 1). No pack rebuild. Guards: the contract's facing, and (backend) the whole chain from the published TA-VEH to TA's hips, hands and feet. Not run yet (PC kept quiet for the .005 match); not seen in the game.
 - 2027-01-01: Jan 1: Starter's half of the vehicle shot lines (T3BackEndServer#1535, #1645): on the test channel only, VEHICLE_SHOT_SEEN for each own shot that stops on, past or near a hull, with the weapon, its collision channel and the hull box's answer, as the host's VEHICLE_SHOT line. Local commit, not pushed; tests only, nothing in the game.
 - 2027-01-01: Jan 1: backend #1645: hull boxes block each projectile class's own channel (vehicle_spawn.lua, shared with the host); the Starter's shot lines gain sees=. 341 tests pass; nothing in the game.
+- 2027-01-01: T3BackEndServer#1654 (#1640): riders take the vehicle's whole drawn tilt (the model, or the Grav Cycle's lean copy), pitch and roll about the part's origin, heading kept, on every vehicle, seat and viewer; written only on a change; hit boxes, capsule, host and camera unchanged (vehicle-rider-lean, dev/aoakeley). Source tests only; not checked in game.
+- 2027-01-01: T3BackEndServer#1645: shared vehicle_spawn.lua builds a shot box per hull shape on the body mesh's channel (the .007 channel fix did not stop discs in game); VEHICLE_SHOT_SEEN carries its answers both ways (vehicle-shot-box, dev/aoakeley). Source tests only; not checked in game.
+- 2027-01-02: Rider lean review fix (#1654, Grok on #1655 / T3FrontEndClient#1192): the tilt is the part's from level on the hull, P*O^-1*H^-1, with O from vehicle_model.lua offset() and H from the hull's capsule (asset_pack_shapes tilt_of()), not the part's Euler yaw; tests build the seat point from H, T, O on Y- and X-forward models at headings across +-180. Shot box: known limit for hulls built before the profile is readable noted. Source tests only; not run in game.
