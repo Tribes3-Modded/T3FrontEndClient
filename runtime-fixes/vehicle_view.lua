@@ -147,15 +147,19 @@ local defaultSaid -- vehicle-view-default-shape: the camera manager's 16:9 defau
  -- which is the hull the row's pawn will be.
  -- FIX(vehicle-camera-framing) T3BackEndServer#1624: a seat whose boom has a framing gets its arm for this player's
  -- screen at each opening (a boarding, a seat change): the picture's height angle follows the axis the game keeps the
- -- field of view on (LocalPlayer.AspectRatioAxisConstraint: 0 height, 1 width, 2 the longer side) and the viewport's
- -- shape, and the arm is the framing's 16:9 arm times 16:9's height tangent over this screen's. A window resized during
- -- a ride is taken at the next opening. Unreadable, or an odd size, is 16:9. One line says what was read and chosen.
+ -- field of view on (LocalPlayer.AspectRatioAxisConstraint: 0 height, 1 width, 2 the longer side), and the arm is the
+ -- framing's 16:9 arm times 16:9's height tangent over this screen's. Width kept: the 84 degrees go across the screen,
+ -- so the height tangent is tan(42) times height over width. Height kept (axis 0, and axis 2 on a screen taller than
+ -- wide): UE5 turns the 84 degrees into a height angle through the camera's own AspectRatio (tan(42) over it, for both
+ -- axes; r.UseLegacyMaintainYFOVViewMatrix off, the default), not the screen's; .002 took the whole 84 degrees as the
+ -- height there and put the camera at 360 on a 3440x1440 screen, and only the rider's back showed. A window resized
+ -- during a ride is taken at the next opening. Unreadable, or an odd size, is 16:9. One line says what was read.
  -- The longer arm needs the wall check (clearance(), the ground's box sweep against walls and terrain): with no probe
  -- (this player is the host) the camera stays at TA's arm, as before (wall_check=0 in the line).
  -- Depends on: vehicle_runtime.lua's boomFor framing; SetFieldOfView(84); our camera not held to 16:9 (freeShape);
  -- clearance() pulling the camera in before a wall on any arm.
  local FOV_TAN=math.tan(math.rad(42)) -- half of 84 degrees
- local function framed(pc,boom,role)
+ local function framed(pc,boom,role,camera)
   if not boom.framing then return boom end
   local axis,w,h
   pcall(function()
@@ -167,14 +171,23 @@ local defaultSaid -- vehicle-view-default-shape: the camera manager's 16:9 defau
    local x,y=tonumber(size.X),tonumber(size.Y)
    if x and y and x>=320 and y>=200 and x/y>=.5 and x/y<=4 then w,h=x,y end
   end)
-  local wide=axis==1 or axis==2 and w and w>=h
+  local aspect
+  pcall(function()
+   local c=camera.CameraComponent
+   if not valid(c) then return end
+   local a=tonumber(c.AspectRatio)
+   if a and a>=.5 and a<=4 then aspect=a end
+  end)
+  local tall=axis==0 or axis==2 and w and w<h
   local tangent=FOV_TAN*9/16
-  if axis and w then tangent=wide and FOV_TAN*h/w or FOV_TAN end
+  if tall then tangent=FOV_TAN/(aspect or 16/9)
+  elseif axis and w then tangent=FOV_TAN*h/w end
   local arm=probe and -boom.framing*(FOV_TAN*9/16)/tangent or boom.arm
   local copy={}
   for k,v in pairs(boom) do copy[k]=v end
   copy.arm,copy.position=arm,{X=arm,Y=boom.position.Y,Z=boom.position.Z}
   local line=role..'|axis='..tostring(axis or 'unread')..'|viewport='..(w and (math.floor(w)..'x'..math.floor(h)) or 'unread')
+             ..'|aspect='..(aspect and ('%.2f'):format(aspect) or 'unread')
              ..'|arm='..math.floor(-arm+.5)..(probe and '' or '|wall_check=0')
   framedSaid=framedSaid or {}
   if not framedSaid[line] then framedSaid[line]=true;env.report('VEHICLE_VIEW_FRAME|'..line) end
@@ -195,13 +208,16 @@ local defaultSaid -- vehicle-view-default-shape: the camera manager's 16:9 defau
   -- FIX(vehicle-passenger-receipt) T3BackEndServer#1231: a passenger waits behind the hull its seat is attached to.
   -- Depends on: vehicle_client.lua putting that hull in the wait (seatWait.hull) from the host's passenger receipt.
   local car=r and r.pawn or (wait.hull and same(p:GetAttachParentActor(),wait.hull) and wait.hull) or p
-  local boom=framed(pc,assert(env.boomFor[seat.role],'no_chase_boom'),seat.role) -- vehicle-camera-framing
+  local boom=assert(env.boomFor[seat.role],'no_chase_boom')
   active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r and r.actor,id=seat.id,team=seat.team,role=seat.role,
           car=car,root=car.RootComponent,waiting=not r,model=r and r.model,frame=boom,
           localPilot=r and same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function' or false}
   local camera=world:SpawnActor(cls,car:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
   active.camera=camera
   assert(here(camera),'bad_chase_camera')
+  -- vehicle-camera-framing: once the camera is there, for its own AspectRatio.
+  boom=framed(pc,boom,seat.role,camera)
+  active.frame=boom
   camera:SetActorEnableCollision(false)
   -- The displayed mesh has its own basis and banking. Follow the pilot's yaw instead.
   local root=camera.RootComponent

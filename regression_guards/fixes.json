@@ -10968,25 +10968,92 @@
       "issues": [
         "T3BackEndServer#1645"
       ],
-      "summary": "Shots stop on vehicles as they stop on players. Each hull shape also gets a query-only shot box at the same place, size and bone as its hull box, on the player's body mesh's channel (read from BP_ValChar_Master's default Mesh), answering each projectile channel the hull boxes block as the body mesh does and nothing else: no trace, sight, camera or movement channel and no overlap events. Shots hit players on that channel, so a disc that ignored the hull boxes' own channel (Pawn) now stops on the hull, on the host and in every Starter. A stop on a shot box is its hull box's (vehicle_damage.lua isBox): one shot charges the hull once and a seat's rider at most once, and its splash is not charged on top. The hull boxes stay as they were, for movement and the vehicle guns' traces (object types WorldStatic to Destructible, vehicle_ground.lua), which never meet a shot box. A channel read later reaches the shot boxes of live hulls only. If the body mesh's channel or any of its answers can't be read, no shot box is built and the hull is hit as before; VEHICLE_BOX_SHOT says shot_box=unavailable. A shot box the engine refuses to make never costs the hull: that hull's shot boxes go, it is built as before, and one VEHICLE_SHOT_BOX|unavailable line says why. The shot boxes are parts of the hull and go with it. VEHICLE_BOX_SHOT and each VEHICLE_SHOT / VEHICLE_SHOT_SEEN line carry the shot box's answer both ways (shot_box, shot_answers, shot_meets; shot, shot_sees). Seated riders fire no engine projectiles (the Grav Cycle passenger's proxy has no inventory; vehicle guns are host-traced rays), so no own-shot exemption is needed. Known limit (Grok's review, not built): a hull built before the body mesh's profile or the first projectile channel can be read never gets shot boxes, and is hit as before; GS01 .007 had every channel at the first build.",
+      "summary": "Each hull shape also gets a query-only shot box at the same place, size and bone as its hull box, with no overlap events, answering block to each projectile channel the hull boxes block and nothing to any other channel, never a world or vehicle type. Its object type is Vehicle (6), taken only when every projectile class read so far answers it with block, following the engine's rule that a moving shot stops only when both sides block; no other type is taken. WorldStatic is never taken. With no such type the box stays off and VEHICLE_BOX_SHOT says fault; a later read that finds one switches the live hulls' boxes on. VEHICLE_BOX_SHOT says stops=<k>/<read>. A stop on a shot box is its hull box's: one shot charges the hull once. The hull's own crew fires no engine projectile. A channel read later reaches the shot boxes of live hulls only; without the body mesh's profile no shot box is built. A shot box the engine refuses to make never costs the hull. The shot boxes are parts of the hull and go with it. Shared with T3BackEndServer (vehicle_spawn.lua).",
       "code": [
         "runtime-fixes/vehicle_spawn.lua",
         "runtime-fixes/vehicle_shot_log.lua"
       ],
       "depends_on": [
-        "vehicle-box-shot-channel reading each projectile class's channel (shotChannels(), shotBlocks()); BP_ValChar_Master's default Mesh answering GetCollisionObjectType and GetCollisionResponseToChannel.",
+        "vehicle-box-shot-channel reading each projectile class's channel (shotChannels(), shotBlocks()) and each class's default collision part answering GetCollisionResponseToChannel.",
+        "vehicle_ground.lua blocks() allowing a shot hit on type 6 and its shot ray keeping only what blocks channel 1; no other object query listing type 6 (query index 4).",
         "attach() adding each box to the hull actor and to made (unbind_replica()); spawn() and bind_replica() building in build(); the shot box kept as box.shot on the same record.boxes entry."
       ],
       "guards": [
-        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_answering_shots_as_the_body_mesh",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_without_the_body_mesh_profile_no_shot_box_is_built",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_late_channel_reaches_the_shot_boxes_of_live_hulls_only",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_no_shot_box_is_left_after_a_hull_goes",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_shot_box_that_cant_be_made_never_costs_the_hull",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_undo_proof_the_shot_box_guards_fail_without_the_fix",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_every_read_class_stops_on_the_shot_box_by_the_engines_rule",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_undo_proof_the_engines_rule_fails_with_the_body_meshs_type",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_class_that_does_not_block_vehicle_never_gives_world_dynamic",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_with_no_type_every_class_blocks_the_box_is_off_and_the_line_says_fault",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_class_read_later_that_flies_through_makes_a_fault_line",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_the_shot_box_never_answers_a_world_or_vehicle_type",
+        "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_guard_the_vehicle_type_is_listed_only_by_the_vehicle_shot_ray",
+        "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_undo_proof_the_neighbour_guards_fail_on_a_vehicle_listing",
         "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts"
       ],
-      "in_game": "pending (#1645): on GS01, discs and other projectiles fired at each vehicle (Grav Cycle, Shrike, Beowulf; empty, driven and with a passenger) stop on the hull and charge it once; VEHICLE_BOX_SHOT says shot_box=<the body mesh channel> with shot_meets=block for the disc, and the shot lines say direct with shot=2|shot_sees=2; a turret still fires at an occupied vehicle; players still walk and drive as before; riding FPS not worse (#1651)."
+      "in_game": "pending (#1645): on GS01, VEHICLE_BOX_SHOT|ready with shot_box=6 and stops=<read>/<read>; discs, other projectiles and base turret shells at each vehicle (Grav Cycle, Shrike, Beowulf; empty, driven and with a passenger) stop on the hull and charge it once, and the shot lines say direct; players walk, ski and drive as before near a hull; a turret still fires at an occupied vehicle; riding FPS not worse (#1651)."
+    },
+    {
+      "id": "vehicle-rider-lean-id",
+      "issues": [
+        1654
+      ],
+      "summary": "A rider posed before the ride was bound leans once it is: the seat's ride id and hull now come from every scan, also while the rider's clip stays the same (the clip loads first, the id comes with the binding).",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "riderScan() naming the ride id and hull in wantPose at each scan; leanOwner() checking both before a write."
+      ],
+      "guards": [
+        "test_vehicle_rider_pose.StarterRiderLeanIdTests.test_guard_a_rider_posed_before_the_ride_was_bound_leans_once_it_is",
+        "test_vehicle_rider_pose.StarterRiderLeanIdTests.test_undo_proof_the_late_binding_guard_fails_without_the_refresh"
+      ],
+      "in_game": "pending (#1654): on GS01, the rider tilts with the Shrike and the Grav Cycle, driver and passenger, own ride and others'; VEHICLE_RIDER_TILT lines say read, wrote and back|same=1."
+    },
+    {
+      "id": "vehicle-rider-tilt-lines",
+      "issues": [
+        1654,
+        1512
+      ],
+      "summary": "A Starter on the test channel says where a rider's tilt stops, on every vehicle and seat: VEHICLE_RIDER_TILT sync (leanSync runs with riders seated), refused with no_id, no_part, no_read, level, owner_<the first owner check that fails> or not_seated, read (the first tilt read), wrote (the place written and the place at rest) and back (the place read back on the next frame; same=0 means something wrote the mesh after us). Once per ride id and reason, at most 64 a match, no names; a stable Starter says nothing.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "client.lua passing testLogging on as env.test_logging (test-logging-channel, #1512); leanSync() and leanTo() the only writers of the lean."
+      ],
+      "guards": [
+        "test_vehicle_rider_pose.StarterRiderTiltLineTests.test_guard_a_test_starter_says_where_each_riders_tilt_stops",
+        "test_vehicle_rider_pose.StarterRiderTiltLineTests.test_guard_a_stable_starter_says_nothing",
+        "test_vehicle_rider_pose.StarterRiderTiltLineTests.test_guard_the_lines_stop_at_their_cap",
+        "test_vehicle_rider_pose.StarterRiderTiltLineTests.test_undo_proof_the_line_guards_fail_without_their_parts"
+      ],
+      "in_game": "pending (#1654): a test-channel Starter's log has VEHICLE_RIDER_TILT lines for each ride it sees."
+    },
+    {
+      "id": "vehicle-shot-seen-skip",
+      "issues": [
+        1645
+      ],
+      "summary": "A test-channel Starter says, once per reason a match and at most 8, why one of its stops gave no VEHICLE_SHOT_SEEN line: not_own (the shooter's and this player's pawn classes, once per pair), no_point, no_vehicle, or not_near (the nearest box's distance). Classes only, no names; loaded on the test channel only, as the shot log is.",
+      "code": [
+        "runtime-fixes/vehicle_shot_log.lua"
+      ],
+      "depends_on": [
+        "stopped() naming each way out; valid() before every read (test-lines-null-reads); vehicle_client.lua loading the shot log only on the test channel."
+      ],
+      "guards": [
+        "test_vehicle_shot_log.VehicleShotSeenSkipTests.test_guard_a_stop_without_a_line_says_why_once_a_reason",
+        "test_vehicle_shot_log.VehicleShotSeenSkipTests.test_undo_proof_the_skip_guard_fails_without_its_parts",
+        "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts"
+      ],
+      "in_game": "pending (#1645): a test-channel Starter's log says VEHICLE_SHOT_SEEN or VEHICLE_SHOT_SEEN_SKIP for this player's shots at vehicles."
     },
     {
       "id": "vehicle-ride-lines",
@@ -13831,6 +13898,13 @@
     }
   ],
   "replaced": [
+    {
+      "fix": "vehicle-shot-box",
+      "dropped": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_answering_shots_as_the_body_mesh"],
+      "by": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks"],
+      "issue": "T3BackEndServer#1645",
+      "reason": "The shot box's type is now chosen by reading (Vehicle only) instead of taken from the body mesh, so the guard checks a type every class blocks."
+    },
     {
       "fix": "objective-bars-yield-to-game",
       "by": [

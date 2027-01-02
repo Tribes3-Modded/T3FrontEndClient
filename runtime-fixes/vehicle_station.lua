@@ -577,6 +577,22 @@ return function(env)
   -- Depends on: vehicle_nozzles.lua view.riderLean (the Starter only; the host seats no posed rider); unpose()
   -- calling unlean(); view.tick() calling leanSync() every frame; the rider's capsule at world scale 1.
   local leanFault,leanMoved
+  -- FIX(vehicle-rider-tilt-lines) T3BackEndServer#1654: a Starter on the test channel (T3BackEndServer#1512) says where a
+  -- rider's tilt stops, on every vehicle and seat: that leanSync() runs with riders seated, no ride id, no part shown,
+  -- no reading, level, which owner check failed, off the seat; the first tilt read and written, and the place read
+  -- back on the next frame (same=0: something wrote the mesh after us). Once per ride id and reason, at most
+  -- TILT_LINES a match, no names.
+  -- Depends on: client.lua passing testLogging on as env.test_logging; leanSync() and leanTo() the only writers.
+  local TILT_LINES,tiltLines,tiltSaid=64,0,{}
+  local function tiltOn() return env.test_logging==true and tiltLines<TILT_LINES end
+  local function tiltNote(key,line)
+   if not tiltOn() or tiltSaid[key] then return end
+   tiltSaid[key]=true
+   tiltLines=tiltLines+1
+   pcall(env.report,'VEHICLE_RIDER_TILT|'..line)
+  end
+  local function num(n) return type(n)=='number' and ('%.2f'):format(n) or '?' end
+  local function xyzOf(v) return type(v)=='table' and (num(v.X)..','..num(v.Y)..','..num(v.Z)) or '?' end
   local function vec(v) return {X=v.X,Y=v.Y,Z=v.Z} end
   local function rot(r) return {Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll} end
   local function near(a,b) return math.abs(a.X-b.X)<=.01 and math.abs(a.Y-b.Y)<=.01 and math.abs(a.Z-b.Z)<=.01 end
@@ -594,6 +610,26 @@ return function(env)
       and mesh:GetFullName()==s.meshName and ownedMesh(mesh,body) and same(body:GetMesh3P(),mesh)
       and same(mesh:GetAttachParent(),root) and same(root:GetAttachParent(),hull.RootComponent)
       and same(body:GetAttachParentActor(),hull) and not valid(body.Controller) and not valid(body.PlayerState)
+  end
+  -- vehicle-rider-tilt-lines: the first of leanOwner()'s checks that fails, in its order.
+  local function ownerWhy(s)
+   local body,mesh,hull=s.body,s.mesh,s.hull
+   if not valid(mesh) then return 'mesh' end
+   if not valid(hull) then return 'hull' end
+   local root=valid(body) and body.RootComponent
+   if not valid(root) then return 'body' end
+   local known=s.id and active[s.id]
+   if not known then return 'ride' end
+   if not same(known.pawn,hull) then return 'other_hull' end
+   if mesh:GetFullName()~=s.meshName then return 'mesh_name' end
+   if not ownedMesh(mesh,body) then return 'mesh_owner' end
+   if not same(body:GetMesh3P(),mesh) then return 'mesh_3p' end
+   if not same(mesh:GetAttachParent(),root) then return 'mesh_parent' end
+   if not same(root:GetAttachParent(),hull.RootComponent) then return 'capsule_parent' end
+   if not same(body:GetAttachParentActor(),hull) then return 'body_parent' end
+   if valid(body.Controller) then return 'controller' end
+   if valid(body.PlayerState) then return 'player_state' end
+   return 'none'
   end
   -- vehicle-rider-lean: still seated where the lean was written, between the full checks.
   local function leanSeated(s)
@@ -614,8 +650,14 @@ return function(env)
   end
   local function leanTo(s,f,full)
    if full or not s.lean then
-    if not leanOwner(s) then return unlean(s) end -- the next scan sees where the rider went
-   elseif not leanSeated(s) then return unlean(s) end
+    if not leanOwner(s) then -- the next scan sees where the rider went
+     if tiltOn() then local why=ownerWhy(s);tiltNote('owner|'..why..'|'..tostring(s.id),'refused|owner_'..why..'|id='..tostring(s.id)) end
+     return unlean(s)
+    end
+   elseif not leanSeated(s) then
+    tiltNote('seated|'..tostring(s.id),'refused|not_seated|id='..tostring(s.id))
+    return unlean(s)
+   end
    local mesh,l=s.mesh,s.lean
    local rest
    if l then
@@ -646,6 +688,12 @@ return function(env)
    s.lean={rest=rest,part=f.part,pitch=f.pitch,roll=f.roll,wrote={location=place,turn=q}}
    mesh:K2_SetRelativeTransform({Rotation=q,Translation=place,Scale3D=scale},false,{},true)
    s.lean.wrote={location=vec(mesh.RelativeLocation),turn=turnOf(mesh.RelativeRotation)}
+   -- vehicle-rider-tilt-lines: the place written, and read back on the next frame.
+   if tiltOn() and not tiltSaid['back|'..tostring(s.id)] then
+    tiltNote('wrote|'..tostring(s.id),('wrote|id=%s|pitch=%s|roll=%s|place=%s|rest=%s'):format(tostring(s.id),num(f.pitch),
+     num(f.roll),xyzOf(s.lean.wrote.location),xyzOf(rest.location)))
+    s.lean.back=true
+   end
   end
   -- vehicle-rider-lean: per hull id, the handle of the part shown for it, looked up again at each scan and as soon as
   -- that part is no longer the one drawn (the Grav Cycle's copy shown or retired).
@@ -653,10 +701,26 @@ return function(env)
   local function still(l,f) return l.part==f.part and math.abs(l.pitch-f.pitch)<TILT and math.abs(l.roll-f.roll)<TILT end
   local function leanSync(scanned)
    if not next(seated) then leanParts={};return end
+   if tiltOn() and not tiltSaid.sync then
+    local n=0
+    for _ in pairs(seated) do n=n+1 end
+    tiltNote('sync','sync|riders='..n)
+   end
    local frames={}
    for key,s in pairs(seated) do
     local ok,why=pcall(function()
-     if not s.id then return unlean(s) end
+     -- vehicle-rider-tilt-lines: the place written on the frame before, as it reads now.
+     local back=s.lean and s.lean.back and s.lean
+     if back then
+      back.back=nil
+      local m=s.mesh
+      if valid(m) then
+       local kept=near(m.RelativeLocation,back.wrote.location) and sameTurn(m.RelativeRotation,back.wrote.turn)
+       tiltNote('back|'..tostring(s.id),('back|id=%s|same=%d|place=%s|wrote=%s'):format(tostring(s.id),kept and 1 or 0,
+        xyzOf(m.RelativeLocation),xyzOf(back.wrote.location)))
+      end
+     end
+     if not s.id then tiltNote('no_id','refused|no_id');return unlean(s) end
      local f=frames[s.id]
      if f==nil then
       local h=leanParts[s.id]
@@ -667,9 +731,15 @@ return function(env)
       f=h and h.read() or false
       if f then f.part=h.part end
       frames[s.id]=f
+      if not h then tiltNote('part|'..s.id,'refused|no_part|id='..tostring(s.id))
+      elseif not f then tiltNote('read|'..s.id,'refused|no_read|id='..tostring(s.id)) end
      end
      -- Level: the place at rest, exactly.
-     if not f or (math.abs(f.pitch)<TILT and math.abs(f.roll)<TILT) then return unlean(s) end
+     if not f or (math.abs(f.pitch)<TILT and math.abs(f.roll)<TILT) then
+      if f then tiltNote('level|'..s.id,'refused|level|id='..tostring(s.id)) end
+      return unlean(s)
+     end
+     tiltNote('tilt|'..s.id,('read|id=%s|pitch=%s|roll=%s'):format(tostring(s.id),num(f.pitch),num(f.roll)))
      local l=s.lean
      if l and still(l,f) and (not scanned or (leanOwner(s)
         and near(s.mesh.RelativeLocation,l.wrote.location) and sameTurn(s.mesh.RelativeRotation,l.wrote.turn))) then
@@ -708,7 +778,15 @@ return function(env)
     local ok,why=pcall(function()
      local clip=clipFor(w.rider,w.body,w.hull,w.team)
      local s=seated[key]
-     if s and clip and s.asset==clip.asset and s.at==clip.at then return end
+     if s and clip and s.asset==clip.asset and s.at==clip.at then
+      -- FIX(vehicle-rider-lean-id) T3BackEndServer#1654: the seat's ride id and hull come from every scan, also while
+      -- the clip stays the same. A rider posed before the ride was bound (the clip loads first, the id comes with
+      -- the binding: .002, 0.6 s apart) kept no id, and leanSync() put that rider back level on every frame, silently:
+      -- on the Shrike, whose rider keeps one clip, always.
+      -- Depends on: riderScan() naming the ride id and hull in wantPose at each scan; leanOwner() checking both.
+      s.hull,s.id=w.hull,w.id
+      return
+     end
      if not clip then unpose(key);return end
      local mesh=w.body:GetMesh3P()
      assert(valid(mesh) and same(mesh,w.body.Mesh),'rider mesh')

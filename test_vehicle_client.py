@@ -134,6 +134,8 @@ function world:SpawnActor(cls)
  local c=object();camera=c;c.RootComponent=object();c.CameraComponent=object()
 -- UE 5.3 CameraActor.cpp: every CameraActor starts with its picture held to 16:9.
 c.CameraComponent.bConstrainAspectRatio=true
+-- vehicle-camera-framing: the camera's own AspectRatio (UE 5.3 CameraComponent.h default 16:9), or a test's.
+c.CameraComponent.AspectRatio=cameraAspect or 16/9
  function c:SetActorEnableCollision(value) assert(not value) end
  function c.RootComponent:K2_AttachToComponent(parent) self.parent=parent;return true end
  function c.RootComponent:GetAttachParent() return self.parent end
@@ -4068,26 +4070,29 @@ class VehicleClientTests(unittest.TestCase):
             if saved is not None:
                 RUNTIME_SOURCE_OVERRIDE['vehicle_runtime.lua'] = saved
 
-    # FIX(vehicle-camera-framing) T3BackEndServer#1624: (axis, viewport) -> the Grav Cycle's arm in cm and the line said.
-    # 16:9 with the width kept is the framing's own 640 cm (333.3 TA units); DeadManWalking's 3440x1440 with the width
-    # kept has a flatter picture, so the camera goes back to 860; with the height kept it comes in to 360.
+    # FIX(vehicle-camera-framing) T3BackEndServer#1624: (axis, viewport[, camera aspect]) -> the Grav Cycle's arm in cm
+    # and the line said. 16:9 with the width kept is the framing's own 640 cm (333.3 TA units); DeadManWalking's
+    # 3440x1440 with the width kept has a flatter picture, so the camera goes back to 860. With the height kept UE5
+    # takes the height angle from the camera's AspectRatio (16:9), never the screen's: 640 on any screen (.002 had 360).
     FRAME_CASES = {
-        'width_16_9': ('1', '{1920,1080}', 640, 'axis=1|viewport=1920x1080|arm=640'),
-        'width_3440x1440': ('1', '{3440,1440}', 860, 'axis=1|viewport=3440x1440|arm=860'),
-        'longer_side_3440x1440': ('2', '{3440,1440}', 860, 'axis=2|viewport=3440x1440|arm=860'),
-        'longer_side_portrait': ('2', '{1080,1920}', 360, 'axis=2|viewport=1080x1920|arm=360'),
-        'height_3440x1440': ('0', '{3440,1440}', 360, 'axis=0|viewport=3440x1440|arm=360'),
-        'axis_unread': ('nil', '{3440,1440}', 640, 'axis=unread|viewport=3440x1440|arm=640'),
-        'viewport_unread': ('1', '{0,0}', 640, 'axis=1|viewport=unread|arm=640'),
+        'width_16_9': ('1', '{1920,1080}', 640, 'axis=1|viewport=1920x1080|aspect=1.78|arm=640'),
+        'width_3440x1440': ('1', '{3440,1440}', 860, 'axis=1|viewport=3440x1440|aspect=1.78|arm=860'),
+        'longer_side_3440x1440': ('2', '{3440,1440}', 860, 'axis=2|viewport=3440x1440|aspect=1.78|arm=860'),
+        'longer_side_portrait': ('2', '{1080,1920}', 640, 'axis=2|viewport=1080x1920|aspect=1.78|arm=640'),
+        'height_3440x1440': ('0', '{3440,1440}', 640, 'axis=0|viewport=3440x1440|aspect=1.78|arm=640'),
+        'height_camera_aspect_2': ('0', '{3440,1440}', 720, 'axis=0|viewport=3440x1440|aspect=2.00|arm=720', 2),
+        'axis_unread': ('nil', '{3440,1440}', 640, 'axis=unread|viewport=3440x1440|aspect=1.78|arm=640'),
+        'viewport_unread': ('1', '{0,0}', 640, 'axis=1|viewport=unread|aspect=1.78|arm=640'),
     }
 
-    def framed_arm(self, axis, viewport, view=None, probe=True):
+    def framed_arm(self, axis, viewport, view=None, probe=True, aspect=None):
         saved = RUNTIME_SOURCE_OVERRIDE.get('vehicle_view.lua')
         if view is not None:
             RUNTIME_SOURCE_OVERRIDE['vehicle_view.lua'] = view
         try:
             run = self.start(WEAPON_FIXTURE + (FRAME_PROBE if probe else ''))
-            run(f"pc.Player.AspectRatioAxisConstraint={axis};viewport={viewport};mount(13,'grav_cycle',false)")
+            run(f"cameraAspect={aspect or 'nil'};pc.Player.AspectRatioAxisConstraint={axis};viewport={viewport}"
+                ";mount(13,'grav_cycle',false)")
             return self.lua.eval("""(function()
                 local l,b=camera.RootComponent.loc,env.boomFor.grav_cycle
                 assert(math.abs(l.Z-b.pivot.Z-b.position.Z)<1e-6 and math.abs(l.Y-b.pivot.Y)<1e-6,'off the view line')
@@ -4104,9 +4109,9 @@ class VehicleClientTests(unittest.TestCase):
         """FIX(vehicle-camera-framing) #1624: the Grav Cycle's camera goes straight back along the view line so the
         bike fills the TA stills' share of the picture on the player's own screen, from the axis the game keeps and the
         viewport read at the opening; unreadable is 16:9. One line says what was read and chosen."""
-        for name, (axis, viewport, arm, line) in self.FRAME_CASES.items():
+        for name, (axis, viewport, arm, line, *aspect) in self.FRAME_CASES.items():
             with self.subTest(case=name):
-                got = self.framed_arm(axis, viewport)
+                got = self.framed_arm(axis, viewport, aspect=aspect[0] if aspect else None)
                 self.assertAlmostEqual(got.arm, arm, delta=1, msg=name)
                 self.assertEqual(got.lines, 'VEHICLE_VIEW_FRAME|grav_cycle|' + line, name)
 
@@ -4115,7 +4120,7 @@ class VehicleClientTests(unittest.TestCase):
         would go into walls and terrain there, so the camera stays at TA's 250, and the line says so."""
         got = self.framed_arm('1', '{3440,1440}', probe=False)
         self.assertAlmostEqual(got.arm, 250 * 1.92, delta=1e-6)
-        self.assertEqual(got.lines, 'VEHICLE_VIEW_FRAME|grav_cycle|axis=1|viewport=3440x1440|arm=480|wall_check=0')
+        self.assertEqual(got.lines, 'VEHICLE_VIEW_FRAME|grav_cycle|axis=1|viewport=3440x1440|aspect=1.78|arm=480|wall_check=0')
 
     def test_guard_only_a_boom_with_a_framing_is_framed(self):
         """FIX(vehicle-camera-framing) #1624: the Shrike and the Beowulf keep TA's place on a 3440x1440 screen."""
@@ -4155,15 +4160,18 @@ class VehicleClientTests(unittest.TestCase):
         source = (RUNTIME / 'vehicle_view.lua').read_text('utf8')
         undo = (
             ("  if not boom.framing then return boom end\n", "  do return boom end\n", 'width_3440x1440'),
-            ("  if axis and w then tangent=wide and FOV_TAN*h/w or FOV_TAN end\n", "", 'width_3440x1440'),
-            ("  local wide=axis==1 or axis==2 and w and w>=h\n", "  local wide=true\n", 'height_3440x1440'),
-            ("  local wide=axis==1 or axis==2 and w and w>=h\n", "  local wide=axis~=0\n", 'longer_side_portrait'),
+            ("  elseif axis and w then tangent=FOV_TAN*h/w end\n", "  end\n", 'width_3440x1440'),
+            ("  local tall=axis==0 or axis==2 and w and w<h\n", "  local tall=false\n", 'height_3440x1440'),
+            ("  local tall=axis==0 or axis==2 and w and w<h\n", "  local tall=axis==0\n", 'longer_side_portrait'),
+            # .002's reading: the whole 84 degrees as the height angle.
+            ("  if tall then tangent=FOV_TAN/(aspect or 16/9)\n", "  if tall then tangent=FOV_TAN\n", 'height_3440x1440'),
+            ("   if a and a>=.5 and a<=4 then aspect=a end\n", "", 'height_camera_aspect_2'),
         )
         for old, new, case in undo:
             self.assertEqual(source.count(old), 1, old)
             with self.subTest(undo=new.strip() or old.strip()):
-                axis, viewport, arm, _ = self.FRAME_CASES[case]
-                got = self.framed_arm(axis, viewport, source.replace(old, new))
+                axis, viewport, arm, _, *aspect = self.FRAME_CASES[case]
+                got = self.framed_arm(axis, viewport, source.replace(old, new), aspect=aspect[0] if aspect else None)
                 self.assertGreater(abs(got.arm - arm), 1, case)
         walls = "  local arm=probe and -boom.framing*(FOV_TAN*9/16)/tangent or boom.arm\n"
         self.assertEqual(source.count(walls), 1)

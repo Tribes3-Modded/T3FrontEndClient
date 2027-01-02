@@ -94,8 +94,9 @@ return out
         # vehicle-shot-box (#1645): the shot box's answers both ways.
         self.assertEqual(got['shotbox'], 'VEHICLE_SHOT_SEEN|direct|42|grav_cycle|50.0|predicted|weapon=BP_Proj_Disc_C'
                          '|ch=14|box=0|sees=1|shot=2|shot_sees=0')
-        self.assertEqual(got['far'], '')
-        self.assertEqual(got['other'], '')
+        # vehicle-shot-seen-skip: no VEHICLE_SHOT_SEEN line; the skip line says why.
+        self.assertEqual(got['far'], 'VEHICLE_SHOT_SEEN_SKIP|not_near|nearest=6000.0|from=shooter')
+        self.assertEqual(got['other'], 'VEHICLE_SHOT_SEEN_SKIP|not_own|shooter=?|pawn=?')
         self.assertTrue(got['closed'])
 
     def test_guard_the_lines_are_capped(self):
@@ -122,6 +123,53 @@ return n
             "cosmetic(env.test_logging==true and view.eachReplica,'shot_log')", "cosmetic(view.eachReplica,'shot_log')")
         with self.assertRaises(AssertionError):
             self.assertIn("view.shotLog=cosmetic(env.test_logging==true and view.eachReplica,'shot_log')", client)
+
+
+class VehicleShotSeenSkipTests(unittest.TestCase):
+    """FIX(vehicle-shot-seen-skip) T3BackEndServer#1645: why one of this player's stops gave no line, once a reason."""
+    SCENE = """
+local got,said={},{}
+local function keep(l) if l~='' then said[#said+1]=l end end
+local stranger=object{}
+function stranger:GetClass() return {GetFName=function() return {ToString=function() return 'BP_Bot_C' end} end} end
+keep(stop(shot(stranger,14,true),{X=950,Y=0,Z=0},hullPawn));keep(stop(shot(stranger,14,true),{X=950,Y=0,Z=0},hullPawn))
+hooks['/Script/Valhalla.ValProjectile:OnProjectileStopped']({get=function() return shot(pawn,14,true) end},
+ {get=function() return {} end})
+keep(log[#log] or '');log={}
+keep(stop(shot(pawn,14,true),{X=-5000,Y=0,Z=0}));keep(stop(shot(pawn,14,true),{X=-6000,Y=0,Z=0}))
+got.first=table.concat(said,';')
+local n=0
+for i=1,20 do
+ local o=object{};local name='BP_Other_'..i..'_C'
+ function o:GetClass() return {GetFName=function() return {ToString=function() return name end} end} end
+ if stop(shot(o,14,true),{X=950,Y=0,Z=0},hullPawn)~='' then n=n+1 end
+end
+got.capped=n
+return got
+"""
+
+    def check(self, source=None):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(HARNESS, source or MODULE.read_text(encoding='utf-8'))
+        got = lua.execute(self.SCENE)
+        self.assertEqual(got['first'].split(';'), [
+            'VEHICLE_SHOT_SEEN_SKIP|not_own|shooter=BP_Bot_C|pawn=?',
+            'VEHICLE_SHOT_SEEN_SKIP|no_point',
+            'VEHICLE_SHOT_SEEN_SKIP|not_near|nearest=6000.0|from=shooter'])
+        self.assertEqual(got['capped'], 5, 'the skip lines are not capped at 8')
+
+    def test_guard_a_stop_without_a_line_says_why_once_a_reason(self):
+        self.check()
+
+    def test_undo_proof_the_skip_guard_fails_without_its_parts(self):
+        source = MODULE.read_text(encoding='utf-8')
+        for old, new in (("   return skip('own|'..pair,'not_own|'..pair)\n", "   return\n"),
+                         ("  if skipSaid[key] or skipped>=SKIPS then return end\n", "  if skipped>=SKIPS then return end\n"),
+                         ("  if skipSaid[key] or skipped>=SKIPS then return end\n", "  if skipSaid[key] then return end\n")):
+            with self.subTest(new.strip()):
+                self.assertEqual(source.count(old), 1, old)
+                with self.assertRaises((AssertionError, LuaError)):
+                    self.check(source.replace(old, new))
 
 
 RIDE = r"""
