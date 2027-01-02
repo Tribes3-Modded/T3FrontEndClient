@@ -98,6 +98,7 @@ local function report(line) reports[#reports+1]=line end
 local function wave(path, submix)
  local a={bEnableBaseSubmix=true,SoundSubmixObject=submix}
  function a:GetFullName() return 'SoundWave '..path end
+ function a:GetAddress() return path end  -- as every engine object has
  return a
 end
 local sounds={

@@ -13599,6 +13599,30 @@
         "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times"
       ],
       "in_game": "pending (T3FrontEndClient#1188): other players' shots look as before in a test match; the test-channel DONE lines say no_parts for shots with no part."
+    },
+    {
+      "id": "music-held-before-play",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "A map's music states (music_cue_sounds) and stingers (music_stinger_sounds) were loaded when they first played: at a flag grab, capture or return, or the player's death, a synchronous load on the game thread at that moment, and nothing held a wave after it stopped. Every cue and stinger file the map names is now loaded once, one file a round from the first round that sees the match (the music runs once the player has a PlayerState, before the pawn: battle states and flag music first, then the stingers, then the rest), and held for the match by the Sound of one idle AudioComponent on the match's game state, as map-sound-assets-kept holds map sounds, at most 64. A new world, a stop or a missing game state lets them go. A file that fails or holders that cannot be made leave that music to load when it plays, as before (MATCH_MUSIC_HOLD_UNAVAILABLE once). MATCH_MUSIC_HELD|files=N|of=M names the count once the map's files are done.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "native_candidate checking each file as play does; load_community_asset looking in memory first (pack-asset-in-memory).",
+        "UAudioComponent.Sound being a strong reference; the holders never activating (bAutoActivate false, never played).",
+        "Every world change and stop in update_match_music calling release_held_music."
+      ],
+      "guards": [
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_every_cue_and_stinger_is_held_one_file_a_round",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_flag_grab_loads_nothing_at_that_moment",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_death_loads_nothing_at_that_moment",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_new_world_lets_them_go",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): Katabatic on the test server; MATCH_MUSIC_HELD in the Starter's events before the first flag play, and no LOADED_DURING_PLAY line for a music file."
     }
   ],
   "replaced": [

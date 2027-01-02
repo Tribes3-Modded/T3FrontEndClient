@@ -10979,6 +10979,82 @@ local update_match_music=(function()
                ..(ok and '' or '|'..tostring(why):sub(1,200)))
     end
 
+    -- FIX(music-held-before-play) T3FrontEndClient#1188: a map's music states and stingers were loaded when they first
+    -- played: at a flag grab, capture or return, or the player's death, a load on the game thread at that moment.
+    -- Every cue and stinger file the map names is now loaded once, one file a round from the first round that sees
+    -- the match (before the player spawns; battle states and flag music first, then the stingers, then the rest),
+    -- and held for the match by the Sound of one idle AudioComponent on the match's game state, as
+    -- map-sound-assets-kept holds map sounds. Another world lets them go. A file that fails, or
+    -- holders that cannot be made, leave that music to load when it plays, as before. MATCH_MUSIC_HELD names the
+    -- count once the map's files are done.
+    -- Depends on: native_candidate checking each file as play does; UAudioComponent.Sound being a strong reference;
+    -- the holders never activating (bAutoActivate false, never played); held_object refusing a holder that is gone;
+    -- every world change and stop calling release_held_music.
+    local MAX_HELD_MUSIC=64
+    local HELD_FIRST={'battle.low','battle.medium','battle.high','flag'}
+    local heldMusic={holders={},count=0}
+    local function release_held_music()
+        for _,kept in ipairs(heldMusic.holders) do
+            local holder=held_object(kept)
+            if holder then
+                pcall(holder.SetSound,holder,nil)
+                pcall(holder.K2_DestroyComponent,holder,holder)
+            end
+        end
+        heldMusic={holders={},count=0}
+    end
+    local function music_files(cueRow,stingerRow)
+        local list,seen={},{}
+        local function add(options)
+            for _,spec in ipairs(options or {}) do
+                if type(spec.asset)=='string' and not seen[spec.asset] then seen[spec.asset]=true;list[#list+1]=spec end
+            end
+        end
+        local function sorted(roles)
+            local names={}
+            for role in pairs(roles) do names[#names+1]=role end
+            table.sort(names)
+            return names
+        end
+        local cues=cueRow and cueRow.music_cue_sounds or {}
+        local stingers=stingerRow and stingerRow.music_stinger_sounds or {}
+        for _,role in ipairs(HELD_FIRST) do add(cues[role]) end
+        for _,role in ipairs(sorted(stingers)) do add(stingers[role]) end
+        for _,role in ipairs(sorted(cues)) do add(cues[role]) end
+        return list
+    end
+    local function hold_music_step(gs,cueRow,stingerRow)
+        if not cueRow and not stingerRow then return end
+        if not heldMusic.queue then  -- once per world: a new world releases them first (no name read each round)
+            heldMusic.queue=music_files(cueRow,stingerRow)
+            heldMusic.total=#heldMusic.queue
+        end
+        local spec=heldMusic.queue and table.remove(heldMusic.queue,1)
+        if not spec then return end
+        if not heldMusic.failed and heldMusic.count<MAX_HELD_MUSIC then
+            local found,asset=pcall(native_candidate,spec)
+            if found then
+                local made,holder=pcall(function()
+                    local c=gs:AddComponentByClass(StaticFindObject('/Script/Engine.AudioComponent'),true,
+                        {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+                    assert(valid(c) and same_object(c:GetOwner(),gs),'music_holder_unavailable')
+                    c.bAutoActivate=false
+                    c:SetSound(asset)
+                    assert(same_object(c.Sound,asset) and not c:IsPlaying(),'music_holder_not_set')
+                    return c
+                end)
+                if made then
+                    heldMusic.holders[#heldMusic.holders+1]=keep_object(holder)
+                    heldMusic.count=heldMusic.count+1
+                else
+                    heldMusic.failed=true
+                    report('MATCH_MUSIC_HOLD_UNAVAILABLE|'..tostring(holder):sub(1,200))
+                end
+            end
+        end
+        if #heldMusic.queue==0 then report('MATCH_MUSIC_HELD|files='..heldMusic.count..'|of='..heldMusic.total) end
+    end
+
     local function sync_stingers(pc,gs,row,gain,playing,now)
         local ps=pc.PlayerState
         local team=valid(ps) and ps.r_TeamId or nil
@@ -11018,13 +11094,18 @@ local update_match_music=(function()
     end
 
     return function(pc,gs)
-        if not pc or not gs then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
+        if not pc or not gs then
+            release_native();release_cue();release_held_music();assetOptions=nil;set_request(nil,os.time());return
+        end
         local current=pc:GetWorld()
-        if not valid(current) then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
+        if not valid(current) then
+            release_native();release_cue();release_held_music();assetOptions=nil;set_request(nil,os.time());return
+        end
         local worldChanged=not same_object(current,held_object(world))
         if worldChanged then
             release_native()
             release_cue()
+            release_held_music()
             assetOptions=nil
             stingerSeen=nil
             local previousRequest=request
@@ -11090,6 +11171,7 @@ local update_match_music=(function()
                 stingerSeen=nil
             end
             local nativePlaying=cuePlaying or sync_native(pc,selected and selected.music_candidates,gain)
+            hold_music_step(gs,cueRow,stingerRow)  -- music-held-before-play: one file a round
             local route=not nativePlaying and selected and selected.music_route
             if route and not soundtrack.routes[route] then route=nil end
             local ready=route and track_ready(route,now)

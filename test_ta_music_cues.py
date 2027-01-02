@@ -251,6 +251,18 @@ function statics:SpawnSound2D(...)
  return made
 end
 function report_lines() return reports end
+-- music-held-before-play: the game state takes idle sound holders, as the game's does.
+holders={}
+function gs:AddComponentByClass(class,manual,transform,deferred)
+ local h=object(900+#holders)
+ h.owner=self
+ function h:GetOwner() return self.owner end
+ function h:SetSound(sound) self.Sound=sound end
+ function h:IsPlaying() return false end
+ function h:K2_DestroyComponent() self.destroyed=true end
+ holders[#holders+1]=h
+ return h
+end
 local function FindAllOf(name)
  if name=='TopPickup_Flag' then return flags end
  local all={stock,effect}
