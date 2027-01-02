@@ -651,6 +651,33 @@ GROUND = Path(__file__).parent / 'runtime-fixes/vehicle_ground.lua'
 WEAPON = Path(__file__).parent / 'runtime-fixes/vehicle_weapon.lua'
 DAMAGE = Path(__file__).parent / 'runtime-fixes/vehicle_damage.lua'
 OBJECT_CALL = re.compile(r'(?:ForObjects|OverlapActors|OverlapComponents)\((.*)$')
+# Object-type lists held in a variable, and lists built in a loop (Game modes' review of #1659).
+HELD_LIST = re.compile(r'\blocal (\w+)=\{([0-9 ,]+)\}')
+BUILT_LIST = re.compile(r'for (\w+)=(\d+),(\d+) do (\w+)\[#\4\+1\]=\1 end')
+# The one list known to cover Vehicle: network.lua report_refused_move() overlaps every type for its
+# BASE_PLACEMENT_TELEPORT_REFUSAL report lines only (a refused base move, no play), so meeting the box there is harmless.
+KNOWN_BUILT = {('network.lua', 'channels')}
+
+
+def vehicle_listings(name, text):
+    """Each list in text that reaches an object query and covers query index 4 (Vehicle): written on the call line,
+    held in a variable the file passes to one, or built by a loop over a range that includes 4."""
+    found = []
+    lines = text.splitlines()
+    calls = [m.group(1) for m in map(OBJECT_CALL.search, lines) if m]
+    for n, line in enumerate(lines, 1):
+        m = OBJECT_CALL.search(line)
+        for listed in re.findall(r'\{([0-9 ,]+)\}', m.group(1) if m else ''):
+            if '4' in [x.strip() for x in listed.split(',')]:
+                found.append(f'{name}:{n}')
+        for var, listed in HELD_LIST.findall(line):
+            used = any(re.search(rf'\b{var}\b', args) for args in calls) or re.search(rf'clearance\(.*\b{var}\b', text)
+            if used and '4' in [x.strip() for x in listed.split(',')]:
+                found.append(f'{name}:{n}:{var}')
+        for _, low, high, var in BUILT_LIST.findall(line):
+            if int(low) <= 4 <= int(high) and (name, var) not in KNOWN_BUILT:
+                found.append(f'{name}:{n}:{var}')
+    return found
 
 
 class VehicleShotBoxNeighbourTests(unittest.TestCase):
@@ -665,12 +692,20 @@ class VehicleShotBoxNeighbourTests(unittest.TestCase):
             roots.append(lua)
         for root in roots:
             for path in sorted(root.glob('*.lua')):
-                for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
-                    m = OBJECT_CALL.search(line)
-                    for listed in re.findall(r'\{([0-9 ,]+)\}', m.group(1) if m else ''):
-                        if '4' in [x.strip() for x in listed.split(',')]:
-                            found.append(f'{path.name}:{n}')
+                found += vehicle_listings(path.name, path.read_text(encoding='utf-8'))
         self.assertEqual(found, [], 'another object query lists the Vehicle type')
+        network = HOST_LUA / 'network.lua'
+        if network.is_file():
+            # The known loop list: built once, passed only to world_clearance() inside report_refused_move().
+            text = network.read_text(encoding='utf-8')
+            self.assertEqual(text.count('local channels={};for index=0,31 do channels[#channels+1]=index end'), 1)
+            body = text[text.index(' local function report_refused_move('):text.index(' local function peer_clearance(')]
+            self.assertIn('return world_clearance(gm,actor,clearance.envelope,result.contact_slop_cm,capsule,channels,root)', body)
+            self.assertEqual(body.count('world_clearance('), 1)
+            self.assertNotIn('SetActorLocation', body)
+            self.assertNotIn('Teleport', body)
+        ground = GROUND.read_text(encoding='utf-8')
+        self.assertEqual(ground.count('   local types={0,1,2}\n'), 1)
         ground = GROUND.read_text(encoding='utf-8')
         self.assertEqual(ground.count('trace(line,car,ray,from,to,{0,1,2,3,4,5},true,ignore,0,{},true,clear,clear,0)'), 1)
         self.assertEqual(ground.count('   local ignore={car}\n'), 1)
@@ -708,6 +743,15 @@ class VehicleShotBoxNeighbourTests(unittest.TestCase):
             self.assertEqual(text.count(' local objects={0,1} -- WorldStatic and WorldDynamic\n'), 1)
             self.assertEqual(text.count('sys:LineTraceSingleForObjects(turret,start,head,objects,true,{turret,target}'), 1)
             self.assertEqual(text.count('sys:LineTraceSingleForObjects(turret,start,finish,objects,true,{turret,target}'), 1)
+
+    def test_undo_proof_held_and_built_lists_are_found(self):
+        """A list covering Vehicle held in a variable or built by a loop is found like one on the call line."""
+        held = "local types={0,1,4}\nlocal hit=kismet:LineTraceSingleForObjects(a,b,c,types,true,{},0,{},true)\n"
+        self.assertEqual(vehicle_listings('x.lua', held), ['x.lua:1:types'])
+        built = "local list={};for i=0,31 do list[#list+1]=i end\nsys:SphereOverlapActors(w,p,r,list,nil,{},out)\n"
+        self.assertEqual(vehicle_listings('x.lua', built), ['x.lua:1:list'])
+        self.assertEqual(vehicle_listings('x.lua', "local list={};for i=0,3 do list[#list+1]=i end\n"), [])
+        self.assertEqual(vehicle_listings('network.lua', "local channels={};for index=0,31 do channels[#channels+1]=index end\n"), [])
 
     def test_undo_proof_the_neighbour_guards_fail_on_a_vehicle_listing(self):
         line = "   return kismet:LineTraceSingleForObjects(shooter,from,to,{0,4},true,ignored,0,{},true,clearColor,clearColor,0)"

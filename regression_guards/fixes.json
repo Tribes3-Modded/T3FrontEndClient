@@ -10994,6 +10994,7 @@
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_the_shot_box_never_answers_a_world_or_vehicle_type",
         "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_guard_the_vehicle_type_is_listed_only_by_the_vehicle_shot_ray",
         "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_undo_proof_the_neighbour_guards_fail_on_a_vehicle_listing",
+        "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_undo_proof_held_and_built_lists_are_found",
         "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts"
       ],
       "in_game": "pending (#1645): on GS01, VEHICLE_BOX_SHOT|ready with shot_box=6 and stops=<read>/<read>; discs, other projectiles and base turret shells at each vehicle (Grav Cycle, Shrike, Beowulf; empty, driven and with a passenger) stop on the hull and charge it once, and the shot lines say direct; players walk, ski and drive as before near a hull; a turret still fires at an occupied vehicle; riding FPS not worse (#1651)."
