@@ -655,7 +655,7 @@ local function component(kind,enabled)
  function self:Play(loop) self.playing=true;self.plays=(self.plays or 0)+1 end
  return self
 end
-local world={GetAddress=function() return 1 end}
+local world={GetAddress=function() return WORLD_KEY or 1 end}  -- flag-stand-clips-held: a test may change worlds
 -- A team's flag as the HUD reads it: GetHeldBy().bReturned while it is home. Reads are counted; nothing is written.
 function flag_actor(team,home)
  local self={r_TeamId=team,home=home,reads=0}
@@ -750,7 +750,9 @@ local function state(list)
  for i,g in ipairs(list) do array[i]={Get=function() return g end} end
  function array:GetArrayNum() return #list end
  return {r_Generators=array,GetFullName=function() return 'ValGameState /Game/Maps/Community/B/B.B:GS' end,
-         GetWorld=function() return world end}
+         GetWorld=function() return world end,GetAddress=function() return 'gs' end,
+         -- flag-stand-clips-held: a holder on the game state, when a test gives one (GS_ADD).
+         AddComponentByClass=function(self,...) if GS_ADD then return GS_ADD(self,...) end end}
 end
 '''
 

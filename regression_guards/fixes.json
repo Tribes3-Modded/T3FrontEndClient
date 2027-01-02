@@ -10589,6 +10589,29 @@
       "in_game": "pending: TA-BASE rebuilt with #659, then a TA CTF map on GameServer01"
     },
     {
+      "id": "flag-stand-clips-held",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "Each drawn flag stand's Open and Close clips are loaded once, one file a round from when the stand is drawn (before play; a late joiner one a round too), marked as our own preload, and held for the match by one hidden, never-played SkeletalMeshComponent each on the match's game state: no mesh, no collision, no tick, OverrideAnimationData(clip) and nothing else. ASSUMED (engine source not read): its AnimationData.AnimToPlay is a strong reference; a clip counts as kept only when AnimToPlay reads back as that clip. A holder that can't be made or reads back otherwise is removed, said once (FLAG_STAND_CLIP_HOLD_UNAVAILABLE), and nothing more is held that world. The stand's own clip lookup, pose and play are unchanged, so a clip not held loads as before. Another world lets them go. FLAG_STAND_CLIPS_HELD|files=<loaded>|kept=<held> once the queue is done.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-stand-open-close: stand_events() giving the drawn look's flag_taken and flag_home clips and stand_clip() finding a clip; lateLoadPreload marking our own loads (pack-asset-in-memory); SkeletalMeshComponent OverrideAnimationData and AnimationData.AnimToPlay readable through UE4SS."
+      ],
+      "guards": [
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_each_stands_clips_are_loaded_and_held_one_a_round",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_the_stands_pose_and_when_its_clips_play_are_unchanged",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_a_holder_that_cant_be_made_falls_back_to_todays_load",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_a_holder_that_reads_back_empty_falls_back_to_todays_load",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_a_new_world_lets_them_go",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): FLAG_STAND_CLIPS_HELD|files=4|kept=4 on a TA CTF map; the first grab and first return of each flag give no LOADED_DURING_PLAY line for the FlagStand clips; frame times at those moments (DeadManWalking's next match recording)."
+    },
+    {
       "id": "force-field-viewer-late-team",
       "issues": [
         1246
@@ -10979,7 +11002,7 @@
         "attach() adding each box to the hull actor and to made (unbind_replica()); spawn() and bind_replica() building in build(); the shot box kept as box.shot on the same record.boxes entry."
       ],
       "guards": [
-        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_vehicle_once_a_class_blocks_it",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_without_the_body_mesh_profile_no_shot_box_is_built",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_late_channel_reaches_the_shot_boxes_of_live_hulls_only",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_no_shot_box_is_left_after_a_hull_goes",
@@ -10994,6 +11017,7 @@
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_the_shot_box_never_answers_a_world_or_vehicle_type",
         "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_guard_the_vehicle_type_is_listed_only_by_the_vehicle_shot_ray",
         "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_undo_proof_the_neighbour_guards_fail_on_a_vehicle_listing",
+        "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_undo_proof_held_and_built_lists_are_found",
         "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts"
       ],
       "in_game": "pending (#1645): on GS01, VEHICLE_BOX_SHOT|ready with shot_box=6 and stops=<read>/<read>; discs, other projectiles and base turret shells at each vehicle (Grav Cycle, Shrike, Beowulf; empty, driven and with a passenger) stop on the hull and charge it once, and the shot lines say direct; players walk, ski and drive as before near a hull; a turret still fires at an occupied vehicle; riding FPS not worse (#1651)."
@@ -11001,9 +11025,9 @@
     {
       "id": "vehicle-shot-types",
       "issues": [
-        1645
+        "T3BackEndServer#1645"
       ],
-      "summary": "Host and Starter write one VEHICLE_SHOT_TYPES line with every read projectile class's answers to every object type 0 to 31 (counts: b block, o overlap, i ignore, u unreadable) and the short names of the classes that do not block WorldStatic (0), WorldDynamic (1) or Vehicle (6) (ten names and a count). Readings only, from the classes already read; written at the first read and again only when a later read changes it, at most 8 a match. One match then shows which type shots stop on, if Vehicle turns out not to be it.",
+      "summary": "Host and Starter write one VEHICLE_SHOT_TYPES line with every read projectile class's answers to every object type 0 to 31 (counts: b block, o overlap, i ignore, u unreadable) and the short names of the classes that do not block WorldStatic (0), WorldDynamic (1) or Vehicle (6) (ten names and a count). Readings only, from the classes already read; built and written at the first read and again only when a class has been read since (class defaults don't change), never at every hull build; at most 8 a match. One match then shows which type shots stop on, if Vehicle turns out not to be it.",
       "code": [
         "runtime-fixes/vehicle_spawn.lua"
       ],
@@ -11012,7 +11036,7 @@
       ],
       "guards": [
         "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_one_line_gives_every_read_classs_answer_to_every_type",
-        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_a_later_read_that_changes_it_gives_one_more_line_capped",
+        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_a_later_read_gives_one_more_line_and_a_build_without_one_none_capped",
         "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_more_than_ten_names_are_counted_not_listed",
         "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_undo_proof_the_types_line_guards_fail_without_the_fix"
       ],
@@ -11021,7 +11045,7 @@
     {
       "id": "vehicle-rider-lean-id",
       "issues": [
-        1654
+        "T3BackEndServer#1654"
       ],
       "summary": "A rider posed before the ride was bound leans once it is: the seat's ride id and hull now come from every scan, also while the rider's clip stays the same (the clip loads first, the id comes with the binding).",
       "code": [
@@ -11039,8 +11063,8 @@
     {
       "id": "vehicle-rider-tilt-lines",
       "issues": [
-        1654,
-        1512
+        "T3BackEndServer#1654",
+        "T3BackEndServer#1512"
       ],
       "summary": "A Starter on the test channel says where a rider's tilt stops, on every vehicle and seat: VEHICLE_RIDER_TILT sync (leanSync runs with riders seated), refused with no_id, no_part, no_read, level, owner_<the first owner check that fails> or not_seated, read (the first tilt read), wrote (the place written and the place at rest) and back (the place read back on the next frame; same=0 means something wrote the mesh after us). Once per ride id and reason, at most 64 a match, no names; a stable Starter says nothing.",
       "code": [
@@ -11060,7 +11084,7 @@
     {
       "id": "vehicle-shot-seen-skip",
       "issues": [
-        1645
+        "T3BackEndServer#1645"
       ],
       "summary": "A test-channel Starter says, once per reason a match and at most 8, why one of its stops gave no VEHICLE_SHOT_SEEN line: not_own (the shooter's and this player's pawn classes, once per pair), no_point, no_vehicle, or not_near (the nearest box's distance). Classes only, no names; loaded on the test channel only, as the shot log is.",
       "code": [
@@ -13919,6 +13943,13 @@
     }
   ],
   "replaced": [
+    {
+      "fix": "vehicle-shot-box",
+      "dropped": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks"],
+      "by": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_vehicle_once_a_class_blocks_it"],
+      "issue": "T3BackEndServer#1645",
+      "reason": "Renamed only, same test: the box is on Vehicle once any read class blocks it (the others pass as before), not only when every class does, and the name now says so."
+    },
     {
       "fix": "vehicle-shot-box",
       "dropped": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_answering_shots_as_the_body_mesh"],

@@ -172,7 +172,8 @@ return function(env)
  -- FIX(vehicle-shot-types) T3BackEndServer#1645: one line with every read class's answers to every object type
  -- (b block, o overlap, i ignore, u unread), and the classes that do not block WorldStatic, WorldDynamic or Vehicle by
  -- name: one match shows which type shots stop on, if Vehicle turns out not to be it. Readings only, from the
- -- classes already read; at the first read and again only when a later read changes it, at most TYPE_LINES a match.
+ -- classes already read; built and written only when a class has been read since the last one (class defaults do
+ -- not change, so nothing else changes it), never at every hull build; at most TYPE_LINES a match.
  -- Depends on: shotChannels() keeping each read class's part and short name in the same order (shots.parts, names).
  local TYPE_LINES,NAMED=8,10
  local function typesLine()
@@ -200,10 +201,9 @@ return function(env)
  end
  local function typesNote()
   if not env.report or #shots.parts==0 or (shots.typeLines or 0)>=TYPE_LINES then return end
-  local line=typesLine()
-  if line==shots.typesSaid then return end
-  shots.typesSaid,shots.typeLines=line,(shots.typeLines or 0)+1
-  pcall(env.report,line)
+  if #shots.parts==(shots.typesRead or 0) then return end -- no class read since the last line
+  shots.typesRead,shots.typeLines=#shots.parts,(shots.typeLines or 0)+1
+  pcall(env.report,typesLine())
  end
  -- The shot box's answers: block to each projectile channel the hull boxes block, never a world type. Nil until
  -- the body mesh is read (its channel is never one the box answers).
@@ -257,7 +257,7 @@ return function(env)
    if not shots.read[path] then unread[#unread+1]=path:match('%.([%w_]+)$') end
   end
   local blocked=shotBlocks(kept)
-  -- vehicle-shot-box: stops=k/read by the engine's rule; below every read class it is a fault, never ready.
+  -- vehicle-shot-box: stops=k/read by the engine's rule; ready only when every read class stops.
   local stops=shotStops(shots.kind,answers)
   -- vehicle-shot-box: some classes stop and the rest pass as before: partial, with the ones that pass; none: fault.
   local passes={}
@@ -380,7 +380,7 @@ return function(env)
      s:SetGenerateOverlapEvents(false)
      s:SetCollisionResponseToAllChannels(0)
      for ch,a in pairs(answers) do s:SetCollisionResponseToChannel(ch,a) end
-     -- No type every class blocks yet: the box stays off (attach() made it so) until shotUpdate() finds one.
+     -- No read class blocks Vehicle yet: the box stays off (attach() made it so) until shotUpdate() finds one.
      if shots.kind then
       s:SetCollisionObjectType(shots.kind)
       s:SetCollisionEnabled(1)

@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2027-01-01
+- Updated: 2027-01-02
 - Target: not set
 - Repos: client, backend
 
@@ -347,3 +347,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1188 (dev/aoakeley): a map's music states and stingers load one file a round before play and stay held for the match (one idle sound holder each on the game state), so a flag grab, capture, return or death loads nothing then. Tests only; not yet in a match.
 - 2027-01-01: #1188 (dev/aoakeley, PR 1189): the loader uses a found asset only when its load has finished (no need-load, need-post-load or async-loading flag), else LoadAsset as before; the late-load mark clears on another game state or none. Tests only.
 - 2027-01-01: #1188 (dev/aoakeley, local, after PR 1189): no music held while the player's music or all sound is off; unreadable load flags said once and not named as late; our preload's late loads marked |preload; the global's comment corrected. Tests only.
+- 2027-01-02: #1188 (dev/aoakeley, local, next build after PR 1195): each drawn flag stand's Open and Close clips load one file a round before play and stay held for the match (one hidden, never-played skeletal holder each on the game state, counted only when the game reads the clip back), so a first grab or return loads nothing then; the stand's pose and play are unchanged. Tests only; not yet in a match.
