@@ -170,6 +170,10 @@ return function(env)
   actor.RootComponent:K2_SetRelativeRotation(quarter(r,1),false,{},true)
   assert(ready(actor),'vehicle_tilt_failed')
  end
+ -- FIX(vehicle-rider-lean) T3BackEndServer#1654: the model's fixed turn on the hull's capsule, O, as spawnVisual() hangs
+ -- it (Yaw -90 for a Y-forward mesh, zero for X-forward), for the riders' tilt (asset_pack_shapes tilt_of()).
+ -- Depends on: tilt() and pilotPose() writing the tilt on top of it (quarter()); spawnVisual() hanging it with this.
+ local function offset() return {Pitch=0,Yaw=spec.forward_x and 0 or -90,Roll=0} end
  local function spawnVisual(pawn,t,seat)
   local cls=StaticFindObject('/Script/Engine.SkeletalMeshActor')
   assert(valid(cls) and cls:GetFullName()==className,'vehicle_visual_class')
@@ -189,7 +193,7 @@ return function(env)
   -- Attach to the network-addressable capsule, never a host-only added component.
   assert(c:K2_AttachToComponent(pawn.RootComponent,FName(anchor(t)),2,2,2,false),'vehicle_visual_attach')
   c:K2_SetRelativeLocation(zero,false,{},true)
-  c:K2_SetRelativeRotation({Pitch=0,Yaw=spec.forward_x and 0 or -90,Roll=0},false,{},true)
+  c:K2_SetRelativeRotation(offset(),false,{},true)
   c:SetRelativeScale3D({X=spec.scale,Y=spec.scale,Z=spec.scale})
   return a,c
  end
@@ -488,7 +492,7 @@ return function(env)
   return {name=name,bone=seat.bone,visible=seat.visible==true,location=location,rotation=rotation,
           rider=seat.visible==true and rider or nil}
  end
- return {bodyRotation=bodyRotation,observer=observer,prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
+ return {bodyRotation=bodyRotation,observer=observer,prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,offset=offset,
          transfer=transfer,
          accepts=function(w,a,pawn)
           scope()

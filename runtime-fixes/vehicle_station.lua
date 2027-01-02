@@ -564,8 +564,8 @@ return function(env)
   end
   -- FIX(vehicle-rider-lean) T3BackEndServer#1654 #1452 T3FrontEndClient#1119: a posed rider tilts with the vehicle as
   -- drawn here, as TA's rider hangs on the seat socket: on every vehicle and seat, for this player's own ride and
-  -- everyone else's. The shown part's tilt (view.riderLean: its pitch and roll about its heading, the Grav Cycle's
-  -- lean copy included, read once a frame per hull for all its riders) turns the rider's own third-person mesh about
+  -- everyone else's. The shown part's tilt (view.riderLean: its tilt from level on the hull, in the world and its
+  -- own pitch and roll, the Grav Cycle's lean copy included, read once a frame per hull for all its riders) turns the rider's own third-person mesh about
   -- the part's origin, locally; its heading never changes. The host, the capsule, the hit boxes, shots and the camera
   -- stay as they are. A rider is written again only when the tilt or the part changed. The owner is checked in full
   -- at each scan and at the first lean; every other write checks that the mesh still hangs on the body's capsule and

@@ -698,20 +698,22 @@ return function(env,view)
  -- SetBase). The part is the one view.shotMesh names: the model, or the Grav Cycle's lean copy while it is shown, so
  -- the model's own attitude and the copy's lean on top of it both count, on every vehicle and seat. part names it, so
  -- a switch is seen; shown() says whether it is still the one drawn. read() gives its world rotation with its own
- -- heading taken out (turn, a quaternion: its pitch and roll about that heading; pitch and roll, in degrees) and its
- -- origin (pivot). Nil without a bound replica or a shown part.
- -- Depends on: view.shotMesh naming the shown part; the model hung level on the hull's capsule at its centre
- -- (vehicle_model.lua spawnVisual(), pilotPose()); bank() tilting the copy, snapped to the source's origin.
+ -- tilt from level on the hull (asset_pack_shapes tilt_of(): turn, the world quaternion P*O^-1*H^-1 from the part's
+ -- rotation P, the model's turn on the capsule O and the hull capsule's rotation H; pitch, yaw and roll, the tilt's
+ -- own in the capsule's frame, never P's Euler numbers) and its origin (pivot). The lean copy's bank and the local
+ -- pilot's pose are part of P, so they count alike. Nil without a bound replica or a shown part.
+ -- Depends on: view.shotMesh naming the shown part; the model hung on the hull's capsule at its centre with
+ -- row.model.offset() (vehicle_model.lua spawnVisual(), tilt(), pilotPose()); bank() tilting the copy on the model.
  function view.riderLean(id)
   local row=view.replica(id)
   local c=row and view.shotMesh(row)
   if not c then return end
   return {part=c:GetAddress(),shown=function() return here(c) and c:IsVisible() end,read=function()
-   local sh=env.shapes
-   local r,at=c:K2_GetComponentRotation(),c:K2_GetComponentLocation()
-   local heading=sh.rotator_quat({0,r.Yaw,0})
-   local turn=sh.quat_mul(sh.rotator_quat({r.Pitch,r.Yaw,r.Roll}),{X=-heading.X,Y=-heading.Y,Z=-heading.Z,W=heading.W})
-   return {turn=turn,pivot={at.X,at.Y,at.Z},pitch=r.Pitch,roll=r.Roll}
+   local cap=here(row.pawn) and row.pawn.RootComponent
+   assert(cap and here(cap) and type(row.model.offset)=='function','rider lean hull')
+   local at=c:K2_GetComponentLocation()
+   local turn,own=env.shapes.tilt_of(c:K2_GetComponentRotation(),row.model.offset(),cap:K2_GetComponentRotation())
+   return {turn=turn,pivot={at.X,at.Y,at.Z},pitch=own.pitch,yaw=own.yaw,roll=own.roll}
   end}
  end
  return {tick=tick,close=close,shown=shown,fire=fire}
