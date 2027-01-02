@@ -511,7 +511,10 @@ if testLogging then
                     local pawn,ps=pc.Pawn,pc.PlayerState
                     if not (valid(pawn) and valid(ps)) then return end
                     local body=pawn:GetClass():GetFullName()~=VEHICLE
-                    return pawn:GetAddress(),ps.r_TeamId,body and pawn:GetHealth() or nil
+                    -- test-lines-null-reads: health only from a set-up player body (true exactly: a vehicle's missing
+                    -- field reads as a truthy TrivialObject); while joining a body can be valid but not set up yet.
+                    local set_up=body and pawn.bInitialized==true
+                    return pawn:GetAddress(),ps.r_TeamId,set_up and pawn:GetHealth() or nil
                 end)
                 if not ok then id,team,now=nil,nil,nil end
                 if id and id==ownPawn and type(health)=='number' and type(now)=='number' and now<health then
