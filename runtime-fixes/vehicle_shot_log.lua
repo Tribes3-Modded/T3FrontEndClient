@@ -59,7 +59,7 @@ return function(env,view)
   if best then return best,along*math.sqrt(n2) end
  end
  local function facts(projectile,r)
-  local weapon,channel,answer,sees='?','?','?','?'
+  local weapon,channel,answer,sees,shotAnswer,shotSees='?','?','?','?','-','-'
   pcall(function() weapon=projectile:GetClass():GetFName():ToString() end)
   local part
   pcall(function()
@@ -72,8 +72,17 @@ return function(env,view)
    pcall(function() answer=box.component:GetCollisionResponseToChannel(channel) end)
    -- The shot's own answer to the box's channel: the engine stops it only when both sides block (backend #1645).
    pcall(function() sees=part:GetCollisionResponseToChannel(box.component:GetCollisionObjectType()) end)
+   -- FIX(vehicle-shot-box) T3BackEndServer#1645: the same both ways for the shot box built with it ('-': none).
+   -- Depends on: vehicle_spawn.lua keeping the shot box as box.shot on the same record.boxes entry.
+   local shot=box.shot
+   if shot~=nil then
+    shotAnswer,shotSees='?','?'
+    pcall(function() shotAnswer=shot:GetCollisionResponseToChannel(channel) end)
+    pcall(function() shotSees=part:GetCollisionResponseToChannel(shot:GetCollisionObjectType()) end)
+   end
   end
-  return ('weapon=%s|ch=%s|box=%s|sees=%s'):format(tostring(weapon),tostring(channel),tostring(answer),tostring(sees))
+  return ('weapon=%s|ch=%s|box=%s|sees=%s|shot=%s|shot_sees=%s'):format(tostring(weapon),tostring(channel),
+   tostring(answer),tostring(sees),tostring(shotAnswer),tostring(shotSees))
  end
  local function line(kind,r,distance,projectile,predicted)
   lines=lines+1
