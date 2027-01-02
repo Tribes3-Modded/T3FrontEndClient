@@ -95,6 +95,22 @@ return function(env,view)
   pcall(report,('VEHICLE_SHOT_SEEN|%s|%s|%s|%s|%s|%s'):format(kind,r and r.id or '-',r and r.role or '-',
    finite(distance) and ('%.1f'):format(distance) or '-',predicted and 'predicted' or 'replicated',facts(projectile,r)))
  end
+ -- FIX(vehicle-shot-seen-skip) T3BackEndServer#1645: and why a stop gave no line, once per reason a match and at most
+ -- SKIPS: not this player's shot (the shooter's and this player's pawn's classes, once per pair), no point, no
+ -- vehicle listed, or none hit, crossed or near (the nearest box's distance). Classes only, no names.
+ -- Depends on: stopped() below naming each way out; valid() before every read (test-lines-null-reads).
+ local SKIPS,skipped,skipSaid=8,0,{}
+ local function skip(key,line)
+  if skipSaid[key] or skipped>=SKIPS then return end
+  skipSaid[key]=true
+  skipped=skipped+1
+  pcall(report,'VEHICLE_SHOT_SEEN_SKIP|'..line)
+ end
+ local function className(o)
+  if not valid(o) then return 'none' end -- test-lines-null-reads
+  local ok,name=pcall(function() return o:GetClass():GetFName():ToString() end)
+  return ok and tostring(name) or '?'
+ end
  local function own(projectile)
   local shooter=projectile.Instigator
   local pc=env.pc
@@ -105,12 +121,17 @@ return function(env,view)
  local function stopped(context,hit)
   if closed or lines>=LINES then return end
   local projectile=context:get()
-  if not valid(projectile) or not own(projectile) then return end
+  if not valid(projectile) then return end
+  if not own(projectile) then
+   local pc=env.pc
+   local pair=('shooter=%s|pawn=%s'):format(className(projectile.Instigator),className(valid(pc) and pc.Pawn or nil))
+   return skip('own|'..pair,'not_own|'..pair)
+  end
   local s=hit:get()
   local p=s and (point(s.ImpactPoint) and s.ImpactPoint or s.Location)
-  if not point(p) then return end
+  if not point(p) then return skip('point','no_point') end
   local list=rows()
-  if #list==0 then return end
+  if #list==0 then return skip('rows','no_vehicle') end
   local predicted=projectile.bIsClientProjectile==true
   local component=s.Component and s.Component:Get()
   local actor=valid(component) and component:GetOwner()
@@ -133,6 +154,7 @@ return function(env,view)
   end
   local r,d=nearest(list,p)
   if r and d<=NEAR then return line('near',r,d,projectile,predicted) end
+  skip('near','not_near|nearest='..(finite(d) and ('%.1f'):format(d) or '-')..'|from='..(from and 'shooter' or '-'))
  end
  -- FIX(test-hit-counts) T3BackEndServer#1512: no hook of its own; the one shared registration hands each stop here.
  -- Depends on: client.lua's env.shot_stops (testEvents.on_stop), given only on the test channel.

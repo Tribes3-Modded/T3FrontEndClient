@@ -92,7 +92,7 @@ return function(env)
  -- hull still owns it. Without the mesh's channel nothing is added, so no answer a player's body uses can change.
  -- Depends on: StaticFindObject (UE4SS) finding a loaded Blueprint class's defaults as Default__<class>; release(),
  -- forget() and unbind_replica() taking a hull's entry off its ledger when the hull goes.
- local shots={channels={},parts={},read={}}
+ local shots={channels={},parts={},own={},read={},names={}}
  local function channel(n) return math.type(n)=='integer' and n>=0 and n<32 end
  local function present(path)
   local object=StaticFindObject((path:gsub('%.([%w_]+)$','.Default__%1')))
@@ -122,6 +122,8 @@ return function(env)
     if fine and channel(ch) then
      shots.read[path]=true
      shots.parts[#shots.parts+1]=part
+     shots.own[#shots.parts]=ch -- vehicle-shot-box: the class's own type, for the engine's rule in shotStops()
+     shots.names[#shots.parts]=path:match('%.([%w_]+)$') -- vehicle-shot-box: for passes= and the types line
      if not shots.channels[ch] then shots.channels[ch]=true;fresh[#fresh+1]=ch end
     end
    end
@@ -137,57 +139,156 @@ return function(env)
   table.sort(list)
   return list
  end
- -- FIX(vehicle-shot-box) T3BackEndServer#1645: the shot box's answers: to each projectile channel the boxes block,
- -- what the player's body mesh answers (read from BP_ValChar_Master's default Mesh), and nothing to any other channel.
- -- Nil when any of those can't be read: then no shot box is built, and the hull is hit as before (no guessed profile).
- -- Depends on: shotBlocks() above; BP_ValChar_Master's default Mesh answering GetCollisionResponseToChannel.
+ -- FIX(vehicle-shot-box) T3BackEndServer#1645: each shape has a shot box: the same place, size and bone as its hull box,
+ -- query only, no overlap events, answering block to each projectile channel the hull boxes block and nothing to any
+ -- other channel, so traces by channel, sight, movement and the camera pass through it. Its object type is Vehicle
+ -- (6), switched on once any projectile class read so far answers it with block: the engine stops a shot only when
+ -- both sides block, the weaker answer deciding, so those classes stop on it and the others pass as they did before.
+ -- The line then says partial and names the classes that pass (passes=), never ready; off, and fault, only while no
+ -- read class blocks it; a later read where one does switches every live hull's box on. From the reading of every
+ -- object query in host and Starter (the list on #1645), Vehicle is found only by the vehicle shot ray, which keeps
+ -- what blocks WorldDynamic, so nothing else sees the box. No other type is taken: WorldDynamic is also found by the
+ -- base turret's far head line, the observation turret, the slow field's step line and the flag lines, and
+ -- WorldStatic by splash origins, lightning cover, fall damage, base placement, the hitscan check and bot routes.
+ -- A shot stopping on it is the hull's (vehicle_damage.lua box.shot, isBox()).
+ -- Depends on: shotBlocks() above; each class's default collision part answering GetCollisionResponseToChannel;
+ -- vehicle_ground.lua blocks() allowing a shot hit on type 6; no other object query listing type 6.
+ local SHOT_TYPES={6} -- Vehicle only: no other query changes (the list on #1645)
+ local WORLD={[0]=true,[1]=true,[6]=true} -- types the box never answers, even when a projectile class has one
+ -- The answer of a part to a type (0 ignore, 1 overlap, 2 block), or nil when it can't be read.
+ local function answer(part,ch)
+  if not valid(part) then return end -- test-lines-null-reads
+  local ok,a=pcall(function() return part:GetCollisionResponseToChannel(ch) end)
+  if ok and (a==0 or a==1 or a==2) then return a end
+ end
+ local function shotType()
+  if #shots.parts==0 then return end
+  for _,ch in ipairs(SHOT_TYPES) do
+   for _,part in ipairs(shots.parts) do
+    if answer(part,ch)==2 then return ch end -- vehicle-shot-box: one class that blocks it is enough
+   end
+  end
+ end
+ -- FIX(vehicle-shot-types) T3BackEndServer#1645: one line with every read class's answers to every object type
+ -- (b block, o overlap, i ignore, u unread), and the classes that do not block WorldStatic, WorldDynamic or Vehicle by
+ -- name: one match shows which type shots stop on, if Vehicle turns out not to be it. Readings only, from the
+ -- classes already read; at the first read and again only when a later read changes it, at most TYPE_LINES a match.
+ -- Depends on: shotChannels() keeping each read class's part and short name in the same order (shots.parts, names).
+ local TYPE_LINES,NAMED=8,10
+ local function typesLine()
+  local cols,names={},{[0]={},[1]={},[6]={}}
+  for ch=0,31 do
+   local n={[0]=0,[1]=0,[2]=0,u=0}
+   for i,part in ipairs(shots.parts) do
+    local a=answer(part,ch)
+    if a then n[a]=n[a]+1 else n.u=n.u+1 end
+    if names[ch] and a~=2 then names[ch][#names[ch]+1]=shots.names[i] end
+   end
+   local got={}
+   for _,k in ipairs({{2,'b'},{1,'o'},{0,'i'},{'u','u'}}) do
+    if n[k[1]]>0 then got[#got+1]=k[2]..n[k[1]] end
+   end
+   cols[#cols+1]=ch..':'..table.concat(got,',')
+  end
+  local said={}
+  for _,ch in ipairs({0,1,6}) do
+   local list,more=names[ch],''
+   if #list>NAMED then more=',+'..(#list-NAMED);list={table.unpack(list,1,NAMED)} end
+   said[#said+1]=('no_block_%d=%s'):format(ch,#list>0 and table.concat(list,',')..more or '-')
+  end
+  return ('VEHICLE_SHOT_TYPES|read=%d|%s|%s'):format(#shots.parts,table.concat(cols,'|'),table.concat(said,'|'))
+ end
+ local function typesNote()
+  if not env.report or #shots.parts==0 or (shots.typeLines or 0)>=TYPE_LINES then return end
+  local line=typesLine()
+  if line==shots.typesSaid then return end
+  shots.typesSaid,shots.typeLines=line,(shots.typeLines or 0)+1
+  pcall(env.report,line)
+ end
+ -- The shot box's answers: block to each projectile channel the hull boxes block, never a world type. Nil until
+ -- the body mesh is read (its channel is never one the box answers).
  local function shotAnswers(kept)
   local part,list=shots.meshPart,{}
   if not (shots.mesh and valid(part)) then return end -- test-lines-null-reads
   for _,ch in ipairs(shotBlocks(kept)) do
-   local ok,answer=pcall(function() return part:GetCollisionResponseToChannel(ch) end)
-   if not (ok and (answer==0 or answer==1 or answer==2)) then return end
-   list[ch]=answer
+   if not WORLD[ch] then list[ch]=2 end
   end
   if next(list) then return list end
+ end
+ -- The engine's rule: a class stops on a box of type kind only when it blocks kind and the box blocks the class's
+ -- own type; the weaker of the two answers decides.
+ local function shotStops(kind,answers)
+  local stops=0
+  if not (kind and answers) then return stops end
+  for i,part in ipairs(shots.parts) do
+   local mine=answer(part,kind)
+   if mine and math.min(mine,answers[shots.own[i]] or 0)==2 then stops=stops+1 end
+  end
+  return stops
  end
  -- One line at the first build of a match world, and one more each time a later build adds channels: which channels
  -- the boxes block, which classes are not read yet, and how each read class answers the box's own channel (the engine
  -- stops a shot only when both sides block).
  local function shotNote(kept,state)
   if not env.report then return end
-  local meets,sees={[0]=0,[1]=0,[2]=0},{[0]=0,[1]=0,[2]=0}
+  local meets,sees,tried={[0]=0,[1]=0,[2]=0},{[0]=0,[1]=0,[2]=0},{}
   for _,part in ipairs(shots.parts) do
    if valid(part) then -- test-lines-null-reads
     local ok,answer=pcall(function() return part:GetCollisionResponseToChannel(kept) end)
     if ok and meets[answer] then meets[answer]=meets[answer]+1 end
-    -- vehicle-shot-box: and the same class's answer to the shot box's channel (the body mesh's).
-    ok,answer=pcall(function() return part:GetCollisionResponseToChannel(shots.mesh) end)
-    if shots.mesh and ok and sees[answer] then sees[answer]=sees[answer]+1 end
+    -- vehicle-shot-box: and the same class's answer to the shot box's type.
+    ok,answer=pcall(function() return shots.kind and part:GetCollisionResponseToChannel(shots.kind) end)
+    if ok and sees[answer] then sees[answer]=sees[answer]+1 end
+    for _,ch in ipairs(SHOT_TYPES) do
+     ok,answer=pcall(function() return part:GetCollisionResponseToChannel(ch) end)
+     if ok and answer==2 then tried[ch]=(tried[ch] or 0)+1 end
+    end
    end
   end
   local answers=shotAnswers(kept)
   local said={}
   if answers then
-   for _,ch in ipairs(shotBlocks(kept)) do said[#said+1]=ch..':'..answers[ch] end
+   for _,ch in ipairs(shotBlocks(kept)) do
+    if answers[ch] then said[#said+1]=ch..':'..answers[ch] end -- never a world or vehicle type
+   end
   end
   local unread={}
   for _,path in ipairs(SHOT_CLASSES) do
    if not shots.read[path] then unread[#unread+1]=path:match('%.([%w_]+)$') end
   end
   local blocked=shotBlocks(kept)
+  -- vehicle-shot-box: stops=k/read by the engine's rule; below every read class it is a fault, never ready.
+  local stops=shotStops(shots.kind,answers)
+  -- vehicle-shot-box: some classes stop and the rest pass as before: partial, with the ones that pass; none: fault.
+  local passes={}
+  if answers and shots.kind and stops<#shots.parts then
+   for i,part in ipairs(shots.parts) do
+    local mine=answer(part,shots.kind)
+    if not (mine and math.min(mine,answers[shots.own[i]] or 0)==2) then passes[#passes+1]=shots.names[i] end
+   end
+  end
+  if answers and stops==0 and #shots.parts>0 then state='fault'
+  elseif answers and stops<#shots.parts then state='partial' end
+  local types={}
+  for _,ch in ipairs(SHOT_TYPES) do types[#types+1]=ch..':block'..(tried[ch] or 0) end
   pcall(env.report,('VEHICLE_BOX_SHOT|%s|blocked=%s|read=%d|unread=%s|box_channel=%d|meets=block:%d,overlap:%d,ignore:%d'
-   ..'|shot_box=%s|shot_answers=%s|shot_meets=block:%d,overlap:%d,ignore:%d')
+   ..'|shot_box=%s|shot_answers=%s|shot_meets=block:%d,overlap:%d,ignore:%d|stops=%d/%d|tried=%s|passes=%s')
    :format(state,#blocked>0 and table.concat(blocked,',') or '-',#shots.parts,
     #unread>0 and table.concat(unread,',') or '-',kept,meets[2],meets[1],meets[0],
-    answers and tostring(shots.mesh) or 'unavailable',#said>0 and table.concat(said,',') or '-',sees[2],sees[1],sees[0]))
+    answers and tostring(shots.kind or 'none') or 'unavailable',#said>0 and table.concat(said,',') or '-',
+    sees[2],sees[1],sees[0],stops,#shots.parts,table.concat(types,','),
+    #passes>0 and table.concat(passes,',',1,math.min(#passes,NAMED))..(#passes>NAMED and ',+'..(#passes-NAMED) or '')
+    or '-'))
  end
  -- At each build: read what is missing, add anything new to the boxes built before, say so.
  local function shotUpdate(kept)
-  local before=#shotBlocks(kept)
+  local before,was,read=#shotBlocks(kept),shots.kind,#shots.parts
   shotChannels()
+  -- vehicle-shot-box: the type, chosen again from every class read so far; once on, it stays (a class read later
+  -- that passes makes the line partial).
+  shots.kind=shotType() or was
   local blocks=shotBlocks(kept)
-  if #blocks>before then
+  if #blocks>before or shots.kind~=was then
    for _,ledger in ipairs({owned,replicas}) do
     for key,ticket in pairs(ledger) do
      local p=ticket.pawn
@@ -200,12 +301,13 @@ return function(env)
         end
        end)
       end
-      -- vehicle-shot-box: a shot box takes each new channel with the body mesh's answer.
+      -- vehicle-shot-box: a shot box takes each new projectile channel, and the type chosen now, then is on.
       local answers=ticket.shots and shotAnswers(kept)
       for _,c in ipairs(answers and ticket.shots or {}) do
        pcall(function()
         if valid(c) and same(p,c:GetOwner()) then
          for ch,a in pairs(answers) do c:SetCollisionResponseToChannel(ch,a) end
+         if shots.kind then c:SetCollisionObjectType(shots.kind);c:SetCollisionEnabled(1) end
         end
        end)
       end
@@ -213,10 +315,11 @@ return function(env)
     end
    end
   end
+  typesNote() -- vehicle-shot-types
   if not shots.noted then
    shots.noted=true
    shotNote(kept,shots.mesh and 'ready' or 'unavailable')
-  elseif #blocks>before then
+  elseif #blocks>before or shots.kind~=was or #shots.parts>read then
    shotNote(kept,'added')
   end
   return blocks
@@ -249,13 +352,9 @@ return function(env)
   for _,ch in ipairs(shotUpdate(kept)) do
    responses[ch]=2
   end
-  -- FIX(vehicle-shot-box) T3BackEndServer#1645: the boxes above stop only a shot that blocks the capsule's channel
-  -- (Pawn), and 14 of the 20 read classes ignore it (GS01 .007, VEHICLE_BOX_SHOT meets=block:1,overlap:5,ignore:14):
-  -- the channels they added did not stop a disc in game. Shots hit players on the body mesh's channel, so each shape
-  -- also gets a shot box: the same place, size and bone, the body mesh's channel, the body mesh's answer to each
-  -- projectile channel and no answer to anything else (traces, sight, movement), no overlap events. A shot stopping
-  -- on it is the hull's (vehicle_damage.lua box.shot). The hull boxes above stay as they were, for movement.
-  -- Depends on: shotAnswers() above; attach() keeping the box in made (unbind_replica()) and on the hull actor.
+  -- vehicle-shot-box: each shape also gets a shot box (shotAnswers() above), in the same place, size and bone, on the
+  -- type chosen by reading; the hull boxes stay as they were, for movement.
+  -- Depends on: attach() keeping the box in made (unbind_replica()) and on the hull actor.
   local answers=shotAnswers(kept)
   for i,shape in ipairs(shapes) do
    local c=attach(pawn,'BoxComponent',body,made)
@@ -279,11 +378,14 @@ return function(env)
      s:K2_SetRelativeTransform(transform(shape.location,shape.rotation),false,{},true)
      s:SetBoxExtent(shape.extent,false)
      s:SetGenerateOverlapEvents(false)
-     s:SetCollisionObjectType(shots.mesh)
      s:SetCollisionResponseToAllChannels(0)
      for ch,a in pairs(answers) do s:SetCollisionResponseToChannel(ch,a) end
-     s:SetCollisionEnabled(1)
-     assert(s:GetCollisionEnabled()==1,'vehicle shot box unavailable')
+     -- No type every class blocks yet: the box stays off (attach() made it so) until shotUpdate() finds one.
+     if shots.kind then
+      s:SetCollisionObjectType(shots.kind)
+      s:SetCollisionEnabled(1)
+      assert(s:GetCollisionEnabled()==1,'vehicle shot box unavailable')
+     end
      ticket.shots=ticket.shots or {}
      ticket.shots[#ticket.shots+1]=s
      record.boxes[i].shot=s

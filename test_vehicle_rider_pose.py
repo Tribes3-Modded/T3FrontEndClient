@@ -9,7 +9,7 @@ import re
 import unittest
 from unittest import mock
 
-from lupa.lua54 import LuaRuntime
+from lupa.lua54 import LuaError, LuaRuntime
 
 import asset_pack_contract as apc
 import test_asset_packs as packs
@@ -697,7 +697,7 @@ class StarterRiderLeanTests(unittest.TestCase):
 
     def test_undo_proof_the_stale_guard_fails_without_the_owner_check(self):
         source = STATION.read_text('utf-8')
-        undone = source.replace("    if not leanOwner(s) then return unlean(s) end -- the next scan", "", 1)
+        undone = source.replace("    if not leanOwner(s) then -- the next scan sees where the rider went\n", "    if false then\n", 1)
         self.assertNotEqual(source, undone)
         with self.assertRaises(Exception):
             self.load(undone)("side=nil;ride();mesh.owner=object('Other');side=1;frame()\nassert(atRest(mesh) and not mesh.writes)")
@@ -922,9 +922,99 @@ class StarterRiderTiltTests(unittest.TestCase):
             self.load(undone)(self.HEADING)
 
     def test_undo_proof_the_seated_guard_fails_without_the_check(self):
-        undone = self.undone("   elseif not leanSeated(s) then return unlean(s) end", "   end")
+        undone = self.undone("   elseif not leanSeated(s) then\n"
+                             "    tiltNote('seated|'..tostring(s.id),'refused|not_seated|id='..tostring(s.id))\n"
+                             "    return unlean(s)\n   end", "   end")
         with self.assertRaises(Exception):
             self.load(undone)(self.SEATED)
+
+class StarterRiderLeanIdTests(unittest.TestCase):
+    """FIX(vehicle-rider-lean-id) T3BackEndServer#1654: a rider posed before the ride was bound leans once it is."""
+
+    # The hull is not in the fleet yet when the riders are posed (the clip loads first); the binding comes with the
+    # next scan, with the same clip: both riders must lean on the next frame.
+    LATE = """
+        local saved=rows[1];rows[1]=nil
+        ride()
+        frame();assert(atRest(mesh) and atRest(q.Mesh),'leaned without a ride')
+        rows[1]=saved;scan();frame()
+        assert(leaning(walker.RootComponent,mesh,1) and leaning(q.RootComponent,q.Mesh,1),
+               'a rider posed before the ride was bound never leans')
+    """
+
+    def test_guard_a_rider_posed_before_the_ride_was_bound_leans_once_it_is(self):
+        StarterRiderLeanTests.load(self)(self.LATE)
+
+    def test_undo_proof_the_late_binding_guard_fails_without_the_refresh(self):
+        source = STATION.read_text('utf-8')
+        old = "      s.hull,s.id=w.hull,w.id\n"
+        self.assertEqual(source.count(old), 1)
+        with self.assertRaises(Exception):
+            StarterRiderLeanTests.load(self, source.replace(old, ''))(self.LATE)
+
+
+class StarterRiderTiltLineTests(unittest.TestCase):
+    """FIX(vehicle-rider-tilt-lines) T3BackEndServer#1654: a test-channel Starter says where a rider's tilt stops."""
+
+    SCENE = """
+        env.test_logging=@LOGGING@
+        local saved=rows[1];rows[1]=nil
+        ride();frame();frame()
+        rows[1]=saved;scan();frame();frame()
+        mesh.owner=object('Other');side=-1;scan() -- the full owner check runs at a scan
+        local got={}
+        for _,s in ipairs(reports) do if s:find('^VEHICLE_RIDER_TILT|') then got[#got+1]=s end end
+        return table.concat(got,';')
+    """
+
+    def lines(self, logging, source=None):
+        return StarterRiderLeanTests.load(self, source)(self.SCENE.replace('@LOGGING@', logging))
+
+    def test_guard_a_test_starter_says_where_each_riders_tilt_stops(self):
+        got = self.lines('true').split(';')
+        self.assertEqual(got[0], 'VEHICLE_RIDER_TILT|sync|riders=2')
+        self.assertEqual(got[1], 'VEHICLE_RIDER_TILT|refused|no_id')
+        self.assertIn('VEHICLE_RIDER_TILT|read|id=1|pitch=0.00|roll=10.00', got)
+        wrote = [line for line in got if line.startswith('VEHICLE_RIDER_TILT|wrote|id=1|pitch=0.00|roll=10.00|place=')]
+        self.assertEqual(len(wrote), 1, got)
+        self.assertEqual(len([line for line in got if line.startswith('VEHICLE_RIDER_TILT|back|id=1|same=1|')]), 1, got)
+        self.assertIn('VEHICLE_RIDER_TILT|refused|owner_mesh_owner|id=1', got)
+        self.assertEqual(len(got), len(set(got)), 'a line said twice')
+        for line in got:
+            self.assertNotIn('Body', line)
+            self.assertNotIn('Hull', line)
+
+    def test_guard_a_stable_starter_says_nothing(self):
+        self.assertEqual(self.lines('nil'), '')
+
+    def test_guard_the_lines_stop_at_their_cap(self):
+        source = STATION.read_text('utf-8')
+        self.assertEqual(source.count('  local TILT_LINES,tiltLines,tiltSaid=64,0,{}\n'), 1)
+        got = self.lines('true', source.replace('  local TILT_LINES,tiltLines,tiltSaid=64,0,{}\n',
+                                                '  local TILT_LINES,tiltLines,tiltSaid=2,0,{}\n'))
+        self.assertEqual(got.split(';'), ['VEHICLE_RIDER_TILT|sync|riders=2', 'VEHICLE_RIDER_TILT|refused|no_id'])
+
+    def test_undo_proof_the_line_guards_fail_without_their_parts(self):
+        source = STATION.read_text('utf-8')
+        cases = (
+            (" local function tiltOn() return env.test_logging==true and tiltLines<TILT_LINES end\n",
+             " local function tiltOn() return tiltLines<TILT_LINES end\n", 'nil'),
+            ("    s.lean.back=true\n", "", 'true'),
+            ("   tiltSaid[key]=true\n", "", 'true'),
+        )
+        for old, new, logging in cases:
+            with self.subTest(old.strip()):
+                self.assertEqual(source.count(old), 1, old)
+                with self.assertRaises((AssertionError, LuaError)):
+                    got = self.lines(logging, source.replace(old, new))
+                    if logging == 'nil':
+                        self.assertEqual(got, '')
+                    else:
+                        lines = got.split(';')
+                        self.assertEqual(len(lines), len(set(lines)))
+                        self.assertEqual(len([l for l in lines if '|back|' in l]), 1)
+
+
 
 if __name__ == '__main__':
     unittest.main()
