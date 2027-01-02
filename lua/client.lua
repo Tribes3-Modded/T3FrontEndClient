@@ -228,13 +228,30 @@ end
 -- a fault (that part should have loaded the asset before play); it is not a measuring probe, and nothing reads it.
 -- Depends on: StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712);
 -- the client round setting lateLoadMatch to its game state once this player's session is ready in that match, and
--- only when testLogging is on (test-logging-channel). The launcher script's main function has no local to spare (it
+-- only when testLogging is on (test-logging-channel), and clearing it when it sees another game state or none (a
+-- world change). The launcher script's main function has no local to spare (it
 -- holds at most 200: test_client_script_local_budget), so lateLoadMatch is a global on purpose, as mirrorFieldEnv is,
 -- and the rest lives in the do block, which ends after the loader.
 local load_community_asset
 do
 local countedMatch,lateLoads=nil,0
 local getinfo=debug and debug.getinfo
+-- FIX(pack-asset-whole) T3FrontEndClient#1188: StaticFindObject also finds an object whose load has not finished (the
+-- engine makes it first and fills it in later). One of those is used only when it is whole: no need-load or
+-- need-post-load flag and no async load under way. Otherwise, or when the flags cannot be read, LoadAsset runs as it
+-- did before and finishes the load.
+-- Depends on: UE4SS's UObject HasAnyFlags and HasAnyInternalFlags reading the object's own flags and its EObjectFlags
+-- and EInternalObjectFlags tables (RE-UE4SS 1ba38db4, LuaUObject.hpp 679-726, LuaMod.cpp 637-684).
+local flagsRead,notWhole,loading=pcall(function()
+    return EObjectFlags.RF_NeedLoad|EObjectFlags.RF_NeedPostLoad|EObjectFlags.RF_NeedPostLoadSubobjects,
+        EInternalObjectFlags.AsyncLoading
+end)
+if not flagsRead or math.type(notWhole)~='integer' or math.type(loading)~='integer' then notWhole,loading=nil,nil end
+local function whole(o)
+    if not notWhole then return false end
+    local read,busy=pcall(function() return o:HasAnyFlags(notWhole) or o:HasAnyInternalFlags(loading) end)
+    return read and busy==false
+end
 local function asking_part()
     if type(getinfo)~="function" then return "unknown" end
     for level=4,9 do -- 1 pcall, 2 asking_part, 3 load_community_asset, 4 its caller
@@ -250,7 +267,7 @@ local function asking_part()
 end
 function load_community_asset(path)
     local found=StaticFindObject(path)
-    if valid(found) then return found end
+    if valid(found) and whole(found) then return found end  -- pack-asset-whole
     if lateLoadMatch and valid(lateLoadMatch) then
         local match=tostring(lateLoadMatch:GetAddress())..' '..tostring(lateLoadMatch:GetFullName())
         if match~=countedMatch then countedMatch,lateLoads=match,0 end
@@ -12317,6 +12334,7 @@ local function client_tick(sys)
         configure_water(nil,nil)
         update_match_music(nil,nil)
         refresh_match_server_label(nil,nil)
+        lateLoadMatch=nil -- pack-asset-in-memory: no match in play, so no load is a late one
     end
     local armed=postMatchEscapeActive
     postMatchEscapeActive=false -- disarm callbacks during travel and early returns
@@ -12356,6 +12374,9 @@ local function client_tick(sys)
     end
     local gs=state();if not gs or gs:HasAuthority() then return suspend_match_services() end
     keep_view_settings(sys,gs) -- fog, sky and liquid screens stay on (#1220); first, for players and spectators
+    -- pack-asset-in-memory: another game state is another match (the next map's loading included): not late until its
+    -- session is ready.
+    if lateLoadMatch and not same_object(lateLoadMatch,gs) then lateLoadMatch=nil end
     configure_geometry(gs)
     configure_community_lighting(gs)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end

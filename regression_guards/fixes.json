@@ -13537,10 +13537,14 @@
       ],
       "depends_on": [
         "StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712).",
-        "The client round setting lateLoadMatch to its game state once this player's session is ready in that match, and only when testLogging is on (test-logging-channel): a plain assignment to a global the loader reads.",
+        "The client round setting lateLoadMatch to its game state once this player's session is ready in that match, and only when testLogging is on (test-logging-channel): a plain assignment to a global the loader reads; the round clearing it when it sees another game state (the next map's loading screen included) or none (suspend_match_services), so no load there is counted as late.",
         "The fix adding no main-function local (lateLoadMatch is a global on purpose, as mirrorFieldEnv is; its other state stays in the do block around the loader) (the launcher script's main function holds at most 200 locals, test_client_script_local_budget)."
       ],
       "guards": [
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_next_maps_game_state_clears_the_mark",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_no_match_in_play_clears_the_mark",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_same_game_state_keeps_the_mark",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_undo_proof_the_world_clears",
         "test_client_script_local_budget.ClientScriptBudget.test_launcher_scripts",
         "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_an_asset_in_memory_is_used_without_a_load",
         "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_an_asset_not_in_memory_loads_once_then_comes_from_memory",
@@ -13553,6 +13557,28 @@
         "test_pack_asset_in_memory.PackAssetInMemoryTests.test_undo_proof_the_guards_fail_without_the_fix"
       ],
       "in_game": "pending (T3FrontEndClient#1188): one test-channel match with rides and flag plays; the Starter's events name every late load of ours, or none."
+    },
+    {
+      "id": "pack-asset-whole",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "StaticFindObject also finds an object whose load has not finished (the engine makes it first and fills it in later). The community loader (pack-asset-in-memory) uses a found asset only when it is whole: no RF_NeedLoad, RF_NeedPostLoad or RF_NeedPostLoadSubobjects flag and no AsyncLoading internal flag. One still loading, or one whose flags cannot be read (no flag tables, or the read fails), goes through LoadAsset as before the memory shortcut, which finishes the load.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "UE4SS's UObject HasAnyFlags and HasAnyInternalFlags reading the object's own flags, and its EObjectFlags and EInternalObjectFlags tables (RE-UE4SS 1ba38db4: LuaUObject.hpp 679-726, LuaMod.cpp 637-684).",
+        "LoadAsset finishing a load that is under way before it returns (as before the memory shortcut)."
+      ],
+      "guards": [
+        "test_pack_asset_whole.PackAssetWholeTests.test_guard_a_whole_asset_is_used_without_a_load",
+        "test_pack_asset_whole.PackAssetWholeTests.test_guard_an_asset_still_loading_goes_through_load_asset",
+        "test_pack_asset_whole.PackAssetWholeTests.test_guard_unreadable_flags_go_through_load_asset_as_before",
+        "test_pack_asset_whole.PackAssetWholeTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): a test-channel match; pack, vehicle and music assets appear and play as before."
     },
     {
       "id": "music-pause-scan",

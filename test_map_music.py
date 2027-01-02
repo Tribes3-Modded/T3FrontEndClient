@@ -99,6 +99,8 @@ local function wave(path, submix)
  local a={bEnableBaseSubmix=true,SoundSubmixObject=submix}
  function a:GetFullName() return 'SoundWave '..path end
  function a:GetAddress() return path end  -- as every engine object has
+ function a:HasAnyFlags() return false end  -- loaded whole (pack-asset-whole)
+ function a:HasAnyInternalFlags() return false end
  return a
 end
 local sounds={

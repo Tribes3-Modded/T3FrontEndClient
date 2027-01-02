@@ -11,11 +11,22 @@ from release_contract import release_file
 ROOT = Path(__file__).resolve().parent
 BLOCK = '-- FIX(pack-asset-in-memory)'
 ROUND = '    if sessionReady and testLogging then lateLoadMatch=gs end\n'
-IN_MEMORY = "    local found=StaticFindObject(path)\n    if valid(found) then return found end\n"
+IN_MEMORY = "    local found=StaticFindObject(path)\n    if valid(found) and whole(found) then return found end  -- pack-asset-whole\n"
 TEST_ONLY_LINE = "    if lateLoadMatch and valid(lateLoadMatch) then\n"
+OTHER_STATE = 'if lateLoadMatch and not same_object(lateLoadMatch,gs)'
+NO_MATCH = '-- pack-asset-in-memory: no match in play'
 CAP = '        if lateLoads<60 then\n'
 
 PRELUDE = r'''
+-- UE4SS's flag tables (values as in UE 5.3) and an asset whose flags can be read, as the engine's can.
+EObjectFlags={RF_NeedLoad=0x400,RF_NeedPostLoad=0x1000,RF_NeedPostLoadSubobjects=0x2000}
+EInternalObjectFlags={AsyncLoading=0x100000}
+function asset(id,flags,internal)
+ local o={id=id,flags=flags or 0,internal=internal or 0}
+ function o:HasAnyFlags(f) return self.flags&f~=0 end
+ function o:HasAnyInternalFlags(f) return self.internal&f~=0 end
+ return o
+end
 lines={}
 loads=0
 memory={}
@@ -65,7 +76,7 @@ class PackAssetInMemoryTests(unittest.TestCase):
         return lua, lua.globals(), load, begun, ask
 
     def put(self, lua, where, path):
-        lua.globals()[where][path] = lua.execute('return {id=...}', path)
+        lua.globals()[where][path] = lua.eval('asset')(path)
         return path
 
     def test_guard_an_asset_in_memory_is_used_without_a_load(self):
@@ -168,6 +179,69 @@ class PackAssetInMemoryTests(unittest.TestCase):
             begun(lua.eval('state(1)'))
             load('/Game/Community/FX/Late.Late')
             self.assertEqual(len(lua.globals().lines), 1 if on else 0, channel)
+
+    def world_hooks(self, source=None):
+        # The round's two clears, each line as the round runs it: another game state, and no match in play.
+        source = source or client()
+
+        def line(marker):
+            at = source.index(marker)
+            start = source.rindex('\n', 0, at) + 1
+            return source[start:source.index('\n', at) + 1]
+        return ('function same_object(a,b) return a==b end\n'
+                'function round_sees(gs)\n' + line(OTHER_STATE) + 'end\n'
+                'function no_match()\n' + line(NO_MATCH) + 'end\n')
+
+    def world_runtime(self, source=None):
+        lua = LuaRuntime()
+        text = loader_source(source).replace('return load_community_asset,begun\n', self.world_hooks(source)
+                                             + 'return load_community_asset,begun\n')
+        load, begun = lua.execute(text)
+        return lua, lua.globals(), load, begun
+
+    def test_guard_the_next_maps_game_state_clears_the_mark(self):
+        lua, g, load, begun = self.world_runtime()
+        self.put(lua, 'disk', '/Game/Community/FX/Next.Next')
+        begun(lua.eval('state(1)'))
+        g.round_sees(lua.eval('state(2)'))  # the next map's game state, its session not ready yet
+        load('/Game/Community/FX/Next.Next')
+        self.assertEqual(len(g.lines), 0)
+        self.assertIsNone(g.lateLoadMatch)
+
+    def test_guard_no_match_in_play_clears_the_mark(self):
+        lua, g, load, begun = self.world_runtime()
+        self.put(lua, 'disk', '/Game/Community/FX/Next.Next')
+        begun(lua.eval('state(1)'))
+        g.no_match()  # travel: no game state, or not ours
+        load('/Game/Community/FX/Next.Next')
+        self.assertEqual(len(g.lines), 0)
+
+    def test_guard_the_same_game_state_keeps_the_mark(self):
+        lua, g, load, begun = self.world_runtime()
+        self.put(lua, 'disk', '/Game/Community/FX/Late.Late')
+        match = lua.eval('state(1)')
+        begun(match)
+        g.round_sees(match)
+        load('/Game/Community/FX/Late.Late')
+        self.assertEqual(len(g.lines), 1)
+
+    def test_undo_proof_the_world_clears(self):
+        source = client()
+        for name, old, new, guard in (
+            ('other state', OTHER_STATE + ' then lateLoadMatch=nil end', OTHER_STATE + ' then end',
+             self.test_guard_the_next_maps_game_state_clears_the_mark),
+            ('no match', 'lateLoadMatch=nil ' + NO_MATCH, 'local _=nil ' + NO_MATCH,
+             self.test_guard_no_match_in_play_clears_the_mark),
+        ):
+            self.assertEqual(source.count(old), 1, name)
+            undone = source.replace(old, new)
+            original = client
+            try:
+                globals()['client'] = lambda: undone
+                with self.subTest(name), self.assertRaises(AssertionError):
+                    guard()
+            finally:
+                globals()['client'] = original
 
     def test_undo_proof_the_guards_fail_without_the_fix(self):
         source = client()

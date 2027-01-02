@@ -17,6 +17,8 @@ RELEASE = '            release_held_music()\n'
 # The engine's memory as the loader sees it: a loaded wave stays findable until a collection, and a collection keeps
 # only the waves something still holds (a holder's or a playing component's Sound).
 MEMORY = r'''
+EObjectFlags={RF_NeedLoad=0x400,RF_NeedPostLoad=0x1000,RF_NeedPostLoadSubobjects=0x2000}
+EInternalObjectFlags={AsyncLoading=0x100000}
 loads=0
 local memory={}
 local LoadAsset=(function(base) return function(path)
