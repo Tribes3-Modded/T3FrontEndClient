@@ -23,7 +23,7 @@ local function object(name)
  return o
 end
 function FName(name) return name end
-reports,capsuleChanges={},0
+reports,typeLines,capsuleChanges={},{},0
 local world=object('world')
 local classes={}
 local function class(name)
@@ -111,7 +111,10 @@ function start()
   load_class=class,
   rows={roles={grav_cycle=role,assault_tank=role,scout_flier=role},cm_per_unit=1},
   shapes={world_shapes=function(row) return row.shapes end},
-  report=function(line) reports[#reports+1]=line end,
+  -- vehicle-shot-types: its lines kept apart (typeLines), so reports holds VEHICLE_BOX_SHOT and the rest.
+  report=function(line)
+   if line:sub(1,19)=='VEHICLE_SHOT_TYPES|' then typeLines[#typeLines+1]=line else reports[#reports+1]=line end
+  end,
  }
 end
 built={}
@@ -169,11 +172,11 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
             BP_Projectile_GrenadeLauncher_C=1, BP_Projectile_FusionMortar_C=23, BP_Projectile_Topaz_Thumper_C=27))
         self.assertEqual(got, [self.expected((14, 27))])
         self.assertEqual(capsule, 0, "the capsule's own answers were changed")
-        # The grenade's own type is WorldDynamic, which the shot box never answers: it is no stop (fault, 29/30).
-        self.assertEqual(reports, ['VEHICLE_BOX_SHOT|fault|blocked=1,14,23,27|read=30|unread=-|box_channel=2'
+        # The grenade's own type is WorldDynamic, which the shot box never answers: it passes (partial, 29/30).
+        self.assertEqual(reports, ['VEHICLE_BOX_SHOT|partial|blocked=1,14,23,27|read=30|unread=-|box_channel=2'
                                    '|meets=block:0,overlap:30,ignore:0'
                                    '|shot_box=6|shot_answers=14:2,23:2,27:2|shot_meets=block:30,overlap:0,ignore:0'
-                                   '|stops=29/30|tried=6:block30'])
+                                   '|stops=29/30|tried=6:block30|passes=BP_Projectile_GrenadeLauncher_C'])
 
     def test_guard_a_player_bodys_channels_are_never_changed(self):
         # A class on the capsule's own channel (Pawn) or the character mesh's leaves both answers as they were.
@@ -191,7 +194,7 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
         self.assertEqual(reports, ['VEHICLE_BOX_SHOT|ready|blocked=20|read=29|unread=BP_Projectile_Topaz_Spinfusor_C'
                                    '|box_channel=2|meets=block:0,overlap:29,ignore:0'
                                    '|shot_box=6|shot_answers=20:2|shot_meets=block:29,overlap:0,ignore:0'
-                                   '|stops=29/29|tried=6:block29'])
+                                   '|stops=29/29|tried=6:block29|passes=-'])
         # The disc's class arrives: the next build reads it, and the boxes built before block it too.
         self.vm.globals().channels[DISC] = 14
         self.vm.execute('answers()')
@@ -200,7 +203,7 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
                          ['VEHICLE_BOX_SHOT|added|blocked=14,20|read=30|unread=-|box_channel=2'
                           '|meets=block:0,overlap:30,ignore:0'
                           '|shot_box=6|shot_answers=14:2,20:2|shot_meets=block:30,overlap:0,ignore:0'
-                          '|stops=30/30|tried=6:block30'])
+                          '|stops=30/30|tried=6:block30|passes=-'])
         self.assertEqual(self.vm.globals().capsuleChanges, 0)
 
     def gone_and_foreign(self, source=None):
@@ -355,7 +358,8 @@ class VehicleShotBoxTests(unittest.TestCase):
         self.assertEqual(vm.globals().capsuleChanges, 0)
         self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|ready|'), reports)
         self.assertTrue(reports[0].endswith('|shot_box=6|shot_answers=14:2,27:2'
-                                            '|shot_meets=block:30,overlap:0,ignore:0|stops=30/30|tried=6:block30'),
+                                            '|shot_meets=block:30,overlap:0,ignore:0|stops=30/30|tried=6:block30'
+                                            '|passes=-'),
                         reports)
 
     def test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks(self):
@@ -387,30 +391,53 @@ class VehicleShotBoxTests(unittest.TestCase):
         self.assertEqual(sum(self.stops_by_the_engine(vm).values()), 0)
         self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|fault|') and '|stops=0/30|' in reports[0], reports)
 
+    def each(self, pairs):
+        """The same answers for every read class."""
+        return {path.rsplit('.', 1)[1]: dict(pairs) for path in classes_in(SPAWN.read_text(encoding='utf-8'))}
+
     def check_fallback(self, source=None):
-        """Every class blocks WorldDynamic, one overlaps Vehicle: the box takes no other type and stays off."""
-        vm, reports = self.built(source, answers={'BP_Projectile_Topaz_Spinfusor_C': {VEHICLE: 1}})
+        """Every class blocks WorldDynamic and none Vehicle: the box takes no other type and stays off."""
+        vm, reports = self.built(source, answers=self.each({VEHICLE: 1}))
         self.assertNotEqual(vm.eval('built[1].shot.type'), WORLD_DYNAMIC, 'the shot box took WorldDynamic')
-        self.assertEqual(vm.eval('built[1].shot.mode'), 0, 'a shot box is on although a class flies through it')
+        self.assertEqual(vm.eval('built[1].shot.mode'), 0, 'a shot box is on although no class stops on it')
         self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|fault|'), reports)
-        self.assertTrue(reports[0].endswith('|shot_box=none|shot_answers=14:2,27:2'
-                                            '|shot_meets=block:0,overlap:0,ignore:0|stops=0/30|tried=6:block29'), reports)
 
     def test_guard_a_class_that_does_not_block_vehicle_never_gives_world_dynamic(self):
         self.check_fallback()
 
     def check_no_type(self, source=None):
-        vm, reports = self.built(source, answers={'BP_Projectile_Topaz_Spinfusor_C': {VEHICLE: 1, WORLD_DYNAMIC: 0}})
+        vm, reports = self.built(source, answers=self.each({VEHICLE: 1, WORLD_DYNAMIC: 0}))
         self.assertTrue(vm.eval('built[1].shot~=nil'))
-        self.assertEqual(vm.eval('built[1].shot.mode'), 0, 'a shot box is on although a class flies through it')
+        self.assertEqual(vm.eval('built[1].shot.mode'), 0, 'a shot box is on although no class stops on it')
         self.assertEqual(vm.eval('row(built[1])'), self.expected((14, 27)), 'the hull box changed')
         self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|fault|'), reports)
         self.assertTrue(reports[0].endswith('|shot_box=none|shot_answers=14:2,27:2'
-                                            '|shot_meets=block:0,overlap:0,ignore:0|stops=0/30|tried=6:block29'),
+                                            '|shot_meets=block:0,overlap:0,ignore:0|stops=0/30|tried=6:block0|passes=-'),
                         reports)
 
-    def test_guard_with_no_type_every_class_blocks_the_box_is_off_and_the_line_says_fault(self):
+    def test_guard_while_no_class_blocks_vehicle_the_box_is_off_and_the_line_says_fault(self):
         self.check_no_type()
+
+    def check_partial(self, source=None):
+        """One class blocks Vehicle, the other 29 overlap it: the box is on, that class stops on it, the others pass
+        exactly as before (the hull boxes unchanged), and the line says partial and names them, never ready."""
+        answers = self.each({VEHICLE: 1})
+        answers['BP_Projectile_Topaz_Spinfusor_C'] = {}
+        vm, reports = self.built(source, answers=answers)
+        self.assertEqual(vm.eval('built[1].shot.type'), VEHICLE)
+        self.assertEqual(vm.eval('built[1].shot.mode'), 1, 'the shot box is off although a class stops on it')
+        self.assertEqual(vm.eval('row(built[1])'), self.expected((14, 27)), 'the hull box changed')
+        got = self.stops_by_the_engine(vm)
+        self.assertEqual([p.rsplit('.', 1)[1] for p, stop in got.items() if stop], ['BP_Projectile_Topaz_Spinfusor_C'])
+        self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|partial|'), reports)
+        passes = reports[0].rsplit('|passes=', 1)[1].split(',')
+        self.assertEqual(len(passes), 11, reports)
+        self.assertEqual(passes[-1], '+19')
+        self.assertNotIn('BP_Projectile_Topaz_Spinfusor_C', passes)
+        self.assertIn('|stops=1/30|tried=6:block1|', reports[0])
+
+    def test_guard_the_box_is_on_once_one_class_blocks_vehicle_and_the_rest_pass_as_before(self):
+        self.check_partial()
 
     def check_late_fault(self, source=None):
         channels = self.every()
@@ -423,11 +450,12 @@ class VehicleShotBoxTests(unittest.TestCase):
         reports = list(vm.globals().reports.values())
         self.assertTrue(reports[0].startswith('VEHICLE_BOX_SHOT|ready|') and '|stops=29/29|' in reports[0], reports)
         self.assertEqual(len(reports), 2, reports)
-        self.assertTrue(reports[1].startswith('VEHICLE_BOX_SHOT|fault|') and '|shot_box=6|' in reports[1]
-                        and '|stops=29/30|' in reports[1], reports)
+        self.assertTrue(reports[1].startswith('VEHICLE_BOX_SHOT|partial|') and '|shot_box=6|' in reports[1]
+                        and '|stops=29/30|' in reports[1]
+                        and reports[1].endswith('|passes=BP_Projectile_Topaz_Spinfusor_C'), reports)
         self.assertEqual(vm.eval('built[2].shot.type'), VEHICLE, 'the type the other classes stop on was dropped')
 
-    def test_guard_a_class_read_later_that_flies_through_makes_a_fault_line(self):
+    def test_guard_a_class_read_later_that_passes_makes_a_partial_line(self):
         self.check_late_fault()
 
     def check_world(self, source=None):
@@ -512,14 +540,96 @@ class VehicleShotBoxTests(unittest.TestCase):
             (self.check_shape, '      s:SetCollisionObjectType(shots.kind)\n', ''),
             (self.check_shape, ' local SHOT_TYPES={6}', ' local SHOT_TYPES={1}'),
             (self.check_fallback, ' local SHOT_TYPES={6}', ' local SHOT_TYPES={6,1}'),
-            (self.check_no_type, '   if all then return ch end\n', '   return ch\n'),
-            (self.check_no_type, "  if answers and stops<#shots.parts then state='fault' end\n", ''),
-            (self.check_late_fault, "  if answers and stops<#shots.parts then state='fault' end\n", ''),
-            (self.check_late_fault, '  shots.kind=shotType() or was\n', '  shots.kind=shotType()\n'),
+            (self.check_no_type, '    if answer(part,ch)==2 then return ch end', '    do return ch end'),
+            (self.check_no_type, "  if answers and stops==0 and #shots.parts>0 then state='fault'\n", '  if false then\n'),
+            (self.check_partial, "  elseif answers and stops<#shots.parts then state='partial' end\n", '  end\n'),
+            (self.check_late_fault, "  elseif answers and stops<#shots.parts then state='partial' end\n", '  end\n'),
+            (self.check_partial, '    if not (mine and math.min(mine,answers[shots.own[i]] or 0)==2) then passes', '    if false then passes'),
+            # All or nothing, as before: one class that does not block Vehicle kept the box off for every class.
+            (self.check_partial, '    if answer(part,ch)==2 then return ch end -- vehicle-shot-box: one class that blocks it is enough\n',
+             '    if answer(part,ch)~=2 then return end\n   end\n   do return ch end\n   for _=1,0 do\n'),
             (self.check_world, '   if not WORLD[ch] then list[ch]=2 end\n', '   list[ch]=2\n'),
             (self.check_late, '         for ch,a in pairs(answers) do c:SetCollisionResponseToChannel(ch,a) end\n', ''),
             (self.check_late, 'if valid(c) and same(p,c:GetOwner()) then', 'if valid(c) then'),
             (self.check_failed, '    if not fine then\n', '    if false then\n'),
+        ]
+        for check, line, undone in cases:
+            with self.subTest(line=line.strip()):
+                self.assertEqual(source.count(line), 1)
+                with self.assertRaises((AssertionError, LuaError)):
+                    check(source.replace(line, undone))
+
+
+class VehicleShotTypesLineTests(unittest.TestCase):
+    """FIX(vehicle-shot-types) T3BackEndServer#1645: one line with every read class's answers to every object type,
+    so one match says which type shots stop on, even if Vehicle is not it."""
+    built = VehicleShotBoxTests.built
+    boxes = VehicleBoxShotChannelTests.boxes
+    every = VehicleBoxShotChannelTests.every
+    each = VehicleShotBoxTests.each
+
+    def check_line(self, source=None):
+        answers = {'BP_Projectile_Topaz_Spinfusor_C': {0: 0, VEHICLE: 1}, 'BP_Projectile_Topaz_Chaingun_C': {1: 1}}
+        vm, _ = self.built(source, answers=answers)
+        lines = list(vm.globals().typeLines.values())
+        self.assertEqual(len(lines), 1, lines)
+        cols = lines[0].split('|')
+        self.assertEqual(cols[:2], ['VEHICLE_SHOT_TYPES', 'read=30'])
+        by = dict(c.split(':', 1) for c in cols[2:34])
+        self.assertEqual(sorted(by, key=int), [str(n) for n in range(32)])
+        self.assertEqual(by['0'], 'b29,i1')
+        self.assertEqual(by['1'], 'b29,o1')
+        self.assertEqual(by['2'], 'o30')
+        self.assertEqual(by['6'], 'b29,o1')
+        self.assertEqual(by['18'], 'o30')
+        self.assertEqual(cols[34:], ['no_block_0=BP_Projectile_Topaz_Spinfusor_C', 'no_block_1=BP_Projectile_Topaz_Chaingun_C',
+                                     'no_block_6=BP_Projectile_Topaz_Spinfusor_C'])
+        # The same readings at the next build: no new line.
+        vm.execute('answers()')
+        self.assertEqual(len(list(vm.globals().typeLines.values())), 1)
+        return vm
+
+    def test_guard_one_line_gives_every_read_classs_answer_to_every_type(self):
+        self.check_line()
+
+    def check_changes(self, source=None):
+        """A class read later that changes the counts gives one more line; at most 8 a match."""
+        channels = self.every()
+        channels[DISC] = None
+        self.boxes(channels, source)
+        vm = self.vm
+        self.assertEqual(len(list(vm.globals().typeLines.values())), 1)
+        self.assertIn('|read=29|', vm.globals().typeLines[1])
+        vm.globals().channels[DISC] = 14
+        vm.execute('answers()')
+        lines = list(vm.globals().typeLines.values())
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn('|read=30|', lines[1])
+        flip = vm.eval('function(path,a) partAnswers[path]={[0]=a} end')
+        for i in range(12):
+            flip(DISC, i % 2)
+            vm.execute('answers()')
+        self.assertEqual(len(list(vm.globals().typeLines.values())), 8, 'the types lines are not capped at 8')
+
+    def test_guard_a_later_read_that_changes_it_gives_one_more_line_capped(self):
+        self.check_changes()
+
+    def test_guard_more_than_ten_names_are_counted_not_listed(self):
+        vm, _ = self.built(answers=self.each({VEHICLE: 1}))
+        line = vm.globals().typeLines[1]
+        self.assertTrue(line.split('|')[-1].startswith('no_block_6='), line)
+        self.assertTrue(line.endswith(',+20'), line)
+        self.assertEqual(len(line.split('|')[-1].split(',')), 11, line)
+
+    def test_undo_proof_the_types_line_guards_fail_without_the_fix(self):
+        source = SPAWN.read_text(encoding='utf-8')
+        cases = [
+            (self.check_line, '  pcall(env.report,line)\n', ''),
+            (self.check_line, '    if names[ch] and a~=2 then names[ch][#names[ch]+1]=shots.names[i] end\n', ''),
+            (self.check_line, '  if line==shots.typesSaid then return end\n', ''),
+            (self.check_line, '  typesNote() -- vehicle-shot-types\n', ''),
+            (self.check_changes, "  if not env.report or #shots.parts==0 or (shots.typeLines or 0)>=TYPE_LINES then return end\n",
+             '  if not env.report or #shots.parts==0 then return end\n'),
         ]
         for check, line, undone in cases:
             with self.subTest(line=line.strip()):

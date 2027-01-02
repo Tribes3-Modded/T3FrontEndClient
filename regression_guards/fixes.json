@@ -10968,7 +10968,7 @@
       "issues": [
         "T3BackEndServer#1645"
       ],
-      "summary": "Each hull shape also gets a query-only shot box at the same place, size and bone as its hull box, with no overlap events, answering block to each projectile channel the hull boxes block and nothing to any other channel, never a world or vehicle type. Its object type is Vehicle (6), taken only when every projectile class read so far answers it with block, following the engine's rule that a moving shot stops only when both sides block; no other type is taken. WorldStatic is never taken. With no such type the box stays off and VEHICLE_BOX_SHOT says fault; a later read that finds one switches the live hulls' boxes on. VEHICLE_BOX_SHOT says stops=<k>/<read>. A stop on a shot box is its hull box's: one shot charges the hull once. The hull's own crew fires no engine projectile. A channel read later reaches the shot boxes of live hulls only; without the body mesh's profile no shot box is built. A shot box the engine refuses to make never costs the hull. The shot boxes are parts of the hull and go with it. Shared with T3BackEndServer (vehicle_spawn.lua).",
+      "summary": "Each hull shape also gets a query-only shot box at the same place, size and bone as its hull box, with no overlap events, answering block to each projectile channel the hull boxes block and nothing to any other channel, never a world or vehicle type. Its object type is Vehicle (6), never another type, switched on once any projectile class read so far answers it with block, following the engine's rule that a moving shot stops only when both sides block: those classes stop on it and the others pass as before, and VEHICLE_BOX_SHOT says partial and names them (passes=). WorldStatic is never taken. While no read class blocks Vehicle the box stays off and VEHICLE_BOX_SHOT says fault; a later read where one does switches the live hulls' boxes on. VEHICLE_BOX_SHOT says stops=<k>/<read>. A stop on a shot box is its hull box's: one shot charges the hull once. The hull's own crew fires no engine projectile. A channel read later reaches the shot boxes of live hulls only; without the body mesh's profile no shot box is built. A shot box the engine refuses to make never costs the hull. The shot boxes are parts of the hull and go with it. Shared with T3BackEndServer (vehicle_spawn.lua).",
       "code": [
         "runtime-fixes/vehicle_spawn.lua",
         "runtime-fixes/vehicle_shot_log.lua"
@@ -10988,14 +10988,35 @@
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_every_read_class_stops_on_the_shot_box_by_the_engines_rule",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_undo_proof_the_engines_rule_fails_with_the_body_meshs_type",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_class_that_does_not_block_vehicle_never_gives_world_dynamic",
-        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_with_no_type_every_class_blocks_the_box_is_off_and_the_line_says_fault",
-        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_class_read_later_that_flies_through_makes_a_fault_line",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_while_no_class_blocks_vehicle_the_box_is_off_and_the_line_says_fault",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_the_box_is_on_once_one_class_blocks_vehicle_and_the_rest_pass_as_before",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_class_read_later_that_passes_makes_a_partial_line",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_the_shot_box_never_answers_a_world_or_vehicle_type",
         "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_guard_the_vehicle_type_is_listed_only_by_the_vehicle_shot_ray",
         "test_vehicle_box_shot_channel.VehicleShotBoxNeighbourTests.test_undo_proof_the_neighbour_guards_fail_on_a_vehicle_listing",
         "test_vehicle_shot_log.VehicleShotSeenTests.test_each_own_shot_says_where_it_stopped_with_the_hosts_facts"
       ],
       "in_game": "pending (#1645): on GS01, VEHICLE_BOX_SHOT|ready with shot_box=6 and stops=<read>/<read>; discs, other projectiles and base turret shells at each vehicle (Grav Cycle, Shrike, Beowulf; empty, driven and with a passenger) stop on the hull and charge it once, and the shot lines say direct; players walk, ski and drive as before near a hull; a turret still fires at an occupied vehicle; riding FPS not worse (#1651)."
+    },
+    {
+      "id": "vehicle-shot-types",
+      "issues": [
+        1645
+      ],
+      "summary": "Host and Starter write one VEHICLE_SHOT_TYPES line with every read projectile class's answers to every object type 0 to 31 (counts: b block, o overlap, i ignore, u unreadable) and the short names of the classes that do not block WorldStatic (0), WorldDynamic (1) or Vehicle (6) (ten names and a count). Readings only, from the classes already read; written at the first read and again only when a later read changes it, at most 8 a match. One match then shows which type shots stop on, if Vehicle turns out not to be it.",
+      "code": [
+        "runtime-fixes/vehicle_spawn.lua"
+      ],
+      "depends_on": [
+        "shotChannels() keeping each read class's collision part and short name in the same order (shots.parts, shots.names); typesNote() running at every shotUpdate()."
+      ],
+      "guards": [
+        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_one_line_gives_every_read_classs_answer_to_every_type",
+        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_a_later_read_that_changes_it_gives_one_more_line_capped",
+        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_more_than_ten_names_are_counted_not_listed",
+        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_undo_proof_the_types_line_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (#1645): a host and a Starter log on GS01 each have a VEHICLE_SHOT_TYPES line with read= matching VEHICLE_BOX_SHOT."
     },
     {
       "id": "vehicle-rider-lean-id",
