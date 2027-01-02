@@ -11,8 +11,9 @@ from test_map_music import PLAYBACK
 from test_ta_music_cues import CUE_PRELUDE
 
 ROOT = Path(__file__).resolve().parent
-STEP = '            hold_music_step(gs,cueRow,stingerRow)  -- music-held-before-play: one file a round\n'
+STEP = '            hold_music_step(gs,cueRow,stingerRow,gain<=0 or (master~=nil and master<=0))  -- music-held-before-play\n'
 RELEASE = '            release_held_music()\n'
+PRELOAD = '            lateLoadPreload=true -- pack-asset-in-memory marks a late load of ours as |preload\n'
 
 # The engine's memory as the loader sees it: a loaded wave stays findable until a collection, and a collection keeps
 # only the waves something still holds (a holder's or a playing component's Sound).
@@ -21,8 +22,10 @@ EObjectFlags={RF_NeedLoad=0x400,RF_NeedPostLoad=0x1000,RF_NeedPostLoadSubobjects
 EInternalObjectFlags={AsyncLoading=0x100000}
 loads=0
 local memory={}
+preloadLoads,playLoads=0,0
 local LoadAsset=(function(base) return function(path)
  loads=loads+1
+ if lateLoadPreload then preloadLoads=preloadLoads+1 else playLoads=playLoads+1 end
  local asset,registered=base(path)
  if asset then memory[path]=asset end
  return asset,registered
@@ -45,12 +48,13 @@ def client():
 
 
 class MusicHeldBeforePlayTests(unittest.TestCase):
-    def start(self, source=None):
+    def start(self, source=None, music='0.5', master='0.25'):
         source = source or client()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         config = Path(temp.name) / 'audio.ini'
-        config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
+        self.config = config
+        self.set_levels(music, master)
         loader = source[source.index('-- FIX(pack-asset-in-memory)'):source.index('-- FIX(client-scope-once)')]
         begin = source.index('local update_match_music=(function()')
         body = source[begin:source.index('local shieldWallPreviewChecked', begin)]
@@ -68,6 +72,9 @@ class MusicHeldBeforePlayTests(unittest.TestCase):
             tick(g.pc, g.gs)
             return g.loads - before
         return step, g
+
+    def set_levels(self, music, master):
+        self.config.write_text(f'SavedSettingsConfig=("MusicSoundVolume","{music}"),("MasterSoundVolume","{master}")\n')
 
     def warmed(self, source=None):
         step, g = self.start(source)
@@ -105,6 +112,49 @@ class MusicHeldBeforePlayTests(unittest.TestCase):
         g.replace_world()
         step()
         self.assertTrue(all(h.destroyed and h.Sound is None for h in held))
+
+    def test_guard_nothing_is_held_while_the_players_music_is_off(self):
+        for music, master in (('0', '0.25'), ('0.5', '0')):
+            step, g = self.start(music=music, master=master)
+            for _ in range(16):
+                step()
+            self.assertEqual((g.preloadLoads, len(g.holders)), (0, 0), (music, master))
+            lines = [line for line in g.report_lines().values() if line.startswith('MATCH_MUSIC_HELD')]
+            self.assertEqual(lines, ['MATCH_MUSIC_HELD|files=0|music_off'], (music, master))
+
+    def test_guard_music_turned_off_lets_go_and_turned_on_holds_again(self):
+        step, g, _ = self.warmed()
+        held = list(g.holders.values())
+        self.set_levels('0', '0.25')
+        step()
+        self.assertTrue(all(h.destroyed for h in held))
+        self.set_levels('0.5', '0.25')
+        for _ in range(16):
+            step()
+        self.assertEqual(sum(1 for h in g.holders.values() if not h.destroyed), 13)
+
+    def test_guard_the_preload_marks_its_own_loads(self):
+        step, g, _ = self.warmed()
+        # The playing battle state loads its own file in the first round; the preload loads the other 12.
+        self.assertEqual((g.preloadLoads, g.playLoads), (12, 1))
+        self.assertIsNone(g.lateLoadPreload)
+
+    def test_undo_proof_the_music_off_and_preload_mark(self):
+        source = client()
+        for name, old, new, guard in (
+            ('music off', STEP, STEP.replace('gain<=0 or (master~=nil and master<=0)', 'false'),
+             self.test_guard_nothing_is_held_while_the_players_music_is_off),
+            ('mark', PRELOAD, '', self.test_guard_the_preload_marks_its_own_loads),
+        ):
+            self.assertEqual(source.count(old), 1, name)
+            undone = source.replace(old, new)
+            original = client
+            try:
+                globals()['client'] = lambda: undone
+                with self.subTest(name), self.assertRaises(AssertionError):
+                    guard()
+            finally:
+                globals()['client'] = original
 
     def test_undo_proof_the_guards_fail_without_the_fix(self):
         source = client()

@@ -11,10 +11,11 @@ from release_contract import release_file
 ROOT = Path(__file__).resolve().parent
 BLOCK = '-- FIX(pack-asset-in-memory)'
 ROUND = '    if sessionReady and testLogging then lateLoadMatch=gs end\n'
-IN_MEMORY = "    local found=StaticFindObject(path)\n    if valid(found) and whole(found) then return found end  -- pack-asset-whole\n"
-TEST_ONLY_LINE = "    if lateLoadMatch and valid(lateLoadMatch) then\n"
+IN_MEMORY = "        if ok then return found end  -- pack-asset-whole\n"
+TEST_ONLY_LINE = "    if why~='unreadable' and lateLoadMatch and valid(lateLoadMatch) then\n"
 OTHER_STATE = 'if lateLoadMatch and not same_object(lateLoadMatch,gs)'
 NO_MATCH = '-- pack-asset-in-memory: no match in play'
+MARK = "..(lateLoadPreload and '|preload' or '')"
 CAP = '        if lateLoads<60 then\n'
 
 PRELUDE = r'''
@@ -180,6 +181,19 @@ class PackAssetInMemoryTests(unittest.TestCase):
             load('/Game/Community/FX/Late.Late')
             self.assertEqual(len(lua.globals().lines), 1 if on else 0, channel)
 
+    def test_guard_our_music_preload_is_marked_as_such(self):
+        lua, g, load, begun, ask = self.runtime()
+        self.put(lua, 'disk', '/Game/Community/Music/Flag.Flag')
+        self.put(lua, 'disk', '/Game/Community/FX/Late.Late')
+        begun(lua.eval('state(1)'))
+        g.lateLoadPreload = True
+        load('/Game/Community/Music/Flag.Flag')
+        g.lateLoadPreload = None
+        load('/Game/Community/FX/Late.Late')
+        lines = list(g.lines.values())
+        self.assertTrue(lines[0].endswith('|preload'), lines)
+        self.assertFalse(lines[1].endswith('|preload'), lines)
+
     def world_hooks(self, source=None):
         # The round's two clears, each line as the round runs it: another game state, and no match in play.
         source = source or client()
@@ -256,6 +270,7 @@ class PackAssetInMemoryTests(unittest.TestCase):
              self.test_guard_a_match_that_has_ended_names_nothing),
             ('caller', '    for level=4,9 do', '    for level=3,9 do',
              self.test_guard_a_load_after_play_has_begun_names_the_path_and_our_part),
+            ('preload mark', MARK, '', self.test_guard_our_music_preload_is_marked_as_such),
             ('round', ROUND, '',
              self.test_guard_the_round_marks_play_begun_once_the_session_is_ready),
         ):

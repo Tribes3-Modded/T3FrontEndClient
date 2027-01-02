@@ -230,8 +230,10 @@ end
 -- the client round setting lateLoadMatch to its game state once this player's session is ready in that match, and
 -- only when testLogging is on (test-logging-channel), and clearing it when it sees another game state or none (a
 -- world change). The launcher script's main function has no local to spare (it
--- holds at most 200: test_client_script_local_budget), so lateLoadMatch is a global on purpose, as mirrorFieldEnv is,
--- and the rest lives in the do block, which ends after the loader.
+-- holds at most 200: test_client_script_local_budget; a main-chunk local such as mirrorFieldEnv counts against it), so
+-- lateLoadMatch, and lateLoadPreload (set by our own music preload, music-held-before-play), are globals on purpose;
+-- the rest lives in the do block, which ends after the loader. A load our preload makes after play began is marked
+-- |preload. Flags that cannot be read (pack-asset-whole) are said once, and those loads are not named as late.
 local load_community_asset
 do
 local countedMatch,lateLoads=nil,0
@@ -247,10 +249,13 @@ local flagsRead,notWhole,loading=pcall(function()
         EInternalObjectFlags.AsyncLoading
 end)
 if not flagsRead or math.type(notWhole)~='integer' or math.type(loading)~='integer' then notWhole,loading=nil,nil end
-local function whole(o)
-    if not notWhole then return false end
+local flagsNoted=false
+local function whole(o) -- true, or false and why: 'loading' or 'unreadable'
+    if not notWhole then return false,'unreadable' end
     local read,busy=pcall(function() return o:HasAnyFlags(notWhole) or o:HasAnyInternalFlags(loading) end)
-    return read and busy==false
+    if not read or type(busy)~='boolean' then return false,'unreadable' end
+    if busy then return false,'loading' end
+    return true
 end
 local function asking_part()
     if type(getinfo)~="function" then return "unknown" end
@@ -267,13 +272,22 @@ local function asking_part()
 end
 function load_community_asset(path)
     local found=StaticFindObject(path)
-    if valid(found) and whole(found) then return found end  -- pack-asset-whole
-    if lateLoadMatch and valid(lateLoadMatch) then
+    local why
+    if valid(found) then
+        local ok
+        ok,why=whole(found)
+        if ok then return found end  -- pack-asset-whole
+        if why=='unreadable' and not flagsNoted then
+            flagsNoted=true -- once a run: every found asset then goes through LoadAsset, as before this loader
+            report('PACK_ASSET_FLAGS_UNREADABLE|'..(notWhole and 'read_failed' or 'no_flag_tables'))
+        end
+    end
+    if why~='unreadable' and lateLoadMatch and valid(lateLoadMatch) then
         local match=tostring(lateLoadMatch:GetAddress())..' '..tostring(lateLoadMatch:GetFullName())
         if match~=countedMatch then countedMatch,lateLoads=match,0 end
         if lateLoads<60 then
             lateLoads=lateLoads+1
-            report('LOADED_DURING_PLAY|'..tostring(path):sub(1,300)..'|'..asking_part())
+            report('LOADED_DURING_PLAY|'..tostring(path):sub(1,300)..'|'..asking_part()..(lateLoadPreload and '|preload' or ''))
         end
     end
     local asset,registered=LoadAsset(path)
@@ -11040,8 +11054,16 @@ local update_match_music=(function()
         for _,role in ipairs(sorted(cues)) do add(cues[role]) end
         return list
     end
-    local function hold_music_step(gs,cueRow,stingerRow)
+    local function hold_music_step(gs,cueRow,stingerRow,off)
         if not cueRow and not stingerRow then return end
+        -- music-held-before-play: the player's music (or all sound) is off, so none of it plays: hold nothing, let go of
+        -- what was held, and say so once a world. Turned on again, the map's files are queued again.
+        if off then
+            if heldMusic.queue or heldMusic.count>0 then release_held_music() end
+            if not heldMusic.off then heldMusic.off=true;report('MATCH_MUSIC_HELD|files=0|music_off') end
+            return
+        end
+        if heldMusic.off then heldMusic.off=nil end
         if not heldMusic.queue then  -- once per world: a new world releases them first (no name read each round)
             heldMusic.queue=music_files(cueRow,stingerRow)
             heldMusic.total=#heldMusic.queue
@@ -11049,7 +11071,9 @@ local update_match_music=(function()
         local spec=heldMusic.queue and table.remove(heldMusic.queue,1)
         if not spec then return end
         if not heldMusic.failed and heldMusic.count<MAX_HELD_MUSIC then
+            lateLoadPreload=true -- pack-asset-in-memory marks a late load of ours as |preload
             local found,asset=pcall(native_candidate,spec)
+            lateLoadPreload=nil
             if found then
                 local made,holder=pcall(function()
                     local c=gs:AddComponentByClass(StaticFindObject('/Script/Engine.AudioComponent'),true,
@@ -11188,7 +11212,7 @@ local update_match_music=(function()
                 stingerSeen=nil
             end
             local nativePlaying=cuePlaying or sync_native(pc,selected and selected.music_candidates,gain)
-            hold_music_step(gs,cueRow,stingerRow)  -- music-held-before-play: one file a round
+            hold_music_step(gs,cueRow,stingerRow,gain<=0 or (master~=nil and master<=0))  -- music-held-before-play
             local route=not nativePlaying and selected and selected.music_route
             if route and not soundtrack.routes[route] then route=nil end
             local ready=route and track_ready(route,now)
