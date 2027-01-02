@@ -515,3 +515,51 @@ class RiderLeanReadTests(unittest.TestCase):
         self.assertEqual(TILT_OF_SOURCE.count(TILT_OF_BODY), 1)
         with self.assertRaises(LuaError):
             self.run_reads(TILT_OF_SOURCE.replace(TILT_OF_BODY, EULER_BODY, 1))
+
+
+class RiderLeanNullReadTests(unittest.TestCase):
+    """FIX(test-lines-null-reads) T3BackEndServer#1656: a rider-lean handle is kept across frames; its read looks at
+    the part again first and reads nothing from a part that is gone."""
+    start = client.VehicleClientTests.start
+    assert_healthy = client.VehicleClientTests.assert_healthy
+    GUARD = "   assert(here(c),'rider lean part')\n"
+
+    GONE = """
+    drive();cycle(false);negotiate()
+    local row=visible[42]
+    local cap=object()
+    function cap:K2_GetComponentRotation() return {Pitch=0,Yaw=0,Roll=0} end
+    row.pawn.RootComponent=cap
+    row.model=row.model or {}
+    function row.model.offset() return {Pitch=0,Yaw=-90,Roll=0} end
+    rotationReads=0
+    function root:K2_GetComponentRotation() rotationReads=rotationReads+1;return {Pitch=0,Yaw=-90,Roll=0} end
+    function root:K2_GetComponentLocation() return {X=0,Y=0,Z=0} end
+    tick({});lean(0)
+    local h=stationView.riderLean(42)
+    assert(h and h.read(),'no read of the shown model')
+    local n=rotationReads
+    root.dead=true
+    local ok,why=pcall(h.read)
+    assert(rotationReads==n,'read the rotation of a part that is gone')
+    assert(not ok and tostring(why):find('rider lean part',1,true),'no refusal: '..tostring(why))
+    """
+
+    def run_gone(self):
+        run = self.start(SETUP + CAPTURE)
+        real = self.lua.execute((client.RUNTIME / 'asset_pack_shapes.lua').read_text('utf-8'))
+        shapes = self.lua.globals().env.shapes
+        for name in ('rotator_quat', 'quat_mul', 'rotate', 'tilt_of'):
+            shapes[name] = real[name]
+        run(self.GONE)
+
+    def test_guard_a_kept_handle_reads_nothing_from_a_part_that_is_gone(self):
+        self.run_gone()
+
+    def test_undo_proof_the_gone_guard_fails_without_the_check(self):
+        path = client.RUNTIME / 'vehicle_nozzles.lua'
+        source = path.read_text('utf-8')
+        self.assertEqual(source.count(self.GUARD), 1)
+        with patch.dict(client.RUNTIME_SOURCE_OVERRIDE, {path.name: source.replace(self.GUARD, '', 1)}):
+            with self.assertRaises(LuaError):
+                self.run_gone()

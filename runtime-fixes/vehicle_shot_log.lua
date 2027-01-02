@@ -7,6 +7,10 @@
 -- ValProjectile:OnProjectileStopped running in this game for the player's own shots; the station's rows carrying the
 -- hull boxes (r.hull.boxes) built by vehicle_spawn.lua's bind_replica; client.lua's env.shot_stops (test-hit-counts)
 -- handing it each OnProjectileStopped from the one registration it shares with the hit counts.
+-- FIX(test-lines-null-reads) T3BackEndServer#1656 [MUST STAY ACTIVE]: nothing here reads from a projectile, its
+-- collision part, a box, a hit part or its owner, the controller or a vehicle pawn before valid() on exactly that
+-- object: a read on a null engine object ends the game, pcall or not (2027.01.02.001 crashed on joining).
+-- Depends on: env.valid asking the engine (IsValid) without reading the object's fields.
 return function(env,view)
  local valid,report=env.valid,env.report
  local LINES,NEAR=400,400
@@ -25,6 +29,7 @@ return function(env,view)
   return r and r.hull and r.hull.boxes or {}
  end
  local function at(component)
+  if not valid(component) then return end -- test-lines-null-reads
   local ok,p=pcall(function() return component:K2_GetComponentLocation() end)
   if ok and point(p) then return p end
  end
@@ -64,18 +69,19 @@ return function(env,view)
   local part
   pcall(function()
    part=projectile:GetCollisionComp()
+   if not valid(part) then part=nil;return end -- test-lines-null-reads
    local c=part:GetCollisionObjectType()
    if finite(c) then channel=c end
   end)
   local box=boxes(r)[1]
-  if finite(channel) and box then
+  if finite(channel) and box and valid(box.component) then
    pcall(function() answer=box.component:GetCollisionResponseToChannel(channel) end)
    -- The shot's own answer to the box's channel: the engine stops it only when both sides block (backend #1645).
    pcall(function() sees=part:GetCollisionResponseToChannel(box.component:GetCollisionObjectType()) end)
    -- FIX(vehicle-shot-box) T3BackEndServer#1645: the same both ways for the shot box built with it ('-': none).
    -- Depends on: vehicle_spawn.lua keeping the shot box as box.shot on the same record.boxes entry.
    local shot=box.shot
-   if shot~=nil then
+   if shot~=nil and valid(shot) then
     shotAnswer,shotSees='?','?'
     pcall(function() shotAnswer=shot:GetCollisionResponseToChannel(channel) end)
     pcall(function() shotSees=part:GetCollisionResponseToChannel(shot:GetCollisionObjectType()) end)
@@ -91,7 +97,8 @@ return function(env,view)
  end
  local function own(projectile)
   local shooter=projectile.Instigator
-  if same(shooter,env.pc.Pawn) then return true end
+  local pc=env.pc
+  if valid(pc) and same(shooter,pc.Pawn) then return true end -- test-lines-null-reads
   local ok,r=pcall(function() return view.driverRow and view.driverRow(env.pc) end)
   return ok and r and same(shooter,r.pawn)
  end
@@ -149,6 +156,7 @@ return function(env,view)
    say=key and 'board|'..key or 'exit|'..ride.key
    ride.key,ride.still,ride.since=key,false,now
   elseif key then
+   if not valid(row.pawn) then return end -- test-lines-null-reads
    local ok,v=pcall(function() return row.pawn:GetVelocity() end)
    if not (ok and point(v)) then return end
    if v.X*v.X+v.Y*v.Y+v.Z*v.Z>=STILL*STILL then ride.since=now end

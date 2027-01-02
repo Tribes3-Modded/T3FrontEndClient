@@ -709,6 +709,9 @@ return function(env,view)
   local c=row and view.shotMesh(row)
   if not c then return end
   return {part=c:GetAddress(),shown=function() return here(c) and c:IsVisible() end,read=function()
+   -- FIX(test-lines-null-reads) T3BackEndServer#1656 [MUST STAY ACTIVE]: the part is looked at again before any read; a handle is kept
+   -- across frames. Depends on: here() asking the engine first (valid).
+   assert(here(c),'rider lean part')
    local cap=here(row.pawn) and row.pawn.RootComponent
    assert(cap and here(cap) and type(row.model.offset)=='function','rider lean hull')
    local at=c:K2_GetComponentLocation()

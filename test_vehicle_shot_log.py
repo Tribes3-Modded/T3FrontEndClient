@@ -4,7 +4,7 @@ channel and box answer the host's VEHICLE_SHOT line carries."""
 import unittest
 from pathlib import Path
 
-from lupa.lua54 import LuaRuntime
+from lupa.lua54 import LuaError, LuaRuntime
 
 ROOT = Path(__file__).resolve().parent
 MODULE = ROOT / 'runtime-fixes' / 'vehicle_shot_log.lua'
@@ -202,6 +202,78 @@ return n
                 # Without "or nil" the first round before any ride stops with a Lua error: a failure as well.
                 with self.assertRaises(Exception):
                     self.check(source.replace(old, new))
+
+
+# FIX(test-lines-null-reads) T3BackEndServer#1656: the same harness with engine-like fakes: any read on an invalid
+# object is recorded (the game would crash there, pcall or not), and env.valid asks only whether it is there.
+NULL_HARNESS = r'''
+nullReads={}
+NULLMT,nullNames={},setmetatable({},{__mode='k'})
+NULLMT.__index=function(o,k)
+ nullReads[#nullReads+1]=tostring(nullNames[o])..'.'..tostring(k)
+ error('read on a null object: '..tostring(nullNames[o])..'.'..tostring(k),0)
+end
+function null(name) local o=setmetatable({},NULLMT);nullNames[o]=name;return o end
+''' + HARNESS.replace("local env={valid=function(o) return o~=nil end,",
+                      "local env={valid=function(o) return o~=nil and getmetatable(o)~=NULLMT end,", 1).replace(
+    "service=assert(load(source))()(env,view)", "ENV=env\nservice=assert(load(source))()(env,view)", 1)
+
+NULL_SHOT_GUARDS = {
+    'the collision part': ("   if not valid(part) then part=nil;return end -- test-lines-null-reads\n", ""),
+    'a hull box': ("  if finite(channel) and box and valid(box.component) then", "  if finite(channel) and box then"),
+    'a box place': ("  if not valid(component) then return end -- test-lines-null-reads\n", ""),
+    'a shot box': ("   if shot~=nil and valid(shot) then", "   if shot~=nil then"),
+    'the controller': ("  if valid(pc) and same(shooter,pc.Pawn) then return true end -- test-lines-null-reads",
+                       "  if same(shooter,pc.Pawn) then return true end"),
+    'the ride pawn': ("   if not valid(row.pawn) then return end -- test-lines-null-reads\n", ""),
+}
+
+
+class ShotLogNullReadTests(unittest.TestCase):
+    """FIX(test-lines-null-reads) T3BackEndServer#1656 [MUST STAY ACTIVE]: the shot log and the ride lines read nothing
+    from a projectile's collision part, a hull box, a shot box, the controller or the ride's vehicle pawn that is not
+    there (a part or vehicle destroyed mid-shot, the match ending)."""
+
+    STORY = r'''
+    -- A projectile whose collision part is gone.
+    local p=shot(pawn,14,true)
+    function p:GetCollisionComp() return null('collision part') end
+    stop(p,{X=950,Y=0,Z=0},hullPawn)
+    -- A shot box that is gone, then a hull box that is gone.
+    hull.hull.boxes[1].shot=null('shot box')
+    stop(shot(pawn,14,true),{X=950,Y=0,Z=0},hullPawn)
+    hull.hull.boxes[1].shot=nil
+    hull.hull.boxes[1].component=null('hull box')
+    stop(shot(pawn,14,true),{X=950,Y=0,Z=0},hullPawn)
+    stop(shot(pawn,14,true),{X=3000,Y=0,Z=0})
+    -- The ride: the vehicle pawn gone while riding.
+    local row={id=42,role='grav_cycle',pawn=hullPawn}
+    service.ride(row,false,0)
+    row.pawn=null('vehicle pawn')
+    service.ride(row,false,1);service.ride(row,false,3)
+    -- The match ends: the controller goes.
+    ENV.pc=null('controller')
+    stop(shot(object{},14,true),{X=950,Y=0,Z=0},hullPawn)
+    '''
+
+    def reads(self, source=None):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(NULL_HARNESS, source or MODULE.read_text(encoding='utf-8'))
+        try:
+            lua.execute(self.STORY)
+        except LuaError as e:  # a read no pcall caught: the crash as well
+            return [str(e)]
+        return list(lua.globals().nullReads.values())
+
+    def test_guard_nothing_is_read_from_a_missing_part_box_controller_or_vehicle(self):
+        self.assertEqual(self.reads(), [])
+
+    def test_undo_proof_each_null_guard_fails_without_it(self):
+        text = MODULE.read_text(encoding='utf-8')
+        for name, (old, new) in NULL_SHOT_GUARDS.items():
+            with self.subTest(name):
+                self.assertEqual(text.count(old), 1, name)
+                self.assertNotEqual(self.reads(text.replace(old, new, 1)), [], name)
 
 
 if __name__ == '__main__':

@@ -11010,6 +11010,35 @@
       "in_game": "pending (#1651): on a test-channel Starter, a ride gives board, still after 2 s parked, moving when driven and exit lines with times in the UE4SS log; nothing on stable."
     },
     {
+      "id": "test-lines-null-reads",
+      "issues": [
+        "T3BackEndServer#1656"
+      ],
+      "must_stay_active": true,
+      "summary": "The test-channel lines and the vehicle shot reads take nothing from an engine object that is not there: no field or method of a pawn, a PlayerState, a projectile, its collision part, a hit part's owner, a hull box, a shot box, the controller, the ride's vehicle pawn, the body mesh part or a class's stored collision part is read before valid() on exactly that object. A read on a null engine object ends the game (EXCEPTION_ACCESS_VIOLATION reading 0x10, the object's class), pcall or not: build 2027.01.02.001 crashed on joining a match, in the first test-channel round, before the player had a body (pc.Pawn:GetClass() in testEvents.round, which since the events lines runs while joining and dead too). Covered: testEvents round (controller, pawn, PlayerState, match state), count (projectile, target PlayerState), slot_of and carrier_dead (PlayerState); vehicle_shot_log facts (collision part, hull box, shot box), at() (box place), own() (controller) and the ride lines (vehicle pawn); view.riderLean's kept handle (the part); vehicle_spawn.lua's body mesh part and stored class parts.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/vehicle_shot_log.lua",
+        "runtime-fixes/vehicle_nozzles.lua",
+        "runtime-fixes/vehicle_spawn.lua"
+      ],
+      "depends_on": [
+        "valid() (client.lua) and env.valid asking the engine (IsValid) without reading the object's fields; here() calling valid first.",
+        "The tests' fakes recording every read on an invalid object, so a pcall in the code cannot hide one."
+      ],
+      "guards": [
+        "test_test_event_lines.TestLinesNullReadTests.test_guard_nothing_is_read_from_a_missing_pawn_playerstate_projectile_or_match",
+        "test_test_event_lines.TestLinesNullReadTests.test_undo_proof_each_null_guard_fails_without_it",
+        "test_vehicle_shot_log.ShotLogNullReadTests.test_guard_nothing_is_read_from_a_missing_part_box_controller_or_vehicle",
+        "test_vehicle_shot_log.ShotLogNullReadTests.test_undo_proof_each_null_guard_fails_without_it",
+        "test_vehicle_box_shot_channel.ShotReadNullTests.test_guard_no_read_from_a_body_mesh_or_class_part_that_is_gone",
+        "test_vehicle_box_shot_channel.ShotReadNullTests.test_undo_proof_each_null_guard_fails_without_it",
+        "test_vehicle_cycle_lean.RiderLeanNullReadTests.test_guard_a_kept_handle_reads_nothing_from_a_part_that_is_gone",
+        "test_vehicle_cycle_lean.RiderLeanNullReadTests.test_undo_proof_the_gone_guard_fails_without_the_check"
+      ],
+      "in_game": "pending (#1656): on a test-channel Starter, joining a match (Arx Novena first), dying and respawning, driving, and the match's end: no crash; HITS, PLAYER_*, FLAG_EVENT, VEHICLE_SHOT_SEEN and VEHICLE_RIDE lines as before."
+    },
+    {
       "id": "vehicle-rider-pose",
       "issues": [
         1452,
