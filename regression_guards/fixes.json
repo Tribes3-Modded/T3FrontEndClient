@@ -11002,7 +11002,7 @@
         "attach() adding each box to the hull actor and to made (unbind_replica()); spawn() and bind_replica() building in build(); the shot box kept as box.shot on the same record.boxes entry."
       ],
       "guards": [
-        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks",
+        "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_vehicle_once_a_class_blocks_it",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_without_the_body_mesh_profile_no_shot_box_is_built",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_a_late_channel_reaches_the_shot_boxes_of_live_hulls_only",
         "test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_no_shot_box_is_left_after_a_hull_goes",
@@ -13943,6 +13943,13 @@
     }
   ],
   "replaced": [
+    {
+      "fix": "vehicle-shot-box",
+      "dropped": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks"],
+      "by": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_on_vehicle_once_a_class_blocks_it"],
+      "issue": "T3BackEndServer#1645",
+      "reason": "Renamed only, same test: the box is on Vehicle once any read class blocks it (the others pass as before), not only when every class does, and the name now says so."
+    },
     {
       "fix": "vehicle-shot-box",
       "dropped": ["test_vehicle_box_shot_channel.VehicleShotBoxTests.test_guard_each_shape_gets_a_shot_box_answering_shots_as_the_body_mesh"],

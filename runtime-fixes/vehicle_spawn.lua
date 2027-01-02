@@ -257,7 +257,7 @@ return function(env)
    if not shots.read[path] then unread[#unread+1]=path:match('%.([%w_]+)$') end
   end
   local blocked=shotBlocks(kept)
-  -- vehicle-shot-box: stops=k/read by the engine's rule; below every read class it is a fault, never ready.
+  -- vehicle-shot-box: stops=k/read by the engine's rule; ready only when every read class stops.
   local stops=shotStops(shots.kind,answers)
   -- vehicle-shot-box: some classes stop and the rest pass as before: partial, with the ones that pass; none: fault.
   local passes={}
@@ -380,7 +380,7 @@ return function(env)
      s:SetGenerateOverlapEvents(false)
      s:SetCollisionResponseToAllChannels(0)
      for ch,a in pairs(answers) do s:SetCollisionResponseToChannel(ch,a) end
-     -- No type every class blocks yet: the box stays off (attach() made it so) until shotUpdate() finds one.
+     -- No read class blocks Vehicle yet: the box stays off (attach() made it so) until shotUpdate() finds one.
      if shots.kind then
       s:SetCollisionObjectType(shots.kind)
       s:SetCollisionEnabled(1)

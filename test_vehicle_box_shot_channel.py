@@ -287,8 +287,8 @@ class VehicleBoxShotChannelTests(unittest.TestCase):
 
 # FIX(vehicle-shot-box) T3BackEndServer#1645: the channels above did not stop a disc in game (GS01 .007), and the
 # shot box on the body mesh's type did not either (.002): all 20 read classes answered that type with overlap, and
-# the engine stops a shot only when both sides block. The shot box is on Vehicle, taken only when every read class
-# blocks it, never another type (no other query changes); the box answers only the projectile channels.
+# the engine stops a shot only when both sides block. The shot box is on Vehicle, taken once any read class blocks
+# it (the classes that don't pass as before), never another type (no other query changes); the box answers only the projectile channels.
 VEHICLE, WORLD_DYNAMIC = 6, 1
 
 
@@ -345,7 +345,7 @@ class VehicleShotBoxTests(unittest.TestCase):
     def check_shape(self, source=None):
         vm, reports = self.built(source)
         self.assertTrue(vm.eval('built[1].shot~=nil'), 'no shot box was built')
-        self.assertEqual(vm.eval('built[1].shot.type'), VEHICLE, 'the shot box is not on the type every class blocks')
+        self.assertEqual(vm.eval('built[1].shot.type'), VEHICLE, 'the shot box is not on Vehicle')
         self.assertEqual(self.shot_row('built[1]'), self.answering({14: 2, 27: 2}),
                          'the shot box answers something other than the projectile channels')
         self.assertIs(vm.eval('built[1].shot.overlaps'), False, 'the shot box makes overlap events')
@@ -362,7 +362,7 @@ class VehicleShotBoxTests(unittest.TestCase):
                                             '|passes=-'),
                         reports)
 
-    def test_guard_each_shape_gets_a_shot_box_on_a_type_every_class_blocks(self):
+    def test_guard_each_shape_gets_a_shot_box_on_vehicle_once_a_class_blocks_it(self):
         self.check_shape()
 
     def check_engine_rule(self, source=None):
