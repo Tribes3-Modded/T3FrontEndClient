@@ -10989,6 +10989,27 @@
       "in_game": "pending (#1645): on GS01, discs and other projectiles fired at each vehicle (Grav Cycle, Shrike, Beowulf; empty, driven and with a passenger) stop on the hull and charge it once; VEHICLE_BOX_SHOT says shot_box=<the body mesh channel> with shot_meets=block for the disc, and the shot lines say direct with shot=2|shot_sees=2; a turret still fires at an occupied vehicle; players still walk and drive as before; riding FPS not worse (#1651)."
     },
     {
+      "id": "vehicle-ride-lines",
+      "issues": [
+        "T3BackEndServer#1651"
+      ],
+      "summary": "On the test channel only, the local player's ride as timed lines, so a frame-time recording can be lined up with sitting still and driving: VEHICLE_RIDE|board|exit|still|moving|<role>|<driver or passenger>|<id>. Still: under 100 cm/s for 2 s; moving: over it again. The hull's speed is read at most every half second, at most 400 lines a run, no names. client.lua's test-channel report prints each line to the UE4SS log with its time. It lives in vehicle_shot_log.lua, which only the test channel loads; vehicle_client.lua's tick hands it the local row behind env.test_logging, so a stable Starter does nothing new.",
+      "code": [
+        "runtime-fixes/vehicle_shot_log.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "vehicle-shot-log: vehicle_client.lua loading vehicle_shot_log.lua only on the test channel (view.shotLog); client.lua's test-channel report printing each line with its time (test-event-lines).",
+        "view.driverRow / view.passengerRow naming the local ride's row, its role, id and hull pawn (GetVelocity)."
+      ],
+      "guards": [
+        "test_vehicle_shot_log.VehicleRideLineTests.test_guard_the_local_ride_says_board_still_moving_and_exit",
+        "test_vehicle_shot_log.VehicleRideLineTests.test_guard_the_ride_lines_are_capped",
+        "test_vehicle_shot_log.VehicleRideLineTests.test_undo_proof_the_ride_guard_fails_without_its_lines"
+      ],
+      "in_game": "pending (#1651): on a test-channel Starter, a ride gives board, still after 2 s parked, moving when driven and exit lines with times in the UE4SS log; nothing on stable."
+    },
+    {
       "id": "vehicle-rider-pose",
       "issues": [
         1452,

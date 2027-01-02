@@ -1800,6 +1800,9 @@ return function(env)
   local row=owner and view.driverRow(pc)
   local passenger=owner and not row and view.passengerRow and view.passengerRow(pc)
   row=row or passenger
+  -- FIX(vehicle-ride-lines) T3BackEndServer#1651: the local ride's timed test-channel lines (vehicle_shot_log.lua),
+  -- nothing on stable. Depends on: view.shotLog loaded only on the test channel.
+  if env.test_logging==true then view.shotLog('ride',row,passenger~=nil and passenger~=false,now) end
   if restarting and not row and not action then
    -- A visible hull can still have a refused movement mode. Check drive readiness and
    -- leave only the same, still acknowledged seat after the station has tried to restore it.

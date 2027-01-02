@@ -124,5 +124,85 @@ return n
             self.assertIn("view.shotLog=cosmetic(env.test_logging==true and view.eachReplica,'shot_log')", client)
 
 
+RIDE = r"""
+reads=0
+speed=0
+local car=object{}
+function car:GetVelocity() reads=reads+1;return {X=speed,Y=0,Z=0} end
+bike={id=42,role='grav_cycle',pawn=car}
+got={}
+function at(t,row,passenger)
+ log={}
+ service.ride(row,passenger,t)
+ got[#got+1]=log[1] or ''
+ return log[1] or ''
+end
+"""
+
+
+class VehicleRideLineTests(unittest.TestCase):
+    """FIX(vehicle-ride-lines) T3BackEndServer#1651: the local ride as timed test-channel lines."""
+
+    def ride(self, source=None):
+        return run(RIDE + r"""
+local out={}
+out.before=at(-1,false,false)                               -- no ride yet (vehicle_client.lua hands false)
+out.board=at(0,bike,false)
+for i=1,20 do at(i/10,bike,false) end                       -- parked: a read every half second only
+out.reads_parked=reads
+out.still=table.concat(got,';'):match('VEHICLE_RIDE|still[^;]*') or ''
+speed=500;out.moving=at(2.5,bike,false)
+out.fast=at(3.0,bike,false)
+speed=0;at(3.5,bike,false);at(4.0,bike,false);at(4.5,bike,false);out.still_again=at(5.0,bike,false)
+out.exit=at(5.5,nil,false)
+out.none=at(6.0,nil,false)
+out.passenger=at(6.5,bike,true)
+service.close()
+out.closed=at(7.0,nil,false)
+return out
+""", source)
+
+    def check(self, source=None):
+        got = dict(self.ride(source).items())
+        self.assertEqual(got['before'], '', 'a line before any ride')
+        self.assertEqual(got['board'], 'VEHICLE_RIDE|board|grav_cycle|driver|42')
+        self.assertEqual(got['reads_parked'], 4, 'the speed was not read on the half-second round only')
+        self.assertEqual(got['still'], 'VEHICLE_RIDE|still|grav_cycle|driver|42', 'no still line after 2 s parked')
+        self.assertEqual(got['moving'], 'VEHICLE_RIDE|moving|grav_cycle|driver|42')
+        self.assertEqual(got['fast'], '', 'moving said twice')
+        self.assertEqual(got['still_again'], 'VEHICLE_RIDE|still|grav_cycle|driver|42', 'still again after 2 s')
+        self.assertEqual(got['exit'], 'VEHICLE_RIDE|exit|grav_cycle|driver|42')
+        self.assertEqual(got['none'], '')
+        self.assertEqual(got['passenger'], 'VEHICLE_RIDE|board|grav_cycle|passenger|42')
+        self.assertEqual(got['closed'], '', 'a line after close')
+
+    def test_guard_the_local_ride_says_board_still_moving_and_exit(self):
+        self.check()
+        source = CLIENT.read_text(encoding='utf-8')
+        self.assertEqual(source.count(
+            "  if env.test_logging==true then view.shotLog('ride',row,passenger~=nil and passenger~=false,now) end\n"), 1)
+
+    def test_guard_the_ride_lines_are_capped(self):
+        count = run(RIDE + r"""
+local n=0
+for i=1,1000 do if at(i,(i%2==0) and bike or nil,false)~='' then n=n+1 end end
+return n
+""")
+        self.assertEqual(count, 400)
+
+    def test_undo_proof_the_ride_guard_fails_without_its_lines(self):
+        source = MODULE.read_text(encoding='utf-8')
+        for old, new in (("(now>=ride.at and now<ride.at+ROUND)", "false"),
+                         ("STILL*STILL then ride.since=now end", "STILL*STILL then end"),
+                         ("tostring(row.id)) or nil", "tostring(row.id))"),
+                         ("if say then ride.lines=ride.lines+1;pcall(report,'VEHICLE_RIDE|'..say) end",
+                          "if say then ride.lines=ride.lines+1 end")):
+            with self.subTest(old=old):
+                self.assertEqual(source.count(old), 1)
+                # Without "or nil" the first round before any ride stops with a Lua error: a failure as well.
+                with self.assertRaises(Exception):
+                    self.check(source.replace(old, new))
+
+
 if __name__ == '__main__':
     unittest.main()
