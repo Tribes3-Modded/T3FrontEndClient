@@ -245,7 +245,8 @@ function loadfile(path)
  local key=assert(path:match('^fixture/vehicle_([a-z_]+)%.lua$'))
  return function()return assert(modules[key],key)end
 end
-env={test_logging=true,infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
+-- client.lua gives shot_stops (test-hit-counts) whenever test_logging is on: the one shared stop registration.
+env={test_logging=true,shot_stops=function(fn) return function() end end,infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
  player=true,live=function()return live end,scope=function()return sys end,report=report,signature=function()end,
  directory='fixture/',rows={cm_per_unit=1.92,vehicles={choices={},touch={}}},
  shapes={pack_actors=function()return 4,nil,2 end,source_transform=function(frame)return frame end,

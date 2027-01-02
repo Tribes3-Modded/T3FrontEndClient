@@ -345,6 +345,19 @@ local testLogging=false
 -- the launcher script's main function has no local to spare (test_client_script_local_budget).
 -- Depends on: TopPickup_Flag r_TeamId and GetHeldBy() (bReturned, Holder), as the stingers read them; the stand
 -- icons' CachedFlag, refreshed once a second by the flag markers; PlayerState r_TeamId, r_bDead and PlayerId.
+-- FIX(test-hit-counts) T3BackEndServer#1512: on the test channel only, once a client round in a match and only when
+-- one is not 0: HITS|given=<n>|health_lost=<n>|seen=<n>, for the second just gone. It is a count, not damage:
+--   given: this player's own shots that stopped directly on an enemy player. Splash is not counted, so a disc that
+--     lands at someone's feet and hurts them is not in it; neither are shots fired from a vehicle.
+--   health_lost: how far this player's own health fell (GetHealth read once a round). Falls, own disc jumps and
+--     anything else that hurts count too: it is health lost, not hits taken.
+--   seen: every projectile that stopped in this game, anyone's.
+-- One registration of ValProjectile:OnProjectileStopped a run serves this and the vehicle shot log (env.shot_stops);
+-- per stop it adds one to seen and checks only whether it is an own shot on an enemy. At most 1800 lines a match.
+-- A stable Starter has no testEvents, so it registers nothing.
+-- Depends on: ValProjectile:OnProjectileStopped running on this game for every projectile that stops, with its
+-- HitResult (as vehicle-shot-log reads it); the projectile's Instigator being the shooter's pawn; ValCharacter
+-- GetHealth answering on the client (as vehicle_hold reads it); the round calling testEvents.round(gs,pc).
 if testLogging then
     local to_file=report
     report=function(text)
@@ -394,8 +407,44 @@ if testLogging then
             flagLines=flagLines+1
             report('FLAG_EVENT|'..event..'|flag='..team..'|slot='..slot)
         end
+        local STOP='/Script/Valhalla.ValProjectile:OnProjectileStopped'
+        local MAX_HITS=1800
+        local stopHooked,stopFns,hitLines=false,{},0
+        local given,seen,lost,ownPawn,ownTeam,health=0,0,0,nil,nil,nil
+        local function own_hit(context,hit)  -- true: this player's own shot stopped on an enemy player
+            local by=context:get().Instigator
+            if not valid(by) or by:GetAddress()~=ownPawn then return false end
+            local part=hit:get().Component:Get()
+            local team=valid(part) and part:GetOwner().PlayerState.r_TeamId
+            return (team==1 or team==2) and team~=ownTeam
+        end
+        local function on_stop(context,hit)
+            seen=seen+1
+            if ownPawn then
+                local ok,yes=pcall(own_hit,context,hit)
+                if ok and yes then given=given+1 end
+            end
+            for _,fn in ipairs(stopFns) do pcall(fn,context,hit) end
+        end
+        local function hook_stops()  -- once a run, for the counter and the vehicle shot log together
+            if stopHooked then return end
+            stopHooked=true
+            local ok,why=pcall(function()
+                signature(STOP,{{'HitResult','StructProperty',0}})
+                RegisterHook(STOP,on_stop,function()end)
+            end)
+            if not ok then report('TEST_HITS_UNAVAILABLE|'..tostring(why):sub(1,160)) end
+        end
         local both,bothFor
         return {
+            -- The vehicle shot log's handler, called from the one registration; the answer takes it off again.
+            on_stop=function(fn)
+                hook_stops()
+                stopFns[#stopFns+1]=fn
+                return function()
+                    for i=#stopFns,1,-1 do if stopFns[i]==fn then table.remove(stopFns,i) end end
+                end
+            end,
             -- Once a second, from the flag markers' stand pass: this stand's flag reports its events.
             flag=function(flag,events,stand)
                 if not valid(flag) then return end
@@ -410,9 +459,13 @@ if testLogging then
                 end
             end,
             -- Once a client round in a match: a new match starts the counts again; deaths and respawns.
-            round=function(gs)
+            round=function(gs,pc)
+                hook_stops()
                 local key=tostring(gs:GetAddress())..' '..tostring(gs:GetFullName())
-                if key~=match then match,flagLines,lifeLines,flags,lives=key,0,0,{},{} end
+                if key~=match then
+                    match,flagLines,lifeLines,flags,lives=key,0,0,{},{}
+                    hitLines,given,seen,lost,ownPawn,health=0,0,0,0,nil,nil
+                end
                 pcall(function()
                     gs.PlayerArray:ForEach(function(_,element)
                         local ps=element:get()
@@ -428,6 +481,21 @@ if testLogging then
                         report((dead and 'PLAYER_DIED' or 'PLAYER_RESPAWNED')..'|team='..team..'|slot='..slot)
                     end)
                 end)
+                -- test-hit-counts: the same body a round later that has less health lost the difference
+                local ok,id,team,now=pcall(function()
+                    local pawn=pc.Pawn
+                    return pawn:GetAddress(),pc.PlayerState.r_TeamId,pawn:GetHealth()
+                end)
+                if not ok then id,team,now=nil,nil,nil end
+                if id and id==ownPawn and type(health)=='number' and type(now)=='number' and now<health then
+                    lost=lost+(health-now)
+                end
+                ownPawn,ownTeam,health=id,team,now
+                if (given>0 or seen>0 or lost>0) and hitLines<MAX_HITS then
+                    hitLines=hitLines+1
+                    report(('HITS|given=%d|health_lost=%.0f|seen=%d'):format(given,lost,seen))
+                end
+                given,seen,lost=0,0,0
             end,
         }
     end)()
@@ -2050,6 +2118,8 @@ local asset_pack_runtime=function(env)
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       restartPilot=restartPilot,vehicle_rules=(clientRules or {}).vehicle,test_logging=testLogging,
+      -- test-hit-counts: the vehicle shot log's stops come from the one shared registration (test channel only)
+      shot_stops=testEvents and testEvents.on_stop,
       -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
       vehicle_exit=vehicleExit,
       vehicle_bindings=vehicleBindings,
@@ -12528,7 +12598,7 @@ local function client_tick(sys)
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     -- pack-asset-in-memory: from here on, a load of ours in this match is a late one.
     if sessionReady and testLogging then lateLoadMatch=gs end
-    if sessionReady and testEvents then testEvents.round(gs) end  -- test-event-lines: deaths and respawns
+    if sessionReady and testEvents then testEvents.round(gs,pc) end  -- test-event-lines, test-hit-counts
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
     -- A short PlayerState gap disarms both seats in vehicle_client. Keep
     -- the verified peer meshes while the same local controller is present.
