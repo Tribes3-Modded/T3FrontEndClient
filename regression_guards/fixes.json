@@ -11003,7 +11003,7 @@
       "issues": [
         1645
       ],
-      "summary": "Host and Starter write one VEHICLE_SHOT_TYPES line with every read projectile class's answers to every object type 0 to 31 (counts: b block, o overlap, i ignore, u unreadable) and the short names of the classes that do not block WorldStatic (0), WorldDynamic (1) or Vehicle (6) (ten names and a count). Readings only, from the classes already read; written at the first read and again only when a later read changes it, at most 8 a match. One match then shows which type shots stop on, if Vehicle turns out not to be it.",
+      "summary": "Host and Starter write one VEHICLE_SHOT_TYPES line with every read projectile class's answers to every object type 0 to 31 (counts: b block, o overlap, i ignore, u unreadable) and the short names of the classes that do not block WorldStatic (0), WorldDynamic (1) or Vehicle (6) (ten names and a count). Readings only, from the classes already read; built and written at the first read and again only when a class has been read since (class defaults don't change), never at every hull build; at most 8 a match. One match then shows which type shots stop on, if Vehicle turns out not to be it.",
       "code": [
         "runtime-fixes/vehicle_spawn.lua"
       ],
@@ -11012,7 +11012,7 @@
       ],
       "guards": [
         "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_one_line_gives_every_read_classs_answer_to_every_type",
-        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_a_later_read_that_changes_it_gives_one_more_line_capped",
+        "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_a_later_read_gives_one_more_line_and_a_build_without_one_none_capped",
         "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_guard_more_than_ten_names_are_counted_not_listed",
         "test_vehicle_box_shot_channel.VehicleShotTypesLineTests.test_undo_proof_the_types_line_guards_fail_without_the_fix"
       ],

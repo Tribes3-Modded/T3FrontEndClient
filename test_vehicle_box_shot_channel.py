@@ -584,7 +584,7 @@ class VehicleShotTypesLineTests(unittest.TestCase):
         self.assertEqual(by['18'], 'o30')
         self.assertEqual(cols[34:], ['no_block_0=BP_Projectile_Topaz_Spinfusor_C', 'no_block_1=BP_Projectile_Topaz_Chaingun_C',
                                      'no_block_6=BP_Projectile_Topaz_Spinfusor_C'])
-        # The same readings at the next build: no new line.
+        # The next build, no class read since: no new line.
         vm.execute('answers()')
         self.assertEqual(len(list(vm.globals().typeLines.values())), 1)
         return vm
@@ -593,25 +593,30 @@ class VehicleShotTypesLineTests(unittest.TestCase):
         self.check_line()
 
     def check_changes(self, source=None):
-        """A class read later that changes the counts gives one more line; at most 8 a match."""
+        """A class read later gives one more line; a build with no class read since builds none (its ~960 reads
+        would be thrown away); at most 8 a match."""
         channels = self.every()
-        channels[DISC] = None
+        late = [path for path in channels if path != DISC][:12]
+        for path in late:
+            channels[path] = None
         self.boxes(channels, source)
         vm = self.vm
         self.assertEqual(len(list(vm.globals().typeLines.values())), 1)
-        self.assertIn('|read=29|', vm.globals().typeLines[1])
-        vm.globals().channels[DISC] = 14
+        self.assertIn('|read=18|', vm.globals().typeLines[1])
+        vm.eval('function(path) partAnswers[path]={[0]=0} end')(DISC)
+        vm.execute('answers()')
+        self.assertEqual(len(list(vm.globals().typeLines.values())), 1, 'a build with no class read since wrote a line')
+        vm.globals().channels[late[0]] = 14
         vm.execute('answers()')
         lines = list(vm.globals().typeLines.values())
         self.assertEqual(len(lines), 2, lines)
-        self.assertIn('|read=30|', lines[1])
-        flip = vm.eval('function(path,a) partAnswers[path]={[0]=a} end')
-        for i in range(12):
-            flip(DISC, i % 2)
+        self.assertIn('|read=19|', lines[1])
+        for path in late[1:]:
+            vm.globals().channels[path] = 14
             vm.execute('answers()')
         self.assertEqual(len(list(vm.globals().typeLines.values())), 8, 'the types lines are not capped at 8')
 
-    def test_guard_a_later_read_that_changes_it_gives_one_more_line_capped(self):
+    def test_guard_a_later_read_gives_one_more_line_and_a_build_without_one_none_capped(self):
         self.check_changes()
 
     def test_guard_more_than_ten_names_are_counted_not_listed(self):
@@ -624,9 +629,9 @@ class VehicleShotTypesLineTests(unittest.TestCase):
     def test_undo_proof_the_types_line_guards_fail_without_the_fix(self):
         source = SPAWN.read_text(encoding='utf-8')
         cases = [
-            (self.check_line, '  pcall(env.report,line)\n', ''),
+            (self.check_line, '  pcall(env.report,typesLine())\n', ''),
             (self.check_line, '    if names[ch] and a~=2 then names[ch][#names[ch]+1]=shots.names[i] end\n', ''),
-            (self.check_line, '  if line==shots.typesSaid then return end\n', ''),
+            (self.check_changes, '  if #shots.parts==(shots.typesRead or 0) then return end -- no class read since the last line\n', ''),
             (self.check_line, '  typesNote() -- vehicle-shot-types\n', ''),
             (self.check_changes, "  if not env.report or #shots.parts==0 or (shots.typeLines or 0)>=TYPE_LINES then return end\n",
              '  if not env.report or #shots.parts==0 then return end\n'),
