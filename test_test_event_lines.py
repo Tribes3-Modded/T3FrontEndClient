@@ -18,9 +18,13 @@ PRINT = "        pcall(print,(tostring(text):gsub('[\\r\\n]',' '):sub(1,2048))..
 FIRST_SIGHT = "            if before==nil or flagLines>=MAX_FLAG then return end  -- the first sight of a flag is no event\n"
 BOTH = "                    events[id]=both\n"
 LIFE_CAP = "                        if was==nil or was==dead or lifeLines>=MAX_LIFE then return end\n"
-ROUND = '    if sessionReady and testEvents then testEvents.round(gs,pc) end  -- test-event-lines, test-hit-counts\n'
+ROUND = ('    -- test-event-lines, test-hit-counts: every round in a match, alive, dead or driving, so each line keeps its time\n'
+         '    if testEvents then testEvents.round(gs,pc) end\n')
+COPY = '            if shot.bIsClientProjectile==true then return end  -- the predicted copy: its replicated twin counts\n'
+BODY_ONLY = " and target:GetClass():GetFullName()~=VEHICLE then\n"
+WINDOW = "|seen=%d|s=%s'"
 SEEN = '            seen=seen+1\n'
-ENEMY = '            return (team==1 or team==2) and team~=ownTeam\n'
+ENEMY = '            if (team==1 or team==2) and team~=ownTeam and target:'
 LOST = '                    lost=lost+(health-now)\n'
 ZERO = '                if (given>0 or seen>0 or lost>0) and hitLines<MAX_HITS then\n'
 CHANNEL = 'if testLogging then\n    local to_file=report\n'
@@ -36,16 +40,19 @@ lines,printed={},{}
 hooks,hookCount={},0
 function RegisterHook(path,pre,post) hookCount=hookCount+1;hooks[path]=pre;return 1,2 end
 function signature() end
-function body(address,team,hp)
- local b={address=address,hp=hp or 100,PlayerState={r_TeamId=team}}
+clockNow=0
+os.clock=function() return clockNow end
+function body(address,team,hp,class)
+ local b={address=address,hp=hp or 100,PlayerState={r_TeamId=team},class=class or 'BlueprintGeneratedClass /Game/BP_Light.BP_Light_C'}
  function b:GetAddress() return self.address end
+ function b:GetClass() local c=self.class return {GetFullName=function() return c end} end
  function b:GetHealth() return self.hp end
  return b
 end
 function controller(b) return {Pawn=b,PlayerState=b.PlayerState} end
-function stop(shooter,target)
+function stop(shooter,target,predicted)
  local part=target and {GetOwner=function() return target end}
- hooks['/Script/Valhalla.ValProjectile:OnProjectileStopped']({get=function() return {Instigator=shooter} end},
+ hooks['/Script/Valhalla.ValProjectile:OnProjectileStopped']({get=function() return {Instigator=shooter,bIsClientProjectile=predicted} end},
   {get=function() return {Component={Get=function() return part end}} end})
 end
 function valid(o) return type(o)=='table' and not o.gone end
@@ -194,6 +201,8 @@ class TestEventLinesTests(unittest.TestCase):
         source = self.source or client()
         tick = source[source.index('local function client_tick(sys)'):]
         self.assertIn('    if sessionReady and testLogging then lateLoadMatch=gs end\n' + ROUND, tick)
+        # Not only when the session is ready: dead or driving, other players' deaths and the counts keep their time.
+        self.assertNotIn('sessionReady and testEvents', tick)
         stand_pass = source[source.index('    local function lift_pass(pc)'):]
         stand_pass = stand_pass[:stand_pass.index('\n    end\n')]
         self.assertIn(STAND, stand_pass)
@@ -215,12 +224,37 @@ class TestEventLinesTests(unittest.TestCase):
         g.stop(me, None)     # own shot on the ground: seen only
         g.stop(enemy, me)    # an enemy's shot on this player: seen only
         me.hp = 70
+        g.clockNow = 1.25
         g.testEvents.round(gs, pc)
-        self.assertEqual(self.lines(g), ['HITS|given=1|health_lost=30|seen=4'])
+        self.assertEqual(self.lines(g), ['HITS|given=1|health_lost=30|seen=4|s=1.25'])
         g.testEvents.round(gs, pc)  # a quiet second: no line
         me.hp = 100                 # healed: no loss
         g.testEvents.round(gs, pc)
         self.assertEqual(len(g.lines), 1)
+
+    def test_guard_a_shot_counts_once_and_never_on_a_driven_vehicle(self):
+        lua, g, gs, pc, me, mate, enemy = self.hit_match()
+        calls = lua.eval('{}')
+        g.testEvents.on_stop(lua.execute('local calls=... return function() calls[#calls+1]=true end', calls))
+        g.stop(me, enemy, True)   # the predicted copy: not counted
+        g.stop(me, enemy, False)  # its replicated twin: given
+        ride = g.body(22, 2, 100, 'Class /Script/Engine.Character')
+        g.stop(me, ride)          # an enemy's driven vehicle: seen, not given
+        g.clockNow = 1
+        g.testEvents.round(gs, pc)
+        self.assertEqual(self.lines(g), ['HITS|given=1|health_lost=0|seen=2|s=1.00'])
+        self.assertEqual(len(calls), 3)  # the shot log still gets every stop, both copies
+
+    def test_guard_driving_counts_own_shots_not_the_vehicles_health(self):
+        lua, g, gs, pc, me, mate, enemy = self.hit_match()
+        car = g.body(13, 1, 900, 'Class /Script/Engine.Character')
+        pc.Pawn = car
+        g.testEvents.round(gs, pc)  # the player got in
+        g.stop(car, enemy)          # a shot from the vehicle on an enemy body: given
+        car.hp = 500
+        g.clockNow = 2
+        g.testEvents.round(gs, pc)
+        self.assertEqual(self.lines(g), ['HITS|given=1|health_lost=0|seen=1|s=2.00'])
 
     def test_guard_one_registration_serves_the_shot_log_and_the_counts(self):
         lua, g, gs, pc, me, mate, enemy = self.hit_match()
@@ -235,7 +269,7 @@ class TestEventLinesTests(unittest.TestCase):
         g.stop(me, enemy)
         self.assertEqual(len(calls), 1)
         g.testEvents.round(gs, pc)
-        self.assertEqual(self.lines(g), ['HITS|given=2|health_lost=0|seen=2'])
+        self.assertEqual(self.lines(g), ['HITS|given=2|health_lost=0|seen=2|s=0.00'])
         log = (self.source_shot_log or SHOT_LOG.read_text(encoding='utf-8'))
         self.assertNotIn('RegisterHook', log)
         self.assertIn('env.shot_stops(function(context,hit)', log)
@@ -273,7 +307,7 @@ class TestEventLinesTests(unittest.TestCase):
             ('round', ROUND, '', self.test_guard_the_round_and_the_stand_pass_call_it),
             ('stand pass', STAND, '', self.test_guard_the_round_and_the_stand_pass_call_it),
             ('seen', SEEN, '', self.test_guard_hits_are_counted_and_written_once_a_second),
-            ('enemy', ENEMY, '            return true\n', self.test_guard_hits_are_counted_and_written_once_a_second),
+            ('enemy', ENEMY, '            if (team==1 or team==2) and target:', self.test_guard_hits_are_counted_and_written_once_a_second),
             ('lost', LOST, '', self.test_guard_hits_are_counted_and_written_once_a_second),
             ('quiet', ZERO, '                if hitLines<MAX_HITS then\n',
              self.test_guard_hits_are_counted_and_written_once_a_second),
@@ -281,6 +315,11 @@ class TestEventLinesTests(unittest.TestCase):
              self.test_guard_the_hit_lines_are_capped_per_match),
             ('stable', CHANNEL, 'do\n    local to_file=report\n', self.test_guard_a_stable_starter_registers_no_hook),
             ('shared', SHARED, '', self.test_guard_one_registration_serves_the_shot_log_and_the_counts),
+            ('once', COPY, '', self.test_guard_a_shot_counts_once_and_never_on_a_driven_vehicle),
+            ('driven vehicle', BODY_ONLY, ' then\n', self.test_guard_a_shot_counts_once_and_never_on_a_driven_vehicle),
+            ('window', WINDOW, "|seen=%d'", self.test_guard_hits_are_counted_and_written_once_a_second),
+            ('every round', ROUND, ROUND.replace('if testEvents', 'if sessionReady and testEvents'),
+             self.test_guard_the_round_and_the_stand_pass_call_it),
         ):
             self.assertEqual(original.count(old), 1, name)
             self.source = original.replace(old, new)

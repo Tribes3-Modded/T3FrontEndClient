@@ -13612,7 +13612,7 @@
         "T3BackEndServer#1512",
         "T3BackEndServer#1571"
       ],
-      "summary": "On the test channel only, one line per flag event (FLAG_EVENT|grab, pickup, catch, throw, drop, return or capture|flag=<team>|slot=<PlayerId>) read when the flag's attachment or movement replicates, through the flag stand events table flag-release-handoff's hooks already call (no hook of its own; the stand's own handler still runs), and one per death and respawn (PLAYER_DIED or PLAYER_RESPAWNED|team|slot) read once a client round from the match's PlayerArray. Team and slot only, never a name. The first sight of a flag or player is no event. At most 300 flag and 1000 death and respawn lines a match. testEvents is a global: the launcher's main function has no local to spare.",
+      "summary": "On the test channel only, one line per flag event (FLAG_EVENT|grab, pickup, catch, throw, drop, return or capture|flag=<team>|slot=<PlayerId>) read when the flag's attachment or movement replicates, through the flag stand events table flag-release-handoff's hooks already call (no hook of its own; the stand's own handler still runs), and one per death and respawn (PLAYER_DIED or PLAYER_RESPAWNED|team|slot) read once a client round in a match (also while this player is dead or driving) from the match's PlayerArray. Team and slot only, never a name. The first sight of a flag or player is no event. At most 300 flag and 1000 death and respawn lines a match. testEvents is a global: the launcher's main function has no local to spare.",
       "code": [
         "lua/client.lua"
       ],
@@ -13638,14 +13638,15 @@
         "T3BackEndServer#1512",
         "T3BackEndServer#1571"
       ],
-      "summary": "On the test channel only, once a client round in a match and only when one is not 0: HITS|given|health_lost|seen for the second just gone. given = own shots that stopped directly on an enemy player (splash and vehicle shots not counted); health_lost = how far the player's own health fell (falls and own discs included: health lost, not hits taken); seen = every projectile that stopped. A count, not damage. One OnProjectileStopped registration a run serves this and the vehicle shot log (env.shot_stops); per stop only a counter and the own-shot-on-an-enemy check. At most 1800 lines a match. A stable Starter registers nothing.",
+      "summary": "On the test channel only, once a client round in a match (alive, dead or driving) and only when one is not 0: HITS|given|health_lost|seen|s=<seconds since the last round>. given = own shots (on foot or from a driven vehicle) that stopped directly on an enemy player's body (no splash, no enemy driven vehicles); health_lost = how far the player's own body's health fell (falls and own discs included: health lost, not hits taken; none while driving); seen = every projectile that stopped. Each shot counts once: the predicted copy (bIsClientProjectile) is skipped and its replicated twin counted. A count, not damage. One OnProjectileStopped registration a run serves this and the vehicle shot log (env.shot_stops); per stop only a counter and the own-shot-on-an-enemy check. At most 1800 lines a match. A stable Starter registers nothing.",
       "code": [
         "lua/client.lua",
         "runtime-fixes/vehicle_shot_log.lua"
       ],
       "depends_on": [
         "ValProjectile:OnProjectileStopped running in this game for every projectile that stops, with its HitResult; the projectile's Instigator being the shooter's pawn.",
-        "ValCharacter GetHealth answering on the client (as vehicle_hold reads it); the round calling testEvents.round(gs,pc).",
+        "ValCharacter GetHealth answering on the client (as vehicle_hold reads it); a driven vehicle's pawn being a plain Engine.Character; the round calling testEvents.round(gs,pc) every round in a match, not only when the session is ready.",
+        "An own shot having a replicated copy in this game besides the predicted one (the vehicle shot log sees both kinds); otherwise given stays 0.",
         "test-log-times' testLogging block: stable never builds testEvents."
       ],
       "guards": [
@@ -13653,6 +13654,8 @@
         "test_test_event_lines.TestEventLinesTests.test_guard_one_registration_serves_the_shot_log_and_the_counts",
         "test_test_event_lines.TestEventLinesTests.test_guard_a_stable_starter_registers_no_hook",
         "test_test_event_lines.TestEventLinesTests.test_guard_the_hit_lines_are_capped_per_match",
+        "test_test_event_lines.TestEventLinesTests.test_guard_a_shot_counts_once_and_never_on_a_driven_vehicle",
+        "test_test_event_lines.TestEventLinesTests.test_guard_driving_counts_own_shots_not_the_vehicles_health",
         "test_test_event_lines.TestEventLinesTests.test_undo_proof_the_guards_fail_without_the_fix"
       ],
       "in_game": "pending (T3FrontEndClient#1190): a test-channel fight; HITS lines once a second while shots fly, none in quiet seconds; vehicle shot lines as before."
