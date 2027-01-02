@@ -327,6 +327,111 @@ end)()
 -- nothing that plays the match reads it.
 -- Depends on: client_entry reading this code set's RELEASE.json; the launch visual and vehicle envs passing it on.
 local testLogging=false
+-- FIX(test-log-times) T3BackEndServer#1512: on the test channel, every line report() writes to the events file also goes
+-- to UE4SS.log, which stamps each line with the local time to 0.1 µs (the stamp its "Asset loaded" lines carry), so
+-- our lines can be set against the frames of a recording. The events file and a stable Starter stay as they were.
+-- Event logging, not a measuring probe. report is reassigned here, before any part is handed it (geometry, next line).
+-- Depends on: UE4SS's print going through Output::send, as its own stamped lines do (RE-UE4SS 1ba38db4, LuaLibrary.cpp
+-- print_impl); client_entry writing testLogging true only for the test channel (test-logging-channel).
+-- FIX(test-event-lines) T3BackEndServer#1512: on the test channel only, one line per flag event and one per death and
+-- respawn, with team and slot (the PlayerState's PlayerId), never a name:
+--   FLAG_EVENT|grab|pickup|catch|throw|drop|return|capture|flag=<team>|slot=<PlayerId or ->
+--   PLAYER_DIED|team=<team>|slot=<PlayerId>  and  PLAYER_RESPAWNED|team=<team>|slot=<PlayerId>
+-- A flag event is read when the flag's attachment or movement replicates, through the flag stand events table that
+-- flag-release-handoff's hooks already call (no hook of its own); a carrier who is still alive at the release threw,
+-- one who is not dropped; a pickup after a throw is a catch; a carried flag that goes home is a capture. Deaths and
+-- respawns are read once a client round from the match's PlayerArray (r_bDead), the first sight of each player
+-- being no event. At most 300 flag and 1000 death and respawn lines a match. testEvents is a global on purpose:
+-- the launcher script's main function has no local to spare (test_client_script_local_budget).
+-- Depends on: TopPickup_Flag r_TeamId and GetHeldBy() (bReturned, Holder), as the stingers read them; the stand
+-- icons' CachedFlag, refreshed once a second by the flag markers; PlayerState r_TeamId, r_bDead and PlayerId.
+if testLogging then
+    local to_file=report
+    report=function(text)
+        to_file(text)
+        pcall(print,(tostring(text):gsub('[\r\n]',' '):sub(1,2048))..'\n')
+    end
+    testEvents=(function()
+        local MAX_FLAG,MAX_LIFE=300,1000
+        local match,flagLines,lifeLines=nil,0,0
+        local flags,lives={},{}
+        local function slot_of(pawn)
+            local ok,id=pcall(function() return pawn.PlayerState.PlayerId end)
+            return ok and math.type(id)=='integer' and tostring(id) or '-'
+        end
+        local function carrier_dead(pawn)
+            if not valid(pawn) then return true end
+            local ok,dead=pcall(function()
+                return (pawn.bInitialized==true and pawn:IsAlive()==false) or pawn.PlayerState.r_bDead==true
+            end)
+            return not ok or dead==true
+        end
+        local function flag_seen(id)
+            local row=flags[id]
+            local flag=row and row.flag
+            if not valid(flag) or flag:GetAddress()~=id then return end
+            local ok,team,info=pcall(function() return flag.r_TeamId,flag:GetHeldBy() end)
+            if not ok or (team~=1 and team~=2) or not info or type(info.bReturned)~='boolean' then return end
+            local holder=not info.bReturned and info.Holder or nil
+            local state=info.bReturned and 'home' or (valid(holder) and 'held' or 'dropped')
+            local before=row.state
+            if state==before then return end
+            row.state=state
+            local event,slot
+            if state=='held' then
+                event=before=='home' and 'grab' or (row.thrown and 'catch' or 'pickup')
+                row.holder,row.slot,row.thrown=holder,slot_of(holder),nil
+                slot=row.slot
+            elseif state=='dropped' then
+                row.thrown=before=='held' and not carrier_dead(row.holder)
+                event,slot=row.thrown and 'throw' or 'drop',row.slot or '-'
+                row.holder=nil
+            else
+                event,slot=before=='held' and 'capture' or 'return',before=='held' and row.slot or '-'
+                row.holder,row.slot,row.thrown=nil,nil,nil
+            end
+            if before==nil or flagLines>=MAX_FLAG then return end  -- the first sight of a flag is no event
+            flagLines=flagLines+1
+            report('FLAG_EVENT|'..event..'|flag='..team..'|slot='..slot)
+        end
+        local both,bothFor
+        return {
+            -- Once a second, from the flag markers' stand pass: this stand's flag reports its events.
+            flag=function(flag,events,stand)
+                if not valid(flag) then return end
+                local id=flag:GetAddress()
+                local row=flags[id]
+                if row then row.flag=flag else flags[id]={flag=flag};flag_seen(id) end
+                if events[id]==stand and stand then
+                    if bothFor~=stand then bothFor,both=stand,function(address) stand(address);flag_seen(address) end end
+                    events[id]=both
+                elseif events[id]==nil then
+                    events[id]=flag_seen
+                end
+            end,
+            -- Once a client round in a match: a new match starts the counts again; deaths and respawns.
+            round=function(gs)
+                local key=tostring(gs:GetAddress())..' '..tostring(gs:GetFullName())
+                if key~=match then match,flagLines,lifeLines,flags,lives=key,0,0,{},{} end
+                pcall(function()
+                    gs.PlayerArray:ForEach(function(_,element)
+                        local ps=element:get()
+                        if not valid(ps) then return end
+                        local team=ps.r_TeamId
+                        if team~=1 and team~=2 then return end
+                        local id,dead=ps:GetAddress(),ps.r_bDead==true
+                        local was=lives[id]
+                        lives[id]=dead
+                        if was==nil or was==dead or lifeLines>=MAX_LIFE then return end
+                        lifeLines=lifeLines+1
+                        local slot=math.type(ps.PlayerId)=='integer' and tostring(ps.PlayerId) or '-'
+                        report((dead and 'PLAYER_DIED' or 'PLAYER_RESPAWNED')..'|team='..team..'|slot='..slot)
+                    end)
+                end)
+            end,
+        }
+    end)()
+end
 local mapDefinitions=assert(loadfile(@@MAP_DEFINITIONS@@))()
 local configure_geometry=assert(loadfile(@@GEOMETRY@@))()({valid=valid,report=report,signature=signature,settings=assert(loadfile(@@LEVEL_SETTINGS@@))(),descriptors=mapDefinitions})
 local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,keep=keep,report=report,scope=scope,descriptors=mapDefinitions})
@@ -6046,6 +6151,10 @@ local function flag_marker_policy(env)
                     report('FLAG_STAND_EDGE_LATE')
                 end
                 if offsetCheck==nil then offset_verdict(widget,pc) end
+            end
+            if testEvents then  -- test-event-lines: every stand's flag, whatever the icon's own state
+                local flag=widget.CachedFlag
+                if valid(flag) then testEvents.flag(flag,flagStandEvents,on_flag_event) end
             end
         end
         if offsetCheck~='unused' and lifts.edges()>0 then schedule() end
@@ -12419,6 +12528,7 @@ local function client_tick(sys)
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     -- pack-asset-in-memory: from here on, a load of ours in this match is a late one.
     if sessionReady and testLogging then lateLoadMatch=gs end
+    if sessionReady and testEvents then testEvents.round(gs) end  -- test-event-lines: deaths and respawns
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
     -- A short PlayerState gap disarms both seats in vehicle_client. Keep
     -- the verified peer meshes while the same local controller is present.

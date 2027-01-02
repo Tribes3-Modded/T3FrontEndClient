@@ -13584,6 +13584,53 @@
       "in_game": "pending (T3FrontEndClient#1188): a test-channel match; pack, vehicle and music assets appear and play as before."
     },
     {
+      "id": "test-log-times",
+      "issues": [
+        "T3FrontEndClient#1190",
+        "T3BackEndServer#1512",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "On the test channel only, every line report() writes to the events file is also printed to UE4SS.log, which stamps each line with the local time, so our lines can be set against the frames of a recording. The events file and a stable Starter are unchanged. report is reassigned right after testLogging is set, before any part is handed it. Event logging under #1512, not a measuring probe.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "UE4SS's print going through Output::send like its own stamped lines (RE-UE4SS 1ba38db4, LuaLibrary.cpp print_impl).",
+        "client_entry writing testLogging true only for the test channel (test-logging-channel), before any part is handed report."
+      ],
+      "guards": [
+        "test_test_event_lines.TestEventLinesTests.test_guard_each_line_also_goes_to_the_stamped_log_on_test_only",
+        "test_test_event_lines.TestEventLinesTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1190): a test-channel match; the events lines appear in UE4SS.log with times."
+    },
+    {
+      "id": "test-event-lines",
+      "issues": [
+        "T3FrontEndClient#1190",
+        "T3BackEndServer#1512",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "On the test channel only, one line per flag event (FLAG_EVENT|grab, pickup, catch, throw, drop, return or capture|flag=<team>|slot=<PlayerId>) read when the flag's attachment or movement replicates, through the flag stand events table flag-release-handoff's hooks already call (no hook of its own; the stand's own handler still runs), and one per death and respawn (PLAYER_DIED or PLAYER_RESPAWNED|team|slot) read once a client round from the match's PlayerArray. Team and slot only, never a name. The first sight of a flag or player is no event. At most 300 flag and 1000 death and respawn lines a match. testEvents is a global: the launcher's main function has no local to spare.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "TopPickup_Flag r_TeamId and GetHeldBy() (bReturned, Holder), as the stingers read them; the stand icons' CachedFlag, refreshed once a second by lift_pass.",
+        "flag-release-handoff's attach and movement hooks calling flagStandEvents[id] when an entry exists.",
+        "PlayerState r_TeamId, r_bDead and PlayerId; the client round calling testEvents.round(gs) in a match."
+      ],
+      "guards": [
+        "test_test_event_lines.TestEventLinesTests.test_guard_flag_events_are_named_with_team_and_slot",
+        "test_test_event_lines.TestEventLinesTests.test_guard_the_stand_handler_still_runs",
+        "test_test_event_lines.TestEventLinesTests.test_guard_deaths_and_respawns_are_named_with_team_and_slot",
+        "test_test_event_lines.TestEventLinesTests.test_guard_the_lines_are_capped_per_match",
+        "test_test_event_lines.TestEventLinesTests.test_guard_the_round_and_the_stand_pass_call_it",
+        "test_test_event_lines.TestEventLinesTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1190): a test-channel CTF match; flag plays, deaths and respawns appear once each, with team and slot."
+    },
+    {
       "id": "music-pause-scan",
       "issues": [
         "T3FrontEndClient#1188",
