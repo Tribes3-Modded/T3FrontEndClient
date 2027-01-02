@@ -6,7 +6,7 @@ import re
 from tempfile import TemporaryDirectory
 import unittest
 
-from lupa.lua54 import LuaRuntime
+from lupa.lua54 import LuaError, LuaRuntime
 
 import client_entry
 from release_contract import release_file
@@ -43,10 +43,18 @@ function signature() end
 clockNow=0
 os.clock=function() return clockNow end
 function body(address,team,hp,class)
- local b={address=address,hp=hp or 100,PlayerState={r_TeamId=team},class=class or 'BlueprintGeneratedClass /Game/BP_Light.BP_Light_C'}
+ local b={address=address,hp=hp or 100,PlayerState={r_TeamId=team},class=class or 'BlueprintGeneratedClass /Game/BP_Light.BP_Light_C',
+  bInitialized=true}
  function b:GetAddress() return self.address end
  function b:GetClass() local c=self.class return {GetFullName=function() return c end} end
- function b:GetHealth() return self.hp end
+ function b:GetHealth()
+  -- test-lines-null-reads: the engine's health on a body not set up yet is a fault, pcall or not.
+  if self.bInitialized~=true then
+   if nullReads then nullReads[#nullReads+1]='body not set up.GetHealth' end
+   error('GetHealth on a body not set up',0)
+  end
+  return self.hp
+ end
  return b
 end
 function controller(b) return {Pawn=b,PlayerState=b.PlayerState} end
@@ -338,6 +346,120 @@ class TestEventLinesTests(unittest.TestCase):
                 self.test_guard_one_registration_serves_the_shot_log_and_the_counts()
         finally:
             self.source_shot_log = None
+
+
+# FIX(test-lines-null-reads) T3BackEndServer#1656: engine-like fakes. A read of any field or method on an invalid
+# object is recorded (the game would crash there, pcall or not), so the test fails on it even when a pcall in the
+# code swallows the error that follows. valid() asks only whether the object is there.
+NULL = r'''
+nullReads={}
+local NULLMT,names={},setmetatable({},{__mode='k'})
+NULLMT.__index=function(o,k)
+ nullReads[#nullReads+1]=tostring(names[o])..'.'..tostring(k)
+ error('read on a null object: '..tostring(names[o])..'.'..tostring(k),0)
+end
+function null(name) local o=setmetatable({},NULLMT);names[o]=name;return o end
+function valid(o) return type(o)=='table' and getmetatable(o)~=NULLMT and not rawget(o,'gone') end
+'''
+
+# Each guard, and the code before it, for the undo proofs.
+NULL_GUARDS = {
+    'round: no pawn or PlayerState': (
+        "                    if not (valid(pawn) and valid(ps)) then return end\n", ""),
+    'round: health from a body not set up': (
+        "                    local set_up=body and pawn.bInitialized==true\n",
+        "                    local set_up=body\n"),
+    'round: the controller': ("                    if not valid(pc) then return end\n", ""),
+    'round: the match state': ("                if not valid(gs) then return end  -- test-lines-null-reads\n", ""),
+    'slot: the PlayerState': ("            if not valid(ps) then return '-' end\n", ""),
+    'dead: the PlayerState': ("                return valid(ps) and ps.r_bDead==true\n", "                return ps.r_bDead==true\n"),
+    'count: the projectile': ("            if not valid(shot) then return end  -- test-lines-null-reads\n", ""),
+    'count: the target PlayerState': ("            local team=valid(ps) and ps.r_TeamId\n", "            local team=ps and ps.r_TeamId\n"),
+}
+
+
+class TestLinesNullReadTests(unittest.TestCase):
+    """FIX(test-lines-null-reads) T3BackEndServer#1656 [MUST STAY ACTIVE]: the test-channel lines read nothing from a
+    pawn, a PlayerState, a projectile or a hit part's owner that is not there: joining without a pawn, dead without a
+    pawn, no PlayerState, a shot with no projectile, and the match's end."""
+    source = None
+
+    def runtime(self):
+        lua, g = TestEventLinesTests.runtime(self)
+        lua.execute(NULL)
+        return lua, g
+
+    STORY = r'''
+    local gs=state(1)
+    gs.players[1]=player(101,1,5)
+    -- Joining: no pawn and no PlayerState yet, round after round.
+    local pc={Pawn=null('pawn'),PlayerState=null('PlayerState')}
+    testEvents.round(gs,pc);testEvents.round(gs,pc)
+    -- Joining: the body is there but not set up yet.
+    local early=body(10,1,100);early.bInitialized=false
+    testEvents.round(gs,{Pawn=early,PlayerState=early.PlayerState})
+    -- Dead: the PlayerState is there, the pawn is not.
+    pc.PlayerState=player(102,1,6);testEvents.round(gs,pc)
+    -- A body with no PlayerState.
+    local me=body(11,1,100);me.PlayerState=null('own PlayerState')
+    pc.Pawn,pc.PlayerState=me,null('PlayerState');testEvents.round(gs,pc)
+    -- Shots: a stop with no projectile, and on a body that has no PlayerState.
+    hooks['/Script/Valhalla.ValProjectile:OnProjectileStopped']({get=function() return null('projectile') end},
+     {get=function() return {Component={Get=function() return nil end}} end})
+    pc.PlayerState=player(102,1,6);me.PlayerState=pc.PlayerState;testEvents.round(gs,pc)
+    local other=body(21,2,100);other.PlayerState=null('target PlayerState')
+    stop(me,other)
+    -- A flag carried by a body with no PlayerState, then dropped.
+    local events={}
+    local f=flag(41,1)
+    testEvents.flag(f,events,nil)
+    local carrier=pawn(7);carrier.PlayerState=null('carrier PlayerState')
+    carry(f,carrier);events[41](41)
+    loose(f);events[41](41)
+    -- The match ends: the controller and the match state go.
+    testEvents.round(gs,null('controller'))
+    testEvents.round(null('match state'),pc)
+    '''
+
+    def reads(self):
+        lua, g = self.runtime()
+        lua.execute(self.STORY)
+        return list(g.nullReads.values())
+
+    def test_guard_nothing_is_read_from_a_missing_pawn_playerstate_projectile_or_match(self):
+        self.assertEqual(self.reads(), [])
+
+    def test_guard_a_body_not_set_up_gives_no_health_but_still_counts(self):
+        lua, g = self.runtime()
+        gs = g.state(1)
+        me, enemy = g.body(11, 1, 100), g.body(21, 2)
+        me.bInitialized = False
+        pc = g.controller(me)
+        g.testEvents.round(gs, pc)   # no health read; the body and the team are still taken
+        g.stop(me, enemy)            # so an own shot on an enemy counts as given
+        me.hp = 60
+        me.bInitialized = True       # set up now: health is read from here on, nothing counted as lost
+        g.clockNow = 1
+        g.testEvents.round(gs, pc)
+        self.assertEqual(list(g.lines.values()), ['HITS|given=1|health_lost=0|seen=1|s=1.00'])
+        self.assertEqual(list(g.nullReads.values()), [])
+
+    def test_undo_proof_each_null_guard_fails_without_it(self):
+        text = client()
+        for name, (old, new) in NULL_GUARDS.items():
+            with self.subTest(name):
+                self.assertEqual(text.count(old), 1, name)
+                self.source = text.replace(old, new, 1)
+                try:
+                    # A recorded read, or the error of one that no pcall caught: both are the crash.
+                    try:
+                        read = self.reads()
+                    except LuaError as e:
+                        read = [str(e)]
+                    self.assertNotEqual(read, [], name)
+                    self.assertTrue(any('null' in r or '.' in r for r in read), read)
+                finally:
+                    self.source = None
 
 
 if __name__ == '__main__':

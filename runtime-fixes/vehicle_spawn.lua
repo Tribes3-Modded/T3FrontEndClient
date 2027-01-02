@@ -105,6 +105,9 @@ return function(env)
   if not shots.mesh then
    local ok,part,mesh=pcall(function()
     local part=present(CHARACTER).Mesh
+    -- FIX(test-lines-null-reads) T3BackEndServer#1656 [MUST STAY ACTIVE]: no read from a part that isn't valid(); a read on a null engine
+    -- object ends the game, pcall or not. Depends on: valid() asking the engine (IsValid) first.
+    assert(valid(part),'body mesh unavailable')
     return part,part:GetCollisionObjectType()
    end)
    if ok and channel(mesh) then shots.mesh,shots.meshPart=mesh,part;fresh.mesh=true end
@@ -140,7 +143,7 @@ return function(env)
  -- Depends on: shotBlocks() above; BP_ValChar_Master's default Mesh answering GetCollisionResponseToChannel.
  local function shotAnswers(kept)
   local part,list=shots.meshPart,{}
-  if not (shots.mesh and part) then return end
+  if not (shots.mesh and valid(part)) then return end -- test-lines-null-reads
   for _,ch in ipairs(shotBlocks(kept)) do
    local ok,answer=pcall(function() return part:GetCollisionResponseToChannel(ch) end)
    if not (ok and (answer==0 or answer==1 or answer==2)) then return end
@@ -155,11 +158,13 @@ return function(env)
   if not env.report then return end
   local meets,sees={[0]=0,[1]=0,[2]=0},{[0]=0,[1]=0,[2]=0}
   for _,part in ipairs(shots.parts) do
-   local ok,answer=pcall(function() return part:GetCollisionResponseToChannel(kept) end)
-   if ok and meets[answer] then meets[answer]=meets[answer]+1 end
-   -- vehicle-shot-box: and the same class's answer to the shot box's channel (the body mesh's).
-   ok,answer=pcall(function() return part:GetCollisionResponseToChannel(shots.mesh) end)
-   if shots.mesh and ok and sees[answer] then sees[answer]=sees[answer]+1 end
+   if valid(part) then -- test-lines-null-reads
+    local ok,answer=pcall(function() return part:GetCollisionResponseToChannel(kept) end)
+    if ok and meets[answer] then meets[answer]=meets[answer]+1 end
+    -- vehicle-shot-box: and the same class's answer to the shot box's channel (the body mesh's).
+    ok,answer=pcall(function() return part:GetCollisionResponseToChannel(shots.mesh) end)
+    if shots.mesh and ok and sees[answer] then sees[answer]=sees[answer]+1 end
+   end
   end
   local answers=shotAnswers(kept)
   local said={}

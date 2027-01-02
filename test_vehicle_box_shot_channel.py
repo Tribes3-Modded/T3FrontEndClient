@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import unittest
 
-from lupa.lua54 import LuaRuntime
+from lupa.lua54 import LuaError, LuaRuntime
 
 
 SPAWN = Path(__file__).parent / 'runtime-fixes/vehicle_spawn.lua'
@@ -397,3 +397,86 @@ class VehicleShotBoxTests(unittest.TestCase):
                 self.assertEqual(source.count(line), 1)
                 with self.assertRaises(AssertionError):
                     check(source.replace(line, undone))
+
+
+# FIX(test-lines-null-reads) T3BackEndServer#1656: engine-like fakes for vehicle_spawn.lua's shot reads. Any read on
+# an invalid object is recorded (the game would crash there, pcall or not); valid() asks only whether it is there.
+NULL_LUA = r'''
+nullReads={}
+NULLMT,nullNames={},setmetatable({},{__mode='k'})
+NULLMT.__index=function(o,k)
+ nullReads[#nullReads+1]=tostring(nullNames[o])..'.'..tostring(k)
+ error('read on a null object: '..tostring(nullNames[o])..'.'..tostring(k),0)
+end
+function null(name) local o=setmetatable({},NULLMT);nullNames[o]=name;return o end
+function gone(o,name) for k in pairs(o) do o[k]=nil end;nullNames[o]=name;setmetatable(o,NULLMT) end
+'''
+ENGINE_VALID = ("  valid=function(o) return o~=nil and not o.dead end,\n",
+                "  valid=function(o) return o~=nil and getmetatable(o)~=NULLMT and not rawget(o,'dead') end,\n")
+NO_MESH = r'''
+local find=StaticFindObject
+function StaticFindObject(path)
+ if path:gsub('%.Default__([%w_]+)$','.%1')==CHARACTER then return {Mesh=null('body mesh')} end
+ return find(path)
+end
+'''
+KEEP_PARTS = r'''
+made={}
+local find=StaticFindObject
+function StaticFindObject(path)
+ local o=find(path)
+ if o and o.Mesh then made[#made+1]=o.Mesh end
+ if o and o.GetCollisionComp then
+  local get=o.GetCollisionComp
+  o.GetCollisionComp=function(self) local p=get(self);made[#made+1]=p;return p end
+ end
+ return o
+end
+'''
+PARTS_GONE = "for i,p in ipairs(made) do gone(p,'class part '..i) end\nchannels[DISC]=20\nanswers()\n"
+NULL_SPAWN_GUARDS = {
+    'the body mesh': ("    assert(valid(part),'body mesh unavailable')\n", ""),
+    'the stored body mesh': ("  if not (shots.mesh and valid(part)) then return end -- test-lines-null-reads",
+                             "  if not (shots.mesh and part) then return end"),
+    'the stored class parts': ("   if valid(part) then -- test-lines-null-reads\n", "   if true then\n"),
+}
+
+
+class ShotReadNullTests(unittest.TestCase):
+    """FIX(test-lines-null-reads) T3BackEndServer#1656 [MUST STAY ACTIVE]: the shot box's reads take nothing from a
+    body mesh or a class's collision part that is not there: a default object without its mesh, and parts read at
+    the first build that are gone by a later one."""
+
+    def reads(self, before, after='', source=None):
+        vm = LuaRuntime()
+        vm.globals().factory = vm.execute(source or SPAWN.read_text(encoding='utf-8'))
+        vm.globals().CHARACTER = CHARACTER
+        vm.globals().DISC = DISC
+        vm.execute(NULL_LUA)
+        self.assertEqual(FIXTURE.count(ENGINE_VALID[0]), 1)
+        vm.execute(FIXTURE.replace(*ENGINE_VALID))
+        table = vm.globals().channels
+        for path in classes_in(SPAWN.read_text(encoding='utf-8')):
+            table[path] = None if path == DISC else 14
+        vm.execute(before)
+        try:
+            vm.execute('start();answers()\n' + after)
+        except LuaError as e:  # a read no pcall caught: the crash as well
+            return [str(e)], vm
+        return list(vm.globals().nullReads.values()), vm
+
+    def test_guard_no_read_from_a_body_mesh_or_class_part_that_is_gone(self):
+        got, vm = self.reads(NO_MESH)
+        self.assertEqual(got, [])
+        self.assertTrue(vm.eval('built[1].shot==nil'), 'a shot box without the body mesh')
+        got, vm = self.reads(KEEP_PARTS, PARTS_GONE)
+        self.assertEqual(got, [])
+
+    def test_undo_proof_each_null_guard_fails_without_it(self):
+        text = SPAWN.read_text(encoding='utf-8')
+        for name, (old, new) in NULL_SPAWN_GUARDS.items():
+            with self.subTest(name):
+                self.assertEqual(text.count(old), 1, name)
+                undone = text.replace(old, new, 1)
+                got = self.reads(NO_MESH, '', undone)[0] + self.reads(KEEP_PARTS, PARTS_GONE, undone)[0]
+                self.assertNotEqual(got, [], name)

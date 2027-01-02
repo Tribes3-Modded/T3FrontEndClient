@@ -370,18 +370,27 @@ if testLogging then
         to_file(text)
         pcall(print,(tostring(text):gsub('[\r\n]',' '):sub(1,2048))..'\n')
     end
+    -- FIX(test-lines-null-reads) T3BackEndServer#1656 [MUST STAY ACTIVE]: nothing here reads from a pawn, a
+    -- PlayerState, a projectile, a hit part or its owner before valid() on exactly that object. A read on a null engine
+    -- object ends the game (EXCEPTION_ACCESS_VIOLATION), pcall or not: 2027.01.02.001 crashed on joining, in the first
+    -- round, before the player had a body.
+    -- Depends on: valid() asking the engine (IsValid) without reading the object's fields.
     testEvents=(function()
         local MAX_FLAG,MAX_LIFE=300,1000
         local match,flagLines,lifeLines=nil,0,0
         local flags,lives={},{}
         local function slot_of(pawn)
-            local ok,id=pcall(function() return pawn.PlayerState.PlayerId end)
+            local ps=valid(pawn) and pawn.PlayerState  -- test-lines-null-reads
+            if not valid(ps) then return '-' end
+            local ok,id=pcall(function() return ps.PlayerId end)
             return ok and math.type(id)=='integer' and tostring(id) or '-'
         end
         local function carrier_dead(pawn)
             if not valid(pawn) then return true end
             local ok,dead=pcall(function()
-                return (pawn.bInitialized==true and pawn:IsAlive()==false) or pawn.PlayerState.r_bDead==true
+                if pawn.bInitialized==true and pawn:IsAlive()==false then return true end
+                local ps=pawn.PlayerState  -- test-lines-null-reads
+                return valid(ps) and ps.r_bDead==true
             end)
             return not ok or dead==true
         end
@@ -420,6 +429,7 @@ if testLogging then
         local given,seen,lost,ownPawn,ownTeam,health,roundAt=0,0,0,nil,nil,nil,nil
         local function count(context,hit)
             local shot=context:get()
+            if not valid(shot) then return end  -- test-lines-null-reads
             if shot.bIsClientProjectile==true then return end  -- the predicted copy: its replicated twin counts
             seen=seen+1
             if not ownPawn then return end
@@ -427,7 +437,8 @@ if testLogging then
             if not valid(by) or by:GetAddress()~=ownPawn then return end
             local part=hit:get().Component:Get()
             local target=valid(part) and part:GetOwner()
-            local team=valid(target) and target.PlayerState.r_TeamId
+            local ps=valid(target) and target.PlayerState  -- test-lines-null-reads
+            local team=valid(ps) and ps.r_TeamId
             if (team==1 or team==2) and team~=ownTeam and target:GetClass():GetFullName()~=VEHICLE then
                 given=given+1
             end
@@ -470,6 +481,7 @@ if testLogging then
             end,
             -- Once a client round in a match: a new match starts the counts again; deaths and respawns.
             round=function(gs,pc)
+                if not valid(gs) then return end  -- test-lines-null-reads
                 hook_stops()
                 local key=tostring(gs:GetAddress())..' '..tostring(gs:GetFullName())
                 if key~=match then
@@ -494,9 +506,15 @@ if testLogging then
                 -- test-hit-counts: the same body a round later that has less health lost the difference; a driven
                 -- vehicle's own shots count as given, its health is not the player's
                 local ok,id,team,now=pcall(function()
-                    local pawn=pc.Pawn
+                    -- test-lines-null-reads: joining or dead, there may be no pawn or no PlayerState yet.
+                    if not valid(pc) then return end
+                    local pawn,ps=pc.Pawn,pc.PlayerState
+                    if not (valid(pawn) and valid(ps)) then return end
                     local body=pawn:GetClass():GetFullName()~=VEHICLE
-                    return pawn:GetAddress(),pc.PlayerState.r_TeamId,body and pawn:GetHealth() or nil
+                    -- test-lines-null-reads: health only from a set-up player body (true exactly: a vehicle's missing
+                    -- field reads as a truthy TrivialObject); while joining a body can be valid but not set up yet.
+                    local set_up=body and pawn.bInitialized==true
+                    return pawn:GetAddress(),ps.r_TeamId,set_up and pawn:GetHealth() or nil
                 end)
                 if not ok then id,team,now=nil,nil,nil end
                 if id and id==ownPawn and type(health)=='number' and type(now)=='number' and now<health then
