@@ -10589,6 +10589,29 @@
       "in_game": "pending: TA-BASE rebuilt with #659, then a TA CTF map on GameServer01"
     },
     {
+      "id": "flag-stand-clips-held",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "Each drawn flag stand's Open and Close clips are loaded once, one file a round from when the stand is drawn (before play; a late joiner one a round too), marked as our own preload, and held for the match by one hidden, never-played SkeletalMeshComponent each on the match's game state: no mesh, no collision, no tick, OverrideAnimationData(clip) and nothing else. ASSUMED (engine source not read): its AnimationData.AnimToPlay is a strong reference; a clip counts as kept only when AnimToPlay reads back as that clip. A holder that can't be made or reads back otherwise is removed, said once (FLAG_STAND_CLIP_HOLD_UNAVAILABLE), and nothing more is held that world. The stand's own clip lookup, pose and play are unchanged, so a clip not held loads as before. Another world lets them go. FLAG_STAND_CLIPS_HELD|files=<loaded>|kept=<held> once the queue is done.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-stand-open-close: stand_events() giving the drawn look's flag_taken and flag_home clips and stand_clip() finding a clip; lateLoadPreload marking our own loads (pack-asset-in-memory); SkeletalMeshComponent OverrideAnimationData and AnimationData.AnimToPlay readable through UE4SS."
+      ],
+      "guards": [
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_each_stands_clips_are_loaded_and_held_one_a_round",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_the_stands_pose_and_when_its_clips_play_are_unchanged",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_a_holder_that_cant_be_made_falls_back_to_todays_load",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_a_holder_that_reads_back_empty_falls_back_to_todays_load",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_guard_a_new_world_lets_them_go",
+        "test_flag_stand_clips_held.FlagStandClipsHeldTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): FLAG_STAND_CLIPS_HELD|files=4|kept=4 on a TA CTF map; the first grab and first return of each flag give no LOADED_DURING_PLAY line for the FlagStand clips; frame times at those moments (DeadManWalking's next match recording)."
+    },
+    {
       "id": "force-field-viewer-late-team",
       "issues": [
         1246

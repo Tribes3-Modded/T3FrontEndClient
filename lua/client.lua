@@ -1879,6 +1879,80 @@ local asset_pack_runtime=function(env)
   local events=look and look.mesh and look.events or not (look and look.mesh) and model.events or nil
   if type(events)=='table' and type(events.flag_taken)=='table' and type(events.flag_home)=='table' then return events end
  end
+ -- FIX(flag-stand-clips-held) T3FrontEndClient#1188 (T3BackEndServer#1571): a stand's Open and Close clips were loaded when they first played,
+ -- at the first grab and return of each flag (24 to 29 ms frames, .002). Each drawn stand's two clips are now loaded
+ -- once, one file a round from when the stand is drawn (before play; a late joiner one a round too), and held for the
+ -- match by one hidden, never-played SkeletalMeshComponent each on the match's game state: no mesh, no collision, no
+ -- tick, OverrideAnimationData(clip) and nothing else. ASSUMED (engine source not read): its AnimationData.AnimToPlay
+ -- is a strong reference. The game says whether it is set: a clip counts as kept only when AnimToPlay reads back as
+ -- that clip; a call that throws or reads back otherwise drops that holder, says so once, and holds nothing more this
+ -- world. stand_motion() is unchanged: it still finds each clip when it plays (today's load when nothing holds it),
+ -- and no holder is ever the stand's own mesh, so the stand's pose and when Open and Close play are as before.
+ -- Another world lets them go. FLAG_STAND_CLIPS_HELD|files=<loaded>|kept=<held> once the queue is done.
+ -- Depends on: stand_events() giving the drawn look's flag_taken and flag_home clips; stand_clip() finding a clip as
+ -- stand_motion() does; lateLoadPreload marking our own loads as |preload (pack-asset-in-memory).
+ local MAX_STAND_CLIPS=8
+ local standHeld={world=nil,queue={},seen={},holders={},files=0,kept=0,tried=0}
+ local function release_stand_clips()
+  for _,h in ipairs(standHeld.holders) do
+   pcall(function()
+    if valid(h.o) and h.o:GetFullName()==h.name then h.o:K2_DestroyComponent(h.o) end
+   end)
+  end
+  standHeld={world=nil,queue={},seen={},holders={},files=0,kept=0,tried=0}
+ end
+ local function held_world(key)
+  if standHeld.world~=key then release_stand_clips();standHeld.world=key end
+ end
+ local function queue_stand_clips(key,events)
+  held_world(key)
+  for _,name in ipairs({'flag_taken','flag_home'}) do
+   local clip=events[name]
+   if type(clip)=='table' and type(clip.asset)=='string' and not standHeld.seen[clip.asset]
+      and #standHeld.queue+standHeld.tried<MAX_STAND_CLIPS then
+    standHeld.seen[clip.asset]=true
+    standHeld.queue[#standHeld.queue+1]=clip
+   end
+  end
+ end
+ local function hold_stand_step(gs,key,find)
+  held_world(key)
+  local clip=table.remove(standHeld.queue,1)
+  if not clip then return end
+  standHeld.tried=standHeld.tried+1
+  if not standHeld.failed and valid(gs) then
+   lateLoadPreload=true -- pack-asset-in-memory marks a late load of ours as |preload
+   local found,anim=pcall(find,clip)
+   lateLoadPreload=nil
+   if found and anim then
+    standHeld.files=standHeld.files+1
+    local holder
+    local made,why=pcall(function()
+     holder=gs:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,
+      {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+     assert(valid(holder) and valid(holder:GetOwner()) and holder:GetOwner():GetAddress()==gs:GetAddress(),'holder_unavailable')
+     holder.bAutoActivate=false
+     holder:SetComponentTickEnabled(false)
+     holder:SetCollisionEnabled(0)
+     holder:SetVisibility(false,false)
+     holder:OverrideAnimationData(anim,false,false,0,1)
+     local back=holder.AnimationData.AnimToPlay
+     assert(valid(back) and back:GetAddress()==anim:GetAddress(),'not_kept')
+     standHeld.holders[#standHeld.holders+1]={o=holder,name=holder:GetFullName()}
+    end)
+    if made then
+     standHeld.kept=standHeld.kept+1
+    else
+     standHeld.failed=true
+     pcall(function() if valid(holder) then holder:K2_DestroyComponent(holder) end end)
+     report('FLAG_STAND_CLIP_HOLD_UNAVAILABLE|'..(tostring(why):gsub('[\r\n|]',' ')):sub(1,200))
+    end
+   end
+  end
+  if #standHeld.queue==0 then
+   report('FLAG_STAND_CLIPS_HELD|files='..standHeld.files..'|kept='..standHeld.kept)
+  end
+ end
  local function draw_stands(row,current,key)
   local rows=row.asset_pack_flag_stands
   if type(rows)~='table' or type(row.asset_pack_models)~='table' or not row.asset_pack_models.flag_stand then return end
@@ -1911,6 +1985,7 @@ local asset_pack_runtime=function(env)
       local own=tostring(component:GetAddress())
       retail[own]=nil
       standModels.drawn[team]={stand=address,component=own,retail=retail,events=stand_events(row,team,entry.variant)}
+      if standModels.drawn[team].events then queue_stand_clips(key,standModels.drawn[team].events) end -- flag-stand-clips-held
      end
     end
    end
@@ -2342,6 +2417,7 @@ local asset_pack_runtime=function(env)
    update_states()
    draw_stands(row,current,key)
    stand_motion(current,key)
+   hold_stand_step(gs,key,stand_clip) -- flag-stand-clips-held
   end)
   if not ok then fail(why) end
  end
