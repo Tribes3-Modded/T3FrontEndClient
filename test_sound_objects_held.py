@@ -12,6 +12,15 @@ try:
 except ImportError:  # pragma: no cover - CI installs lupa
     LuaRuntime = None
 
+# pack-asset-in-memory (T3FrontEndClient#1188): the community loader looks in memory first. These tests follow the
+# first load of each music asset, so nothing of ours is in memory yet; other paths keep the test's own answer.
+NOT_IN_MEMORY = (
+    "local StaticFindObject=(function(base) return function(path)\n"
+    " if type(path)=='string' and path:find('^/Game/Community/') then return nil end\n"
+    " if base then return base(path) end\n"
+    "end end)(StaticFindObject)\n"
+)
+
 ROOT = Path(__file__).parent
 WATER = (ROOT / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
 HELPER = WATER[WATER.index('local function held_objects'):WATER.index('local function pack_ambience')]
@@ -184,7 +193,7 @@ class HeldMusicObjectTests(unittest.TestCase):
         config = Path(temp.name) / 'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
+        loader = NOT_IN_MEMORY + source[source.index('-- FIX(pack-asset-in-memory)'):source.index('-- FIX(client-scope-once)')]
         begin = source.index('local update_match_music=(function()')
         body = source[begin:source.index('local shieldWallPreviewChecked', begin)]
         body = body.replace('@@MAP_SOUNDTRACK@@', 'nil').replace('@@MUSIC_SETTINGS@@', json.dumps(config.as_posix()))

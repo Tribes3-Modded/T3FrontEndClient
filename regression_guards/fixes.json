@@ -13524,6 +13524,131 @@
         "test_game_board_1391.ResultTests.test_guard_the_classic_starter_keeps_its_window"
       ],
       "in_game": "Pending on Windows with an OBS game capture and on Linux: open the results after a match, turn pages with more than 12 players, close with the button and with Escape, and have a vote come up while they are open."
+    },
+    {
+      "id": "pack-asset-in-memory",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "Every pack, vehicle and music asset of ours goes through client.lua's community loader. An asset already in memory (StaticFindObject) is used as it is; LoadAsset, a synchronous load on the game thread when the asset is not in memory, runs only for one that is not. Music asked for its cue through LoadAsset on every round before. On a Starter on the test channel only (#1512), a load that really runs after play has begun in this match (the client round saw this player's session ready in it; the count follows that game state's address and name) writes LOADED_DURING_PLAY|<asset path>|<our file:line that asked>, at most 60 a match; the count starts again in the next match, a match that has ended names nothing, and no folder is written. It reports a fault, not a measurement, and nothing reads it.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712).",
+        "The client round setting lateLoadMatch to its game state once this player's session is ready in that match, and only when testLogging is on (test-logging-channel): a plain assignment to a global the loader reads; the round clearing it when it sees another game state (the next map's loading screen included) or none (suspend_match_services), so no load there is counted as late.",
+        "The fix adding no main-function local (lateLoadMatch is a global on purpose, as mirrorFieldEnv is; its other state stays in the do block around the loader) (the launcher script's main function holds at most 200 locals, test_client_script_local_budget)."
+      ],
+      "guards": [
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_next_maps_game_state_clears_the_mark",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_no_match_in_play_clears_the_mark",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_same_game_state_keeps_the_mark",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_undo_proof_the_world_clears",
+        "test_client_script_local_budget.ClientScriptBudget.test_launcher_scripts",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_an_asset_in_memory_is_used_without_a_load",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_an_asset_not_in_memory_loads_once_then_comes_from_memory",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_a_load_after_play_has_begun_names_the_path_and_our_part",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_lines_are_capped_per_match_and_start_again_in_the_next",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_a_match_that_has_ended_names_nothing",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_a_stable_starter_writes_no_line",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_round_marks_play_begun_once_the_session_is_ready",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_only_a_test_channel_starter_can_write_the_line",
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): one test-channel match with rides and flag plays; the Starter's events name every late load of ours, or none."
+    },
+    {
+      "id": "pack-asset-whole",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "StaticFindObject also finds an object whose load has not finished (the engine makes it first and fills it in later). The community loader (pack-asset-in-memory) uses a found asset only when it is whole: no RF_NeedLoad, RF_NeedPostLoad or RF_NeedPostLoadSubobjects flag and no AsyncLoading internal flag. One still loading, or one whose flags cannot be read (no flag tables, or the read fails), goes through LoadAsset as before the memory shortcut, which finishes the load.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "UE4SS's UObject HasAnyFlags and HasAnyInternalFlags reading the object's own flags, and its EObjectFlags and EInternalObjectFlags tables (RE-UE4SS 1ba38db4: LuaUObject.hpp 679-726, LuaMod.cpp 637-684).",
+        "LoadAsset finishing a load that is under way before it returns (as before the memory shortcut)."
+      ],
+      "guards": [
+        "test_pack_asset_whole.PackAssetWholeTests.test_guard_a_whole_asset_is_used_without_a_load",
+        "test_pack_asset_whole.PackAssetWholeTests.test_guard_an_asset_still_loading_goes_through_load_asset",
+        "test_pack_asset_whole.PackAssetWholeTests.test_guard_unreadable_flags_go_through_load_asset_as_before",
+        "test_pack_asset_whole.PackAssetWholeTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): a test-channel match; pack, vehicle and music assets appear and play as before."
+    },
+    {
+      "id": "music-pause-scan",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "While a map's own track or music state plays, the game's own music on the same bus is paused. The search for it walks every audio component (the map's sound holders among them, up to 512) and ran every round. It now runs when what plays changes (our track or cue component, or the fading one), when a game component it paused is gone (the game replaced its music in that slot, as music-objects-held's reused slot), and otherwise at most every 10 s, for a game music component started at a new address while ours plays on. release_native clears the paused list and the last search, so a new world or track searches at once.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "release_native clearing paused and the last search (searched, searchedAt).",
+        "os.time() being the match music's clock; held_object (music-objects-held) telling a paused component that is gone."
+      ],
+      "guards": [
+        "test_music_pause_scan.MusicPauseScanTests.test_guard_steady_music_does_not_search_every_round",
+        "test_music_pause_scan.MusicPauseScanTests.test_guard_a_cue_change_searches_again",
+        "test_music_pause_scan.MusicPauseScanTests.test_guard_a_paused_game_component_that_is_gone_is_looked_for_at_once",
+        "test_music_pause_scan.MusicPauseScanTests.test_guard_game_music_started_at_a_new_address_is_paused_within_10_s",
+        "test_music_pause_scan.MusicPauseScanTests.test_undo_proof_the_guards_fail_without_the_fix",
+        "test_sound_objects_held.HeldMusicObjectTests.test_guard_a_reused_paused_slot_is_paused_again"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): a TA cue map (Katabatic) on the test server; the game's own match music stays silent under the map's states through a whole match."
+    },
+    {
+      "id": "launch-visual-no-parts",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "The shot launch picture (projectile-launch-visual) moves only a shot's own non-colliding parts, found by at most three lookups. A shot with none after the third lookup moved nothing, yet it ran on every frame for its whole blend (150 to 250 ms for another player's shot), reading the shooter, the shot and its root each frame: about 16 engine reads a frame per shot seen, in the fights where shots come most. Such a shot now ends after its last lookup (reason no_parts in the DONE line); its plan and its PROJECTILE_LAUNCH_VISUAL line are made first, as before.",
+      "code": [
+        "runtime-fixes/projectile_launch_visual.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "parts() looking up at most three times (projectile-launch-visual), so no part is added after the third lookup.",
+        "client.lua embedding the module text unchanged (test_client_embeds_the_module_and_installs_it_once_per_world)."
+      ],
+      "guards": [
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_a_shot_with_no_part_ends_after_its_last_lookup",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_undo_proof_a_shot_with_no_part_blends_to_the_end_without_the_fix",
+        "test_projectile_launch_visual.ProjectileLaunchVisualTests.test_guard_parts_are_looked_up_at_most_three_times"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): other players' shots look as before in a test match; the test-channel DONE lines say no_parts for shots with no part."
+    },
+    {
+      "id": "music-held-before-play",
+      "issues": [
+        "T3FrontEndClient#1188",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "A map's music states (music_cue_sounds) and stingers (music_stinger_sounds) were loaded when they first played: at a flag grab, capture or return, or the player's death, a synchronous load on the game thread at that moment, and nothing held a wave after it stopped. Every cue and stinger file the map names is now loaded once, one file a round from the first round that sees the match (the music runs once the player has a PlayerState, before the pawn: battle states and flag music first, then the stingers, then the rest), and held for the match by the Sound of one idle AudioComponent on the match's game state, as map-sound-assets-kept holds map sounds, at most 64. A new world, a stop or a missing game state lets them go. A file that fails or holders that cannot be made leave that music to load when it plays, as before (MATCH_MUSIC_HOLD_UNAVAILABLE once). MATCH_MUSIC_HELD|files=N|of=M names the count once the map's files are done.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "native_candidate checking each file as play does; load_community_asset looking in memory first (pack-asset-in-memory).",
+        "UAudioComponent.Sound being a strong reference; the holders never activating (bAutoActivate false, never played).",
+        "Every world change and stop in update_match_music calling release_held_music."
+      ],
+      "guards": [
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_every_cue_and_stinger_is_held_one_file_a_round",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_flag_grab_loads_nothing_at_that_moment",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_death_loads_nothing_at_that_moment",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_new_world_lets_them_go",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1188): Katabatic on the test server; MATCH_MUSIC_HELD in the Starter's events before the first flag play, and no LOADED_DURING_PLAY line for a music file."
     }
   ],
   "replaced": [

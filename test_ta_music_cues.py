@@ -12,6 +12,15 @@ from client_entry import music_event_sound, packaged_sounds, write_map_definitio
 from community_maps import MapDefinition
 from test_map_music import PLAYBACK
 
+# pack-asset-in-memory (T3FrontEndClient#1188): the community loader looks in memory first. These tests follow the
+# first load of each music asset, so nothing of ours is in memory yet; other paths keep the test's own answer.
+NOT_IN_MEMORY = (
+    "local StaticFindObject=(function(base) return function(path)\n"
+    " if type(path)=='string' and path:find('^/Game/Community/') then return nil end\n"
+    " if base then return base(path) end\n"
+    "end end)(StaticFindObject)\n"
+)
+
 ROOT = Path(__file__).resolve().parent
 MAP = MapDefinition('KatabaticTA2026', 'Katabatic', 'KatabaticTA', 'Arena_KatabaticTA_P')
 FOLDER = '/Game/Community/SoundPacks/TA/MUS/'
@@ -242,6 +251,18 @@ function statics:SpawnSound2D(...)
  return made
 end
 function report_lines() return reports end
+-- music-held-before-play: the game state takes idle sound holders, as the game's does.
+holders={}
+function gs:AddComponentByClass(class,manual,transform,deferred)
+ local h=object(900+#holders)
+ h.owner=self
+ function h:GetOwner() return self.owner end
+ function h:SetSound(sound) self.Sound=sound end
+ function h:IsPlaying() return false end
+ function h:K2_DestroyComponent() self.destroyed=true end
+ holders[#holders+1]=h
+ return h
+end
 local function FindAllOf(name)
  if name=='TopPickup_Flag' then return flags end
  local all={stock,effect}
@@ -291,7 +312,7 @@ class PlaybackTests(unittest.TestCase):
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         self.config = config
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        loader = source[source.index('local function load_community_asset'):source.index('-- FIX(client-scope-once)')]
+        loader = NOT_IN_MEMORY + source[source.index('-- FIX(pack-asset-in-memory)'):source.index('-- FIX(client-scope-once)')]
         start = source.index('local update_match_music=(function()')
         body = source[start:source.index('local shieldWallPreviewChecked', start)]
         body = body.replace('@@MAP_SOUNDTRACK@@', 'nil').replace('@@MUSIC_SETTINGS@@', json.dumps(config.as_posix()))

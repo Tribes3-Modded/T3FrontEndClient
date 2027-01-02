@@ -27,6 +27,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #1061 Measure the once-a-second client checks and cut repeated work
 - [ ] #1146 Water search repeats for 10 s after a map loads
 - [ ] #1158 Pack effects load their assets again after the engine frees them
+- [ ] #1188 Pack assets: use the copy in memory; name late loads on the test channel
 - [ ] #1172 Keep water and lava effects running while a player is loading
 - [ ] #1072 Client script creates about 25 MB of unneeded data a second: find the cause
 - [ ] #1073 Performance review: client jobs that run every frame or many times a second
@@ -342,3 +343,6 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2027-01-01: #1076 prepared for dev/t24085. When the game ignores the flag stand offset, the placement hook keeps the icon's measurements across fresh panel reads. Offline checks covered resizing during a fade, the screen edge, replacement and cleanup. A match check remains pending.
 - 2027-01-01: #1135: review nit: an unreadable map cache while trimming the record falls back to no installed maps instead of failing the join.
 - 2027-01-01: T3BackEndServer#1615: ZIP import says older or newer when the ZIP's catalog and the server's mapListing both name a version; else the 'another version' wording. test_map_sync guards, 7 of 7 undo proofs caught; needs the backend ZIP change to show.
+- 2027-01-01: #1188 (dev/aoakeley): the community loader uses an asset already in memory before LoadAsset; a test-channel Starter names any load of ours after play has begun (LOADED_DURING_PLAY, at most 60 a match); the game-music search runs on change, not every round; another player's shot with no part ends after its last lookup. Tests only; not yet in a match.
+- 2027-01-01: #1188 (dev/aoakeley): a map's music states and stingers load one file a round before play and stay held for the match (one idle sound holder each on the game state), so a flag grab, capture, return or death loads nothing then. Tests only; not yet in a match.
+- 2027-01-01: #1188 (dev/aoakeley, PR 1189): the loader uses a found asset only when its load has finished (no need-load, need-post-load or async-loading flag), else LoadAsset as before; the late-load mark clears on another game state or none. Tests only.

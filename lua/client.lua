@@ -221,7 +221,61 @@ local function signature(path,fields)
         assert(p:GetFullName()==field[2].." "..path..":"..field[1] and p:GetOffset_Internal()==field[3],"function_parameter_changed="..path)
     end);assert(n==#fields,"parameter_count_changed="..path)
 end
-local function load_community_asset(path)
+-- FIX(pack-asset-in-memory) T3FrontEndClient#1188: every pack, vehicle and music asset of ours comes through here.
+-- An asset already in memory is used as it is; LoadAsset (a synchronous load on the game thread when the asset is not
+-- in memory) runs only for one that is not. On the test channel, a load that really runs after play has begun in
+-- this match names itself once: LOADED_DURING_PLAY|<asset path>|<our part that asked>, at most 60 a match. It reports
+-- a fault (that part should have loaded the asset before play); it is not a measuring probe, and nothing reads it.
+-- Depends on: StaticFindObject never returning an object the collector has marked (UE 5.3 UObjectHash.cpp 712);
+-- the client round setting lateLoadMatch to its game state once this player's session is ready in that match, and
+-- only when testLogging is on (test-logging-channel), and clearing it when it sees another game state or none (a
+-- world change). The launcher script's main function has no local to spare (it
+-- holds at most 200: test_client_script_local_budget), so lateLoadMatch is a global on purpose, as mirrorFieldEnv is,
+-- and the rest lives in the do block, which ends after the loader.
+local load_community_asset
+do
+local countedMatch,lateLoads=nil,0
+local getinfo=debug and debug.getinfo
+-- FIX(pack-asset-whole) T3FrontEndClient#1188: StaticFindObject also finds an object whose load has not finished (the
+-- engine makes it first and fills it in later). One of those is used only when it is whole: no need-load or
+-- need-post-load flag and no async load under way. Otherwise, or when the flags cannot be read, LoadAsset runs as it
+-- did before and finishes the load.
+-- Depends on: UE4SS's UObject HasAnyFlags and HasAnyInternalFlags reading the object's own flags and its EObjectFlags
+-- and EInternalObjectFlags tables (RE-UE4SS 1ba38db4, LuaUObject.hpp 679-726, LuaMod.cpp 637-684).
+local flagsRead,notWhole,loading=pcall(function()
+    return EObjectFlags.RF_NeedLoad|EObjectFlags.RF_NeedPostLoad|EObjectFlags.RF_NeedPostLoadSubobjects,
+        EInternalObjectFlags.AsyncLoading
+end)
+if not flagsRead or math.type(notWhole)~='integer' or math.type(loading)~='integer' then notWhole,loading=nil,nil end
+local function whole(o)
+    if not notWhole then return false end
+    local read,busy=pcall(function() return o:HasAnyFlags(notWhole) or o:HasAnyInternalFlags(loading) end)
+    return read and busy==false
+end
+local function asking_part()
+    if type(getinfo)~="function" then return "unknown" end
+    for level=4,9 do -- 1 pcall, 2 asking_part, 3 load_community_asset, 4 its caller
+        local ok,info=pcall(getinfo,level,'Sl')
+        if not ok or type(info)~='table' then break end
+        if info.what~='C' then
+            local source=tostring(info.source or '')
+            local name=source:match('^[@=].-([^/\\@=]+)$') or 'chunk'
+            return (name:gsub('%.lua$',''):gsub('[^%w_%-%.]','')..':'..tostring(info.currentline or '?')):sub(1,80)
+        end
+    end
+    return 'unknown'
+end
+function load_community_asset(path)
+    local found=StaticFindObject(path)
+    if valid(found) and whole(found) then return found end  -- pack-asset-whole
+    if lateLoadMatch and valid(lateLoadMatch) then
+        local match=tostring(lateLoadMatch:GetAddress())..' '..tostring(lateLoadMatch:GetFullName())
+        if match~=countedMatch then countedMatch,lateLoads=match,0 end
+        if lateLoads<60 then
+            lateLoads=lateLoads+1
+            report('LOADED_DURING_PLAY|'..tostring(path):sub(1,300)..'|'..asking_part())
+        end
+    end
     local asset,registered=LoadAsset(path)
     if valid(asset) or registered~=false then return asset end
     local package=path:match('^(/Game/Community/[A-Za-z0-9_/-]+)%.[A-Za-z0-9_]+$')
@@ -237,6 +291,7 @@ local function load_community_asset(path)
     registry:ScanFilesSynchronous({package..'.uasset'},false)
     return LoadAsset(path)
 end
+end -- pack-asset-in-memory
 -- FIX(client-scope-once) T3FrontEndClient#1059: the owned command line is checked once per runtime. A process's command
 -- line never changes, and scope() runs in every frequent job (about 1,000 times a second): rebuilding the 500-character
 -- line, its trimmed copy and the library's name on each call was a large share of the client's garbage.
@@ -3037,6 +3092,10 @@ return function(env)
   if t<0 then return 'clock' end
   parts(row)
   if not row.T then plan(row,t) end
+  -- FIX(launch-visual-no-parts) T3FrontEndClient#1188: after its last part lookup a shot with no part to move moves
+  -- nothing for the rest of its blend; it ends there instead of reading the shooter and the shot every frame.
+  -- Depends on: parts() looking up at most three times, so no part is added after that.
+  if row.lookups>=3 and #row.parts==0 then return 'no_parts' end
   if t>=row.T then return 'blended' end
   row.lastT=t
   -- The shooter's own motion that the shot did not inherit, measured on the shooter as shown here.
@@ -10560,6 +10619,7 @@ local update_match_music=(function()
     local native, nativeGain, assetOptions, bound
     local matchEndSupported
     local paused = {}
+    local searched, searchedAt  -- music-pause-scan: what played at the last search of every audio component, and when
 
     local function release_native()
         local playing=held_object(native)
@@ -10570,13 +10630,28 @@ local update_match_music=(function()
             if component then pcall(component.SetPaused,component,false) end
         end
         paused={}
+        searched,searchedAt=nil,nil
     end
 
     -- The game's own music on the same bus pauses while a map's own track plays.
     -- FIX(client-tick-spread) T3FrontEndClient#1059: IsPlaying is asked right after valid, so an idle component
     -- (most of them, and every sound holder of map-sound-assets-kept) costs one call. The same checks, all reads.
     -- Depends on: AudioComponent:IsPlaying() being a plain read.
+    -- FIX(music-pause-scan) T3FrontEndClient#1188: that search of every audio component (the map's sound holders
+    -- among them, up to 512) ran every round while a track or cue played. It now runs when what plays changes (our
+    -- track or cue component, or the fading one), when a game component it paused is gone (the game replaced its
+    -- music: music-objects-held's reused slot), and otherwise at most every 10 s, for a game music component that
+    -- starts at a new address while ours plays on.
+    -- Depends on: release_native clearing paused and the last search; os.time() as the match music's clock.
     local function pause_retail(keep, fading)
+        local key=tostring(keep and keep:GetAddress())..'|'..tostring(fading and fading:GetAddress())
+        local now=os.time()
+        local due=key~=searched or not searchedAt or now-searchedAt>=10
+        for address,kept in pairs(paused) do
+            if not held_object(kept) then paused[address]=nil;due=true end
+        end
+        if not due then return end
+        searched,searchedAt=key,now
         for _,component in ipairs(FindAllOf('AudioComponent') or {}) do
             if valid(component) and component:IsPlaying()
                 and not same_object(component,keep) and not same_object(component,fading)
@@ -10921,6 +10996,82 @@ local update_match_music=(function()
                ..(ok and '' or '|'..tostring(why):sub(1,200)))
     end
 
+    -- FIX(music-held-before-play) T3FrontEndClient#1188: a map's music states and stingers were loaded when they first
+    -- played: at a flag grab, capture or return, or the player's death, a load on the game thread at that moment.
+    -- Every cue and stinger file the map names is now loaded once, one file a round from the first round that sees
+    -- the match (before the player spawns; battle states and flag music first, then the stingers, then the rest),
+    -- and held for the match by the Sound of one idle AudioComponent on the match's game state, as
+    -- map-sound-assets-kept holds map sounds. Another world lets them go. A file that fails, or
+    -- holders that cannot be made, leave that music to load when it plays, as before. MATCH_MUSIC_HELD names the
+    -- count once the map's files are done.
+    -- Depends on: native_candidate checking each file as play does; UAudioComponent.Sound being a strong reference;
+    -- the holders never activating (bAutoActivate false, never played); held_object refusing a holder that is gone;
+    -- every world change and stop calling release_held_music.
+    local MAX_HELD_MUSIC=64
+    local HELD_FIRST={'battle.low','battle.medium','battle.high','flag'}
+    local heldMusic={holders={},count=0}
+    local function release_held_music()
+        for _,kept in ipairs(heldMusic.holders) do
+            local holder=held_object(kept)
+            if holder then
+                pcall(holder.SetSound,holder,nil)
+                pcall(holder.K2_DestroyComponent,holder,holder)
+            end
+        end
+        heldMusic={holders={},count=0}
+    end
+    local function music_files(cueRow,stingerRow)
+        local list,seen={},{}
+        local function add(options)
+            for _,spec in ipairs(options or {}) do
+                if type(spec.asset)=='string' and not seen[spec.asset] then seen[spec.asset]=true;list[#list+1]=spec end
+            end
+        end
+        local function sorted(roles)
+            local names={}
+            for role in pairs(roles) do names[#names+1]=role end
+            table.sort(names)
+            return names
+        end
+        local cues=cueRow and cueRow.music_cue_sounds or {}
+        local stingers=stingerRow and stingerRow.music_stinger_sounds or {}
+        for _,role in ipairs(HELD_FIRST) do add(cues[role]) end
+        for _,role in ipairs(sorted(stingers)) do add(stingers[role]) end
+        for _,role in ipairs(sorted(cues)) do add(cues[role]) end
+        return list
+    end
+    local function hold_music_step(gs,cueRow,stingerRow)
+        if not cueRow and not stingerRow then return end
+        if not heldMusic.queue then  -- once per world: a new world releases them first (no name read each round)
+            heldMusic.queue=music_files(cueRow,stingerRow)
+            heldMusic.total=#heldMusic.queue
+        end
+        local spec=heldMusic.queue and table.remove(heldMusic.queue,1)
+        if not spec then return end
+        if not heldMusic.failed and heldMusic.count<MAX_HELD_MUSIC then
+            local found,asset=pcall(native_candidate,spec)
+            if found then
+                local made,holder=pcall(function()
+                    local c=gs:AddComponentByClass(StaticFindObject('/Script/Engine.AudioComponent'),true,
+                        {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+                    assert(valid(c) and same_object(c:GetOwner(),gs),'music_holder_unavailable')
+                    c.bAutoActivate=false
+                    c:SetSound(asset)
+                    assert(same_object(c.Sound,asset) and not c:IsPlaying(),'music_holder_not_set')
+                    return c
+                end)
+                if made then
+                    heldMusic.holders[#heldMusic.holders+1]=keep_object(holder)
+                    heldMusic.count=heldMusic.count+1
+                else
+                    heldMusic.failed=true
+                    report('MATCH_MUSIC_HOLD_UNAVAILABLE|'..tostring(holder):sub(1,200))
+                end
+            end
+        end
+        if #heldMusic.queue==0 then report('MATCH_MUSIC_HELD|files='..heldMusic.count..'|of='..heldMusic.total) end
+    end
+
     local function sync_stingers(pc,gs,row,gain,playing,now)
         local ps=pc.PlayerState
         local team=valid(ps) and ps.r_TeamId or nil
@@ -10960,13 +11111,18 @@ local update_match_music=(function()
     end
 
     return function(pc,gs)
-        if not pc or not gs then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
+        if not pc or not gs then
+            release_native();release_cue();release_held_music();assetOptions=nil;set_request(nil,os.time());return
+        end
         local current=pc:GetWorld()
-        if not valid(current) then release_native();release_cue();assetOptions=nil;set_request(nil,os.time());return end
+        if not valid(current) then
+            release_native();release_cue();release_held_music();assetOptions=nil;set_request(nil,os.time());return
+        end
         local worldChanged=not same_object(current,held_object(world))
         if worldChanged then
             release_native()
             release_cue()
+            release_held_music()
             assetOptions=nil
             stingerSeen=nil
             local previousRequest=request
@@ -11032,6 +11188,7 @@ local update_match_music=(function()
                 stingerSeen=nil
             end
             local nativePlaying=cuePlaying or sync_native(pc,selected and selected.music_candidates,gain)
+            hold_music_step(gs,cueRow,stingerRow)  -- music-held-before-play: one file a round
             local route=not nativePlaying and selected and selected.music_route
             if route and not soundtrack.routes[route] then route=nil end
             local ready=route and track_ready(route,now)
@@ -12177,6 +12334,7 @@ local function client_tick(sys)
         configure_water(nil,nil)
         update_match_music(nil,nil)
         refresh_match_server_label(nil,nil)
+        lateLoadMatch=nil -- pack-asset-in-memory: no match in play, so no load is a late one
     end
     local armed=postMatchEscapeActive
     postMatchEscapeActive=false -- disarm callbacks during travel and early returns
@@ -12216,6 +12374,9 @@ local function client_tick(sys)
     end
     local gs=state();if not gs or gs:HasAuthority() then return suspend_match_services() end
     keep_view_settings(sys,gs) -- fog, sky and liquid screens stay on (#1220); first, for players and spectators
+    -- pack-asset-in-memory: another game state is another match (the next map's loading included): not late until its
+    -- session is ready.
+    if lateLoadMatch and not same_object(lateLoadMatch,gs) then lateLoadMatch=nil end
     configure_geometry(gs)
     configure_community_lighting(gs)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
@@ -12232,6 +12393,8 @@ local function client_tick(sys)
     local driving=vehicleMap and valid(pc.Pawn) and pc.Pawn:GetClass():GetFullName()=='Class /Script/Engine.Character'
     local pawnReady=SPECTATOR_ROLE=="player" and not driving and valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
+    -- pack-asset-in-memory: from here on, a load of ours in this match is a late one.
+    if sessionReady and testLogging then lateLoadMatch=gs end
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
     -- A short PlayerState gap disarms both seats in vehicle_client. Keep
     -- the verified peer meshes while the same local controller is present.

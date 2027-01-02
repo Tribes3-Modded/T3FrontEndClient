@@ -114,6 +114,7 @@ function S.shot(s, start, velocity, opts)
   p.sphere = component(1)      -- a colliding part is never moved
   p.deep = component(0, p.mesh) -- below the mesh: moves with it, never on its own
   p.list = {root, p.mesh, p.sphere, p.deep}
+  if opts.noParts then p.list = {root, p.sphere}; p.trailAdded = true end  -- nothing the visual may move
   p.GetWorld=function(self) return self.world end
   p.IsA=function(_,c) return c==class('/Script/Valhalla.ValProjectile') end
   p.HasAuthority=function() return opts.authority end
@@ -532,6 +533,37 @@ class ProjectileLaunchVisualTests(unittest.TestCase):
         self.assertNotEqual(every, MODULE.read_text(encoding='utf-8'))
         run_shot(every, own=True, direction='left', speed=3000, ping=0.05, frames=40)
         self.assertGreater(run_shot.last.lookups, 3)
+
+    def no_part_shot(self, module_text=None, frames=8):
+        lua, S = lua_world(module_text)
+        lua.globals().SYS.LineTraceSingleForObjects = lambda *a: False
+        s = S.new(lua.table_from({'own': False, 'shooter': vec(lua, 0, 0, 0), 'shooterVel': vec(lua, 0, 3000, 0),
+                                  'aimRot': lua.table_from({'Pitch': 0, 'Yaw': 0, 'Roll': 0}), 'ping': 0.14,
+                                  'muzzle': vec(lua, *MUZZLE)}))
+        p = S.shot(s, vec(lua, LAUNCH / 30, 0, 60), vec(lua, LAUNCH, 0, 0),
+                   lua.table_from({'authority': False, 'launch': LAUNCH, 'noParts': True}))
+        steps = 0
+        while S.pending() and steps < frames:
+            S.frame(s, p, 1 / 60, 0)
+            steps += 1
+        return steps, S.pending(), p
+
+    def test_guard_a_shot_with_no_part_ends_after_its_last_lookup(self):
+        # FIX(launch-visual-no-parts): about 16 engine reads a frame for 150 to 250 ms per shot seen, for nothing.
+        steps, pending, p = self.no_part_shot()
+        self.assertFalse(pending)
+        self.assertEqual(p.lookups, 3)
+        self.assertLessEqual(steps, 2)  # the launch lookup, then two frames
+        self.assertEqual(p.sphere.writes, 0)
+
+    def test_undo_proof_a_shot_with_no_part_blends_to_the_end_without_the_fix(self):
+        fixed = "  if row.lookups>=3 and #row.parts==0 then return 'no_parts' end\n"
+        text = MODULE.read_text(encoding='utf-8')
+        self.assertEqual(text.count(fixed), 1)
+        steps, pending, _ = self.no_part_shot(text.replace(fixed, ''))
+        self.assertTrue(pending)  # still running after 8 frames
+        with self.assertRaises(AssertionError):
+            self.assertLessEqual(steps, 2)
 
     def test_guard_catches_a_module_that_starts_others_at_the_eye(self):
         # CAUGHT: the eye-only start (ce76f4d) puts another player's shot about half a metre off their gun.

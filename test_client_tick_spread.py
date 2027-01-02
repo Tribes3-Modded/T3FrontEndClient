@@ -372,7 +372,8 @@ assert(reports[1]:find('RUNTIME_ERROR|',1,true) and reports[1]:find('stage faile
 class MusicPauseTests(unittest.TestCase):
     def test_guard_the_music_pause_asks_is_playing_first(self):
         start = SOURCE.index('local function pause_retail(keep, fading)')
-        self.assertIn('if valid(component) and component:IsPlaying()\n', SOURCE[start:start + 300])
+        body = SOURCE[start:SOURCE.index('\n    end\n', start)]  # the whole function (music-pause-scan grew it)
+        self.assertIn('if valid(component) and component:IsPlaying()\n', body)
 
 
 if __name__ == '__main__':
