@@ -133,7 +133,31 @@ return function(env,view)
   local ok,why=pcall(stopped,context,hit)
   if not ok and lines<LINES then lines=LINES;pcall(report,'VEHICLE_SHOT_SEEN_ERROR|'..tostring(why):sub(1,160)) end
  end)
- return {close=function()
+ -- FIX(vehicle-ride-lines) T3BackEndServer#1651: on the test channel only, the local player's ride as timed lines
+ -- (client.lua's report prints each to the UE4SS log with its time), so a frame-time recording can be lined up with
+ -- sitting still and driving: VEHICLE_RIDE|board|exit|still|moving|<role>|<driver or passenger>|<id>. Still: under
+ -- STILL cm/s for STILL_S s; moving: over it again. Read at most every ROUND s, at most RIDE_LINES a run, no names.
+ -- Depends on: vehicle_client.lua's tick handing the local row (driver or passenger) and the time on the test channel.
+ local ROUND,STILL,STILL_S,RIDE_LINES=.5,100,2,400
+ local ride={lines=0,at=-math.huge}
+ local function riding(row,passenger,now)
+  if closed or ride.lines>=RIDE_LINES or (now>=ride.at and now<ride.at+ROUND) then return end
+  ride.at=now
+  local key=row and ('%s|%s|%s'):format(tostring(row.role),passenger and 'passenger' or 'driver',tostring(row.id)) or nil
+  local say
+  if key~=ride.key then
+   say=key and 'board|'..key or 'exit|'..ride.key
+   ride.key,ride.still,ride.since=key,false,now
+  elseif key then
+   local ok,v=pcall(function() return row.pawn:GetVelocity() end)
+   if not (ok and point(v)) then return end
+   if v.X*v.X+v.Y*v.Y+v.Z*v.Z>=STILL*STILL then ride.since=now end
+   local still=now-ride.since>=STILL_S
+   if still~=ride.still then ride.still=still;say=(still and 'still|' or 'moving|')..key end
+  end
+  if say then ride.lines=ride.lines+1;pcall(report,'VEHICLE_RIDE|'..say) end
+ end
+ return {ride=riding,close=function()
   if closed then return end
   closed=true
   pcall(off)
