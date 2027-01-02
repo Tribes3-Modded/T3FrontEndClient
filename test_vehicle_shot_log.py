@@ -31,7 +31,11 @@ hull={id=42,role='grav_cycle',pawn=hullPawn,hull={boxes={box(1000,1)}}}
 local pc={Pawn=pawn}
 local view={eachReplica=function(fn) fn(hull) end,driverRow=function() end}
 local env={valid=function(o) return o~=nil end,pc=pc,report=function(l) log[#log+1]=l end,
- signature=function(path) assert(path=='/Script/Valhalla.ValProjectile:OnProjectileStopped') end}
+ shot_stops=function(fn)
+  local path='/Script/Valhalla.ValProjectile:OnProjectileStopped'
+  hooks[path]=fn
+  return function() hooks[path]=nil end
+ end}
 service=assert(load(source))()(env,view)
 function shot(instigator,channel,predicted)
  local p=object{Instigator=instigator,bIsClientProjectile=predicted}

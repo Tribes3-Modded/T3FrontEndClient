@@ -10924,6 +10924,7 @@
       "depends_on": [
         "client.lua passing testLogging on as env.test_logging (test-logging-channel, #1512).",
         "ValProjectile:OnProjectileStopped running in the player's own game for their shots.",
+        "client.lua's env.shot_stops (test-hit-counts) handing it each stop from the one registration it shares with the hit counts; it registers no hook of its own.",
         "The station's rows carrying the hull boxes (r.hull.boxes) from vehicle_spawn.lua's bind_replica."
       ],
       "guards": [
@@ -13541,6 +13542,7 @@
         "The fix adding no main-function local (lateLoadMatch is a global on purpose, as mirrorFieldEnv is; its other state stays in the do block around the loader) (the launcher script's main function holds at most 200 locals, test_client_script_local_budget)."
       ],
       "guards": [
+        "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_our_music_preload_is_marked_as_such",
         "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_next_maps_game_state_clears_the_mark",
         "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_no_match_in_play_clears_the_mark",
         "test_pack_asset_in_memory.PackAssetInMemoryTests.test_guard_the_same_game_state_keeps_the_mark",
@@ -13569,16 +13571,94 @@
         "lua/client.lua"
       ],
       "depends_on": [
+        "Flags that cannot be read being said once a run (PACK_ASSET_FLAGS_UNREADABLE|no_flag_tables or read_failed) and never named as LOADED_DURING_PLAY: every found asset then goes through LoadAsset, as before the memory shortcut.",
         "UE4SS's UObject HasAnyFlags and HasAnyInternalFlags reading the object's own flags, and its EObjectFlags and EInternalObjectFlags tables (RE-UE4SS 1ba38db4: LuaUObject.hpp 679-726, LuaMod.cpp 637-684).",
         "LoadAsset finishing a load that is under way before it returns (as before the memory shortcut)."
       ],
       "guards": [
+        "test_pack_asset_whole.PackAssetWholeTests.test_guard_unreadable_flags_are_said_once_and_not_named_as_late",
         "test_pack_asset_whole.PackAssetWholeTests.test_guard_a_whole_asset_is_used_without_a_load",
         "test_pack_asset_whole.PackAssetWholeTests.test_guard_an_asset_still_loading_goes_through_load_asset",
         "test_pack_asset_whole.PackAssetWholeTests.test_guard_unreadable_flags_go_through_load_asset_as_before",
         "test_pack_asset_whole.PackAssetWholeTests.test_undo_proof_the_guards_fail_without_the_fix"
       ],
       "in_game": "pending (T3FrontEndClient#1188): a test-channel match; pack, vehicle and music assets appear and play as before."
+    },
+    {
+      "id": "test-log-times",
+      "issues": [
+        "T3FrontEndClient#1190",
+        "T3BackEndServer#1512",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "On the test channel only, every line report() writes to the events file is also printed to UE4SS.log, which stamps each line with the local time, so our lines can be set against the frames of a recording. The events file and a stable Starter are unchanged. report is reassigned right after testLogging is set, before any part is handed it. Event logging under #1512, not a measuring probe.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "UE4SS's print going through Output::send like its own stamped lines (RE-UE4SS 1ba38db4, LuaLibrary.cpp print_impl).",
+        "client_entry writing testLogging true only for the test channel (test-logging-channel), before any part is handed report."
+      ],
+      "guards": [
+        "test_test_event_lines.TestEventLinesTests.test_guard_each_line_also_goes_to_the_stamped_log_on_test_only",
+        "test_test_event_lines.TestEventLinesTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1190): a test-channel match; the events lines appear in UE4SS.log with times."
+    },
+    {
+      "id": "test-event-lines",
+      "issues": [
+        "T3FrontEndClient#1190",
+        "T3BackEndServer#1512",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "On the test channel only, one line per flag event (FLAG_EVENT|grab, pickup, catch, throw, drop, return or capture|flag=<team>|slot=<PlayerId>) read when the flag's attachment or movement replicates, through the flag stand events table flag-release-handoff's hooks already call (no hook of its own; the stand's own handler still runs), and one per death and respawn (PLAYER_DIED or PLAYER_RESPAWNED|team|slot) read once a client round in a match (also while this player is dead or driving) from the match's PlayerArray. Team and slot only, never a name. The first sight of a flag or player is no event. At most 300 flag and 1000 death and respawn lines a match. testEvents is a global: the launcher's main function has no local to spare.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "TopPickup_Flag r_TeamId and GetHeldBy() (bReturned, Holder), as the stingers read them; the stand icons' CachedFlag, refreshed once a second by lift_pass.",
+        "flag-release-handoff's attach and movement hooks calling flagStandEvents[id] when an entry exists.",
+        "PlayerState r_TeamId, r_bDead and PlayerId; the client round calling testEvents.round(gs) in a match."
+      ],
+      "guards": [
+        "test_test_event_lines.TestEventLinesTests.test_guard_flag_events_are_named_with_team_and_slot",
+        "test_test_event_lines.TestEventLinesTests.test_guard_the_stand_handler_still_runs",
+        "test_test_event_lines.TestEventLinesTests.test_guard_deaths_and_respawns_are_named_with_team_and_slot",
+        "test_test_event_lines.TestEventLinesTests.test_guard_the_lines_are_capped_per_match",
+        "test_test_event_lines.TestEventLinesTests.test_guard_the_round_and_the_stand_pass_call_it",
+        "test_test_event_lines.TestEventLinesTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1190): a test-channel CTF match; flag plays, deaths and respawns appear once each, with team and slot."
+    },
+    {
+      "id": "test-hit-counts",
+      "issues": [
+        "T3FrontEndClient#1190",
+        "T3BackEndServer#1512",
+        "T3BackEndServer#1571"
+      ],
+      "summary": "On the test channel only, once a client round in a match (alive, dead or driving) and only when one is not 0: HITS|given|health_lost|seen|s=<seconds since the last round>. given = own shots (on foot or from a driven vehicle) that stopped directly on an enemy player's body (no splash, no enemy driven vehicles); health_lost = how far the player's own body's health fell (falls and own discs included: health lost, not hits taken; none while driving); seen = every projectile that stopped. Each shot counts once: the predicted copy (bIsClientProjectile) is skipped and its replicated twin counted. A count, not damage. One OnProjectileStopped registration a run serves this and the vehicle shot log (env.shot_stops); per stop only a counter and the own-shot-on-an-enemy check. At most 1800 lines a match. A stable Starter registers nothing.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/vehicle_shot_log.lua"
+      ],
+      "depends_on": [
+        "ValProjectile:OnProjectileStopped running in this game for every projectile that stops, with its HitResult; the projectile's Instigator being the shooter's pawn.",
+        "ValCharacter GetHealth answering on the client (as vehicle_hold reads it); a driven vehicle's pawn being a plain Engine.Character; the round calling testEvents.round(gs,pc) every round in a match, not only when the session is ready.",
+        "An own shot having a replicated copy in this game besides the predicted one (the vehicle shot log sees both kinds); otherwise given stays 0.",
+        "test-log-times' testLogging block: stable never builds testEvents."
+      ],
+      "guards": [
+        "test_test_event_lines.TestEventLinesTests.test_guard_hits_are_counted_and_written_once_a_second",
+        "test_test_event_lines.TestEventLinesTests.test_guard_one_registration_serves_the_shot_log_and_the_counts",
+        "test_test_event_lines.TestEventLinesTests.test_guard_a_stable_starter_registers_no_hook",
+        "test_test_event_lines.TestEventLinesTests.test_guard_the_hit_lines_are_capped_per_match",
+        "test_test_event_lines.TestEventLinesTests.test_guard_a_shot_counts_once_and_never_on_a_driven_vehicle",
+        "test_test_event_lines.TestEventLinesTests.test_guard_driving_counts_own_shots_not_the_vehicles_health",
+        "test_test_event_lines.TestEventLinesTests.test_undo_proof_the_guards_fail_without_the_fix"
+      ],
+      "in_game": "pending (T3FrontEndClient#1190): a test-channel fight; HITS lines once a second while shots fly, none in quiet seconds; vehicle shot lines as before."
     },
     {
       "id": "music-pause-scan",
@@ -13637,11 +13717,16 @@
         "lua/client.lua"
       ],
       "depends_on": [
+        "The music step passing the player's saved music and master levels (saved_sound_levels): either at 0 holds nothing and lets go of what was held (MATCH_MUSIC_HELD|files=0|music_off once a world); the hold step setting the global lateLoadPreload around its own load, so a late one is marked |preload.",
         "native_candidate checking each file as play does; load_community_asset looking in memory first (pack-asset-in-memory).",
         "UAudioComponent.Sound being a strong reference; the holders never activating (bAutoActivate false, never played).",
         "Every world change and stop in update_match_music calling release_held_music."
       ],
       "guards": [
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_nothing_is_held_while_the_players_music_is_off",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_music_turned_off_lets_go_and_turned_on_holds_again",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_the_preload_marks_its_own_loads",
+        "test_music_held_before_play.MusicHeldBeforePlayTests.test_undo_proof_the_music_off_and_preload_mark",
         "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_every_cue_and_stinger_is_held_one_file_a_round",
         "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_flag_grab_loads_nothing_at_that_moment",
         "test_music_held_before_play.MusicHeldBeforePlayTests.test_guard_a_death_loads_nothing_at_that_moment",

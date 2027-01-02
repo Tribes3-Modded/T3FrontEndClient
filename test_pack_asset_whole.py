@@ -7,7 +7,7 @@ from lupa.lua54 import LuaRuntime
 from test_pack_asset_in_memory import client, loader_source
 
 PATH = '/Game/Community/FX/M.M'
-CHECK = '    if valid(found) and whole(found) then return found end  -- pack-asset-whole\n'
+CHECK = '        if ok then return found end  -- pack-asset-whole\n'
 NEED_LOAD, NEED_POST_LOAD, NEED_POST_LOAD_SUBOBJECTS, ASYNC_LOADING = 0x400, 0x1000, 0x2000, 0x100000
 
 
@@ -46,10 +46,35 @@ class PackAssetWholeTests(unittest.TestCase):
         self.assertEqual(self.load_found(tables=False), (1, 'loaded'))
         self.assertEqual(self.load_found(unreadable=True), (1, 'loaded'))
 
+    def test_guard_unreadable_flags_are_said_once_and_not_named_as_late(self):
+        lua = LuaRuntime()
+        text = loader_source(self.source or client(), test_channel=True).replace('EObjectFlags={', 'NoObjectFlags={', 1)
+        load, begun = lua.execute(text)
+        g = lua.globals()
+        begun(lua.eval('state(1)'))
+        for i in range(5):  # our assets, all in memory, during play
+            path = f'/Game/Community/FX/M{i}.M{i}'
+            g.memory[path] = g.asset(path)
+            g.disk[path] = g.asset(path)
+            load(path)
+        self.assertEqual(list(g.lines.values()), ['PACK_ASSET_FLAGS_UNREADABLE|no_flag_tables'])
+        self.assertEqual(g.loads, 5)  # each still goes through LoadAsset, as before
+
     def test_undo_proof_the_guards_fail_without_the_fix(self):
         original = client()
         self.assertEqual(original.count(CHECK), 1)
-        self.source = original.replace(CHECK, '    if valid(found) then return found end\n')
+        for name, old, new in (
+            ('not late', "    if why~='unreadable' and lateLoadMatch", '    if lateLoadMatch'),
+            ('once', '            flagsNoted=true', '            flagsNoted=false'),
+        ):
+            self.assertEqual(original.count(old), 1, name)
+            self.source = original.replace(old, new)
+            try:
+                with self.subTest(name), self.assertRaises(AssertionError):
+                    self.test_guard_unreadable_flags_are_said_once_and_not_named_as_late()
+            finally:
+                self.source = None
+        self.source = original.replace(CHECK, '        do return found end\n')
         try:
             for guard in (self.test_guard_an_asset_still_loading_goes_through_load_asset,
                           self.test_guard_unreadable_flags_go_through_load_asset_as_before):

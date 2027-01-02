@@ -230,8 +230,10 @@ end
 -- the client round setting lateLoadMatch to its game state once this player's session is ready in that match, and
 -- only when testLogging is on (test-logging-channel), and clearing it when it sees another game state or none (a
 -- world change). The launcher script's main function has no local to spare (it
--- holds at most 200: test_client_script_local_budget), so lateLoadMatch is a global on purpose, as mirrorFieldEnv is,
--- and the rest lives in the do block, which ends after the loader.
+-- holds at most 200: test_client_script_local_budget; a main-chunk local such as mirrorFieldEnv counts against it), so
+-- lateLoadMatch, and lateLoadPreload (set by our own music preload, music-held-before-play), are globals on purpose;
+-- the rest lives in the do block, which ends after the loader. A load our preload makes after play began is marked
+-- |preload. Flags that cannot be read (pack-asset-whole) are said once, and those loads are not named as late.
 local load_community_asset
 do
 local countedMatch,lateLoads=nil,0
@@ -247,10 +249,13 @@ local flagsRead,notWhole,loading=pcall(function()
         EInternalObjectFlags.AsyncLoading
 end)
 if not flagsRead or math.type(notWhole)~='integer' or math.type(loading)~='integer' then notWhole,loading=nil,nil end
-local function whole(o)
-    if not notWhole then return false end
+local flagsNoted=false
+local function whole(o) -- true, or false and why: 'loading' or 'unreadable'
+    if not notWhole then return false,'unreadable' end
     local read,busy=pcall(function() return o:HasAnyFlags(notWhole) or o:HasAnyInternalFlags(loading) end)
-    return read and busy==false
+    if not read or type(busy)~='boolean' then return false,'unreadable' end
+    if busy then return false,'loading' end
+    return true
 end
 local function asking_part()
     if type(getinfo)~="function" then return "unknown" end
@@ -267,13 +272,22 @@ local function asking_part()
 end
 function load_community_asset(path)
     local found=StaticFindObject(path)
-    if valid(found) and whole(found) then return found end  -- pack-asset-whole
-    if lateLoadMatch and valid(lateLoadMatch) then
+    local why
+    if valid(found) then
+        local ok
+        ok,why=whole(found)
+        if ok then return found end  -- pack-asset-whole
+        if why=='unreadable' and not flagsNoted then
+            flagsNoted=true -- once a run: every found asset then goes through LoadAsset, as before this loader
+            report('PACK_ASSET_FLAGS_UNREADABLE|'..(notWhole and 'read_failed' or 'no_flag_tables'))
+        end
+    end
+    if why~='unreadable' and lateLoadMatch and valid(lateLoadMatch) then
         local match=tostring(lateLoadMatch:GetAddress())..' '..tostring(lateLoadMatch:GetFullName())
         if match~=countedMatch then countedMatch,lateLoads=match,0 end
         if lateLoads<60 then
             lateLoads=lateLoads+1
-            report('LOADED_DURING_PLAY|'..tostring(path):sub(1,300)..'|'..asking_part())
+            report('LOADED_DURING_PLAY|'..tostring(path):sub(1,300)..'|'..asking_part()..(lateLoadPreload and '|preload' or ''))
         end
     end
     local asset,registered=LoadAsset(path)
@@ -313,6 +327,193 @@ end)()
 -- nothing that plays the match reads it.
 -- Depends on: client_entry reading this code set's RELEASE.json; the launch visual and vehicle envs passing it on.
 local testLogging=false
+-- FIX(test-log-times) T3BackEndServer#1512: on the test channel, every line report() writes to the events file also goes
+-- to UE4SS.log, which stamps each line with the local time to 0.1 µs (the stamp its "Asset loaded" lines carry), so
+-- our lines can be set against the frames of a recording. The events file and a stable Starter stay as they were.
+-- Event logging, not a measuring probe. report is reassigned here, before any part is handed it (geometry, next line).
+-- Depends on: UE4SS's print going through Output::send, as its own stamped lines do (RE-UE4SS 1ba38db4, LuaLibrary.cpp
+-- print_impl); client_entry writing testLogging true only for the test channel (test-logging-channel).
+-- FIX(test-event-lines) T3BackEndServer#1512: on the test channel only, one line per flag event and one per death and
+-- respawn, with team and slot (the PlayerState's PlayerId), never a name:
+--   FLAG_EVENT|grab|pickup|catch|throw|drop|return|capture|flag=<team>|slot=<PlayerId or ->
+--   PLAYER_DIED|team=<team>|slot=<PlayerId>  and  PLAYER_RESPAWNED|team=<team>|slot=<PlayerId>
+-- A flag event is read when the flag's attachment or movement replicates, through the flag stand events table that
+-- flag-release-handoff's hooks already call (no hook of its own); a carrier who is still alive at the release threw,
+-- one who is not dropped; a pickup after a throw is a catch; a carried flag that goes home is a capture. Deaths and
+-- respawns are read once a client round from the match's PlayerArray (r_bDead), the first sight of each player
+-- being no event. At most 300 flag and 1000 death and respawn lines a match. testEvents is a global on purpose:
+-- the launcher script's main function has no local to spare (test_client_script_local_budget).
+-- Depends on: TopPickup_Flag r_TeamId and GetHeldBy() (bReturned, Holder), as the stingers read them; the stand
+-- icons' CachedFlag, refreshed once a second by the flag markers; PlayerState r_TeamId, r_bDead and PlayerId.
+-- FIX(test-hit-counts) T3BackEndServer#1512: on the test channel only, once a client round in a match (alive, dead or
+-- driving) and only when one is not 0: HITS|given=<n>|health_lost=<n>|seen=<n>|s=<seconds since the last round>.
+-- It is a count, not damage:
+--   given: this player's own shots (on foot or from a vehicle they drive) that stopped directly on an enemy player's
+--     body. Splash is not counted, so a disc that lands at someone's feet and hurts them is not in it; neither is a
+--     shot on an enemy's driven vehicle (a vehicle is a plain Engine.Character, a body is not).
+--   health_lost: how far this player's own body's health fell (GetHealth read once a round; none while driving).
+--     Falls, own disc jumps and anything else that hurts count too: it is health lost, not hits taken.
+--   seen: every projectile that stopped in this game, anyone's.
+-- Each shot counts once: the client's predicted copy of an own shot (bIsClientProjectile) is skipped and its
+-- replicated twin counted, because the vehicle shot log's facts show the predicted copy on a channel the hull boxes
+-- ignore (box=0) where the replicated one carries the host's answer; other players' shots have only the replicated one.
+-- One registration of ValProjectile:OnProjectileStopped a run serves this and the vehicle shot log (env.shot_stops),
+-- which still gets both copies; per stop it reads the copy flag, adds one to seen and checks only whether it is an
+-- own shot on an enemy body. At most 1800 lines a match.
+-- A stable Starter has no testEvents, so it registers nothing.
+-- Depends on: ValProjectile:OnProjectileStopped running on this game for every projectile that stops, with its
+-- HitResult (as vehicle-shot-log reads it); the projectile's Instigator being the shooter's pawn; ValCharacter
+-- GetHealth answering on the client (as vehicle_hold reads it); the round calling testEvents.round(gs,pc).
+if testLogging then
+    local to_file=report
+    report=function(text)
+        to_file(text)
+        pcall(print,(tostring(text):gsub('[\r\n]',' '):sub(1,2048))..'\n')
+    end
+    testEvents=(function()
+        local MAX_FLAG,MAX_LIFE=300,1000
+        local match,flagLines,lifeLines=nil,0,0
+        local flags,lives={},{}
+        local function slot_of(pawn)
+            local ok,id=pcall(function() return pawn.PlayerState.PlayerId end)
+            return ok and math.type(id)=='integer' and tostring(id) or '-'
+        end
+        local function carrier_dead(pawn)
+            if not valid(pawn) then return true end
+            local ok,dead=pcall(function()
+                return (pawn.bInitialized==true and pawn:IsAlive()==false) or pawn.PlayerState.r_bDead==true
+            end)
+            return not ok or dead==true
+        end
+        local function flag_seen(id)
+            local row=flags[id]
+            local flag=row and row.flag
+            if not valid(flag) or flag:GetAddress()~=id then return end
+            local ok,team,info=pcall(function() return flag.r_TeamId,flag:GetHeldBy() end)
+            if not ok or (team~=1 and team~=2) or not info or type(info.bReturned)~='boolean' then return end
+            local holder=not info.bReturned and info.Holder or nil
+            local state=info.bReturned and 'home' or (valid(holder) and 'held' or 'dropped')
+            local before=row.state
+            if state==before then return end
+            row.state=state
+            local event,slot
+            if state=='held' then
+                event=before=='home' and 'grab' or (row.thrown and 'catch' or 'pickup')
+                row.holder,row.slot,row.thrown=holder,slot_of(holder),nil
+                slot=row.slot
+            elseif state=='dropped' then
+                row.thrown=before=='held' and not carrier_dead(row.holder)
+                event,slot=row.thrown and 'throw' or 'drop',row.slot or '-'
+                row.holder=nil
+            else
+                event,slot=before=='held' and 'capture' or 'return',before=='held' and row.slot or '-'
+                row.holder,row.slot,row.thrown=nil,nil,nil
+            end
+            if before==nil or flagLines>=MAX_FLAG then return end  -- the first sight of a flag is no event
+            flagLines=flagLines+1
+            report('FLAG_EVENT|'..event..'|flag='..team..'|slot='..slot)
+        end
+        local STOP='/Script/Valhalla.ValProjectile:OnProjectileStopped'
+        local MAX_HITS=1800
+        local stopHooked,stopFns,hitLines=false,{},0
+        local VEHICLE='Class /Script/Engine.Character'  -- a driven vehicle's pawn; a player's body is a ValCharacter
+        local given,seen,lost,ownPawn,ownTeam,health,roundAt=0,0,0,nil,nil,nil,nil
+        local function count(context,hit)
+            local shot=context:get()
+            if shot.bIsClientProjectile==true then return end  -- the predicted copy: its replicated twin counts
+            seen=seen+1
+            if not ownPawn then return end
+            local by=shot.Instigator
+            if not valid(by) or by:GetAddress()~=ownPawn then return end
+            local part=hit:get().Component:Get()
+            local target=valid(part) and part:GetOwner()
+            local team=valid(target) and target.PlayerState.r_TeamId
+            if (team==1 or team==2) and team~=ownTeam and target:GetClass():GetFullName()~=VEHICLE then
+                given=given+1
+            end
+        end
+        local function on_stop(context,hit)
+            pcall(count,context,hit)
+            for _,fn in ipairs(stopFns) do pcall(fn,context,hit) end
+        end
+        local function hook_stops()  -- once a run, for the counter and the vehicle shot log together
+            if stopHooked then return end
+            stopHooked=true
+            local ok,why=pcall(function()
+                signature(STOP,{{'HitResult','StructProperty',0}})
+                RegisterHook(STOP,on_stop,function()end)
+            end)
+            if not ok then report('TEST_HITS_UNAVAILABLE|'..tostring(why):sub(1,160)) end
+        end
+        local both,bothFor
+        return {
+            -- The vehicle shot log's handler, called from the one registration; the answer takes it off again.
+            on_stop=function(fn)
+                hook_stops()
+                stopFns[#stopFns+1]=fn
+                return function()
+                    for i=#stopFns,1,-1 do if stopFns[i]==fn then table.remove(stopFns,i) end end
+                end
+            end,
+            -- Once a second, from the flag markers' stand pass: this stand's flag reports its events.
+            flag=function(flag,events,stand)
+                if not valid(flag) then return end
+                local id=flag:GetAddress()
+                local row=flags[id]
+                if row then row.flag=flag else flags[id]={flag=flag};flag_seen(id) end
+                if events[id]==stand and stand then
+                    if bothFor~=stand then bothFor,both=stand,function(address) stand(address);flag_seen(address) end end
+                    events[id]=both
+                elseif events[id]==nil then
+                    events[id]=flag_seen
+                end
+            end,
+            -- Once a client round in a match: a new match starts the counts again; deaths and respawns.
+            round=function(gs,pc)
+                hook_stops()
+                local key=tostring(gs:GetAddress())..' '..tostring(gs:GetFullName())
+                if key~=match then
+                    match,flagLines,lifeLines,flags,lives=key,0,0,{},{}
+                    hitLines,given,seen,lost,ownPawn,health,roundAt=0,0,0,0,nil,nil,nil
+                end
+                pcall(function()
+                    gs.PlayerArray:ForEach(function(_,element)
+                        local ps=element:get()
+                        if not valid(ps) then return end
+                        local team=ps.r_TeamId
+                        if team~=1 and team~=2 then return end
+                        local id,dead=ps:GetAddress(),ps.r_bDead==true
+                        local was=lives[id]
+                        lives[id]=dead
+                        if was==nil or was==dead or lifeLines>=MAX_LIFE then return end
+                        lifeLines=lifeLines+1
+                        local slot=math.type(ps.PlayerId)=='integer' and tostring(ps.PlayerId) or '-'
+                        report((dead and 'PLAYER_DIED' or 'PLAYER_RESPAWNED')..'|team='..team..'|slot='..slot)
+                    end)
+                end)
+                -- test-hit-counts: the same body a round later that has less health lost the difference; a driven
+                -- vehicle's own shots count as given, its health is not the player's
+                local ok,id,team,now=pcall(function()
+                    local pawn=pc.Pawn
+                    local body=pawn:GetClass():GetFullName()~=VEHICLE
+                    return pawn:GetAddress(),pc.PlayerState.r_TeamId,body and pawn:GetHealth() or nil
+                end)
+                if not ok then id,team,now=nil,nil,nil end
+                if id and id==ownPawn and type(health)=='number' and type(now)=='number' and now<health then
+                    lost=lost+(health-now)
+                end
+                ownPawn,ownTeam,health=id,team,now
+                local at=os.clock()
+                if (given>0 or seen>0 or lost>0) and hitLines<MAX_HITS then
+                    hitLines=hitLines+1
+                    report(('HITS|given=%d|health_lost=%.0f|seen=%d|s=%s'):format(given,lost,seen,
+                        roundAt and ('%.2f'):format(at-roundAt) or '-'))
+                end
+                given,seen,lost,roundAt=0,0,0,at
+            end,
+        }
+    end)()
+end
 local mapDefinitions=assert(loadfile(@@MAP_DEFINITIONS@@))()
 local configure_geometry=assert(loadfile(@@GEOMETRY@@))()({valid=valid,report=report,signature=signature,settings=assert(loadfile(@@LEVEL_SETTINGS@@))(),descriptors=mapDefinitions})
 local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,keep=keep,report=report,scope=scope,descriptors=mapDefinitions})
@@ -1931,6 +2132,8 @@ local asset_pack_runtime=function(env)
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       restartPilot=restartPilot,vehicle_rules=(clientRules or {}).vehicle,test_logging=testLogging,
+      -- test-hit-counts: the vehicle shot log's stops come from the one shared registration (test channel only)
+      shot_stops=testEvents and testEvents.on_stop,
       -- T3FrontEndClient#859: the player's key for getting in and out (the Starter's vehicle-key.json).
       vehicle_exit=vehicleExit,
       vehicle_bindings=vehicleBindings,
@@ -6032,6 +6235,10 @@ local function flag_marker_policy(env)
                     report('FLAG_STAND_EDGE_LATE')
                 end
                 if offsetCheck==nil then offset_verdict(widget,pc) end
+            end
+            if testEvents then  -- test-event-lines: every stand's flag, whatever the icon's own state
+                local flag=widget.CachedFlag
+                if valid(flag) then testEvents.flag(flag,flagStandEvents,on_flag_event) end
             end
         end
         if offsetCheck~='unused' and lifts.edges()>0 then schedule() end
@@ -11040,8 +11247,16 @@ local update_match_music=(function()
         for _,role in ipairs(sorted(cues)) do add(cues[role]) end
         return list
     end
-    local function hold_music_step(gs,cueRow,stingerRow)
+    local function hold_music_step(gs,cueRow,stingerRow,off)
         if not cueRow and not stingerRow then return end
+        -- music-held-before-play: the player's music (or all sound) is off, so none of it plays: hold nothing, let go of
+        -- what was held, and say so once a world. Turned on again, the map's files are queued again.
+        if off then
+            if heldMusic.queue or heldMusic.count>0 then release_held_music() end
+            if not heldMusic.off then heldMusic.off=true;report('MATCH_MUSIC_HELD|files=0|music_off') end
+            return
+        end
+        if heldMusic.off then heldMusic.off=nil end
         if not heldMusic.queue then  -- once per world: a new world releases them first (no name read each round)
             heldMusic.queue=music_files(cueRow,stingerRow)
             heldMusic.total=#heldMusic.queue
@@ -11049,7 +11264,9 @@ local update_match_music=(function()
         local spec=heldMusic.queue and table.remove(heldMusic.queue,1)
         if not spec then return end
         if not heldMusic.failed and heldMusic.count<MAX_HELD_MUSIC then
+            lateLoadPreload=true -- pack-asset-in-memory marks a late load of ours as |preload
             local found,asset=pcall(native_candidate,spec)
+            lateLoadPreload=nil
             if found then
                 local made,holder=pcall(function()
                     local c=gs:AddComponentByClass(StaticFindObject('/Script/Engine.AudioComponent'),true,
@@ -11188,7 +11405,7 @@ local update_match_music=(function()
                 stingerSeen=nil
             end
             local nativePlaying=cuePlaying or sync_native(pc,selected and selected.music_candidates,gain)
-            hold_music_step(gs,cueRow,stingerRow)  -- music-held-before-play: one file a round
+            hold_music_step(gs,cueRow,stingerRow,gain<=0 or (master~=nil and master<=0))  -- music-held-before-play
             local route=not nativePlaying and selected and selected.music_route
             if route and not soundtrack.routes[route] then route=nil end
             local ready=route and track_ready(route,now)
@@ -12395,6 +12612,8 @@ local function client_tick(sys)
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     -- pack-asset-in-memory: from here on, a load of ours in this match is a late one.
     if sessionReady and testLogging then lateLoadMatch=gs end
+    -- test-event-lines, test-hit-counts: every round in a match, alive, dead or driving, so each line keeps its time
+    if testEvents then testEvents.round(gs,pc) end
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
     -- A short PlayerState gap disarms both seats in vehicle_client. Keep
     -- the verified peer meshes while the same local controller is present.

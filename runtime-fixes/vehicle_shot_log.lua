@@ -5,13 +5,12 @@
 -- overlap, 2 block). Read only: nothing is sent, moved or changed. No player names.
 -- Depends on: client.lua passing testLogging on as env.test_logging; vehicle_client.lua loading this only then;
 -- ValProjectile:OnProjectileStopped running in this game for the player's own shots; the station's rows carrying the
--- hull boxes (r.hull.boxes) built by vehicle_spawn.lua's bind_replica.
+-- hull boxes (r.hull.boxes) built by vehicle_spawn.lua's bind_replica; client.lua's env.shot_stops (test-hit-counts)
+-- handing it each OnProjectileStopped from the one registration it shares with the hit counts.
 return function(env,view)
  local valid,report=env.valid,env.report
  local LINES,NEAR=400,400
  local lines,closed=0,false
- local stop='/Script/Valhalla.ValProjectile:OnProjectileStopped'
- env.signature(stop,{{'HitResult','StructProperty',0}})
  local function finite(v) return type(v)=='number' and v==v and v~=math.huge and v~=-math.huge end
  local function point(v) return v~=nil and finite(v.X) and finite(v.Y) and finite(v.Z) end
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
@@ -119,13 +118,15 @@ return function(env,view)
   local r,d=nearest(list,p)
   if r and d<=NEAR then return line('near',r,d,projectile,predicted) end
  end
- local pre,post=RegisterHook(stop,function(context,hit)
+ -- FIX(test-hit-counts) T3BackEndServer#1512: no hook of its own; the one shared registration hands each stop here.
+ -- Depends on: client.lua's env.shot_stops (testEvents.on_stop), given only on the test channel.
+ local off=env.shot_stops(function(context,hit)
   local ok,why=pcall(stopped,context,hit)
   if not ok and lines<LINES then lines=LINES;pcall(report,'VEHICLE_SHOT_SEEN_ERROR|'..tostring(why):sub(1,160)) end
- end,function()end)
+ end)
  return {close=function()
   if closed then return end
   closed=true
-  pcall(UnregisterHook,stop,pre,post)
+  pcall(off)
  end}
 end
